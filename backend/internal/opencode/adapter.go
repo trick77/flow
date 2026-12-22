@@ -16,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -471,30 +470,15 @@ type run struct {
 	// bgSent is the last count of its running background tasks sent to the host (session.background).
 	tasks  adapterkit.Tasks
 	bgSent int
-	// userShells are the owner's bash-mode commands (shell.run) whose row has not ended, by runId; shellRows are the
-	// rows the server's session.shell.* frames show, by shell id, another client's commands included (no runId).
-	// shellAnswers brings each command's call back into the loop once the server answered it. shellItems are the
-	// inbox ids of the synthetic items carrying such a command's result: the server enqueues them without starting a
-	// run, and the next prompt takes them in, so none is a run's trigger. unposted: a shell.run ensured the session,
-	// so this life's first post has not gone out yet and still stops an earlier life's execution first (send).
-	userShells   map[string]*userShell
-	shellRows    map[string]*userShell
-	shellAnswers chan shellAnswer
-	// shellGrace brings a command whose SIGTERM grace ran out back into the loop (killShell, shellGraceOver).
-	shellGrace chan *userShell
-	// detached are the owner's commands that exited while processes they started still run in their process group,
-	// by shell id, until a probe finds the group empty; probe ticks every ShellProbe while there is one (probeC is
-	// nil otherwise).
-	detached   map[string]*userShell
-	probe      *time.Ticker
-	probeC     <-chan time.Time
+	// shells are the owner's bash-mode commands (shell.run). shellItems are the inbox ids of the synthetic items
+	// carrying such a command's result: the server enqueues them without starting a run, and the next prompt takes
+	// them in, so none is a run's trigger. unposted: a shell.run ensured the session, so this life's first post has
+	// not gone out yet and still stops an earlier life's execution first (send).
+	shells     userShells
 	shellItems map[string]bool
 	// oddItems are the inbox items logged as unreadable (oddItem): a record is read more than once.
 	oddItems map[string]bool
 	unposted bool
-	// closedRuns are the runIds of the last commands whose row ended before their start frame was seen, oldest first,
-	// at most maxClosedRuns: a start frame that still comes for one is killed, not shown (closeShell).
-	closedRuns []string
 	// limits are the context limits of the server's models, which the turns' context windows are read against.
 	limits modelLimits
 	// window, windowModel and windowStep are the context window the last turn ended with, the model and the step it
@@ -511,41 +495,6 @@ type run struct {
 	// server (settleUnseenSteers). inboxSwept: this life took back what an earlier one left steered (sweepInbox).
 	steersUnseen bool
 	inboxSwept   bool
-}
-
-// maxClosedRuns bounds closedRuns: a start frame comes within the call that started it, so only the last few matter.
-const maxClosedRuns = 32
-
-// userShell is one command the owner ran in bash mode, from its shell.run to its row's end.
-type userShell struct {
-	// run is the shell.run's runId, cmd the command's id the host matches the row's drafts by; both empty for a
-	// command another client ran.
-	run, cmd, command string
-	// shellID is the server's id once its start frame was seen; toolID is the row's id once its tool.started went out.
-	shellID, toolID string
-	// answered: the call returned. unseen: the stream broke while the command ran, so its frames may be lost. kill: a
-	// stop came before the start frame, so the shell is killed once its id is known. closed: the row ended without
-	// the end frame (a failed call, lost frames), and the command is forgotten (closeShell). returned: the call
-	// returned without an error, so the command ended.
-	answered, unseen, kill, closed, returned bool
-	// group is the process group the command leads (the start frame names its pid); nil when unknown.
-	group *adapterkit.ShellGroup
-	// killRequested: a stop or the time limit asked for its kill, so its end is interrupted whatever it reports.
-	// termSent: its process group got SIGTERM, and SIGKILL follows unless its end frame comes within ShellKillGrace.
-	// graceOver: that SIGKILL's time came.
-	killRequested, termSent, graceOver bool
-	// ended is a detached command's first tool.finished, which its final one repeats.
-	ended event.ToolFinished
-}
-
-// KillGroup signals the process group pgid leads. A var for tests, which must never signal a real process.
-var KillGroup = adapterkit.SignalGroup
-
-// shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it.
-type shellAnswer struct {
-	run      string
-	err      error
-	timedOut bool
 }
 
 // subagent is one child session's work as this session shows it: call is the tool call of this session that started
@@ -581,12 +530,13 @@ func (a *Adapter) Run(ctx context.Context, out chan<- event.EventDraft) error {
 		effort = event.EffortDefault
 	}
 	r := &run{a: a, ctx: ctx, out: out, sid: sessionID(a.cfg.Session), delay: a.cfg.Reconnect,
-		mode: mode, cap: modeCap, model: model, effort: effort, shellAnswers: make(chan shellAnswer, 16),
-		shellGrace: make(chan *userShell),
+		mode: mode, cap: modeCap, model: model, effort: effort,
 		limits: newModelLimits(ctx, a.cfg.Log, func(ctx context.Context) (map[string]int64, error) {
 			return a.cfg.Client.ModelLimits(ctx, a.cfg.Dir)
 		}),
 		mcpAskC: make(chan struct{}, 1), mcpStateC: make(chan mcpAnswer, 1), staleMCP: a.staleNames(central)}
+	r.shells = newUserShells(ctx, a.cfg.Log, a.cfg.Client, r.sid, shellBounds{timeout: a.cfg.ShellTimeout,
+		stopWait: a.cfg.ShellStopWait, killGrace: a.cfg.ShellKillGrace, probe: a.cfg.ShellProbe}, r.emit)
 	// The requests read the mode and cap at each prompt, since a settings.set changes them while the run lives, and
 	// the tool lookup from the open turn: without one no call is known.
 	r.requests = &requests{r: a.cfg.Client, sid: r.sid, cwd: a.cfg.Dir,
@@ -615,7 +565,7 @@ func (r *run) loop() {
 		case <-r.ctx.Done():
 			r.stopOrphanPoll()
 			// Before the stream closes: a command whose start frame is still on its way is killed once it comes.
-			r.stopShells()
+			r.shells.stopShells(r.frames)
 			r.closeStream()
 			// Read before stopTurn clears the turn: what stopTurn interrupts may still be running on serve.
 			r.mcpKeep = r.turn != nil || r.dirty || r.unchecked || len(r.running) > 0
@@ -624,10 +574,10 @@ func (r *run) loop() {
 			r.dropPrompts()
 			r.stopTurn()
 			return
-		case a := <-r.shellAnswers:
-			r.shellAnswered(a)
-		case sh := <-r.shellGrace:
-			r.shellGraceOver(sh)
+		case a := <-r.shells.answers:
+			r.shells.shellAnswered(a)
+		case sh := <-r.shells.grace:
+			r.shells.shellGraceOver(sh)
 		case a := <-r.limits.answers:
 			if r.limits.answered(a) {
 				r.lateLimit()
@@ -644,8 +594,8 @@ func (r *run) loop() {
 				r.syncPlan(ctx)
 				cancel()
 			}
-		case <-r.probeC:
-			r.probeDetached()
+		case <-r.shells.probeC:
+			r.shells.probeDetached()
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
 			if !ok {
@@ -856,7 +806,7 @@ func (r *run) broke(err error) {
 	}
 	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
 	// The owner's commands that run lose their frames with the stream: one whose call returned already ends here.
-	r.shellsUnseen()
+	r.shells.shellsUnseen()
 	r.steersUnseen = r.steersUnseen || len(r.steers) > 0
 	if len(r.running) > 0 {
 		// The children's frames in the break are lost as this session's are; their records bring them back.
@@ -2287,7 +2237,7 @@ func (r *run) frame(env Envelope) {
 	}
 	if env.SessionID == r.sid && (env.Type == "session.shell.started" || env.Type == "session.shell.ended") {
 		// A command of the owner's: its row belongs to no turn, with one open or not, and settles nothing of one.
-		r.userShellFrame(env)
+		r.shells.userShellFrame(env)
 		return
 	}
 	// The delivery of a user command's result item, taken in with a prompt: never a run's trigger.
@@ -4293,7 +4243,7 @@ func (r *run) command(c event.Command) {
 			// A stop of the owner's commands alone: the turn and the background work go on. Only this stop kills
 			// them: a plain one is also what the host sends to make way for a message, which must not end them. A runId
 			// narrows it to that run's command or its leftover processes.
-			r.killShells(r.ctx, p.RunID)
+			r.shells.killShells(r.ctx, p.RunID)
 			return
 		}
 		if p.TaskID != "" {
@@ -4691,496 +4641,32 @@ func (r *run) sessionStarted() bool {
 
 // shell runs a command of the owner's (bash mode) through the server's own shell call, outside any turn: the server
 // shows it as session.shell.* frames, which map to a row of the user's (userShellFrame), and hands its result to the
-// model with the next prompt itself. The call lasts as long as the command, so it runs beside the loop, bounded by
-// ShellTimeout; its answer comes back through shellAnswers. A call that fails before the command started ends the row
-// as an error, so it never spins.
+// model with the next prompt itself. The call runs beside the loop (callShell). A call that fails before the command
+// started ends the row as an error, so it never spins.
 func (r *run) shell(c event.Command) {
 	var p event.ShellRun
 	if err := json.Unmarshal(c.Data, &p); err != nil || p.RunID == "" {
 		r.a.cfg.Log.Warn("opencode shell.run unreadable", "cmd", c.ID, "err", err)
 		return
 	}
-	if sh := r.userShells[p.RunID]; sh != nil && !sh.closed {
+	sh := r.shells.addShell(p.RunID, c.ID, p.Command)
+	if sh == nil {
 		return // a repeat of a command that runs
 	}
-	// A run started again after its row ended: a start frame under its runId is this run's from here.
-	r.closedRuns = slices.DeleteFunc(r.closedRuns, func(run string) bool { return run == p.RunID })
-	if r.userShells == nil {
-		r.userShells = map[string]*userShell{}
-	}
-	sh := &userShell{run: p.RunID, cmd: c.ID, command: p.Command}
-	r.userShells[p.RunID] = sh
 	if !r.awaitConnected() {
-		r.closeShell(sh, errors.New("the opencode event stream is not connected"))
+		r.shells.closeShell(sh, errors.New("the opencode event stream is not connected"))
 		return
 	}
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
 			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
-			r.closeShell(sh, err)
+			r.shells.closeShell(sh, err)
 			return
 		}
 		r.ensured, r.unposted = true, true
 	}
 	// No session.started here: the host drops one outside a turn, and the next send's would then be held back.
-	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.ShellTimeout)
-	go func() {
-		defer cancel()
-		err := r.a.cfg.Client.Shell(ctx, r.sid, promptID(p.RunID), p.Command)
-		a := shellAnswer{run: p.RunID, err: err, timedOut: errors.Is(ctx.Err(), context.DeadlineExceeded)}
-		select {
-		case r.shellAnswers <- a:
-		case <-r.ctx.Done(): // the host stops: the loop reads no more
-		}
-	}()
-}
-
-// shellAnswered takes a shell.run's returned call. A command that outlived ShellTimeout is killed, and its end frame
-// ends the row. A call that failed before the start frame was seen ends the row as an error; one whose frames the
-// stream lost ends it here (shellsUnseen). Otherwise the end frame is on its way.
-func (r *run) shellAnswered(a shellAnswer) {
-	sh := r.userShells[a.run]
-	if sh == nil || sh.closed {
-		return
-	}
-	sh.answered, sh.returned = true, a.err == nil
-	switch {
-	case a.timedOut && sh.shellID != "" && !sh.unseen:
-		r.a.cfg.Log.Warn("opencode shell command timed out", "cmd", sh.cmd, "shell", sh.shellID)
-		r.killShell(r.ctx, sh)
-	case a.timedOut && sh.shellID == "":
-		r.closeShell(sh, fmt.Errorf("the command did not start within %s", r.a.cfg.ShellTimeout))
-	case a.err != nil && sh.shellID == "":
-		r.a.cfg.Log.Error("opencode shell command failed", "cmd", sh.cmd, "err", a.err)
-		r.closeShell(sh, a.err)
-	case sh.unseen:
-		if a.timedOut {
-			r.killShell(r.ctx, sh)
-		}
-		r.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
-	}
-}
-
-// shellsUnseen marks the owner's commands that run as unseen when the stream breaks: the frames in the break are lost
-// for good (no replay). One whose call returned already cannot end by a frame any more, so its row ends here.
-func (r *run) shellsUnseen() {
-	for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
-		sh := r.userShells[run]
-		if sh.closed {
-			continue
-		}
-		sh.unseen = true
-		if sh.answered {
-			r.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
-		}
-	}
-}
-
-// closeShell ends a command's row without its end frame, as an error carrying why: its start too when that never went
-// out (under "shell-<runId>"). The command is forgotten; only its runId stays among the last closed ones, so a start
-// frame that still comes is killed instead of shown (userShellFrame). An end frame that still comes has no start this
-// life saw, and is dropped like any such end. One still in its grace after SIGTERM is followed without a row until its
-// end frame or the grace is over (shellGraceOver), so it does not escape its SIGKILL.
-func (r *run) closeShell(sh *userShell, why error) {
-	sh.closed = true
-	if r.userShells[sh.run] == sh {
-		delete(r.userShells, sh.run)
-	}
-	inGrace := sh.termSent && !sh.graceOver && !sh.returned
-	if sh.shellID != "" && r.shellRows[sh.shellID] == sh && !inGrace {
-		delete(r.shellRows, sh.shellID)
-	}
-	if sh.shellID == "" {
-		r.closedRuns = append(r.closedRuns, sh.run)
-		if len(r.closedRuns) > maxClosedRuns {
-			r.closedRuns = slices.Delete(r.closedRuns, 0, len(r.closedRuns)-maxClosedRuns)
-		}
-	}
-	if sh.toolID == "" {
-		sh.toolID = "shell-" + sh.run
-		if !r.emit(adapterkit.UserShellStarted(sh.cmd, sh.toolID, userShellName, sh.command)) {
-			return
-		}
-	}
-	r.emit(adapterkit.UserShellFinished(sh.cmd, event.ToolFinished{ToolID: sh.toolID,
-		Status: event.ToolStatusError, Output: why.Error()}))
-}
-
-// userShellFrame maps a session.shell.started or session.shell.ended frame of this session to its row, outside any
-// turn. The start frame is tied to its shell.run by its event id, which the server derives from the id the call
-// passed (Shell); a start of another client's command has no runId and goes out without a command id. An end whose
-// start was not seen (lost in a break) brings the row's start first when it is a waiting shell.run's command; any
-// other end without its start is dropped (an earlier life's command). A stop that came before the start is applied
-// once the shell's id is known.
-func (r *run) userShellFrame(env Envelope) {
-	s, o, ok := decodeUserShell(env.Data)
-	if !ok {
-		r.a.cfg.Log.Debug("opencode shell frame without a shell", "type", env.Type, "frame", env.ID)
-		return
-	}
-	if r.shellRows == nil {
-		r.shellRows = map[string]*userShell{}
-	}
-	sh := r.shellRows[s.ID]
-	if env.Type == "session.shell.started" {
-		if sh != nil {
-			return // seen already
-		}
-		run := strings.TrimPrefix(env.ID, "evt_")
-		group := r.shellGroup(s.ID, env.Data)
-		if i := slices.Index(r.closedRuns, run); i >= 0 {
-			// Its row ended already (the call failed or timed out first): the command is not left running unseen. It
-			// is followed without a row until its end frame, so its process group is signalled only while it runs.
-			r.closedRuns = slices.Delete(r.closedRuns, i, i+1)
-			sh = &userShell{command: s.Command, shellID: s.ID, group: group, closed: true}
-			r.shellRows[s.ID] = sh
-			r.killShell(r.ctx, sh)
-			return
-		}
-		sh = r.userShells[run]
-		if sh == nil || sh.shellID != "" {
-			sh = &userShell{command: s.Command}
-		}
-		sh.shellID, sh.group = s.ID, group
-		r.shellRows[s.ID] = sh
-		sh.toolID = s.ID
-		r.emit(adapterkit.UserShellStarted(sh.cmd, s.ID, userShellName, s.Command))
-		if sh.kill {
-			r.killShell(r.ctx, sh)
-		}
-		return
-	}
-	if sh == nil {
-		// The start went by unseen: the command of a shell.run that waits for its frames and runs the same command
-		// (a stream break took its start frame).
-		for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
-			if u := r.userShells[run]; u.shellID == "" && !u.closed && u.command == s.Command {
-				sh = u
-				break
-			}
-		}
-		if sh == nil {
-			// A command this life never saw start: an earlier life's, whose start that life may have written (the
-			// host's resume closes such a row), or another client's. A row of its own would show it twice.
-			r.a.cfg.Log.Debug("opencode shell end without its start dropped", "shell", s.ID)
-			return
-		}
-		sh.shellID = s.ID
-	}
-	delete(r.shellRows, s.ID)
-	if r.userShells[sh.run] == sh { // a closed one's runId may have been started again
-		delete(r.userShells, sh.run)
-	}
-	killLeftovers(sh)
-	if sh.closed {
-		return
-	}
-	if sh.toolID == "" {
-		sh.toolID = s.ID
-		if !r.emit(adapterkit.UserShellStarted(sh.cmd, s.ID, userShellName, s.Command)) {
-			return
-		}
-	}
-	if sh.killRequested {
-		// The adapter's stop ended it, by the server's remove or its own signal: a command a SIGTERM ended reports
-		// itself exited (143) or signalled. The code it reported stays in the result.
-		s.Status = "killed"
-	}
-	tf := userShellResult(s, o)
-	if sh.run != "" && sh.group != nil && !sh.killRequested && sh.group.Alive() {
-		// It exited, but processes it started still run in its group (`server &`): the row says so, and the group
-		// is watched until it is empty.
-		r.detach(sh, tf)
-		return
-	}
-	r.emit(adapterkit.UserShellFinished(sh.cmd, tf))
-}
-
-// detach shows a command of the owner's that exited while its process group still has processes as detached, and
-// watches the group (probeDetached). Only the owner's: another client's leftovers are not this session's to stop.
-func (r *run) detach(sh *userShell, tf event.ToolFinished) {
-	sh.ended = tf
-	if r.detached == nil {
-		r.detached = map[string]*userShell{}
-	}
-	r.detached[sh.shellID] = sh
-	if r.probe == nil {
-		r.probe = time.NewTicker(r.a.cfg.ShellProbe)
-		r.probeC = r.probe.C
-	}
-	r.emit(adapterkit.UserShellDetached(sh.cmd, tf))
-}
-
-// probeDetached checks every detached command's process group, and ends the row of each whose group is empty.
-func (r *run) probeDetached() {
-	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		if sh := r.detached[id]; !sh.group.Alive() {
-			r.finishDetached(sh)
-		}
-	}
-}
-
-// finishDetached forgets a detached command whose group is empty and writes its final tool.finished: the first one's
-// status, output and result, interrupted when a stop killed the group. Its group is never signalled again: its id may
-// be another process's from now on.
-func (r *run) finishDetached(sh *userShell) {
-	delete(r.detached, sh.shellID)
-	if len(r.detached) == 0 {
-		r.stopProbe()
-	}
-	r.emit(adapterkit.UserShellGone(sh.cmd, sh.ended, sh.killRequested))
-}
-
-// stopProbe stops the watch of the detached groups.
-func (r *run) stopProbe() {
-	if r.probe != nil {
-		r.probe.Stop()
-		r.probe, r.probeC = nil, nil
-	}
-}
-
-// killDetached ends the processes a detached command left: SIGTERM to its group, SIGKILL when the group has not
-// emptied within ShellKillGrace (shellGraceOver). No remove: the server's shell is gone already. The probe that finds
-// the group empty ends its row, as interrupted.
-func (r *run) killDetached(sh *userShell) {
-	if sh.termSent {
-		return
-	}
-	sh.killRequested, sh.termSent = true, true
-	if !sh.group.Terminate() {
-		// The group ended on its own since the last probe: the stop killed nothing, so the row keeps its status.
-		sh.killRequested = false
-		r.finishDetached(sh)
-		return
-	}
-	time.AfterFunc(r.a.cfg.ShellKillGrace, func() {
-		select {
-		case r.shellGrace <- sh:
-		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
-		}
-	})
-}
-
-// killShells kills every command of the owner's that runs: by its shell id once its start frame was seen, else once
-// it is (userShellFrame), and the processes every detached one left. With runID only that run's. Another client's
-// commands are not this session's owner's to stop.
-func (r *run) killShells(ctx context.Context, runID string) {
-	for _, run := range slices.Sorted(maps.Keys(r.userShells)) {
-		sh := r.userShells[run]
-		if sh.closed || (runID != "" && run != runID) {
-			continue
-		}
-		if sh.shellID == "" {
-			sh.kill = true
-			continue
-		}
-		r.killShell(ctx, sh)
-	}
-	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		if sh := r.detached[id]; sh != nil && (runID == "" || sh.run == runID) {
-			r.killDetached(sh)
-		}
-	}
-}
-
-// stopShells kills the owner's commands that run when the host goes away: nobody would see their end. A command whose
-// start frame was not seen yet has no id to kill it by: the stream, still open, is read for those start frames, and
-// each is killed once its id comes. The same reading waits for the end frames of the commands whose process group got
-// SIGTERM, and what has not ended when the wait is over gets SIGKILL here: no grace timer outlives Run. The whole wait
-// is bounded by ShellStopWait, and by ShellKillGrace once a SIGTERM went out. The processes detached commands left get
-// SIGTERM too, and SIGKILL at the same end unless a probe found their group empty first. No row is ended: nobody
-// takes it any more.
-func (r *run) stopShells() {
-	defer r.stopProbe()
-	if len(r.userShells) == 0 && len(r.detached) == 0 && !r.signalledShells() {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
-	defer cancel()
-	// The rows of detached commands are not ended here (the host is gone): a probe that finds a group empty only
-	// forgets it. Signalled here first, so killShells (whose kill would end the row and start a grace timer) passes
-	// them by.
-	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		sh := r.detached[id]
-		sh.killRequested, sh.termSent = true, true
-		if !sh.group.Terminate() {
-			delete(r.detached, id)
-		}
-	}
-	r.killShells(ctx, "")
-	defer r.killSignalled()
-	deadline := time.NewTimer(min(r.a.cfg.ShellStopWait, r.a.cfg.ShellKillGrace))
-	defer deadline.Stop()
-	probe := time.NewTicker(adapterkit.ShellGraceProbe)
-	defer probe.Stop()
-	frames := r.frames
-	for (frames != nil && (r.unstartedShells() || r.signalledShells())) || len(r.detached) > 0 {
-		select {
-		case <-probe.C:
-			for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-				if !r.detached[id].group.Alive() {
-					delete(r.detached, id)
-				}
-			}
-		case fr, ok := <-frames:
-			if !ok || fr.err != nil {
-				frames = nil
-				continue
-			}
-			env := fr.env
-			if env.SessionID != r.sid {
-				continue
-			}
-			s, _, ok := decodeUserShell(env.Data)
-			if !ok {
-				continue
-			}
-			switch env.Type {
-			case "session.shell.started":
-				sh := r.userShells[strings.TrimPrefix(env.ID, "evt_")]
-				if sh == nil || sh.closed || sh.shellID != "" {
-					continue
-				}
-				sh.shellID, sh.group = s.ID, r.shellGroup(s.ID, env.Data)
-				if r.shellRows == nil {
-					r.shellRows = map[string]*userShell{}
-				}
-				r.shellRows[s.ID] = sh
-				r.killShell(ctx, sh)
-			case "session.shell.ended":
-				// It ended: nothing is signalled after what it left in its group. Nobody takes its row any more.
-				if sh := r.shellRows[s.ID]; sh != nil {
-					delete(r.shellRows, s.ID)
-					killLeftovers(sh)
-				}
-			}
-		case <-deadline.C:
-			if r.unstartedShells() {
-				r.a.cfg.Log.Warn("opencode shell commands not seen started while stopping")
-			}
-			return
-		}
-	}
-}
-
-// signalledShells reports whether a command whose process group got SIGTERM has not ended yet.
-func (r *run) signalledShells() bool {
-	for _, sh := range r.shellRows {
-		if sh.termSent {
-			return true
-		}
-	}
-	return false
-}
-
-// killSignalled sends SIGKILL to every command that got SIGTERM and whose end frame has not come, and to every
-// detached group no probe found empty yet; those are forgotten.
-func (r *run) killSignalled() {
-	for _, id := range slices.Sorted(maps.Keys(r.shellRows)) {
-		if sh := r.shellRows[id]; sh.termSent {
-			sh.group.Kill()
-		}
-	}
-	for _, id := range slices.Sorted(maps.Keys(r.detached)) {
-		r.detached[id].group.Kill() // forgotten either way
-		delete(r.detached, id)
-	}
-}
-
-// unstartedShells reports whether a command of the owner's runs whose start frame was not seen yet.
-func (r *run) unstartedShells() bool {
-	for _, sh := range r.userShells {
-		if !sh.closed && sh.shellID == "" {
-			return true
-		}
-	}
-	return false
-}
-
-// killShell stops one command of the owner's; its end frame ends its row, as interrupted. The server's remove ends a
-// command it spawned itself (measured on macOS), but on Linux the command runs in serve's pty daemon, where the remove
-// leaves it running (opencode 2.4.4): so the adapter also sends SIGTERM to the command's process group (the pid from
-// its start frame leads its own group, as the same user in the same container), and SIGKILL when its end frame has
-// not come within ShellKillGrace. At the end frame what is left of the group is killed at once (killLeftovers), and
-// nothing is signalled after it: a pid is free for reuse then.
-func (r *run) killShell(ctx context.Context, sh *userShell) {
-	sh.killRequested = true
-	if err := r.a.cfg.Client.KillShell(ctx, sh.shellID); err != nil {
-		r.a.cfg.Log.Warn("opencode shell command not killed", "shell", sh.shellID, "err", err)
-	}
-	if sh.group == nil || sh.termSent || r.shellRows[sh.shellID] != sh {
-		return
-	}
-	sh.termSent = true
-	sh.group.Terminate() // a gone group still sends its end frame, which ends the row
-	time.AfterFunc(r.a.cfg.ShellKillGrace, func() {
-		select {
-		case r.shellGrace <- sh:
-		case <-r.ctx.Done(): // the host stops: stopShells sends what is left its SIGKILL
-		}
-	})
-}
-
-// shellGraceOver sends SIGKILL to a command whose SIGTERM grace ran out, unless its end frame came meanwhile; to a
-// detached one's group unless a probe found it empty meanwhile. A closed command is no longer followed after it.
-func (r *run) shellGraceOver(sh *userShell) {
-	if r.shellRows[sh.shellID] != sh && r.detached[sh.shellID] != sh {
-		return
-	}
-	sh.graceOver = true
-	if sh.group.Kill() {
-		r.a.cfg.Log.Warn("opencode shell command did not end on SIGTERM", "shell", sh.shellID, "pid", sh.group.PGID)
-	} else {
-		r.a.cfg.Log.Debug("opencode shell process group already gone", "shell", sh.shellID, "pid", sh.group.PGID)
-	}
-	if sh.closed {
-		delete(r.shellRows, sh.shellID)
-	}
-}
-
-// killLeftovers kills what a command whose kill was asked for left running in its process group when it ended: the
-// stop was for all of it.
-func killLeftovers(sh *userShell) {
-	if sh.killRequested && sh.group != nil && sh.group.Alive() {
-		sh.group.Kill()
-	}
-}
-
-// shellGroup is the process group the command of a session.shell.started frame leads; nil without a pid. It is the
-// server's child: one that is gone (ESRCH) or no longer this user's (EPERM: its id was reused) is nothing to watch or
-// to stop, nor is one the probe fails on.
-func (r *run) shellGroup(shellID string, data json.RawMessage) *adapterkit.ShellGroup {
-	pid := shellPID(data)
-	if pid <= 0 {
-		return nil
-	}
-	return &adapterkit.ShellGroup{PGID: pid, EPERMAlive: false, Signal: func(pgid int, sig syscall.Signal) error {
-		err := KillGroup(pgid, sig)
-		gone := errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.EPERM)
-		switch {
-		case err == nil:
-		case !gone && sig == 0:
-			r.a.cfg.Log.Warn("opencode shell process group not probed", "shell", shellID, "pid", pgid, "err", err)
-		case !gone:
-			r.a.cfg.Log.Warn("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
-				"err", err)
-		case sig != 0: // a probe's answer is no news
-			r.a.cfg.Log.Debug("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
-				"err", err)
-		}
-		return err
-	}}
-}
-
-// shellPID is the pid a session.shell.started frame names for the command; 0 without one.
-func shellPID(data json.RawMessage) int {
-	var d struct {
-		Shell struct {
-			PID int `json:"pid"`
-		} `json:"shell"`
-	}
-	_ = json.Unmarshal(data, &d)
-	return d.Shell.PID
+	r.shells.callShell(sh)
 }
 
 // userShellItem reports whether a synthetic inbox item carries the result of a command the owner ran: source shell
