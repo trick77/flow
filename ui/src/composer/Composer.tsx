@@ -124,6 +124,7 @@ export function Composer({
   waiting = false,
   shellRunning = false,
   context,
+  ran,
   compactions,
   compactedNow,
   backgroundTasks = noTasks,
@@ -185,6 +186,8 @@ export function Composer({
   // The session's context window, shown as a ring: the last of the bar's left
   // group, after the "+" and the cost icon.
   context?: ContextUsage;
+  // The models the last ended turn ran on: the model picker names the release.
+  ran?: readonly string[];
   // The main conversation's compactions, for the context popover.
   compactions?: readonly Compaction[];
   // The one of them that context still comes from.
@@ -787,6 +790,7 @@ export function Composer({
             composition={composition}
             kind={kind}
             model={model}
+            ran={ran}
             mode={mode}
             modeCap={modeCap}
             fromSpec={fromSpec}

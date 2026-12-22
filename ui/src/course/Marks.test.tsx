@@ -113,7 +113,7 @@ describe("ResultRow", () => {
     expect(
       screen.getByRole("region", { name: "Fixes" }).querySelector(".res-m")
         ?.textContent,
-    ).toBe(`${en.sm.sep}claude-sonnet-5-5`);
+    ).toBe(`${en.sm.sep}Sonnet 5.5`);
   });
 
   it("names a spec step's model from its listed spec session", () => {
@@ -153,7 +153,7 @@ describe("ResultRow", () => {
     expect(
       screen.getByRole("region", { name: "Spec" }).querySelector(".res-m")
         ?.textContent,
-    ).toBe(`${en.sm.sep}claude-opus-5-5`);
+    ).toBe(`${en.sm.sep}Opus 5.5`);
   });
 });
 

@@ -101,6 +101,34 @@ describe("SessionPickers", () => {
     return props;
   }
 
+  it("names an alias by the release its last turn ran on", () => {
+    const aliases: AgentCatalog = {
+      ...catalog,
+      providers: [
+        {
+          ...catalog.providers[0],
+          models: [
+            { id: "opus", label: "Opus" },
+            { id: "haiku", label: "Haiku" },
+          ],
+        },
+      ],
+    };
+    view({ model: "opus", catalog: aliases });
+    expect(screen.getByRole("button", { name: /Opus/ })).not.toHaveTextContent(
+      "Opus 5",
+    );
+    cleanup();
+    view({
+      model: "opus",
+      catalog: aliases,
+      ran: ["claude-sonnet-5-5", "claude-opus-5-5"],
+    });
+    expect(screen.getByRole("button", { name: /Opus/ })).toHaveTextContent(
+      "Opus 5.5",
+    );
+  });
+
   it("changes the model at once and keeps the answer", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));

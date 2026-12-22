@@ -113,14 +113,62 @@ export function refreshCatalog(): void {
   loadCatalog(true).catch(() => {});
 }
 
-// modelLabel is a model's name from the catalog, else its id.
+// Claude's model families: the catalog lists their aliases (opus), the
+// newest release of each; a turn reports the release that ran
+// (claude-opus-5-5).
+const CLAUDE_FAMILIES = ["fable", "opus", "sonnet", "haiku"] as const;
+
+// claudeFamily is the family of an alias or a release id; undefined for any
+// other model.
+export function claudeFamily(id: string): string | undefined {
+  return CLAUDE_FAMILIES.find((f) => id === f || id.startsWith(`claude-${f}-`));
+}
+
+// releaseLabel names a Claude release id ("claude-opus-5-5" → "Opus 5.5"; a
+// date suffix is left out); undefined for an alias or any other model.
+export function releaseLabel(id: string): string | undefined {
+  const family = claudeFamily(id);
+  if (family === undefined || id === family) return undefined;
+  const version = id
+    .slice(`claude-${family}-`.length)
+    .split("-")
+    .filter((p) => /^\d{1,4}$/.test(p))
+    .join(".");
+  const name = family[0].toUpperCase() + family.slice(1);
+  return version ? `${name} ${version}` : name;
+}
+
+// modelLabel is a model's name from the catalog, else a release's name, else
+// its id.
 export function modelLabel(
   catalog: AgentCatalog | undefined,
   provider: Provider,
   model: string,
 ): string {
   const p = catalog?.providers.find((x) => x.provider === provider);
-  return p?.models.find((m) => m.id === model)?.label ?? model;
+  return (
+    p?.models.find((m) => m.id === model)?.label ?? releaseLabel(model) ?? model
+  );
+}
+
+// ranLabel names a session's model by the release it last ran on: an alias
+// (opus) with a release of its family among ran is that release's name
+// ("Opus 5.5"), anything else modelLabel.
+export function ranLabel(
+  catalog: AgentCatalog | undefined,
+  provider: Provider,
+  model: string,
+  ran: readonly string[] | undefined,
+): string {
+  const family = claudeFamily(model);
+  if (family === model) {
+    const release = ran?.find(
+      (r) => claudeFamily(r) === family && r !== family,
+    );
+    const label = release && releaseLabel(release);
+    if (label) return label;
+  }
+  return modelLabel(catalog, provider, model);
 }
 
 // capabilitiesOf is what a provider declares it can do; undefined while the
@@ -171,7 +219,7 @@ export function anyModelLabel(
     const m = p.models.find((x) => x.id === model);
     if (m) return m.label;
   }
-  return model;
+  return releaseLabel(model) ?? model;
 }
 
 // compositionOf is the composition with that id, available or not.

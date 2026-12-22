@@ -584,6 +584,9 @@ export interface Folded {
   mcp?: readonly McpServerState[];
   // The main conversation's context window as last reported.
   context?: ContextUsage;
+  // The models the last ended turn names as having run (turn.ended.models),
+  // the releases an alias resolved to; absent before a turn ends with them.
+  ran?: readonly string[];
   // The main conversation's compactions, in log order.
   compactions: Compaction[];
   // The compaction the context as last reported still comes from.
@@ -1164,6 +1167,8 @@ function createFolder(): Folder {
   let mcp: readonly McpServerState[] | undefined;
   // The main conversation's context window: the last report wins.
   let context: ContextUsage | undefined;
+  // The models the last turn.ended named.
+  let ran: readonly string[] | undefined;
   // Replaced, never changed: snapshots hold it.
   let compactions: Compaction[] = [];
   let compactedNow: Compaction | undefined;
@@ -1899,6 +1904,7 @@ function createFolder(): Folder {
       }
       case "turn.ended": {
         heldEarly.clear();
+        if (e.data.models?.length) ran = e.data.models.map((m) => m.model);
         const last = lastText.get(e.turn ?? "");
         if (last) {
           last.endsTurn = true;
@@ -2521,6 +2527,7 @@ function createFolder(): Folder {
     if (schedule !== undefined && schedule.length > 0) out.schedule = schedule;
     if (mcp !== undefined) out.mcp = mcp;
     if (context !== undefined) out.context = context;
+    if (ran !== undefined) out.ran = ran;
     if (compactedNow !== undefined) out.compactedNow = compactedNow;
     if (turnOrigin !== undefined) out.turnOrigin = turnOrigin;
     if (turnOpen && turnFrom !== undefined) out.turnFrom = turnFrom;
