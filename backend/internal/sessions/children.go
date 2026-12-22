@@ -336,12 +336,12 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 		}
 		names := newNameCache()
 		info, err := s.peerInfo(ctx, target, s.worktreesOnce(ctx, target), names)
-		if err != nil || target.BuiltBy == nil {
+		if err != nil || buildOf(target) == nil {
 			return info, err
 		}
 		// The build's line is an addition: a build that cannot be read (deleted since) leaves it out, never fails the
 		// spec's status.
-		if build, err := s.Store.Get(ctx, *target.BuiltBy); err == nil {
+		if build, err := s.Store.Get(ctx, *buildOf(target)); err == nil {
 			if b, err := s.peerInfo(ctx, build, s.worktreesOnce(ctx, build), names); err == nil {
 				b.Task, b.Recap = "", ""
 				info.Build = &b

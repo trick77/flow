@@ -832,8 +832,8 @@ type ChildInfo struct {
 	StartedBy string `json:"startedBy,omitempty"`
 	// Branch is the session's branch, set only for child.status and child.list with scope "all".
 	Branch string `json:"branch,omitempty"`
-	// Build is the build session started from this spec session, set only for child.status: a spec's own status
-	// reads done once its plan is approved, the work goes on in the build.
+	// Build is the build session this spec session's plan went to (a revision sent: the build it revises), set only
+	// for child.status: a spec's own status reads done once its plan is approved, the work goes on in the build.
 	Build *ChildInfo `json:"build,omitempty"`
 	// Reviews are the further review sessions of the same round, set only in child.create's reply to a create with a
 	// role: one review session per model that can read the plan, this one the first.
