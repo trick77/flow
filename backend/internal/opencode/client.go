@@ -964,6 +964,24 @@ func (c *Client) MessagesOfLastExecution(ctx context.Context, sessionID string) 
 	return msgs, err
 }
 
+// JobResult returns the session's newest synthetic entry that carries the result of the background job, named by its job
+// id or its shell's: its metadata says how the job ended, and its id is the item the run it woke was started for. false
+// when the walk back ends without one: a result still in the session's inbox is in no list yet.
+func (c *Client) JobResult(ctx context.Context, sessionID, job string) (Message, bool, error) {
+	if job == "" {
+		return Message{}, false, nil // an entry without metadata names no job either
+	}
+	var result Message
+	_, found, err := c.walk(ctx, sessionID, func(m Message) bool {
+		if m.Type != "synthetic" || (m.Metadata.JobID != job && m.Metadata.ShellID != job) {
+			return false
+		}
+		result = m
+		return true
+	})
+	return result, found, err
+}
+
 // walkBack reads the message list from its newest end until an entry matches stop, and returns the entries above that
 // one, oldest first; false when the walk ends without a match (see MessagesSince).
 func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {

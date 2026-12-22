@@ -397,7 +397,8 @@ type run struct {
 	stoppedChildren map[string]bool
 	// childAnchors is the inbox item each subagent session was last seen delivered: its round's trigger, the entry the
 	// child's record is found by after a stream break (catchUpChildren). childrenUnseen: the stream broke while children
-	// ran, so their frames since are read from their records once it is back.
+	// ran, or a shell's result found in a record woke one (childWoken), so their frames since are read from their records
+	// once it is back.
 	childAnchors   map[string]string
 	childrenUnseen bool
 	// childRetryC reads the children's records again after the reconnect wait, when the catch-up could not answer for
@@ -2303,6 +2304,8 @@ func (r *run) frame(env Envelope) {
 				}
 			}
 		}
+		// Before the children: a subagent its shell's result woke is one of them.
+		r.endChildShells()
 		open := r.turn != nil
 		if open {
 			// The children first: their rows and steps belong to the open turn, and whether one still runs decides how a
@@ -3262,6 +3265,9 @@ func (r *run) catchUpChildren() {
 			listed[j.ID] = true
 		}
 	}
+	// Cleared before the children are answered for: one's end may end the turn, whose read of the job list may find a
+	// shell's result that woke another (childWoken), which then stays due.
+	r.childrenUnseen = false
 	for _, id := range ids {
 		gone := listErr == nil && !listed[id]
 		if r.subs[id] == nil {
@@ -3275,8 +3281,8 @@ func (r *run) catchUpChildren() {
 		}
 	}
 	// With the list read, every child was answered for; without it, a child its record did not end is still open.
-	r.childrenUnseen = listErr != nil && len(r.running) > 0
-	if r.childrenUnseen {
+	if listErr != nil && len(r.running) > 0 {
+		r.childrenUnseen = true
 		r.childRetryC = time.After(r.a.cfg.Reconnect)
 	}
 }
@@ -3287,6 +3293,10 @@ func (r *run) catchUpChildren() {
 // newest execution is read on from there (nextRound). False once the host stopped.
 func (r *run) catchUpChild(id string, gone, held bool) bool {
 	s := r.subs[id]
+	if held {
+		// A round whose start frame the break took runs the task again, as that frame would have (childWoken).
+		r.startJobRow(id)
+	}
 	msgs, err := r.childRecord(id)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
@@ -3763,8 +3773,9 @@ func (r *run) withJobs(ds []event.EventDraft) []event.EventDraft {
 //
 // A subagent's own shell job is reported too, under the subagent's call, as one the owner cannot stop: a cancel would
 // hand the child a result that wakes it, and through it the parent's model (stopJobs). Its end comes from the child's
-// inbox frame (childJobFrame) or from this list missing it twice; once the subagent was deleted, from this list missing
-// it once (orphans). The list holds the jobs of this session and its descendants only, so a shell of any other session
+// inbox frame (childJobFrame), from the subagent's record when the list misses it (childShellResult, within the list
+// read's bound), or from this list missing it twice; once the subagent was deleted, from this list missing it once
+// (orphans). The list holds the jobs of this session and its descendants only, so a shell of any other session
 // is a subagent's, one this life does not know included (an idle subagent's at a life's start).
 func (r *run) jobDrafts() []event.EventDraft {
 	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
@@ -3843,6 +3854,20 @@ func (r *run) jobDrafts() []event.EventDraft {
 		if listed[id] || r.subs[id] != nil {
 			continue
 		}
+		if r.childShells[id] != "" && !r.orphans[id] {
+			ended, found, err := r.childShellResult(ctx, id)
+			if err != nil {
+				continue
+			}
+			if found {
+				ds = append(ds, ended...)
+				if r.childrenUnseen && r.childRetryC == nil {
+					// The result woke the subagent: outside a reconnect only this wait reads what it answered.
+					r.childRetryC = time.After(r.a.cfg.Reconnect)
+				}
+				continue
+			}
+		}
 		if !r.missing[id] && !r.orphans[id] {
 			// Missing for the first time: its result may still come.
 			if r.missing == nil {
@@ -3859,6 +3884,90 @@ func (r *run) jobDrafts() []event.EventDraft {
 	// no job's parent.
 	maps.DeleteFunc(r.shellCalls, func(shell, _ string) bool { return !r.reported[shell] })
 	return ds
+}
+
+// childShellResult looks a reported shell the job list misses up in its subagent's record: the frame with its result may
+// be lost in a stream break, and the parent's record never holds it. Found, it ends the shell with the result's own
+// status and exit code, and the subagent it woke is read on from there (childWoken). false is a record without it (or
+// a deleted session): the list's rule goes on, twice missed is stopped. An error, logged here, concludes nothing: the
+// shell neither ended nor counts as missed.
+//
+// Known limit: a result still undelivered in the subagent's inbox is not in its record yet; the next read of the job
+// list finds it, which is why the second miss looks as well.
+func (r *run) childShellResult(ctx context.Context, shell string) (ended []event.EventDraft, found bool, err error) {
+	child := r.childShells[shell]
+	m, found, err := r.a.cfg.Client.JobResult(ctx, child, shell)
+	if err != nil && !IsNotFound(err) {
+		r.a.cfg.Log.Warn("opencode subagent messages not read for its shell's result", "session", child, "shell", shell,
+			"err", err)
+		return nil, false, err
+	}
+	if !found {
+		return nil, false, nil
+	}
+	ended, ok := r.jobEnded(m.Metadata)
+	if !ok {
+		return nil, false, nil
+	}
+	r.childWoken(child, m.ID)
+	return ended, true, nil
+}
+
+// childWoken takes a mapped subagent not known to run as running since the result entry of its shell: that result
+// started a round whose start frame may be lost, so its record is read from the entry on and says whether the round
+// goes on (catchUpChildren). A round seen live or read before adds nothing again, and a task that ended ends no second
+// time: only a round the job list still holds starts it again.
+func (r *run) childWoken(child, entry string) {
+	if r.subs[child] == nil || r.running[child] {
+		return
+	}
+	if r.childAnchors == nil {
+		r.childAnchors = map[string]string{}
+	}
+	r.childAnchors[child] = entry
+	if r.running == nil {
+		r.running = map[string]bool{}
+	}
+	r.running[child] = true
+	delete(r.idle, child)
+	r.childrenUnseen = true
+}
+
+// endChildShells ends, once the stream is back, the subagents' shells whose results the break hid: no turn may follow
+// whose end reads the job list, and a subagent woken by its result is caught up with the others. Only a result found
+// ends a shell here: this read comes on top of the turns' ends, so counting its misses (missing) would conclude jobs
+// stopped earlier. Nothing is asked with no such shell reported.
+func (r *run) endChildShells() {
+	var shells []string
+	for _, id := range slices.Sorted(maps.Keys(r.childShells)) {
+		if r.reported[id] && !r.orphans[id] {
+			shells = append(shells, id)
+		}
+	}
+	if len(shells) == 0 {
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, r.a.cfg.JobListTimeout)
+	defer cancel()
+	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed for the subagents' shells", "err", err)
+		return
+	}
+	runs := map[string]bool{}
+	for _, j := range jobs {
+		if j.Status == "running" {
+			runs[r.listedTask(j)] = true
+		}
+	}
+	for _, id := range shells {
+		if runs[id] {
+			continue
+		}
+		if ended, found, err := r.childShellResult(ctx, id); err == nil && found && !r.emitAll(ended) {
+			return
+		}
+	}
 }
 
 // ownJob reports whether the job is this session's, not one of a subagent session's.
