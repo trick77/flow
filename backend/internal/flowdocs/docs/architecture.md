@@ -222,7 +222,8 @@ against targeted escapes.
   Bash) checks a build from a spec against it, defined only there. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
-  composition. `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
+  composition. An orchestrator built from a spec forks the spec session like any Claude build and keeps its role,
+  subagents and policy at every start (**Fork**). `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
   both on `opus`. No role names an effort: each runs at its model's own (the orchestrator row at
   `default`), the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
@@ -309,8 +310,8 @@ against targeted escapes.
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
   ("Implementer sessions"); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). With it an `ExitPlanMode`
   without a plan check in the cycle and Claude Code's `SendMessage` are denied ("Course and merge guard"). Its tool server is a
-  standard session's, `deploy` and its rule included, for the prompt cache alone: a build forked from it must start
-  with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
+  standard session's, `deploy` and its rule included, for the prompt cache alone: a fork that is no orchestrator must
+  start with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
   `deploy` is refused `forbidden`. Its review sessions: "Review sessions" (6).
   **From a spec.** The owner starts a build session from an approved spec session (`SessionCreate.specId`, row
   `sessions.spec_id`): same project, kind spec, `spec_approved_at` set, archived or not; anything else is
@@ -322,15 +323,15 @@ against targeted escapes.
   form shows the mode read-only and no ideas (the spec is the task), the composer offers no plan. One from before the
   rule still in plan leaves it at its next host start (the host logs `session.settings` `auto`, the row mirrors it). The
   agent can enter plan on its own (Claude Code's `EnterPlanMode`, or any SDK mode report): the start line's `fromSpec`
-  has the sidecar deny `EnterPlanMode` by a PreToolUse hook (not `disallowedTools`: a build forked from its spec
-  session shares that session's tool list, the prompt cache) and put a reported plan back to `auto` once, never
+  has the sidecar deny `EnterPlanMode` by a PreToolUse hook (not `disallowedTools`: a fork that is no orchestrator
+  shares that session's tool list, the prompt cache) and put a reported plan back to `auto` once, never
   logging it; an SDK that stays in plan is told the owner once (`plan_refused`). `spec_id` is `ON DELETE SET NULL`: the spec's delete neither takes
   the build session along nor is refused for it. The fact is kept apart from the reference (`sessions.from_spec`,
   written with `spec_id`, never cleared): `SessionSpec.fromSpec` is set from it on every start, also after the
   spec's delete (an orchestrator would otherwise restart in the planned shape and role text): an
   orchestrator's role text then has no planning or plan check (the spec is its plan; a small correction the owner gives
-  in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course begins
-  with step `spec` in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
+  in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course has
+  step `spec` done from the start in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `SessionSpec.specId` names the spec session: flowd copies its mocks (`layout.SessionMocks`, `.scratch/mock`, where
   the role text sends the mock-writer; links only inside the tree, no `.git`; 1000 files / 64 MiB) into the build
   session's, once (`host.Spec.specFiles`; a copy that failed is tried again at the next start), so the mocks are there and no worktree holds an untracked
@@ -354,48 +355,75 @@ against targeted escapes.
   `spec` with no `plan` (id and title as far as known): the host heads the agent's text with one sentence that the
   approved spec could not be attached and to ask the owner for it before building (`specText`), and logs
   `message.user` without `spec`, so neither the timeline nor the course shows an empty spec.
-  **Fork.** A build from a spec, provider Claude on whatever model, no composition, from a spec
-  session whose agent ran (`provider_session_id` known, a turn ended), not archived, its log not dropped, whose last
-  turn ended less than 24 hours ago (`forkMaxAge`; the row's `status_at`, which the turn's end sets to done or failed
-  and nothing moves before the next turn), on the spec session's repositories (`sameRepos`; the form begins on them),
-  forks the spec session's conversation; any other build from a spec starts cold as above. Why: the fork knows what the spec session read, ruled out and settled with the owner, a cold build
-  only the plan; so a large model can plan and a cheaper one build. On the spec's model within an hour the prompt cache
-  is warm and the conversation nearly free; on another model or later the first request writes it into the cache anew,
-  once (a few dollars at most, owner's call). Measured: a Sonnet build forked from an Opus spec ran several requests
-  without an error, knew a fact the plan did not hold and reported its own cost alone. Why not older: the fork works in
-  the spec session's worktrees, on their old base (its first note has it fetch and rebase), and leans on a transcript
-  Claude Code cleans up (its default: 30 days); a fork that cannot resume fails every start. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's id and
-  `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool list,
-  system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
+  **Fork.** Every Claude build from a spec (provider Claude, whatever model), a composition's orchestrator included
+  (all three: `orchestrated`, `orchestrated-opencode`, `orchestrated-mimo`), from a spec session whose agent ran
+  (`provider_session_id` known, a turn ended), not archived, its log not dropped, no turn running, whose last turn
+  ended less than 24 hours ago (`forkMaxAge`; the row's `status_at`, which the turn's end sets to done or failed and
+  nothing moves before the next turn), on the spec session's repositories (`sameRepos`; the form begins on them),
+  forks the spec session's conversation; any other build from a spec starts cold as above. `forkRefusal` returns ""
+  or the first reason (`provider`, `no_provider_session`, `no_turn`, `archived`, `log_dropped`, `turn_running`,
+  `too_old`), `createFor` adds `other_repos`; each create from a spec logs an Info line `build from spec` with
+  `session`, `spec`, `composition`, `fork`, `reason`. Why: the fork knows what the spec session read, ruled out and
+  settled with the owner, a cold build only the plan; so a large model can plan and a cheaper one build. On the
+  spec's model within an hour the prompt cache is warm and the conversation nearly free; on another model or later
+  the first request writes it into the cache anew, once (a few dollars at most, owner's call). Measured: a Sonnet
+  build forked from an Opus spec ran several requests without an error, knew a fact the plan did not hold and
+  reported its own cost alone. Why not older: the fork works in the spec session's worktrees, on their old base (its
+  first note has it fetch and rebase), and leans on a transcript Claude Code cleans up (its default: 30 days); a fork
+  that cannot resume fails every start. Measured on SDK 0.3.341 against the API: a query with `resume` = the spec's
+  id and `forkSession` reads the whole cached conversation exactly when the request prefix is the same (model, tool
+  list, system prompt; one tool less, another role text or another cwd and it is all read again; plan → acceptEdits keeps
   the hit). The cache is keyed by the prefix, not by process or session id. No column of its own: the row has
-  `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch; it works in
-  the spec session's directory as a started session does (`sharedCwd`), diff, repos, branch and scratch directory are the spec's, no
-  mock copy; its turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees
-  (`host.Spec.shared`; a worker's stay with its starter), and a session it starts with no repository named gets the
-  spec session's repositories (`childRepos`, by `workplaceID`). It is no worker (`isWorker`: works in the session that started it): no plan check against the spec's
-  plan mode, not stopped by `stopWorkers`, messaged as any owner's session, usage role
-  `standard`. `SessionSpec.forkOf` → `claude.Session.ForkOf` → start line `forkOf` on the first start only (no
-  `notice {provider_session}` yet); the sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the
-  fork's own (the SDK takes `sessionId` with `resume` only with `forkSession`), later starts resume the fork's own id.
-  Same prefix: the spec session's role text and `mock-writer` (`SpecRole`), the worktree note of its
-  worktrees (flowd hands a works-in session the other's in `host.Spec.shared`), flow note, deploy tool and rule, the
-  spec session's kept preferences (flowd, at the fork's first start, not the profile's); the model only when the build runs on the spec's. Not: `specSession`
-  (the guard), mode and cap, the id. The role text only at the first start and at a resume while the fork's own cache
-  can be warm: a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`;
-  `AgentState.cacheCold`, the host's clock against its log's last `turn.ended`) reads the whole
-  conversation anew anyway, so it starts with a standard session's role (no spec text, no `mock-writer`). The fork's
-  first message, whoever sent it (the owner, a peer, a report) and with a spec or none, carries the note that this
-  session is a fork started to build the plan and the spec rules no longer hold here (`forkNote`; the host's first
-  turn of a fork), and the spec role text itself says such a note takes its rules back, so the rule holds after a
-  compaction too. The owner's first message carries no plan to the agent (`forkText`: the note, then the owner's
-  text); the server still sends `spec` with the plan, so `message.user` and the timeline's card are as for any build
-  from a spec. Cost: the SDK's totals of a forked session continue from the transcript's (sdk.d.ts, `total_cost_usd`; not
-  measured), so flowd reads what the spec session had spent from its log at the fork's first start
-  (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every start (its model totals until
-  the fork logged its own); the fork's turns report only their own. Archiving: a build and its spec are one group
-  ("Session" in "Lifecycles"); the fork is stopped and archived before the spec's directory goes, and its own archive
-  removes only its own directory. A repository's removal deletes an archived fork with its spec and counts a live one
-  working in an archived spec's worktree as in use: a fork never works in no directory.
+  `works_in` = `spec_id` and no `parent_id`, no worktrees, no branch; it works in the spec session's directory as a
+  started session does (`sharedCwd`), diff, repos, branch and scratch directory are the spec's, no mock copy; its
+  turn facts (`files.changed`, `commits.added`, `check.ran`) are read in those worktrees (`host.Spec.shared`; a
+  worker's stay with its starter), and a session it starts with no repository named gets the spec session's
+  repositories (`childRepos`, by `workplaceID`, two hops below). It is no worker (`isWorker`: works in the session
+  that started it): no plan check against the spec's plan mode, not stopped by `stopWorkers`, messaged as any owner's
+  session, usage role `standard` (`orchestrator` for an orchestrator fork). An orchestrator fork has role
+  `orchestrator`, `composition` = its id, the model and effort of the composition's orchestrator (not the spec
+  session's model). It keeps its own role text, subagents and subagent policy at every start (first start, warm and
+  cold resume), never the spec session's role text: a cache hit on the spec session's prefix is out of reach for it
+  anyway (other role text, other subagents in the Agent tool, `end_session` in the tool set). Its start line still
+  carries `forkOf` on the first start only; its first message is the fork note (`forkNote`) plus the owner's text, no
+  plan, and the server still sends `spec` with the plan (timeline card, course, `.scratch/spec.md` in the spec
+  session's directory, where the `acceptance-reviewer` reads it); the orchestrator role text names the plan as "in
+  the owner's first message or, in a session forked from the spec session, the plan approved above; word for word in
+  `.scratch/spec.md`". Measured (16 orchestrated builds from a spec, 12.–21.12.2026): cold, an orchestrator starts at
+  ~40k context with 0–2 `Explore` calls before its first brief; a fork starts at the size of the spec conversation
+  (67–223k, median ~120k): once ~$1.6–3.5 cache write, then ~+80k cache read per orchestrator request. No saving in
+  cost; the gain is what the conversation knows (read, ruled out, settled with the owner). `SessionSpec.forkOf` →
+  `claude.Session.ForkOf` → start line `forkOf` on the first start only (no `notice {provider_session}` yet); the
+  sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the fork's own (the SDK takes `sessionId` with
+  `resume` only with `forkSession`), later starts resume the fork's own id. flowd's `host started` log line carries
+  `workIn`, `forkOf`, `cwdOf`; the host's `sidecar started` line carries `forkOf`, `role` (`spec`, `orchestrator`,
+  `chat`, `standard`), `cacheCold`. Same prefix, for a fork that is no orchestrator: the spec session's role text and
+  `mock-writer` (`SpecRole`), the worktree note of its worktrees (flowd hands a works-in session the other's in
+  `host.Spec.shared`), flow note, deploy tool and rule, the spec session's kept preferences (flowd, at the fork's
+  first start, not the profile's); the model only when the build runs on the spec's. Not: `specSession` (the guard),
+  mode and cap, the id. The role text only at the first start and at a resume while the fork's own cache can be warm:
+  a resume whose last turn ended more than an hour ago (`adapterkit.CacheLife`; `AgentState.cacheCold`, the host's
+  clock against its log's last `turn.ended`) reads the whole conversation anew anyway, so it starts with a standard
+  session's role (no spec text, no `mock-writer`). The fork's first message, whoever sent it (the owner, a peer, a
+  report) and with a spec or none, carries the note that this session is a fork started to build the plan and the
+  spec rules no longer hold here (`forkNote`; the host's first turn of a fork), and the spec role text itself says
+  such a note takes its rules back, so the rule holds after a compaction too. The owner's first message carries no
+  plan to the agent (`forkText`: the note, then the owner's text); the server still sends `spec` with the plan, so
+  `message.user` and the timeline's card are as for any build from a spec. Two hops for implementer sessions: a
+  worker of an orchestrator fork keeps `works_in` = `parent_id` = the orchestrator; the server (`workplaceOf`:
+  `workplaceID`, and one more hop when that session is itself a fork, never further) and flowd (`sharedCwd`: one more
+  hop when the other is a fork by its stored spec, `forkOf == workIn`, and the session is its worker; any other chain
+  is refused) resolve its directory and worktrees to the spec session's. `publishBranch` publishes a fork's workers
+  too. Course: every fork that is no worker gives its course the spec session's worktrees (not only a ship course),
+  so review and gate stamps and the merge guard of an orchestrator fork know the repositories; its course is the
+  from-spec one (step `spec` done from the start). Cost: the SDK's totals of a forked session continue from the
+  transcript's (sdk.d.ts, `total_cost_usd`; not measured), so flowd reads what the spec session had spent from its
+  log at the fork's first start (`host.Spec.forkBase`, kept), and the host adds it to the fork's prior cost on every
+  start (its model totals until the fork logged its own); the fork's turns report only their own. Archiving: a build
+  and its spec are one group ("Session" in "Lifecycles"); archiving the spec takes the fork and the sessions it
+  started first, before the spec's directory, and the fork's own archive removes only its own directory. A
+  repository's removal counts a live session working in a fork of an archived spec as in use and deletes archived
+  ones with it: a fork never works in no directory.
   **Built.** One spec session, one build (owner's rule): a create naming a spec that some session's `spec_id` names
   is `conflict` (field `specId`); a deleted build (a failed create's undo) frees it, and so does a build archived
   while the spec is not (rows from before a build and its spec were archived together: such a spec would stay frozen
@@ -1334,7 +1362,7 @@ write the address there.
   matches serve's own `external_directory`, `doom_loop`, `artifact_publish` and `machine_forward`. A toggle
   reaches a session at its next host start, never a running agent: the tool list is part of the prompt prefix, so
   the next request misses the cache once (accepted). A spec session and its fork are of one project, so they keep
-  one list and the fork reads the spec session's cache. Name `^[A-Za-z][A-Za-z0-9_-]{0,47}$`, stored and shown as
+  one list; a fork that is no orchestrator reads the spec session's cache. Name `^[A-Za-z][A-Za-z0-9_-]{0,47}$`, stored and shown as
   typed; sessions get it lower-cased (spec, header set, tool and rule names, `mcp.status`), so `flow` is reserved in
   any case and a name is unique case-insensitively. A name in use is refused before the egress rule below is put.
   URL https to a plain host name (letters, digits, hyphens, no empty label: a `*` would become a wildcard global
@@ -1455,7 +1483,8 @@ write the address there.
   stop between its sessions) gets the sessions it lacks of the models that can run now, one whose first session is
   over (its create failed) is `invalid_request`. The reply names every session; each has its own `child.started`. Each
   runs in mode `plan`, whatever mode was asked for, its `mode_cap` `plan` too, so nobody raises it,
-  the owner included; it works in the orchestrator's worktrees (`sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
+  the owner included; it works in the orchestrator's worktrees (the spec session's for an orchestrator forked from its
+  spec session: two hops, **Fork**; `sessions.works_in`, `sessions.review_role`). A refusal carries an API error code and one sentence for
   the agent (`ControlReply.data`, a JSON string; the tool prints `code: sentence`). Because every session's
   processes run as the same uid and can read each other's environment and files (see 3), the project rule, the
   mode cap, the own-sessions-only rule of waiting and the rules of messaging guard against mistakes, not against a deliberately hostile agent; the
@@ -1489,13 +1518,15 @@ write the address there.
   restart.
   The turn ends interrupted, the queue stays for the next start out of plan. The host calls an interrupted turn done; any
   started session's is told its parent as `failed`, its text starting with the interruption. An implementer
-  session owns no worktrees and works in the orchestrator's, uncommitted changes included (`sessions.works_in`,
-  `SessionSpec.workIn`); that field, not the missing worktrees, makes it one: a session without a repository has none
-  either. An orchestrator without repositories starts implementers too: they work in its session directory. No effort
-  is set: the model's default. Its host start asks for the project's setup as a resume, unless the orchestrator has no
-  repository. flowd resolves the directory at each start from the spec it stored for the other session,
-  never from a path in the request, and refuses the start, rather than fall back to the session's own empty
-  directory, when the other is unknown, of another project, itself working in a third, without a chosen directory,
+  session owns no worktrees and works in the orchestrator's worktrees (the spec session's for an orchestrator forked
+  from its spec session: two hops, **Fork**), uncommitted changes included (`sessions.works_in`, `SessionSpec.workIn`);
+  that field, not the missing worktrees, makes it one: a session without a repository has none either. An
+  orchestrator without repositories starts implementers too: they work in its session directory (the spec session's
+  for a fork). No effort is set: the model's default. Its host start asks for the project's setup as a resume, unless
+  the orchestrator has no repository. flowd resolves the directory at each start from the spec it stored for the
+  other session, never from a path in the request, and refuses the start, rather than fall back to the session's own
+  empty directory, when the other is unknown, of another project, itself working in a third (unless the other is a
+  fork working in its spec session, the one more hop above; any other chain is refused), without a chosen directory,
   no longer holding its claim, or its directory is gone; likewise a spec that names the session itself or brings
   worktrees.
   It never commits; the orchestrator does. Two carriers: the adapter's instruction entry
@@ -2682,10 +2713,11 @@ OpenCode reports none.
   without that repository, read before any lock is asked for; `sandbox_busy` while a bring-up or a setup of the
   project holds a lock (a repository cleanup holding the project's lock, the pass after an earlier removal, is waited
   for instead, bounded by the request and two minutes; a project delete waits the same way); `repo_in_use` while a
-  session that is not archived has a worktree of it, or works in an archived one's that has (a fork, `works_in`;
-  decided in the transaction, which checks `not_found` again).
+  session that is not archived has a worktree of it, works in an archived one's that has (a fork, `works_in`), or
+  works in a fork of an archived spec (a worker of an orchestrator fork, two hops, **Fork**; decided in the
+  transaction, which checks `not_found` again).
   Then, in one transaction under both locks, the archived sessions with a worktree of it (their worktree rows
-  cascade) and the archived ones those started or forked from them, a `repo_cleanups` record (`<project-dir>`, owner/name, those session
+  cascade), the archived ones those started or forked from them and the archived sessions a fork of them started, a `repo_cleanups` record (`<project-dir>`, owner/name, those session
   ids) and the repository's row; a session made after the count fails the worktree's `ON DELETE RESTRICT`
   and rolls all of it back as `repo_in_use`. A failed setup of the repository goes with it: the project is no longer blocked. After the commit, `session.removed`
   for each deleted archived session (another client's archived list drops them), then `project.updated` (it re-pushes
@@ -3202,9 +3234,10 @@ What happens between the owner's request and the merge, in order. The wording th
 3. **Briefs.** One brief per unit of work, one unit is one commit: Goal, Files (the exact paths, nothing else may
    be touched), Change, Constraints, Check (one command), Report (CHANGED / CHECK / OPEN).
 4. **Implementation.** In `orchestrated` the `implementer` subagent takes one brief per call and writes the code in
-   the orchestrator's own worktree; it never commits — the orchestrator runs the Check itself and commits. In
-   `orchestrated-opencode` and `orchestrated-mimo` the implementers are sessions the orchestrator starts, each
-   working in the orchestrator's worktrees the same way, never committing ("Implementer sessions", 6). The units of
+   the orchestrator's own worktree (the spec session's for an orchestrator forked from its spec session); it never
+   commits — the orchestrator runs the Check itself and commits. In `orchestrated-opencode` and `orchestrated-mimo`
+   the implementers are sessions the orchestrator starts, each working in the orchestrator's worktrees (the spec
+   session's for a forked orchestrator) the same way, never committing ("Implementer sessions", 6). The units of
    one wave run at once, the rest one after another (a plan without a table, a spec approved before it: units on
    disjoint files that need nothing of each other run at once); while any unit runs there is no commit and no
    repo-wide check. A file several units would touch (route table, API spec, lockfile, generated code, golden,
@@ -3269,7 +3302,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   guard. Claude Code's `SendMessage` is denied outright: a continued mock-writer runs without its write window
   (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
   change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
-  a forked build shares the spec session's tool list (prompt cache).
+  a fork that is no orchestrator shares the spec session's tool list (prompt cache).
 - `AskUserQuestion` is denied while a mock-writer runs, `ExitPlanMode` until the owner's answer to the mock too
   (`mockDialogHook`): a message of the owner's sent after the last write of it or a question answered; another
   session's report is none, nor one steered in before the write; one queued at the host carries no send time, it counts
