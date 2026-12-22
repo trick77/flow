@@ -451,12 +451,11 @@ type run struct {
 	// shellCalls is the tool call each backgrounded shell came from, by shell id, for the run's life: a job's drafts
 	// name that call as their parent. shellSeen: a turn's tool moved a shell to the background since the job list was
 	// last read, or the turn took rows from the record, which the stream's progress frames did not show. jobsListed:
-	// the job list was read once this life. reported is the jobs reported started whose end was not reported yet
-	// (jobDrafts, jobEnded); missing is those of them the last read of the list did not hold.
+	// the job list was read once this life. missing is the jobs reported running (tasks) that the last read of the list
+	// did not hold.
 	shellCalls map[string]string
 	shellSeen  bool
 	jobsListed bool
-	reported   map[string]bool
 	missing    map[string]bool
 	// childShells is the subagent session each reported shell of a subagent's belongs to, by shell id; orphans are
 	// those of them whose subagent was deleted (orphanShells): no item with their result comes any more, so the first
@@ -468,8 +467,8 @@ type run struct {
 	jobTasks    map[string]string
 	orphanC     <-chan time.Time
 	orphanTimer *time.Timer
-	// tasks is the table the job reports go through (task.*); bgSent is the last count of its running background tasks
-	// sent to the host (session.background).
+	// tasks is the table the job reports go through (task.*): a job is reported running while its task is live there.
+	// bgSent is the last count of its running background tasks sent to the host (session.background).
 	tasks  adapterkit.Tasks
 	bgSent int
 	// userShells are the owner's bash-mode commands (shell.run) whose row has not ended, by runId; shellRows are the
@@ -1428,7 +1427,7 @@ func (r *run) checkIdle(ctx context.Context) {
 // anchor holds their synthetic entries. Read only while jobs are reported running; a read that fails reports nothing,
 // and the job list concludes such a job later.
 func (r *run) jobEndsSinceLastTurn(ctx context.Context) {
-	if len(r.reported) == 0 || r.lastAnchor == "" {
+	if len(r.tasks.Running()) == 0 || r.lastAnchor == "" {
 		return
 	}
 	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, r.lastAnchor)
@@ -2875,13 +2874,9 @@ func (r *run) mapChild(child, call string, input json.RawMessage) {
 // later round starts it again as a new task.started. Nothing when the task runs already, as for a child still reported
 // running that a new call names.
 func (r *run) startJobRow(child string) {
-	if r.reported[child] {
+	if r.tasks.Live(child) {
 		return
 	}
-	if r.reported == nil {
-		r.reported = map[string]bool{}
-	}
-	r.reported[child] = true
 	delete(r.missing, child)
 	ds, _ := r.tasks.Start(adapterkit.TaskStart{ID: child, Kind: event.TaskKindAgent, Title: r.subs[child].title,
 		Background: inBackground(), ParentTool: r.jobParent(child)})
@@ -3073,8 +3068,7 @@ func (r *run) childEnded(ctx context.Context, env Envelope) {
 // (armReport), unless the owner stopped the turn: then nothing more is coming for it, and it ends interrupted here.
 // The child's shells run on: the session still gets the items with their results (childJobFrame).
 func (r *run) childDone(ctx context.Context, id string, status event.TaskEndStatus, now int64) {
-	if r.reported[id] {
-		delete(r.reported, id)
+	if r.tasks.Live(id) {
 		delete(r.missing, id)
 		r.emitAll(r.endTask(id, status, 0))
 	}
@@ -3084,7 +3078,7 @@ func (r *run) childDone(ctx context.Context, id string, status event.TaskEndStat
 // orphanShells marks the reported shells of a deleted child as outliving it (orphans).
 func (r *run) orphanShells(child string) {
 	for shell, c := range r.childShells {
-		if c != child || !r.reported[shell] {
+		if c != child || !r.tasks.Live(shell) {
 			continue
 		}
 		if r.orphans == nil {
@@ -3114,7 +3108,6 @@ func (r *run) endOrphans(ctx context.Context) {
 		if runs[id] {
 			continue
 		}
-		delete(r.reported, id)
 		delete(r.missing, id)
 		if !r.emitAll(r.endTask(id, event.TaskEndStatusStopped, 0)) {
 			return
@@ -3719,18 +3712,14 @@ func backgroundShell(env Envelope) (call, shell string) {
 	return d.ID, d.Metadata.ShellID
 }
 
-// announceShell reports a shell job started the moment its call moved it to the background, and marks it reported, so
-// the job list read later reports it no second time; the list's title follows as a task.updated (jobDrafts). call is
+// announceShell reports a shell job started the moment its call moved it to the background; its task is live from here,
+// so the job list read later reports it no second time; the list's title follows as a task.updated (jobDrafts). call is
 // the shell's call in this session, "" for a subagent's shell (noStop), which is no parent of this session's. Nothing
 // for a shell reported already.
 func (r *run) announceShell(shell, call, parent string, noStop bool) []event.EventDraft {
-	if r.reported[shell] {
+	if r.tasks.Live(shell) {
 		return nil
 	}
-	if r.reported == nil {
-		r.reported = map[string]bool{}
-	}
-	r.reported[shell] = true
 	delete(r.missing, shell)
 	if call != "" {
 		r.shellCall(shell, call)
@@ -3742,7 +3731,7 @@ func (r *run) announceShell(shell, call, parent string, noStop bool) []event.Eve
 
 // childShell remembers the subagent session a reported shell belongs to (childShells).
 func (r *run) childShell(shell, child string) {
-	if !r.reported[shell] {
+	if !r.tasks.Live(shell) {
 		return
 	}
 	if r.childShells == nil {
@@ -3797,7 +3786,7 @@ func (r *run) withJobs(ctx context.Context, ds []event.EventDraft) []event.Event
 // (orphans). The list holds the jobs of this session and its descendants only, so a shell of any other session
 // is a subagent's, one this life does not know included (an idle subagent's at a life's start).
 func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
-	if !r.shellSeen && len(r.reported) == 0 && r.jobsListed {
+	if !r.shellSeen && len(r.tasks.Running()) == 0 && r.jobsListed {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
@@ -3845,7 +3834,7 @@ func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 		}
 		listed[id] = true
 		delete(r.missing, id)
-		if r.reported[id] {
+		if r.tasks.Live(id) {
 			// A shell announced by its call's frame (announceShell) gets its title here; one it has already changes nothing.
 			if j.Title != "" {
 				patched, _ := r.tasks.Patch(adapterkit.TaskPatch{ID: id, Title: j.Title})
@@ -3853,10 +3842,6 @@ func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 			}
 			continue
 		}
-		if r.reported == nil {
-			r.reported = map[string]bool{}
-		}
-		r.reported[id] = true
 		s := adapterkit.TaskStart{ID: id, Kind: taskKind(j.Kind), Title: j.Title, Background: inBackground(),
 			Output: j.Kind == "shell", ParentTool: r.jobParent(id)}
 		if childShell {
@@ -3864,12 +3849,20 @@ func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 			if sub := r.subs[j.SessionID]; sub != nil {
 				s.ParentTool = sub.call
 			}
-			r.childShell(id, j.SessionID)
 		}
 		started, _ := r.tasks.Start(s)
 		ds = append(ds, started...)
+		if childShell {
+			// Behind the start: only a live task's shell is remembered.
+			r.childShell(id, j.SessionID)
+		}
 	}
-	for _, id := range slices.Sorted(maps.Keys(r.reported)) {
+	var running []string
+	for _, t := range r.tasks.Running() {
+		running = append(running, t.ID)
+	}
+	slices.Sort(running)
+	for _, id := range running {
 		if listed[id] || r.subs[id] != nil {
 			continue
 		}
@@ -3895,13 +3888,12 @@ func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 			r.missing[id] = true
 			continue
 		}
-		delete(r.reported, id)
 		delete(r.missing, id)
 		ds = append(ds, r.endTask(id, event.TaskEndStatusStopped, 0)...)
 	}
 	// A shell the list does not hold as reported ended in the foreground, or before it could be reported: its call is
 	// no job's parent.
-	maps.DeleteFunc(r.shellCalls, func(shell, _ string) bool { return !r.reported[shell] })
+	maps.DeleteFunc(r.shellCalls, func(shell, _ string) bool { return !r.tasks.Live(shell) })
 	return ds
 }
 
@@ -3959,7 +3951,7 @@ func (r *run) childWoken(child, entry string) {
 func (r *run) endChildShells(ctx context.Context) {
 	var shells []string
 	for _, id := range slices.Sorted(maps.Keys(r.childShells)) {
-		if r.reported[id] && !r.orphans[id] {
+		if r.tasks.Live(id) && !r.orphans[id] {
 			shells = append(shells, id)
 		}
 	}
@@ -3995,7 +3987,7 @@ func (r *run) ownJob(j Job) bool { return j.SessionID == "" || j.SessionID == r.
 // listedTask is the id of the task a listed job is: a shell's is the shell's id, which the frames of its call name too
 // (announceShell), whatever the job's own id is; any other job's is the job's.
 func (r *run) listedTask(j Job) string {
-	if j.Kind != "shell" || r.reported[j.ID] {
+	if j.Kind != "shell" || r.tasks.Live(j.ID) {
 		return j.ID
 	}
 	return cmp.Or(j.ShellID, j.ID)
@@ -4005,7 +3997,7 @@ func (r *run) listedTask(j Job) string {
 // the job list (jobTasks) or from the result itself.
 func (r *run) jobTask(job, shell string) string {
 	switch {
-	case job == "" || r.reported[job]:
+	case job == "" || r.tasks.Live(job):
 		return job
 	case r.jobTasks[job] != "":
 		return r.jobTasks[job]
@@ -4033,10 +4025,9 @@ func taskKind(kind string) event.TaskKind {
 // reported already.
 func (r *run) jobEnded(md ItemMetadata) ([]event.EventDraft, bool) {
 	id, state, exit := r.jobTask(md.JobID, md.ShellID), md.State, md.Exit
-	if id == "" || !r.reported[id] {
+	if id == "" || !r.tasks.Live(id) {
 		return nil, false
 	}
-	delete(r.reported, id)
 	delete(r.missing, id)
 	code := 0
 	if exit != nil {

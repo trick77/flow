@@ -252,6 +252,12 @@ func (t *Tasks) Known(id string) bool {
 	return t.byID[id] != nil
 }
 
+// Live says whether id was started and has not ended, an ambient or paused task included.
+func (t *Tasks) Live(id string) bool {
+	h := t.byID[id]
+	return h != nil && !h.ended
+}
+
 // Reset forgets every task: the agent's process is gone.
 func (t *Tasks) Reset() {
 	*t = Tasks{}
