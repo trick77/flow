@@ -621,6 +621,61 @@ func TestAPI_RemoveProjectRepo_fork(t *testing.T) {
 	}
 }
 
+// A worker of a build forked from a spec session works two hops away in the spec's worktree with none of its own:
+// archived, it goes with the spec's; live, it keeps the repository in use, so it is never left working in no directory.
+func TestAPI_RemoveProjectRepo_forkWorker(t *testing.T) {
+	a, s, _, events := removeRepoAPI(t)
+	addSession(t, s, "spec", "p1", "r2", true)
+	addSession(t, s, "fork", "p1", "r2", true)
+	addSession(t, s, "worker", "p1", "r2", false)
+	addSession(t, s, "other", "p1", "r1", true)
+	for _, id := range []string{"fork", "worker"} {
+		if _, err := s.DB.ExecContext(t.Context(), `DELETE FROM session_worktrees WHERE session_id = ?`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET works_in = 'spec', spec_id = 'spec'
+		WHERE id = 'fork'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET parent_id = 'fork', works_in = 'fork'
+		WHERE id = 'worker'`); err != nil {
+		t.Fatal(err)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "repo_in_use") {
+		t.Errorf("live worker: %d %s", w.Code, w.Body)
+	}
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET archived_at = '2026-11-27T10:00:00.000Z'
+		WHERE id = 'worker'`); err != nil {
+		t.Fatal(err)
+	}
+	w := call(t, a.GetProject, "GET", "/", "", map[string]string{"projectId": "p1"})
+	var p apitypes.Project
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || len(p.Repos) != 2 || p.Repos[1].ArchivedSessions != 3 {
+		t.Fatalf("project %s, %v", w.Body, err)
+	}
+	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
+		t.Fatalf("remove: %d %s", w.Code, w.Body)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions WHERE id IN ('spec', 'fork', 'worker')`); n != 0 {
+		t.Errorf("%d of spec, fork and worker left", n)
+	}
+	if n := countRows(t, s, `SELECT count(*) FROM sessions WHERE id = 'other'`); n != 1 {
+		t.Error("another repository's archived session went")
+	}
+	list, err := s.RepoCleanups(t.Context())
+	if err != nil || len(list) != 1 || strings.Join(list[0].SessionIDs, ",") != "fork,spec,worker" {
+		t.Errorf("RepoCleanups = %+v, %v", list, err)
+	}
+	var kinds []string
+	for _, e := range *events {
+		kinds = append(kinds, string(e.Kind)+" "+e.SessionID)
+	}
+	if strings.Join(kinds, ",") != "session.removed fork,session.removed spec,session.removed worker,project.updated " {
+		t.Errorf("events %v", kinds)
+	}
+}
+
 // cancelOnUpdate is the SQL store that cancels the request's context once the project's update is written.
 type cancelOnUpdate struct {
 	SQL
