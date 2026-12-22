@@ -440,6 +440,31 @@ func TestUsage_linkedGroup(t *testing.T) {
 		{"open", "revision", 0.25}})
 }
 
+// The baseline prices at the newest Fable the rows report; one llmwire has no rate for yet (released after the
+// toolkit) falls back to the newest llmwire prices instead of dropping the baseline.
+func TestBaselineRate(t *testing.T) {
+	listed := apitypes.NewestRelease(baselineFamily, llmwire.Default().Models())
+	for _, c := range []struct {
+		name string
+		ran  []string
+		want string
+	}{
+		{"reported", []string{"claude-opus-5-5", "claude-fable-5-2"}, "claude-fable-5-2"},
+		{"unknown release", []string{"claude-fable-99"}, listed},
+		{"no fable", []string{"claude-opus-5-5"}, listed},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var rows []metering.TurnModel
+			for _, m := range c.ran {
+				rows = append(rows, metering.TurnModel{Model: m})
+			}
+			if id, rate := baselineRate(rows); id != c.want || rate == nil {
+				t.Errorf("baselineRate = %q, %v; want %q with a rate", id, rate, c.want)
+			}
+		})
+	}
+}
+
 // fableRates is the baseline model's list rate per lane, in nano-USD per million tokens.
 func fableRates(t *testing.T) (input, read, write, output float64) {
 	t.Helper()

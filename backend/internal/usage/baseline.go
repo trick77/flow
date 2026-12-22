@@ -12,16 +12,29 @@ import (
 // releases, not Claude Code's alias.
 const baselineFamily = apitypes.ModelFable
 
-// baselineModel is the release of baselineFamily the rows are priced at; "" when neither the rows nor llmwire name one.
-func baselineModel(rows []metering.TurnModel) string {
+// baselineRate is the release of baselineFamily the rows are priced at and its list rate: the newest the rows report
+// if llmwire prices it (a release newer than llmwire's list has none yet), else the newest llmwire prices; "" and nil
+// when there is none.
+func baselineRate(rows []metering.TurnModel) (string, *llmwire.CostBlock) {
 	ran := make([]string, 0, len(rows))
 	for _, m := range rows {
 		ran = append(ran, m.Model)
 	}
-	if id := apitypes.NewestRelease(baselineFamily, ran); id != "" {
-		return id
+	for _, id := range []string{
+		apitypes.NewestRelease(baselineFamily, ran), apitypes.NewestRelease(baselineFamily, llmwire.Default().Models()),
+	} {
+		if id == "" {
+			continue
+		}
+		p, err := llmwire.Default().Lookup(id)
+		if err != nil || p.Cost == nil {
+			continue
+		}
+		if c := p.Cost; c.Input != nil && c.CacheRead != nil && c.CacheWrite != nil && c.Output != nil {
+			return id, c
+		}
 	}
-	return apitypes.NewestRelease(baselineFamily, llmwire.Default().Models())
+	return "", nil
 }
 
 // baseline compares, for the session and the ones it started, the model rows of every turn whose rows all carry a
@@ -59,16 +72,8 @@ func baseline(se sessions.Session, turns []metering.Turn, rows []metering.TurnMo
 	if tokens == (apitypes.TokenUsage{}) {
 		return nil
 	}
-	model := baselineModel(rows)
-	if model == "" {
-		return nil
-	}
-	p, err := llmwire.Default().Lookup(model)
-	if err != nil || p.Cost == nil {
-		return nil
-	}
-	c := p.Cost
-	if c.Input == nil || c.CacheRead == nil || c.CacheWrite == nil || c.Output == nil {
+	model, c := baselineRate(rows)
+	if c == nil {
 		return nil
 	}
 	// The list rate: no tier and no window apply. Rates are nano-USD per million tokens.
