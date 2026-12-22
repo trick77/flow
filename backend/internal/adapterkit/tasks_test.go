@@ -191,6 +191,24 @@ func TestTasksEndedBounded(t *testing.T) {
 	}
 }
 
+// A task is live from its start to its end, and again once it is started again.
+func TestTasksLive(t *testing.T) {
+	var ts adapterkit.Tasks
+	check := func(when string, want bool) {
+		t.Helper()
+		if got := ts.Live("a"); got != want {
+			t.Fatalf("%s: live %v, want %v", when, got, want)
+		}
+	}
+	check("never started", false)
+	ts.Start(adapterkit.TaskStart{ID: "a", Kind: event.TaskKindShell})
+	check("started", true)
+	ts.End(adapterkit.TaskEnd{ID: "a", Status: event.TaskEndStatusCompleted})
+	check("ended", false)
+	ts.Start(adapterkit.TaskStart{ID: "a", Kind: event.TaskKindShell})
+	check("started again", true)
+}
+
 // Running leaves ambient tasks out; Reset forgets every task.
 func TestTasksRunningReset(t *testing.T) {
 	var ts adapterkit.Tasks
