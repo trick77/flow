@@ -393,13 +393,15 @@ func New(cfg Config) (*Host, error) {
 	h.loadSecrets()
 	if courseOn(cfg.Spec) || shipOn(cfg.Spec) {
 		h.course = newCourse(cfg.Spec) // default branches from the logged worktree.added events
+		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 		if s := cfg.Spec.Session; s.ForkOf != "" && !s.Worker() {
-			// A fork of a spec session logs no worktree.added: it works in the spec's (factSource), its course too.
+			// A fork of a spec session logs no worktree.added: its shared worktrees take the same course path, and it
+			// works in the spec's (factSource).
 			for _, wt := range sharedWorktrees(cfg.Spec.Shared) {
 				h.course.Worktree(&wt)
+				h.discoverWorktree(&wt)
 			}
 		}
-		h.tops, h.repoDirs, h.asked, h.pinning = map[string]bool{}, map[string][2]string{}, map[string]bool{}, map[string]bool{}
 		if cfg.Repos != nil {
 			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)
 			h.tags.ended = h.courseRan

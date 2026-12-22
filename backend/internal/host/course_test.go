@@ -488,6 +488,47 @@ func TestCourse_orchestratorForkSharedWorktrees(t *testing.T) {
 	}
 }
 
+// An orchestrator fork's shared worktrees take the course path of a logged worktree.added: a merge is pinned and the
+// release waits for the tag that holds it, as for an orchestrator with a worktree of its own.
+func TestCourse_orchestratorForkSharedWorktreePinAndTag(t *testing.T) {
+	s := orchestrator()
+	s.Session.FromSpec = true
+	s.Session.WorkIn, s.Session.SpecID, s.Session.ForkOf = "spec1", "spec1", "spec1"
+	s.Worktrees = nil
+	s.Shared = []flowdproto.WorktreeState{{Repo: "trick77/toolkit", Branch: "flow/x", Path: "/w/toolkit",
+		BaseRef: "origin/master"}}
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
+	repos := newFakeRepos()
+	repos.tip = "m1"
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Push: g.read, Repos: repos})
+	r.waitKind(event.KindCourseUpdated, 1)
+
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "m", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "gh pr merge 12 --rebase"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "m", Status: event.ToolStatusOk})
+	pinned := payloads[event.CoursePinned](t, r.waitKind(event.KindCoursePinned, 1), event.KindCoursePinned)
+	if len(pinned) != 1 || pinned[0].Repo != "trick77/toolkit" || pinned[0].Commit != "m1" {
+		t.Fatalf("pinned %+v", pinned)
+	}
+	repos.set(func(r *fakeRepos) {
+		r.tags = []turnfacts.Tag{{Name: "v1.2.3", SHA: "t1"}}
+		r.holds["m1>t1"] = true
+	})
+	r.h.tags.poke()
+	r.waitKind(event.KindCourseTagged, 1)
+	waittest.For(t, "release done by the tag", func() bool {
+		for _, st := range lastCourse(t, r.events()).Steps {
+			if st.ID == event.CourseStepIdRelease && st.State == event.CourseStateDone {
+				return true
+			}
+		}
+		return false
+	})
+}
+
 // A build forked from its spec session logs no worktree.added: its ship course takes the spec's worktrees, so a push
 // to their default branch is its merge and git is read in them.
 func TestCourse_shipForkSharedWorktrees(t *testing.T) {

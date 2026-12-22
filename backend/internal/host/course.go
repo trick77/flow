@@ -133,9 +133,8 @@ func (h *Host) courseDiscover(e event.Event) {
 		if err != nil || !ok || wt.Repo == "" || wt.Path == "" {
 			return
 		}
-		def, _ := strings.CutPrefix(wt.BaseRef, "origin/")
-		h.repoDirs[wt.Repo] = [2]string{wt.Path, def}
-		jobs = append(jobs, discoverJob{dir: wt.Path, repo: wt.Repo, def: def})
+		h.discoverWorktree(wt)
+		return
 	case event.KindCourseRepo:
 		p, err := e.Payload()
 		c, ok := p.(*event.CourseRepo)
@@ -161,6 +160,22 @@ func (h *Host) courseDiscover(e event.Event) {
 			}
 		}
 	}
+	h.discoverJobs(jobs)
+}
+
+// discoverWorktree records a worktree's repository directory and queues its self-release read: a logged
+// worktree.added, or a fork's shared worktrees (which log none). Callers hold mu.
+func (h *Host) discoverWorktree(wt *event.WorktreeAdded) {
+	if h.cfg.Repos == nil || h.course.Spec() || wt.Repo == "" || wt.Path == "" {
+		return
+	}
+	def, _ := strings.CutPrefix(wt.BaseRef, "origin/")
+	h.repoDirs[wt.Repo] = [2]string{wt.Path, def}
+	h.discoverJobs([]discoverJob{{dir: wt.Path, repo: wt.Repo, def: def}})
+}
+
+// discoverJobs runs the jobs at once before the host serves, else queues them off mu. Callers hold mu.
+func (h *Host) discoverJobs(jobs []discoverJob) {
 	if len(jobs) == 0 {
 		return
 	}
@@ -212,11 +227,11 @@ func (h *Host) discoverRun() {
 	h.discovering = false
 }
 
-// discoverRoots are the directories below which the session's own clones lie: each worktree's parent. Callers hold
-// mu.
+// discoverRoots are the directories below which the session's own clones lie: each worktree's parent (factSource: a
+// fork's are the spec session's). Callers hold mu.
 func (h *Host) discoverRoots() []string {
 	var roots []string
-	for _, wt := range h.worktrees {
+	for _, wt := range h.factSource() {
 		roots = append(roots, filepath.Dir(filepath.Clean(wt.Path)))
 	}
 	return roots
