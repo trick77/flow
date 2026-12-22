@@ -13,7 +13,7 @@ import (
 
 // buildBody is a create of a cold build session from spec, with its own first message's clientId.
 func buildBody(spec, clientID string) string {
-	return `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-sonnet-5-5","mode":"auto",` +
+	return `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"sonnet","mode":"auto",` +
 		`"specId":"` + spec + `","message":{"clientId":"` + clientID + `","text":"go"}}`
 }
 
@@ -237,7 +237,7 @@ func TestFrozen_refuses(t *testing.T) {
 			return err
 		}(),
 		"model": func() error {
-			_, err := r.svc.Update(ctx, spec, apitypes.SessionUpdate{Model: "claude-sonnet-5-5"}, Flags{})
+			_, err := r.svc.Update(ctx, spec, apitypes.SessionUpdate{Model: "sonnet"}, Flags{})
 			return err
 		}(),
 		"effort": func() error {

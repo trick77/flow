@@ -202,7 +202,7 @@ func TestReplyPlan_cappedAtPlanDrainsTheQueue(t *testing.T) {
 	if err := r.svc.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan",
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"opus","mode":"plan",
 		"kind":"spec","title":"s"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)

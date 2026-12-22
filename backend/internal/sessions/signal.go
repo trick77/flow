@@ -3,8 +3,6 @@ package sessions
 import (
 	"context"
 	"errors"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -28,52 +26,8 @@ type SignalStart struct {
 // SignalClientID is the clientId of the first message of a target's session.
 func SignalClientID(targetID string) string { return "signal-" + targetID }
 
-// SignalModel is the model signal sessions run on: the newest claude-opus-* the provider table names, Opus when it
-// names none.
-func (s *Service) SignalModel() string {
-	best := ""
-	for _, m := range s.providers()[apitypes.ProviderClaude].Models {
-		if !strings.HasPrefix(m.ID, "claude-opus-") {
-			continue
-		}
-		if best == "" || newerRelease(m.ID, best) {
-			best = m.ID
-		}
-	}
-	if best == "" {
-		return apitypes.ModelOpus
-	}
-	return best
-}
-
-// newerRelease reports whether a is a newer release than b: the numbers in the ids compare by place, a missing one
-// counting as 0 ("claude-opus-5-10" is newer than "claude-opus-5-5").
-func newerRelease(a, b string) bool {
-	x, y := releaseNumbers(a), releaseNumbers(b)
-	for i := range max(len(x), len(y)) {
-		vx, vy := 0, 0
-		if i < len(x) {
-			vx = x[i]
-		}
-		if i < len(y) {
-			vy = y[i]
-		}
-		if vx != vy {
-			return vx > vy
-		}
-	}
-	return false
-}
-
-// releaseNumbers are the numbers in a model id, in their order.
-func releaseNumbers(id string) []int {
-	var out []int
-	for _, f := range strings.FieldsFunc(id, func(r rune) bool { return r < '0' || r > '9' }) {
-		n, _ := strconv.Atoi(f)
-		out = append(out, n)
-	}
-	return out
-}
+// SignalModel is the model signal sessions run on: Opus, its newest release (an alias).
+func (s *Service) SignalModel() string { return apitypes.ModelOpus }
 
 // CreateForSignal makes the session of a signal's target, as the owner's create would with the one repository the
 // signal names, the target's title as its title and the prompt as first message: the id of the session. A stopped

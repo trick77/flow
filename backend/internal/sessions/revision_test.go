@@ -16,7 +16,7 @@ import (
 
 // revisionBody is a create of a spec session revising spec, with its first message's clientId.
 func revisionBody(spec, clientID string) string {
-	return `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"spec",` +
+	return `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"opus","mode":"plan","kind":"spec",` +
 		`"revises":"` + spec + `","message":{"clientId":"` + clientID + `","text":"Change the scope"}}`
 }
 
@@ -68,7 +68,7 @@ func TestRevision_create(t *testing.T) {
 		body string
 		code int
 	}{
-		"a build session": {`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-sonnet-5-5",` +
+		"a build session": {`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"sonnet",` +
 			`"mode":"auto","revises":"` + spec + `","message":{"clientId":"x1","text":"go"}}`, http.StatusBadRequest},
 		"unknown":   {revisionBody("nope", "x2"), http.StatusBadRequest},
 		"the build": {revisionBody(build, "x3"), http.StatusBadRequest},

@@ -20,7 +20,7 @@ func specRig(t *testing.T) (*rig, Session) {
 	t.Helper()
 	r := newRig(t)
 	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"spec",
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"opus","mode":"plan","kind":"spec",
 		"title":"spec"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -364,18 +364,18 @@ func TestSpecReview_keptWarm(t *testing.T) {
 func TestSpecReview_modelChange(t *testing.T) {
 	r, spec := specRig(t)
 	rev := reviewer(t, r, "c1", spec)
-	if w := patch(t, r, spec.ID, `{"model":"claude-haiku-5-5"}`); w.Code != http.StatusConflict ||
+	if w := patch(t, r, spec.ID, `{"model":"haiku"}`); w.Code != http.StatusConflict ||
 		!strings.Contains(w.Body.String(), `"field":"model"`) {
 		t.Fatalf("haiku: %d %s", w.Code, w.Body)
 	}
 	stored := r.svc.Keys
 	r.svc.Keys = keyList{}
-	if w := patch(t, r, spec.ID, `{"model":"claude-sonnet-5-5"}`); !strings.Contains(w.Body.String(),
+	if w := patch(t, r, spec.ID, `{"model":"sonnet"}`); !strings.Contains(w.Body.String(),
 		"provider_unavailable") {
 		t.Fatalf("sonnet without the reader's key: %d %s", w.Code, w.Body)
 	}
 	r.svc.Keys = stored
-	if w := patch(t, r, spec.ID, `{"model":"claude-sonnet-5-5"}`); w.Code != http.StatusOK {
+	if w := patch(t, r, spec.ID, `{"model":"sonnet"}`); w.Code != http.StatusOK {
 		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
 	}
 	if over(row(t, r, rev.ID)) {

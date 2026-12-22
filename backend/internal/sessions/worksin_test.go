@@ -118,19 +118,19 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 // the id on the row and in the API; the spec names it and only the roles that are subagents. A standard session has
 // none of it.
 func TestComposition_createAndSpec(t *testing.T) {
-	explore := flowdproto.AgentSpec{Name: "Explore", Model: "claude-sonnet-5-5"}
-	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "claude-opus-5-5"}
-	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "claude-opus-5-5"}
+	explore := flowdproto.AgentSpec{Name: "Explore", Model: "sonnet"}
+	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "opus"}
+	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "opus"}
 	for _, tc := range []struct {
 		model, composition, role, runs, mode string
 		agents                               []flowdproto.AgentSpec
 	}{
-		{"orchestrated", "orchestrated", "orchestrator", "claude-fable-5-2", "auto", []flowdproto.AgentSpec{explore,
-			{Name: "implementer", Model: "claude-opus-5-5"},
-			{Name: "plan-reviewer", Model: "claude-opus-5-5"}, review, accept}},
-		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "claude-fable-5-2", "auto",
+		{"orchestrated", "orchestrated", "orchestrator", "fable", "auto", []flowdproto.AgentSpec{explore,
+			{Name: "implementer", Model: "opus"},
+			{Name: "plan-reviewer", Model: "opus"}, review, accept}},
+		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "fable", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
-		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "claude-fable-5-2", "auto",
+		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "fable", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
 		{"m", "", "standard", "m", "auto", nil},
 	} {

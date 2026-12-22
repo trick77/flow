@@ -42,7 +42,7 @@ func buildFrom(t *testing.T, r *rig, spec, model string) Session {
 // directory with no worktree, branch or parent of its own, and flowd is told whose conversation it forks. Its first
 // message still names the approved plan, for the timeline's card.
 func TestFork_create(t *testing.T) {
-	for _, model := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
+	for _, model := range []string{"opus", "sonnet"} {
 		t.Run(model, func(t *testing.T) { forkCreated(t, model) })
 	}
 }
@@ -87,10 +87,10 @@ func TestFork_coldOtherwise(t *testing.T) {
 	}
 	seedSpecLog(t, r, old)
 	for name, se := range map[string]Session{
-		"spec never ran": buildFrom(t, r, never, "claude-opus-5-5"),
-		"spec too old":   buildFrom(t, r, old, "claude-opus-5-5"),
-		"another repo":   buildFrom(t, r, ranSpec(t, r, "r2"), "claude-opus-5-5"),
-		"fewer repos":    buildFrom(t, r, ranSpec(t, r, "r1", "r2"), "claude-opus-5-5"),
+		"spec never ran": buildFrom(t, r, never, "opus"),
+		"spec too old":   buildFrom(t, r, old, "opus"),
+		"another repo":   buildFrom(t, r, ranSpec(t, r, "r2"), "opus"),
+		"fewer repos":    buildFrom(t, r, ranSpec(t, r, "r1", "r2"), "opus"),
 	} {
 		sp, _ := r.sb.api.Spec(se.ID)
 		if se.WorksIn != nil || se.Branch == "" || sp.ForkOf != "" || sp.WorkIn != "" || len(sp.Worktrees) != 1 {
@@ -104,9 +104,9 @@ func TestFork_coldOtherwise(t *testing.T) {
 func TestForks(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
-	ran := Session{Provider: "claude", Model: "claude-opus-5-5", ProviderSessionID: "x", TurnEndSeq: 3,
+	ran := Session{Provider: "claude", Model: "opus", ProviderSessionID: "x", TurnEndSeq: 3,
 		StatusAt: now.Add(-forkMaxAge + time.Minute)}
-	st := settings{model: "claude-opus-5-5"}
+	st := settings{model: "opus"}
 	for name, tc := range map[string]struct {
 		st       settings
 		provider apitypes.Provider
@@ -114,8 +114,8 @@ func TestForks(t *testing.T) {
 		want     bool
 	}{
 		"same model":    {st, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
-		"other model":   {settings{model: "claude-sonnet-5-5"}, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
-		"composition":   {settings{model: "claude-opus-5-5", composition: "orchestrated"}, apitypes.ProviderClaude, func(s Session) Session { return s }, false},
+		"other model":   {settings{model: "sonnet"}, apitypes.ProviderClaude, func(s Session) Session { return s }, true},
+		"composition":   {settings{model: "opus", composition: "orchestrated"}, apitypes.ProviderClaude, func(s Session) Session { return s }, false},
 		"opencode":      {st, apitypes.ProviderOpencode, func(s Session) Session { return s }, false},
 		"never started": {st, apitypes.ProviderClaude, func(s Session) Session { s.ProviderSessionID = ""; return s }, false},
 		"no turn ended": {st, apitypes.ProviderClaude, func(s Session) Session { s.TurnEndSeq = 0; return s }, false},
@@ -136,7 +136,7 @@ func TestForks(t *testing.T) {
 func TestFork_notAWorker(t *testing.T) {
 	r := newRig(t)
 	spec := ranSpec(t, r)
-	se := buildFrom(t, r, spec, "claude-opus-5-5")
+	se := buildFrom(t, r, spec, "opus")
 	if lead := row(t, r, spec); lead.Mode != string(event.PermissionModePlan) {
 		t.Fatalf("spec session's mode %q", lead.Mode)
 	}

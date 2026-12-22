@@ -88,20 +88,10 @@ func TestCreateForSignal(t *testing.T) {
 	}
 }
 
-// SignalModel is the newest claude-opus-* of the provider table, Opus when it names none.
+// SignalModel is Opus's alias, so a signal session runs on its newest release.
 func TestSignalModel(t *testing.T) {
-	r := newRig(t)
-	if got := r.svc.SignalModel(); got != apitypes.ModelOpus {
-		t.Errorf("table: %s", got)
-	}
-	r.svc.providerTable = providerTable{apitypes.ProviderClaude: {Models: []apitypes.ModelInfo{
-		{ID: "claude-opus-5-2"}, {ID: "claude-opus-5-10"}, {ID: "claude-sonnet-5-5"}}}}
-	if got := r.svc.SignalModel(); got != "claude-opus-5-10" {
-		t.Errorf("several: %s", got)
-	}
-	r.svc.providerTable = providerTable{apitypes.ProviderClaude: {Models: []apitypes.ModelInfo{{ID: "claude-sonnet-5-5"}}}}
-	if got := r.svc.SignalModel(); got != apitypes.ModelOpus {
-		t.Errorf("none: %s", got)
+	if got := newRig(t).svc.SignalModel(); got != apitypes.ModelOpus {
+		t.Errorf("SignalModel = %s, want %s", got, apitypes.ModelOpus)
 	}
 }
 

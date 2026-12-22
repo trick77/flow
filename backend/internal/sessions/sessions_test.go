@@ -642,17 +642,17 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.Model != "claude-fable-5-2" || s.Summary.Effort != apitypes.EffortDefault ||
+	if s.Summary.Model != "fable" || s.Summary.Effort != apitypes.EffortDefault ||
 		s.Summary.Role != apitypes.SessionRoleOrchestrator || s.Summary.Mode != apitypes.PermissionModeAuto ||
 		s.Summary.SpecID == "" {
 		t.Errorf("summary %+v", s.Summary)
 	}
-	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "claude-fable-5-2" || se.Effort != "default" ||
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "fable" || se.Effort != "default" ||
 		se.Role != "orchestrator" || se.SpecID == nil || *se.SpecID != s.Summary.SpecID {
 		t.Errorf("row %+v", se)
 	}
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
-	if !ok || spec.Model != "claude-fable-5-2" || spec.Effort != event.EffortDefault ||
+	if !ok || spec.Model != "fable" || spec.Effort != event.EffortDefault ||
 		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.SpecID != s.Summary.SpecID || spec.Spec {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
@@ -687,7 +687,7 @@ func TestCreate_orchestrated(t *testing.T) {
 func TestCreate_spec(t *testing.T) {
 	r := newRig(t)
 	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
-	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"claude-opus-5-5","mode":"auto",
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"opus","mode":"auto",
 		"kind":"spec","title":"s"}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", w.Code, w.Body)
@@ -701,7 +701,7 @@ func TestCreate_spec(t *testing.T) {
 	}
 	se, err := r.svc.Store.Get(t.Context(), s.Summary.ID)
 	if err != nil || se.Kind != "spec" || se.Mode != "plan" || se.ModeCap != "plan" || se.Role != "standard" ||
-		se.Model != "claude-opus-5-5" || se.SpecApprovedAt != nil {
+		se.Model != "opus" || se.SpecApprovedAt != nil {
 		t.Errorf("row %+v, %v", se, err)
 	}
 	if spec, ok := r.sb.api.Spec(s.Summary.ID); !ok || spec.Mode != event.PermissionModePlan ||
@@ -715,11 +715,11 @@ func TestCreate_spec(t *testing.T) {
 
 	for _, tc := range []struct{ what, body, field string }{
 		{"composition", `"provider":"claude","model":"orchestrated","mode":"plan","kind":"spec"`, "model"},
-		{"haiku", `"provider":"claude","model":"claude-haiku-5-5","mode":"plan","kind":"spec"`, "model"},
+		{"haiku", `"provider":"claude","model":"haiku","mode":"plan","kind":"spec"`, "model"},
 		{"unlisted model", `"provider":"claude","model":"m","mode":"plan","kind":"spec"`, "model"},
 		{"opencode", `"provider":"opencode","model":"` + opencodeDefaultModel + `","mode":"plan","kind":"spec"`, "model"},
 		{"opencode mimo", `"provider":"opencode","model":"` + opencodeMimoModel + `","mode":"plan","kind":"spec"`, "model"},
-		{"unknown kind", `"provider":"claude","model":"claude-opus-5-5","mode":"plan","kind":"draft"`, "kind"},
+		{"unknown kind", `"provider":"claude","model":"opus","mode":"plan","kind":"draft"`, "kind"},
 	} {
 		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],`+tc.body+`}`)
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"field":"`+tc.field+`"`) {
@@ -729,18 +729,18 @@ func TestCreate_spec(t *testing.T) {
 	// OpenCode reads the spec: without a key of its models nobody can.
 	r.svc.Keys = keyList{}
 	_, err = r.svc.Create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
-		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec})
+		Model: "opus", Mode: "plan", Kind: apitypes.SessionKindSpec})
 	failsWith(t, "no OpenCode key", err, apitypes.ErrorCodeProviderUnavailable)
 
 	_, err = r.svc.create(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
-		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec},
+		Model: "opus", Mode: "plan", Kind: apitypes.SessionKindSpec},
 		&parentLink{ID: s.Summary.ID, ModeCap: "plan"})
 	var ae *apitypes.Error
 	if !errors.As(err, &ae) || ae.Code != apitypes.ErrorCodeInvalidRequest || ae.Field != "kind" {
 		t.Errorf("started spec session: %v", err)
 	}
 	if _, err := r.svc.createFor(t.Context(), apitypes.SessionCreate{ProjectID: "p1", Provider: "claude",
-		Model: "claude-opus-5-5", Mode: "plan", Kind: apitypes.SessionKindSpec}, nil,
+		Model: "opus", Mode: "plan", Kind: apitypes.SessionKindSpec}, nil,
 		runTarget{schedule: "target"}); !errors.As(err, &ae) ||
 		ae.Field != "kind" {
 		t.Errorf("schedule's spec session: %v", err)
