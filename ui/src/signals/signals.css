@@ -181,6 +181,12 @@
   font-family: var(--font-mono);
   font-size: 0.75rem;
 }
+.sig-find .imgs {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+}
 .sig-find .more {
   flex: 0 0 auto;
   padding: 0 6px;
@@ -419,6 +425,30 @@
 .tbl .ver .ar {
   margin: 0 4px;
   color: var(--color-faint);
+}
+/* The images a folded finding affects: one full name per line. */
+.box-card .tbl td.aff {
+  white-space: normal;
+}
+.tbl .aff ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.tbl .aff .img {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  overflow-wrap: break-word;
+}
+.tbl .aff .run {
+  margin-left: 8px;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: nowrap;
 }
 
 /* The run and its summary, side by side. */

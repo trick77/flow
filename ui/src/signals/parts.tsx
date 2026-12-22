@@ -59,10 +59,57 @@ export function LoadFailed({
   );
 }
 
-// leadFinding is the finding a row shows: the one due first, else the first.
-export function leadFinding(
+export type FoldedFinding = Omit<
+  SignalFinding,
+  "image" | "productId" | "running"
+> & {
+  key: string;
+  affected: { image: string; productId: string; running: string }[];
+};
+
+// foldFindings folds the findings fixed the same way into one row: one
+// vulnerability, package and fix, with the images it runs on.
+export function foldFindings(
   findings: readonly SignalFinding[],
-): SignalFinding | undefined {
+): FoldedFinding[] {
+  const rows = new Map<string, FoldedFinding>();
+  for (const f of findings) {
+    const key = JSON.stringify([
+      f.vulnId,
+      f.ecosystem,
+      f.package,
+      f.version,
+      f.fixedIn,
+    ]);
+    const { image, productId, running, ...rest } = f;
+    let row = rows.get(key);
+    if (!row) {
+      row = { ...rest, triggers: [...f.triggers], key, affected: [] };
+      rows.set(key, row);
+    }
+    if (f.level === "now") row.level = "now";
+    for (const g of f.triggers) {
+      if (!row.triggers.includes(g)) row.triggers.push(g);
+    }
+    const a = { image, productId, running };
+    if (
+      !row.affected.some(
+        (x) =>
+          x.image === a.image &&
+          x.productId === a.productId &&
+          x.running === a.running,
+      )
+    ) {
+      row.affected.push(a);
+    }
+  }
+  return [...rows.values()];
+}
+
+// leadFinding is the finding a row shows: the one due first, else the first.
+export function leadFinding<T extends { level: string }>(
+  findings: readonly T[],
+): T | undefined {
   return findings.find((f) => f.level === "now") ?? findings[0];
 }
 
@@ -83,8 +130,9 @@ export function LevelChip({ level }: { level: string }) {
   );
 }
 
-// FindingShort is a signal's findings in one line: the lead finding's level,
-// its id and the package it moves, then how many more there are.
+// FindingShort is a signal's folded findings in one line: the lead row's
+// level, its id and the package it moves, the images it affects beside it,
+// then how many more rows there are.
 export function FindingShort({
   findings,
 }: {
@@ -92,9 +140,10 @@ export function FindingShort({
 }) {
   const { t } = useTranslation("signals");
   const sep = useSeparator();
-  const lead = leadFinding(findings);
+  const folded = foldFindings(findings);
+  const lead = leadFinding(folded);
   if (!lead) return null;
-  const more = findings.length - 1;
+  const more = folded.length - 1;
   return (
     <span className="sig-find">
       <LevelChip level={lead.level} />
@@ -103,13 +152,23 @@ export function FindingShort({
         {sep}
         {lead.package} {lead.version} → {lead.fixedIn}
       </span>
+      {lead.affected.length > 1 && (
+        <span className="imgs">
+          {t("separator")}
+          {ENSP}
+          {t("images", {
+            count: lead.affected.length,
+            n: formatNumber(lead.affected.length),
+          })}
+        </span>
+      )}
       {more > 0 && (
         <span className="more">
           <span aria-hidden="true">{t("more", { n: formatNumber(more) })}</span>
           <span className="sr">
             {t("findingsCount", {
-              count: findings.length,
-              n: formatNumber(findings.length),
+              count: folded.length,
+              n: formatNumber(folded.length),
             })}
           </span>
         </span>

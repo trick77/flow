@@ -7,7 +7,6 @@ import type {
   Project,
   Signal,
   SignalDetail,
-  SignalFinding,
 } from "../api/types.gen";
 import {
   formatDateTime,
@@ -20,6 +19,8 @@ import { Page } from "../pages/Page";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import {
+  type FoldedFinding,
+  foldFindings,
   leadFinding,
   LevelChip,
   LoadFailed,
@@ -187,8 +188,9 @@ function Detail({
   const project = projects.find((p) => p.id === s.projectId);
   const session =
     s.sessionId !== undefined && !s.sessionArchived ? s.sessionId : undefined;
-  const top = leadFinding(s.findings);
-  const count = s.findings.length;
+  const folded = foldFindings(s.findings);
+  const top = leadFinding(folded);
+  const count = folded.length;
   const states = stepStates(s);
   const times = stepTimes(s);
   return (
@@ -238,12 +240,12 @@ function Detail({
                 <th>{t("colEcosystem")}</th>
                 <th>{t("colPackage")}</th>
                 <th>{t("colVersion")}</th>
-                <th>{t("colRunning")}</th>
+                <th>{t("colAffected")}</th>
               </tr>
             </thead>
             <tbody>
-              {s.findings.map((f) => (
-                <FindingRow key={`${f.vulnId}-${f.package}`} finding={f} />
+              {folded.map((f) => (
+                <FindingRow key={f.key} finding={f} />
               ))}
             </tbody>
           </table>
@@ -350,9 +352,9 @@ function Detail({
   );
 }
 
-// FindingRow is one finding of the push: its id as a link into Radar, how
-// soon the fix is due, why, and what moves.
-function FindingRow({ finding: f }: { finding: SignalFinding }) {
+// FindingRow is one folded finding of the push: its id as a link into Radar,
+// how soon the fix is due, why, what moves, and the images it affects.
+function FindingRow({ finding: f }: { finding: FoldedFinding }) {
   const { t } = useTranslation("signals");
   return (
     <tr>
@@ -387,7 +389,16 @@ function FindingRow({ finding: f }: { finding: SignalFinding }) {
         <span className="ar">→</span>
         <span className="to">{f.fixedIn}</span>
       </td>
-      <td className="mono">{f.running}</td>
+      <td className="aff">
+        <ul>
+          {f.affected.map((a) => (
+            <li key={JSON.stringify([a.image, a.productId, a.running])}>
+              <span className="img">{a.image || "–"}</span>
+              {a.running && <span className="run">{a.running}</span>}
+            </li>
+          ))}
+        </ul>
+      </td>
     </tr>
   );
 }

@@ -10,7 +10,7 @@ import type { Signal } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { project } from "../test/schedules";
 import { json, routeFetch } from "../test/routeFetch";
-import { signal } from "../test/signals";
+import { finding, signal } from "../test/signals";
 import { SignalsPage } from "./SignalsPage";
 
 const en = resources.en.signals;
@@ -208,7 +208,35 @@ describe("SignalsPage", () => {
     expect(find.querySelector(".txt")).toHaveTextContent(
       "GO-2026-4123 · golang.org/x/net 0.30.0 → 0.31.0",
     );
+    expect(find.querySelector(".imgs")).toBeNull();
     expect(find.querySelector(".more")).toHaveTextContent("+1 more");
+  });
+
+  it("folds findings fixed the same way over their images", () => {
+    const loom = finding({
+      repo: "trick77/loom",
+      vulnId: "CVE-2026-133245",
+      level: "now",
+      ecosystem: "npm",
+      package: "parse5",
+      version: "7.3.0",
+      fixedIn: "8.1.1",
+      running: "0.15.15",
+    });
+    renderPage([
+      signal({
+        repo: "trick77/loom",
+        findings: [
+          { ...loom, image: "ghcr.io/trick77/loom" },
+          { ...loom, image: "ghcr.io/trick77/loom-sandbox" },
+          { ...loom, image: "ghcr.io/trick77/loom-sidecars" },
+        ],
+      }),
+    ]);
+    const find = row("trick77/loom").querySelector(".sig-find")!;
+    expect(find.querySelector(".imgs")).toHaveTextContent("3 images");
+    expect(find.querySelector(".txt")).not.toHaveTextContent("images");
+    expect(find.querySelector(".more")).toBeNull();
   });
 
   it("opens the signal clicked", () => {
