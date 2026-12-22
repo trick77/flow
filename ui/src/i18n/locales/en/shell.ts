@@ -200,10 +200,10 @@ export const shell = {
   wayRoleAcceptance: "Acceptance",
   wayRoleExplore: "Explore",
   wayRoleSpecWriter: "Spec writer",
-  waySpecSession: "spec session",
+  waySpecSession: "Spec session",
   wayRoleOther: "Other",
-  wayOtherAgents: "agents without a role",
-  waySubagent: "subagent",
+  wayOtherAgents: "Agents without a role",
+  waySubagent: "Subagent",
   wayOwnSession: "own session per unit",
   // In place of a part that failed to render; the button renders it again.
   panelBroken: "The diff could not be shown.",
