@@ -291,6 +291,9 @@ type Service struct {
 	// waitHolds counts, per session, what holds its report: the child.waits running that name it, as a wait's answer
 	// may tell the parent the same state, its end by the parent and its parent's archive. An entry goes with the last.
 	waitHolds map[string]int
+	// waits holds the child.waits running that name their tool call (ChildWait.Wait). An entry goes when its wait let
+	// its holds go, or at once when a newer request of the call takes its place.
+	waits map[waitKey]*runningWait
 	// reportKick wakes RunReports (kickReports); made on first use.
 	reportKick chan struct{}
 

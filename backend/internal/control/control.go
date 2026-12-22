@@ -22,9 +22,9 @@ import (
 )
 
 // Handler decides one request: out is the reply's data; an *apitypes.Error refuses it with its code and one sentence
-// for the agent, any other error is logged and refused as internal. ctx ends when flowd drops the request
-// (Undropped). after, when not nil, is called once the reply was sent, with whether it was delivered; with false
-// when the request is refused or dropped.
+// for the agent, any other error is logged and refused as internal. ctx ends when the request is dropped, by flowd or
+// an area (Undropped, DropOf). after, when not nil, is called once the reply was sent, with whether it was
+// delivered; with false when the request is refused or dropped.
 type Handler func(ctx context.Context, r flowdproto.ControlRequest) (out any, after func(delivered bool), err error)
 
 // Service runs the control requests of the sandbox's flowd.
@@ -138,9 +138,23 @@ func (s *Service) drop(id string) {
 // dropBaseKey keys the context a request's run was derived from, in the run's context (droppable).
 type dropBaseKey struct{}
 
-// droppable is a request's run context: canceled when flowd drops the request, or when ctx ends.
+// dropCancelKey keys a request's run's own cancel, in the run's context (droppable).
+type dropCancelKey struct{}
+
+// droppable is a request's run context: canceled when the request is dropped (by flowd, or DropOf), or when ctx ends.
 func droppable(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithCancel(context.WithValue(ctx, dropBaseKey{}, ctx))
+	run, cancel := context.WithCancel(context.WithValue(ctx, dropBaseKey{}, ctx))
+	return context.WithValue(run, dropCancelKey{}, cancel), cancel
+}
+
+// DropOf is what drops the request a Handler's context is of, as flowd's drop does: no reply, after hears of none
+// delivered. For an area that knows the request's caller is gone before flowd tells. On any other context it does
+// nothing.
+func DropOf(ctx context.Context) context.CancelFunc {
+	if cancel, ok := ctx.Value(dropCancelKey{}).(context.CancelFunc); ok {
+		return cancel
+	}
+	return func() {}
 }
 
 // Undropped is the context a Handler's context came from: it ends with Flow, not with flowd's drop, for work that
@@ -170,7 +184,7 @@ func (s *Service) Dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 		}()
 		reply, after := s.decide(rctx, r)
 		if rctx.Err() != nil && ctx.Err() == nil {
-			// Dropped by flowd: nobody takes the reply.
+			// Dropped: nobody takes the reply.
 			if after != nil {
 				after(false)
 			}

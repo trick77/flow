@@ -787,11 +787,16 @@ type ChildSent struct {
 }
 
 // ChildWait is the data of child.wait; Flow answers when one (Any) or all of the sessions are done, failed or need
-// the owner, or after TimeoutSeconds (at most 600).
+// the owner, or after TimeoutSeconds (at most 600) from the request's creation.
 type ChildWait struct {
 	Sessions       []string `json:"sessions"`
 	Any            bool     `json:"any,omitempty"`
 	TimeoutSeconds int      `json:"timeoutSeconds"`
+	// Wait is one wait_for_sessions call's random id, the same on every request the call sends: a newer request of the
+	// caller's with it takes the place of the older one, whose connection is gone. Empty: a tool server that sends none.
+	Wait string `json:"wait,omitempty"`
+	// Created is its request's (ControlRequest.Created), filled in by Flow; never a field on the wire.
+	Created time.Time `json:"-"`
 }
 
 // ChildRef is the data of child.status and child.end.

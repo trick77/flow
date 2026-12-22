@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"slices"
 	"time"
 
@@ -33,10 +34,7 @@ const (
 
 // The answer lists' caps, halved by the fit loop while an answer is too long.
 const (
-	sessionCap = 50
-	// historyCap is the most points one window holds (internal/system's historyBuckets): a full window loses
-	// nothing to the cap, only to the byte budget.
-	historyCap     = 240
+	sessionCap     = 50
 	scheduleCap    = 50
 	runCap         = 20
 	runsPerSch     = 5
@@ -49,6 +47,8 @@ const (
 	// limitHistoryCap is the most utilization points of one limit: the ledger keeps every change the providers
 	// reported with no minimum gap, a busy week runs to hundreds of KB; 100 points still draw the week.
 	limitHistoryCap = 100
+	// dayCap is the most days of the usage report's daily rows: its longest window, so only the byte budget sheds.
+	dayCap = 30
 )
 
 // Chats finds the calling chat (chats.SQL); a removed or unknown chat is chats.ErrNotFound.
@@ -261,19 +261,64 @@ func (s *Service) systemLoad(ctx context.Context, args map[string]json.RawMessag
 		ops = &o
 	}
 	return fit(func(shift int) any {
-		view := history
-		// The points run oldest first: the newest are the ones to keep.
-		view.Points, _ = cut(history.Points, historyCap, shift, true)
-		omitted := len(history.Points) - len(view.Points)
-		out := map[string]any{"history": view}
-		if omitted > 0 {
-			out["historyOmitted"] = omitted
-		}
+		// The points are one continuous window: too long, it gets coarser, its stepSeconds telling how coarse. Cut
+		// like a list, it would answer for its newest part only.
+		out := map[string]any{"history": coarser(history, shift)}
 		if ops != nil {
 			out["operations"] = *ops
 		}
 		return out
 	})
+}
+
+// coarser is h with its bucket length doubled shift times, the same window drawn with fewer points. The buckets are
+// counted from the window's start, so the first one never begins before it.
+func coarser(h apitypes.SystemHistory, shift int) apitypes.SystemHistory {
+	if shift == 0 || len(h.Points) == 0 {
+		return h
+	}
+	step := max(h.StepSeconds, 1) << shift
+	from := h.From.Unix()
+	bucket := func(p apitypes.SystemPoint) int64 { return (p.At.Unix() - from) / int64(step) }
+	points := []apitypes.SystemPoint{}
+	for i := 0; i < len(h.Points); {
+		b, j := bucket(h.Points[i]), i+1
+		for j < len(h.Points) && bucket(h.Points[j]) == b {
+			j++
+		}
+		p := mergePoints(h.Points[i:j])
+		p.At = time.Unix(from+b*int64(step), 0).UTC()
+		points = append(points, p)
+		i = j
+	}
+	h.StepSeconds, h.Points = step, points
+	return h
+}
+
+// mergePoints is the buckets ps, oldest first and at least one, as one: the mean of their means (a point does not
+// tell how many samples it holds), their highest maxima, the last one's limits. A process count of 0 is unknown and
+// stays out of the mean.
+func mergePoints(ps []apitypes.SystemPoint) apitypes.SystemPoint {
+	out := ps[len(ps)-1]
+	var cpu, mem, procs float64
+	known := 0
+	for _, p := range ps {
+		cpu += p.CPUAvg
+		mem += float64(p.MemAvg)
+		if p.ProcessesAvg > 0 {
+			procs += float64(p.ProcessesAvg)
+			known++
+		}
+		out.CPUMax = max(out.CPUMax, p.CPUMax)
+		out.MemMax = max(out.MemMax, p.MemMax)
+		out.ProcessesMax = max(out.ProcessesMax, p.ProcessesMax)
+	}
+	n := float64(len(ps))
+	out.CPUAvg, out.MemAvg = cpu/n, int64(math.Round(mem/n))
+	if known > 0 {
+		out.ProcessesAvg = int(math.Round(procs / float64(known)))
+	}
+	return out
 }
 
 // usageCosts is the usage report of the window with the providers' subscription limits.
@@ -305,11 +350,19 @@ func (s *Service) usageCosts(ctx context.Context, args map[string]json.RawMessag
 	}
 	return fit(func(shift int) any {
 		view := limits
-		// The utilization history runs oldest first: the newest are the ones to keep.
+		// The utilization history runs oldest first: the newest are the ones to keep. Its points are reports of
+		// several limits, not buckets of one window: nothing to merge.
 		view.History, _ = cut(limits.History, limitHistoryCap, shift, true)
-		out := map[string]any{"report": report, "limits": view}
+		// The days run oldest first too and go whole, so a day kept has all its models. One halving behind the
+		// history: the costs are what was asked for.
+		costs := report
+		costs.Daily, _ = cut(report.Daily, dayCap, max(0, shift-1), true)
+		out := map[string]any{"report": costs, "limits": view}
 		if omitted := len(limits.History) - len(view.History); omitted > 0 {
 			out["historyOmitted"] = omitted
+		}
+		if omitted := len(report.Daily) - len(costs.Daily); omitted > 0 {
+			out["daysOmitted"] = omitted
 		}
 		return out
 	})
@@ -662,8 +715,9 @@ func cut[T any](list []T, keep, shift int, newest bool) ([]T, int) {
 
 // fit is build's answer as compact JSON under maxText: at every retry the caps shift halves, so a long answer sheds
 // entries and its omitted counters say how many went. A list shorter than half its cap sheds nothing at the first
-// halvings, so the loop runs until the text fits or every cap has reached zero (shift past fitShifts). Nothing is
-// ever cut mid-value: an answer that sheds every entry and still does not fit goes out whole.
+// halvings, so the loop runs until the text fits or every cap has reached zero (shift past fitShifts). A continuous
+// window halves its resolution instead (coarser). Nothing is ever cut mid-value: an answer that sheds every entry and
+// still does not fit goes out whole.
 func fit(build func(shift int) any) (string, error) {
 	for shift := 0; ; shift++ {
 		raw, err := json.Marshal(build(shift))

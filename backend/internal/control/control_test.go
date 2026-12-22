@@ -209,9 +209,38 @@ func TestRun_drop(t *testing.T) {
 	}
 }
 
-func TestUndropped_otherContext(t *testing.T) {
-	if ctx := t.Context(); Undropped(ctx) != ctx {
+// DropOf ends its request's run alone, as flowd's drop does: no reply, after hears of none delivered.
+func TestDropOf(t *testing.T) {
+	h := newHeld()
+	api := takeReplies(nil)
+	s, _ := service(t, api, h.handle)
+	s.Dispatch(t.Context(), api, flowdproto.ControlRequest{ID: "q1", Kind: kind})
+	dropped := waittest.Recv(t, "the first run", h.started)
+	s.Dispatch(t.Context(), api, flowdproto.ControlRequest{ID: "q2", Kind: kind})
+	other := waittest.Recv(t, "the second run", h.started)
+	DropOf(dropped)()
+	if waittest.Recv(t, "after", h.after) {
+		t.Error("a dropped request told as delivered")
+	}
+	if other.Err() != nil {
+		t.Error("the drop ended another request's run")
+	}
+	close(h.release)
+	s.Wait()
+	if rep := waittest.Recv(t, "the reply", api.got); rep.ID != "q2" || len(api.got) != 0 {
+		t.Errorf("reply to %s and %d more, want q2's alone", rep.ID, len(api.got))
+	}
+}
+
+func TestDrop_otherContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	if Undropped(ctx) != ctx {
 		t.Error("a context of no run is not itself")
+	}
+	DropOf(ctx)()
+	if ctx.Err() != nil {
+		t.Error("DropOf ended a context of no run")
 	}
 }
 

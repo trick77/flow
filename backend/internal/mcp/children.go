@@ -4,6 +4,8 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -523,12 +525,16 @@ func (s *server) waitForSessionsTool() tool {
 			if s.token == "" || s.sessionID == "" {
 				return childNoSession, true
 			}
+			// The same on every attempt: Flow ends the wait of the one before, which may not know its caller is gone.
+			var id [16]byte
+			_, _ = rand.Read(id[:]) // never fails
+			wait := hex.EncodeToString(id[:])
 			reply, err := waitRetry(ctx, waitMax, func(ctx context.Context, remaining time.Duration) (
 				flowdproto.ControlReply, bool, error) {
 				// Rounded up: 0 seconds would not be a wait.
 				seconds := int((remaining + time.Second - 1) / time.Second)
 				reply, err := s.control(ctx, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: a.Sessions,
-					Any: a.Any, TimeoutSeconds: seconds}, remaining+waitSlack)
+					Any: a.Any, TimeoutSeconds: seconds, Wait: wait}, remaining+waitSlack)
 				return reply, !errors.Is(err, errNotConnected), err
 			})
 			if err != nil {

@@ -83,10 +83,14 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   server of an older release, whose `deploy` takes all three forms, sends the same request.
   Why two tools: Claude Code's auto-mode classifier refused the list of targets as destructive while it was a `deploy`
   call without arguments (15 of 106 calls, measured). `deploy_status` carries `readOnlyHint`, and a sidecar PreToolUse
-  hook (`deployStatusHook`) allows the main thread's call in every mode without asking the owner and denies a
-  subagent's. Not measured: that the hook's allow overrides the classifier for an MCP tool; it is proven for `Agent`
-  only. Subagents get neither tool: the ones Flow defines through `disallowedTools` (or no tools at all), any other's
-  call is denied by the sidecar (`LEAD_ONLY`).
+  hook (`leadOnlyHook`) allows the main thread's call in every mode without asking the owner. Not measured: that the
+  hook's allow overrides the classifier for an MCP tool; it is proven for `Agent` only. Subagents get neither tool:
+  the ones Flow defines through `disallowedTools` (or no tools at all), any other's call (Claude Code's own
+  `general-purpose`, say) is denied by the same hook, and in `canUseTool` too (`LEAD_ONLY`, `end_session` included).
+  Why the hook: `canUseTool` never hears of a call the auto-mode classifier decides, so a deploy it let through would
+  run. The main thread's `deploy` and `end_session` the hook leaves undecided. A run still going answers with how to
+  read it, naming `deploy_status` and `deploy` with `server` and `id`: a session whose host started on an older
+  release has only the latter.
   A lost answer: Flow deploying itself restarts flowd under the call (41 of 44 self-deploys, measured). When the
   connection to flowd stood, `deploy` answers with `(flowd_unreachable)`: the run may still go on, do not repeat it,
   wait 45 s and read it with `deploy_status`. When flowd could not be reached at all, it answers that nothing was
@@ -231,10 +235,15 @@ write the address there.
   When its connection to flowd breaks (a refusal is an answer, a cancel ends the call), `wait_for_sessions` asks again
   after 1 s with the time that is left. It gives up once flowd was unreachable for 120 s in a row (a connection that
   held 10 s or more restarts that count) or the 600 s are over. Asking again loses nothing: the wait reads each
-  session's state fresh. No other tool repeats itself: a second create, send or deploy would act twice when only the
-  answer got lost. When a review session is still working after the wait, the answer points to the plan check rule and
-  names no tool: spec and signal sessions have no `end_session`. A started session whose row reads done or
-  failed is not ready while its host is ahead of the row: a command to it is under way, or its unit is activating
+  session's state fresh. Every request of one call carries the same random `wait` id: Flow drops the call's older
+  `child.wait` when a newer one comes (as flowd's `dropped` does: unanswered, nothing marked reported), since a flowd
+  restart forgets the drop and the old wait would hold the sessions' reports to its timeout. An older request sent
+  again never displaces a newer one (by its creation time). Flow counts a wait's timeout from the request's creation in
+  flowd, as flowd's 630 s hold does, so one sent again after a Flow restart is still answered in time. No other tool
+  repeats itself: a second create, send or deploy would act twice when only the answer got lost. When a review
+  session is still working after the wait, the answer points to the plan check rule and names no tool: spec
+  and signal sessions have no `end_session`. A started session whose row reads done or failed is not
+  ready while its host is ahead of the row: a command to it is under way, or its unit is activating
   without a hello yet, or its host answers hello with a higher last seq than the mirrored row (after a
   `send_message` to a finished session the row lags until the follower has mirrored the new turn). The whole send,
   host start included, counts as a command under way, so a running host that does not answer is not ahead (a hung
@@ -531,7 +540,10 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   the areas' API values as compact JSON, `range` naming the window (`system_load`: the live values without it, `1h`,
   `24h` or `7d` with; `usage_costs`: `24h`, `7d` or `30d`, default `7d`); every list is capped before it is
   marshalled — the newest or most important entries kept, `omitted` beside it saying how many went — and a text past
-  40 KiB sheds entries by halving the caps again, never by cutting bytes. Why 40: Claude Code stored a 54.6 KB answer
+  40 KiB sheds entries by halving the caps again, never by cutting bytes. `system_load` sheds no points: they are
+  one continuous window, so neighbouring buckets are merged (means averaged, maxima kept) and `stepSeconds` doubles,
+  the answer still covers the whole range (a full window is 42 to 47 KB). `usage_costs` sheds the limits' history
+  first, then whole days, the newest kept (`daysOmitted`). Why 40: Claude Code stored a 54.6 KB answer
   in a file instead of showing it to the model (measured). The log's and the journal's lines and what the egress log and its asks quote come back with their
   secrets masked (redact). Like everything the chat reads, the answers go to Anthropic with the conversation. Why
   the shape: no tool changes anything (`propose_action` stores a proposal, nothing more) and none runs a model

@@ -704,25 +704,151 @@ func TestDecide_limitsHistory(t *testing.T) {
 	})
 }
 
-// A full window loses no point to the cap: only the byte budget sheds points.
-func TestDecide_fullWindow(t *testing.T) {
-	r := newRig(t)
-	points := make([]apitypes.SystemPoint, 0, 240)
-	for i := range 240 {
-		points = append(points, apitypes.SystemPoint{At: time.Unix(int64(i), 0), CPUAvg: 1})
+// loadWindow is a window of n buckets of step seconds with the figures of a busy sandbox.
+func loadWindow(n, step int) apitypes.SystemHistory {
+	from := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	h := apitypes.SystemHistory{From: from, To: from.Add(time.Duration(n*step) * time.Second), StepSeconds: step}
+	for i := range n {
+		h.Points = append(h.Points, apitypes.SystemPoint{At: from.Add(time.Duration(i*step) * time.Second),
+			CPUAvg: 10 + float64(i%7)/3, CPUMax: 41.27 + float64(i%5), MemAvg: 21_474_836_480 + int64(i),
+			MemMax: 25_769_803_776 + int64(i), MemLimit: 68_719_476_736, ProcessesAvg: 412 + i%2, ProcessesMax: 893,
+			ProcessLimit: 32768})
 	}
-	r.system.history = apitypes.SystemHistory{Points: points}
-	text, err := r.call(t, "system_load", `{"range":"1h"}`)
+	return h
+}
+
+// loadAnswer is system_load's history for rng, checked against the byte budget.
+func loadAnswer(t *testing.T, r *rig, rng string) apitypes.SystemHistory {
+	t.Helper()
+	text, err := r.call(t, "system_load", `{"range":"`+rng+`"}`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := object(t, text)
-	got := m["history"].(map[string]any)["points"].([]any)
-	if len(got) != 240 {
-		t.Errorf("points %d, want the window's whole 240", len(got))
+	if len(text) > maxText {
+		t.Fatalf("%d bytes, over the %d budget", len(text), maxText)
 	}
-	if _, ok := m["historyOmitted"]; ok {
-		t.Errorf("historyOmitted in %s, want nothing shed", text)
+	var out struct {
+		History apitypes.SystemHistory `json:"history"`
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		t.Fatal(err)
+	}
+	return out.History
+}
+
+// A full window over the byte budget gets coarser, never shorter: it is answered from its first bucket to its last,
+// and a peak in its oldest half is still there.
+func TestDecide_fullWindow(t *testing.T) {
+	r := newRig(t)
+	const step = 2520 // 7 d in 240 buckets
+	h := loadWindow(240, step)
+	h.Points[3].CPUMax, h.Points[3].MemMax, h.Points[3].ProcessesMax = 99.5, 60_000_000_000, 4000
+	h.Points[4].ProcessesAvg = 0 // unknown
+	h.Points[7].MemLimit = 34_359_738_368
+	h.Points = append(h.Points[:20:20], h.Points[23:]...) // the sandbox was off: buckets 20 to 22 are missing
+	r.system.history = h
+	if raw, err := json.Marshal(h); err != nil || len(raw) <= maxText {
+		t.Fatalf("the window is %d bytes (%v): it proves nothing within the budget", len(raw), err)
+	}
+	got := loadAnswer(t, r, "7d")
+	if got.StepSeconds != 2*step || len(got.Points) != 119 {
+		t.Fatalf("%d points of %d s, want 119 of %d s", len(got.Points), got.StepSeconds, 2*step)
+	}
+	if !got.From.Equal(h.From) || !got.To.Equal(h.To) || !got.Points[0].At.Equal(h.From) ||
+		!got.Points[118].At.Equal(h.To.Add(-2*step*time.Second)) {
+		t.Errorf("points from %v to %v, want the window %v to %v", got.Points[0].At, got.Points[118].At, h.From, h.To)
+	}
+	// Buckets 2 and 3: the means' mean, the peaks.
+	want := apitypes.SystemPoint{At: h.From.Add(2 * step * time.Second), CPUAvg: (h.Points[2].CPUAvg + h.Points[3].CPUAvg) / 2,
+		CPUMax: 99.5, MemAvg: 21_474_836_483, MemMax: 60_000_000_000, MemLimit: 68_719_476_736, ProcessesAvg: 413,
+		ProcessesMax: 4000, ProcessLimit: 32768}
+	if got.Points[1] != want {
+		t.Errorf("merged %+v, want %+v", got.Points[1], want)
+	}
+	if got.Points[2].ProcessesAvg != 413 {
+		t.Errorf("processes %d beside an unknown count, want 413", got.Points[2].ProcessesAvg)
+	}
+	if got.Points[3].MemLimit != 34_359_738_368 {
+		t.Errorf("limit %d, want the last bucket's", got.Points[3].MemLimit)
+	}
+	// Buckets 20 and 21 are gone, 23 stands alone in its pair.
+	if at := got.Points[10].At; !at.Equal(h.From.Add(22 * step * time.Second)) {
+		t.Errorf("after the gap %v", at)
+	}
+}
+
+// A window within the budget is answered as it is.
+func TestDecide_shortWindow(t *testing.T) {
+	r := newRig(t)
+	r.system.history = loadWindow(60, 60)
+	if got := loadAnswer(t, r, "1h"); got.StepSeconds != 60 || len(got.Points) != 60 {
+		t.Errorf("%d points of %d s, want the window's 60 of 60 s", len(got.Points), got.StepSeconds)
+	}
+}
+
+// A long report sheds its oldest days whole and says how many; the limits' history goes first.
+func TestDecide_usageDays(t *testing.T) {
+	const models = 7
+	report := func() apitypes.UsageReport {
+		from := time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC)
+		out := apitypes.UsageReport{From: from, To: from.AddDate(0, 0, 30), Days: 30, TimeZone: "Europe/Zurich"}
+		cost := 12.345678
+		for d := range 30 {
+			day := apitypes.UsageDay{Day: from.AddDate(0, 0, d).Format(time.DateOnly)}
+			for m := range models {
+				day.Models = append(day.Models, apitypes.UsageDayModel{Provider: "opencode",
+					Model: fmt.Sprintf("openrouter/some-vendor/model-%d", m), CostUSD: &cost,
+					Usage: apitypes.TokenUsage{InputTokens: 1_234_567, OutputTokens: 234_567,
+						CacheReadTokens: 123_456_789, CacheWriteTokens: 2_345_678}})
+			}
+			out.Daily = append(out.Daily, day)
+		}
+		return out
+	}
+	r := newRig(t)
+	r.usage.report = report()
+	if raw, err := json.Marshal(r.usage.report); err != nil || len(raw) <= maxText {
+		t.Fatalf("the report is %d bytes (%v): it proves nothing within the budget", len(raw), err)
+	}
+	ask := func() (days []any, omitted, history float64) {
+		text, err := r.call(t, "usage_costs", `{"range":"30d"}`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(text) > maxText {
+			t.Fatalf("%d bytes, over the %d budget", len(text), maxText)
+		}
+		m := object(t, text)
+		omitted, _ = m["daysOmitted"].(float64)
+		history, _ = m["historyOmitted"].(float64)
+		return m["report"].(map[string]any)["daily"].([]any), omitted, history
+	}
+	days, omitted, _ := ask()
+	if len(days) == 0 || float64(len(days))+omitted != 30 {
+		t.Fatalf("kept %d days and omitted %v, want 30 together and some kept", len(days), omitted)
+	}
+	if last := days[len(days)-1].(map[string]any)["day"]; last != "2026-12-21" {
+		t.Errorf("last day %v, want the newest", last)
+	}
+	for _, d := range days {
+		if n := len(d.(map[string]any)["models"].([]any)); n != models {
+			t.Errorf("a day with %d models, want whole days", n)
+		}
+	}
+
+	// Fewer models leave room for the days, not for the whole history beside them.
+	for i := range r.usage.report.Daily {
+		r.usage.report.Daily[i].Models = r.usage.report.Daily[i].Models[:5]
+	}
+	resets := time.Date(2026, 12, 25, 6, 0, 0, 0, time.UTC)
+	for i := range limitHistoryCap {
+		r.usage.limits.History = append(r.usage.limits.History, apitypes.UsageLimitPoint{Provider: "claude",
+			LimitType: "seven_day", At: resets.Add(time.Duration(i-1000) * time.Minute), Utilization: 0.57,
+			ResetsAt: &resets})
+	}
+	if days, omitted, history := ask(); len(days) != 30 || omitted != 0 || history != limitHistoryCap/2 {
+		t.Errorf("%d days, %v omitted, history %v omitted: want every day and half the history", len(days), omitted,
+			history)
 	}
 }
 
