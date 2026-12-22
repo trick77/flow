@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -111,21 +112,90 @@ type recapChunk struct {
 	headLen int
 }
 
+// recapStore is what the recap pass reads and writes (Store holds it).
+type recapStore interface {
+	RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error)
+	RecapEntries(ctx context.Context, sessionID string) ([]RecapEntry, error)
+	AddRecap(ctx context.Context, id string, archived bool, after, to, upTo int64, entry, recap string, now time.Time) (
+		applied bool, err error)
+	RecapPostpone(ctx context.Context, id string, after int64, now time.Time) error
+	CloseRecap(ctx context.Context, id string) error
+}
+
+// recapRunner recaps the sessions that are due. Everything but fails is set once, before its first pass
+// (Service.recaps).
+type recapRunner struct {
+	wired       sync.Once
+	recapper    Recapper
+	store       recapStore
+	quiet, tick time.Duration
+	log         *slog.Logger
+	now         func() time.Time
+	// warm is the flowd of a sandbox that runs, never starting one (Sandboxes.Warm).
+	warm func(ctx context.Context) (flowdproto.API, error)
+	// publish tells the browsers a session changed.
+	publish func(ctx context.Context, id string)
+	// dropLog removes an archived session's log once nothing reads it any more (Service.dropLogOf).
+	dropLog func(ctx context.Context, api flowdproto.API, id string)
+
+	// running holds the loop GoRecap started (WaitRecap waits for it).
+	running sync.WaitGroup
+
+	// mu guards fails and is held for the map alone: never across a call to a field above, some of which take the
+	// Service's mutex.
+	mu sync.Mutex
+	// fails is each session's failures on its cursor, kept while the owner works on (the session leaves the due list)
+	// and dropped once the cursor moved or it is older than recapStateTTL; in memory only: a restart asks again with
+	// the full budget.
+	fails map[string]recapFail
+}
+
+// recaps is the service's recap pass, wired from the service's fields on first use: they are set after the service is
+// made (the helper model comes late), and never once it runs. Callers check Recaps first.
+func (s *Service) recaps() *recapRunner {
+	r := &s.recapWork
+	r.wired.Do(func() {
+		r.recapper, r.store, r.log, r.now = s.Recaps, s.Store, s.Log, s.now
+		r.quiet, r.tick = cmp.Or(s.RecapQuiet, DefaultRecapQuiet), cmp.Or(s.RecapTick, DefaultRecapTick)
+		r.warm, r.publish, r.dropLog = s.Sandboxes.Warm, s.Publish, s.dropLogOf
+	})
+	return r
+}
+
 // RunRecap runs RecapPass at once and then every RecapTick until ctx ends; at once returns without Recaps. A failed
 // pass is logged and the next one tries again.
 func (s *Service) RunRecap(ctx context.Context) {
-	if s.Recaps == nil {
-		return
+	if s.Recaps != nil {
+		s.recaps().run(ctx)
 	}
-	t := time.NewTicker(cmp.Or(s.RecapTick, DefaultRecapTick))
+}
+
+// GoRecap runs RunRecap in the background, held for WaitRecap.
+func (s *Service) GoRecap(ctx context.Context) { s.recapWork.running.Go(func() { s.RunRecap(ctx) }) }
+
+// WaitRecap waits for the RunRecap that GoRecap started to return (after its ctx ended): no write of it lands after
+// the database closed.
+func (s *Service) WaitRecap() { s.recapWork.running.Wait() }
+
+// RecapPass recaps the sessions that are due; it returns how many entries it stored, none without Recaps.
+func (s *Service) RecapPass(ctx context.Context) (int, error) {
+	if s.Recaps == nil {
+		return 0, nil
+	}
+	return s.recaps().pass(ctx)
+}
+
+// run is RunRecap's loop.
+func (r *recapRunner) run(ctx context.Context) {
+	t := time.NewTicker(r.tick)
 	defer t.Stop()
 	for {
-		if n, err := s.RecapPass(ctx); err != nil {
+		if n, err := r.pass(ctx); err != nil {
 			if ctx.Err() == nil {
-				s.Log.Warn("recap sessions", "err", err)
+				r.log.Warn("recap sessions", "err", err)
 			}
 		} else if n > 0 {
-			s.Log.Debug("recapped sessions", "entries", n)
+			r.log.Debug("recapped sessions", "entries", n)
 		}
 		select {
 		case <-ctx.Done():
@@ -135,21 +205,10 @@ func (s *Service) RunRecap(ctx context.Context) {
 	}
 }
 
-// GoRecap runs RunRecap in the background, held for WaitRecap.
-func (s *Service) GoRecap(ctx context.Context) { s.recapping.Go(func() { s.RunRecap(ctx) }) }
-
-// WaitRecap waits for the RunRecap that GoRecap started to return (after its ctx ended): no write of it lands after
-// the database closed.
-func (s *Service) WaitRecap() { s.recapping.Wait() }
-
-// RecapPass recaps the sessions that are due; it returns how many entries it stored. What is due comes from the
-// database every pass, so a restart loses nothing. The log is only readable in a warm sandbox, and the pass never
-// starts one.
-func (s *Service) RecapPass(ctx context.Context) (int, error) {
-	if s.Recaps == nil {
-		return 0, nil
-	}
-	api, err := s.Sandboxes.Warm(ctx)
+// pass is one RecapPass. What is due comes from the database every pass, so a restart loses nothing. The log is only
+// readable in a warm sandbox, and the pass never starts one.
+func (r *recapRunner) pass(ctx context.Context) (int, error) {
+	api, err := r.warm(ctx)
 	if sandboxwait.NotRunning(err) {
 		return 0, nil
 	}
@@ -158,12 +217,11 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 	}
 	// Archived sessions are listed at once: their log stays readable while the sandbox is warm until their final
 	// pass closes, and no follower exists for them.
-	due, err := s.Store.RecapDue(ctx, s.now().Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)),
-		s.now().Add(-DefaultRecapEvery))
+	due, err := r.store.RecapDue(ctx, r.now().Add(-r.quiet), r.now().Add(-DefaultRecapEvery))
 	if err != nil {
 		return 0, err
 	}
-	run := s.recapPick(due)
+	run := r.recapPick(due)
 	var (
 		wg    sync.WaitGroup
 		mu    sync.Mutex
@@ -177,7 +235,7 @@ func (s *Service) RecapPass(ctx context.Context) (int, error) {
 		slots <- struct{}{}
 		wg.Go(func() {
 			defer func() { <-slots }()
-			n := s.recapOne(ctx, api, se)
+			n := r.recapOne(ctx, api, se)
 			mu.Lock()
 			total += n
 			mu.Unlock()
@@ -203,22 +261,22 @@ func recapInTurn(se Session, before time.Time) bool {
 // recapPick prunes the failure state counted on another cursor than the due one or older than recapStateTTL, and
 // returns the due sessions not paused. A session that left the due list keeps its failures: it comes back when a turn
 // ends or its pending turn's interval runs out, and its count must still reach the pause and the skip.
-func (s *Service) recapPick(due []Session) []Session {
-	now := s.now()
-	s.mu.Lock()
-	defer s.mu.Unlock()
+func (r *recapRunner) recapPick(due []Session) []Session {
+	now := r.now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	cursor := make(map[string]int64, len(due))
 	for _, se := range due {
 		cursor[se.ID] = se.RecapSeq
 	}
-	for id, f := range s.recapFails {
+	for id, f := range r.fails {
 		if seq, ok := cursor[id]; (ok && seq != f.seq) || now.Sub(f.at) > recapStateTTL {
-			delete(s.recapFails, id)
+			delete(r.fails, id)
 		}
 	}
 	var run []Session
 	for _, se := range due {
-		if !now.Before(s.recapFails[se.ID].until) {
+		if !now.Before(r.fails[se.ID].until) {
 			run = append(run, se)
 		}
 	}
@@ -226,10 +284,10 @@ func (s *Service) recapPick(due []Session) []Session {
 }
 
 // recapFailures is the session's failure state on cursor seq; zero for none or one counted on another cursor.
-func (s *Service) recapFailures(id string, seq int64) recapFail {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.recapFails[id]; ok && f.seq == seq {
+func (r *recapRunner) recapFailures(id string, seq int64) recapFail {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if f, ok := r.fails[id]; ok && f.seq == seq {
 		return f
 	}
 	return recapFail{seq: seq}
@@ -238,13 +296,13 @@ func (s *Service) recapFailures(id string, seq int64) recapFail {
 // recapFailed counts a failure of kind on cursor seq; from the recapPauseAfter-th of a kind in a row the session
 // pauses. Input faults stop pausing once they went through every pause (the next run skips the stage); the other
 // kinds stay at the last pause. Nothing reaches the owner: one Warn when a pause starts.
-func (s *Service) recapFailed(id string, seq int64, kind recapFailKind, why error) {
-	now := s.now()
-	s.mu.Lock()
-	if s.recapFails == nil {
-		s.recapFails = map[string]recapFail{}
+func (r *recapRunner) recapFailed(id string, seq int64, kind recapFailKind, why error) {
+	now := r.now()
+	r.mu.Lock()
+	if r.fails == nil {
+		r.fails = map[string]recapFail{}
 	}
-	f := s.recapFails[id]
+	f := r.fails[id]
 	if f.seq != seq {
 		f = recapFail{seq: seq}
 	}
@@ -265,30 +323,30 @@ func (s *Service) recapFailed(id string, seq int64, kind recapFailKind, why erro
 	if n >= recapPauseAfter && (kind != recapInputFault || n < recapSkipAfter) {
 		f.until = now.Add(recapPauses[min(n-recapPauseAfter, len(recapPauses)-1)])
 	}
-	s.recapFails[id] = f
-	s.mu.Unlock()
+	r.fails[id] = f
+	r.mu.Unlock()
 	attrs := []any{"session", id, "kind", kind.String(), "failures", n, "err", why}
 	if !f.until.IsZero() {
-		s.Log.Warn("session recap paused", append(attrs, "until", f.until)...)
+		r.log.Warn("session recap paused", append(attrs, "until", f.until)...)
 		return
 	}
-	s.Log.Debug("session recap failed", attrs...)
+	r.log.Debug("session recap failed", attrs...)
 }
 
 // recapReadOK ends a row of failed reads; the other counts stay.
-func (s *Service) recapReadOK(id string, seq int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if f, ok := s.recapFails[id]; ok && f.seq == seq && f.reads > 0 {
+func (r *recapRunner) recapReadOK(id string, seq int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if f, ok := r.fails[id]; ok && f.seq == seq && f.reads > 0 {
 		f.reads = 0
-		s.recapFails[id] = f
+		r.fails[id] = f
 	}
 }
 
-func (s *Service) recapSucceeded(id string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	delete(s.recapFails, id)
+func (r *recapRunner) recapSucceeded(id string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.fails, id)
 }
 
 func (k recapFailKind) String() string {
@@ -313,35 +371,35 @@ var (
 // running turn due itself (recapInTurn); the count of entries stored. Nothing is stored once ctx ended: the database closes next, and the call is redone after the restart. An
 // archived session's run that read to the log's end and handled every stage closes its final pass; a run cut at
 // recapMaxChunks, a failure or the end of ctx leaves it open.
-func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) int {
-	fails := s.recapFailures(se.ID, se.RecapSeq)
+func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Session) int {
+	fails := r.recapFailures(se.ID, se.RecapSeq)
 	budget := helper.RecapDeltaRunes / (1 << min(fails.input, recapMaxShrink))
-	inTurn := recapInTurn(se, s.now().Add(-DefaultRecapEvery))
-	chunks, end, err := s.recapRead(ctx, api, se, budget, inTurn)
+	inTurn := recapInTurn(se, r.now().Add(-DefaultRecapEvery))
+	chunks, end, err := r.recapRead(ctx, api, se, budget, inTurn)
 	if ctx.Err() != nil {
 		return 0
 	}
 	if se.ArchivedAt != nil {
 		switch {
 		case errors.Is(err, flowdproto.ErrNotFound):
-			s.Log.Warn("session recap: log not found, final pass closed", "session", se.ID, "err", err)
-			s.recapClose(ctx, api, se.ID)
+			r.log.Warn("session recap: log not found, final pass closed", "session", se.ID, "err", err)
+			r.recapClose(ctx, api, se.ID)
 			return 0
 		case errors.Is(err, errRecapNoTurn) && end:
-			s.Log.Debug("session recap: nothing to recap, final pass closed", "session", se.ID,
+			r.log.Debug("session recap: nothing to recap, final pass closed", "session", se.ID,
 				"from", se.RecapSeq+1)
-			s.recapClose(ctx, api, se.ID)
+			r.recapClose(ctx, api, se.ID)
 			return 0
 		case err != nil:
 			// The stream ended before the log's end, failed or ran out of time: no fault of the input, read again,
 			// until the reads went through every pause.
 			if fails.reads+1 >= recapCloseAfterReads {
-				s.Log.Warn("session recap: log unreadable through every pause, final pass closed", "session", se.ID,
+				r.log.Warn("session recap: log unreadable through every pause, final pass closed", "session", se.ID,
 					"cursor", se.RecapSeq, "err", err)
-				s.recapClose(ctx, api, se.ID)
+				r.recapClose(ctx, api, se.ID)
 				return 0
 			}
-			s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
+			r.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
 			return 0
 		}
 	} else if (errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound)) &&
@@ -349,30 +407,30 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 		// Only the running turn lies past the cursor, and none of it is worth an entry yet (or flowd knows no log):
 		// the cursor stays, the next look waits an interval. The read itself worked (it reached the log's end, or
 		// flowd answered): it ends a row of failed reads, which no cursor move would prune here.
-		s.recapReadOK(se.ID, se.RecapSeq)
-		if err := s.Store.RecapPostpone(ctx, se.ID, se.RecapSeq, s.now()); err != nil {
-			s.recapStoreFailed(ctx, se.ID, err)
+		r.recapReadOK(se.ID, se.RecapSeq)
+		if err := r.store.RecapPostpone(ctx, se.ID, se.RecapSeq, r.now()); err != nil {
+			r.recapStoreFailed(ctx, se.ID, err)
 		}
 		return 0
 	} else if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
 		// Nothing up to turn_end_seq can ever be read (no turn.ended there, or flowd knows no such session or log);
 		// without the move the session would be read every pass.
-		s.Log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
+		r.log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
 			"from", se.RecapSeq+1, "to", se.TurnEndSeq, "err", err)
-		if _, err := s.Store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, se.TurnEndSeq, "", "",
-			s.now()); err != nil {
-			s.recapStoreFailed(ctx, se.ID, err)
+		if _, err := r.store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, se.TurnEndSeq, "", "",
+			r.now()); err != nil {
+			r.recapStoreFailed(ctx, se.ID, err)
 		}
-		s.recapSucceeded(se.ID)
+		r.recapSucceeded(se.ID)
 		return 0
 	}
 	if err != nil {
 		// flowd unreachable, the sandbox stopping, the read bound: no fault of the input. Counted, so a log that
 		// stays unreadable pauses instead of being asked for every minute.
-		s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
+		r.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
 		return 0
 	}
-	s.recapReadOK(se.ID, se.RecapSeq)
+	r.recapReadOK(se.ID, se.RecapSeq)
 	// The rest of a turn the last entry found running is never small: the recap would say the turn is under way for
 	// good. Its end item says how it ended. The last entry found it running when it ends inside the turn the cursor
 	// stands in: only a running slice or an archived tail ends mid-turn, never a finished turn. Most often it ends at
@@ -380,17 +438,17 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	// cursor a skip moved into a turn no entry ends in forces nothing: the rest is a stage like any.
 	forced := false
 	if len(chunks) > 0 && chunks[0].end != nil && chunks[0].to > se.RecapSeq {
-		entries, err := s.Store.RecapEntries(ctx, se.ID)
+		entries, err := r.store.RecapEntries(ctx, se.ID)
 		if err != nil {
-			s.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, err)
 			return 0
 		}
 		if len(entries) > 0 {
 			to := entries[len(entries)-1].ToSeq
 			forced = to == se.RecapSeq
 			if to > 0 && to < se.RecapSeq {
-				if forced, err = s.recapRanInTurn(ctx, api, se, to); err != nil {
-					s.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
+				if forced, err = r.recapRanInTurn(ctx, api, se, to); err != nil {
+					r.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
 					return 0
 				}
 			}
@@ -402,9 +460,8 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	}
 	skip := fails.input >= recapSkipAfter
 	archived := se.ArchivedAt != nil
-	now := s.now()
-	quiet := se.TurnStartedAt == nil &&
-		!se.LastActivityAt.After(now.Add(-cmp.Or(s.RecapQuiet, DefaultRecapQuiet)))
+	now := r.now()
+	quiet := se.TurnStartedAt == nil && !se.LastActivityAt.After(now.Add(-r.quiet))
 	after, recap := se.RecapSeq, se.Recap
 	stored, handled := 0, 0
 	for i, c := range chunks {
@@ -423,36 +480,36 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			// A small slice alone in a session still at work would be skipped for good; postpone it and pack it
 			// with what follows. A quiet session or one with turns left past this chunk keeps today's cursor move.
 			if !skip && !archived && !quiet && i == len(chunks)-1 && c.to >= se.TurnEndSeq {
-				if err := s.Store.RecapPostpone(ctx, se.ID, after, now); err != nil {
-					s.recapStoreFailed(ctx, se.ID, err)
+				if err := r.store.RecapPostpone(ctx, se.ID, after, now); err != nil {
+					r.recapStoreFailed(ctx, se.ID, err)
 				}
 				break
 			}
-			applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, "", "", now)
+			applied, err := r.store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, "", "", now)
 			if err != nil || !applied {
-				s.recapStoreFailed(ctx, se.ID, err)
+				r.recapStoreFailed(ctx, se.ID, err)
 				break
 			}
 			if skip {
-				s.Log.Warn("session recap: stage skipped after failing through every pause", "session", se.ID,
+				r.log.Warn("session recap: stage skipped after failing through every pause", "session", se.ID,
 					"from", after+1, "to", c.to)
-				s.recapSucceeded(se.ID)
+				r.recapSucceeded(se.ID)
 				skip = false
 			}
 			after = c.to
 			handled++
 			continue
 		}
-		entries, err := s.Store.RecapEntries(ctx, se.ID)
+		entries, err := r.store.RecapEntries(ctx, se.ID)
 		if err != nil {
-			s.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, err)
 			break
 		}
 		texts := make([]string, len(entries))
 		for i, e := range entries {
 			texts[i] = e.Text
 		}
-		res, ok := s.Recaps.Recap(ctx, se.ID, se.ProjectID, helper.RecapInput{Title: se.Title, Entries: texts,
+		res, ok := r.recapper.Recap(ctx, se.ID, se.ProjectID, helper.RecapInput{Title: se.Title, Entries: texts,
 			Delta: c.items, Recap: recap, Running: c.running})
 		if ctx.Err() != nil {
 			break
@@ -462,16 +519,16 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 			if res.InputFault {
 				kind = recapInputFault
 			}
-			s.recapFailed(se.ID, after, kind, errRecapNotUsed)
+			r.recapFailed(se.ID, after, kind, errRecapNotUsed)
 			break
 		}
 		next := nextRecap(recap, res)
-		applied, err := s.Store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, res.Entry, next, now)
+		applied, err := r.store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, res.Entry, next, now)
 		if err != nil || !applied { // applied false: another run wrote this delta, or the session was archived
-			s.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, err)
 			break
 		}
-		s.recapSucceeded(se.ID)
+		r.recapSucceeded(se.ID)
 		stored++
 		if next != "" {
 			recap = next
@@ -481,12 +538,12 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 	}
 	// Every chunk handled up to the log's end: the archived session's final pass is done.
 	if end && handled == len(chunks) && ctx.Err() == nil {
-		s.recapClose(ctx, api, se.ID)
+		r.recapClose(ctx, api, se.ID)
 	}
 	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
 	// removed again: the sidebar has dropped it already, and the Archived page reloads its list on that frame.
 	if stored > 0 {
-		s.Publish(ctx, se.ID)
+		r.publish(ctx, se.ID)
 	}
 	return stored
 }
@@ -494,20 +551,20 @@ func (s *Service) recapOne(ctx context.Context, api flowdproto.API, se Session) 
 // recapClose ends an archived session's final recap pass; its failure state goes with it, it is never due again.
 // A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new. Once
 // closed nothing reads the log any more: it is dropped through api (dropLogOf; a failure is left to Sweep).
-func (s *Service) recapClose(ctx context.Context, api flowdproto.API, id string) {
-	if err := s.Store.CloseRecap(ctx, id); err != nil {
-		s.recapStoreFailed(ctx, id, err)
+func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id string) {
+	if err := r.store.CloseRecap(ctx, id); err != nil {
+		r.recapStoreFailed(ctx, id, err)
 		return
 	}
-	s.recapSucceeded(id)
-	s.dropLogOf(ctx, api, id)
+	r.recapSucceeded(id)
+	r.dropLog(ctx, api, id)
 }
 
 // recapStoreFailed logs a store error (nil: another run wrote first, which is fine); neither counts as the model's
 // failure.
-func (s *Service) recapStoreFailed(ctx context.Context, id string, err error) {
+func (r *recapRunner) recapStoreFailed(ctx context.Context, id string, err error) {
 	if err != nil && ctx.Err() == nil {
-		s.Log.Warn("storing a session recap", "session", id, "err", err)
+		r.log.Warn("storing a session recap", "session", id, "err", err)
 	}
 }
 
@@ -537,7 +594,7 @@ func nextRecap(old string, res helper.RecapResult) string {
 // inTurn (a live turn due itself, recapInTurn) reads to stream.caught_up too, within recapReadWait, and packs the
 // events after the last turn.ended as a running turn up to the last seq read (recapFolder.running): the next run goes
 // on after it. A read cut off before caught_up keeps its finished turns only.
-func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session, budget int, inTurn bool) (
+func (r *recapRunner) recapRead(ctx context.Context, api flowdproto.API, se Session, budget int, inTurn bool) (
 	chunks []recapChunk, end bool, err error) {
 	archived := se.ArchivedAt != nil
 	toEnd := archived || inTurn
@@ -604,7 +661,7 @@ func (s *Service) recapRead(ctx context.Context, api flowdproto.API, se Session,
 // recapRanInTurn reads the log from seq to on up to the cursor: true when the event at to is no turn.ended and no
 // turn boundary (turn.ended, turn.started) follows up to the cursor, so an entry ending at to ended inside the turn the
 // cursor stands in. Within recapReadWait; only a skip of a running slice leaves an entry before the cursor in its turn.
-func (s *Service) recapRanInTurn(ctx context.Context, api flowdproto.API, se Session, to int64) (bool, error) {
+func (r *recapRunner) recapRanInTurn(ctx context.Context, api flowdproto.API, se Session, to int64) (bool, error) {
 	rctx, cancel := context.WithTimeout(ctx, recapReadWait)
 	defer cancel()
 	in := false
