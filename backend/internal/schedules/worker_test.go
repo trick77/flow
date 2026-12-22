@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 )
 
@@ -257,7 +258,7 @@ func (r *workerRig) end(tg Target, status string) {
 func (r *workerRig) endQuiet(tg Target, status string) {
 	r.t.Helper()
 	r.end(tg, status)
-	r.advance(doneQuiet)
+	r.advance(runs.DoneQuiet)
 }
 
 func (r *workerRig) report(tg Target, outcome, summary string) {
@@ -329,7 +330,7 @@ func TestPass_outcomes(t *testing.T) {
 		t.Fatalf("right after the turns' ends: %s", got)
 	}
 	r.sent()
-	r.advance(doneQuiet)
+	r.advance(runs.DoneQuiet)
 	r.pass()
 	if got := r.statuses(r.runs("sc1")[0]); got != "p1:changed p2:nothing p3:unreported p4:failed" {
 		t.Fatalf("after the quiet time: %s", got)
@@ -348,7 +349,7 @@ func TestPass_outcomes(t *testing.T) {
 		t.Errorf("unacknowledged %d, %v; want the changed run's set-aside session counted", v.Unacknowledged, err)
 	}
 	got := r.of(run, "p1")
-	if got.DurationMs == nil || *got.DurationMs != (10*time.Minute+doneQuiet).Milliseconds() || got.CostUSD == nil {
+	if got.DurationMs == nil || *got.DurationMs != (10*time.Minute+runs.DoneQuiet).Milliseconds() || got.CostUSD == nil {
 		t.Errorf("changed target %+v", got)
 	}
 	if failed := r.of(run, "p4"); failed.Error != CodeSessionFailed {
@@ -422,7 +423,7 @@ func TestPass_nothingWithWorkBecomesChanged(t *testing.T) {
 	}
 }
 
-// An archive that cannot be done now is tried again pass by pass, with no note; after maxArchiveTries the target
+// An archive that cannot be done now is tried again pass by pass, with no note; after runs.MaxArchiveTries the target
 // becomes changed and the owner is told once.
 func TestPass_archiveRetries(t *testing.T) {
 	r := newWorkerRig(t)
@@ -432,10 +433,10 @@ func TestPass_archiveRetries(t *testing.T) {
 	r.report(p1, OutcomeNothing, "Nothing to do.")
 	r.fs.archiveErr = lost(false)
 	r.endQuiet(p1, "done")
-	for range maxArchiveTries - 1 {
+	for range runs.MaxArchiveTries - 1 {
 		r.pass()
 	}
-	if got := target(t, r.st, p1.ID); got.Status != StatusNothing || got.ArchiveTries != maxArchiveTries-1 || len(r.sent()) != 0 {
+	if got := target(t, r.st, p1.ID); got.Status != StatusNothing || got.ArchiveTries != runs.MaxArchiveTries-1 || len(r.sent()) != 0 {
 		t.Fatalf("before the last try: %+v", got)
 	}
 	r.pass()
@@ -443,7 +444,7 @@ func TestPass_archiveRetries(t *testing.T) {
 	if got := target(t, r.st, p1.ID); got.Status != StatusChanged || got.ArchivePending {
 		t.Errorf("after the last try: %+v", got)
 	}
-	if n := r.sent(); len(n) != 1 || r.fs.archiveCalls != maxArchiveTries {
+	if n := r.sent(); len(n) != 1 || r.fs.archiveCalls != runs.MaxArchiveTries {
 		t.Errorf("%d notes, %d archive calls", len(n), r.fs.archiveCalls)
 	}
 }
@@ -600,7 +601,7 @@ func TestSessionEnded_withReconcileEndsOnce(t *testing.T) {
 	if got := target(t, r.st, p1.ID); got.Status != StatusChanged {
 		t.Fatalf("after the fast path: %+v", got)
 	}
-	r.advance(doneQuiet)
+	r.advance(runs.DoneQuiet)
 	r.pass()
 	if n := r.sent(); len(n) != 1 {
 		t.Fatalf("%d notes from the fast path and the reconcile, want 1", len(n))

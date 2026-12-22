@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
@@ -51,23 +52,14 @@ var ErrNoGate = errors.New("schedules: no helper model reads interval text")
 
 // Sessions is what the schedules need of the sessions area (*sessions.Service is one).
 type Sessions interface {
+	runs.Sessions
 	// CheckSettings checks the settings of the sessions a schedule starts and answers the effort they run at.
 	CheckSettings(provider, claudeAuth, model, effort, mode string) (runsAt string, err error)
 	// CreateForSchedule makes a target's session, idempotent by the target: its id.
 	CreateForSchedule(ctx context.Context, in sessions.ScheduleStart) (string, error)
-	// RunState reads a session; sessions.ErrNotFound for none.
-	RunState(ctx context.Context, id string) (sessions.RunState, error)
-	// RecoverScheduled has the agent's timers of a session read whose RunState does not know them (ScheduledKnown).
-	RecoverScheduled(ctx context.Context, id string)
-	MarkAllSeen(ctx context.Context, id string) error
-	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
-	ArchiveUnlessLoss(ctx context.Context, id string) error
 	// ArchiveUnlessLossIf is ArchiveUnlessLoss once may, asked of the session with its lock held, says yes;
 	// sessions.ErrKept for a no, the session untouched.
 	ArchiveUnlessLossIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
-	// SettleIf sets a session aside (the sidebar's Done shelf) once may, asked of the session with its lock held,
-	// says yes; sessions.ErrKept for a no, the session untouched.
-	SettleIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
 	// RetitleForSchedule gives name to the schedule's live sessions whose title is still the schedule's.
 	RetitleForSchedule(ctx context.Context, scheduleID, name string) error
 }
@@ -121,16 +113,16 @@ type Service struct {
 	working sync.WaitGroup
 	// closing: WaitSchedules began, no Namer call is started any more. Under mu.
 	closing bool
-	// kick wakes RunSchedules before its tick (a run the owner asked for); made on first use, under mu.
-	kick chan struct{}
+	// loop is when RunSchedules looks, woken before its tick by a run the owner asked for.
+	loop runs.Loop
 	// prunedAt is the last prune (zero: none yet), owned by the pass.
 	prunedAt time.Time
 
-	// mu guards Rand, kick and closing.
+	// mu guards Rand and closing.
 	mu sync.Mutex
-	// passing lets one pass run at a time; ending one run's end at a time (the failures count is read, then written);
-	// replacing one look at the sessions a later run replaces at a time; titling one syncTitles at a time.
-	passing, ending, replacing, titling sync.Mutex
+	// ending lets one run's end happen at a time (the failures count is read, then written); replacing one look at
+	// the sessions a later run replaces at a time; titling one syncTitles at a time.
+	ending, replacing, titling sync.Mutex
 }
 
 // TargetView is a target as the page shows it, with what its session says now.
@@ -314,7 +306,7 @@ func derivedName(prompt string) string {
 // syncTitles gives the schedule's name to the sessions it started: a run's session is created with the name as its
 // title, and the title follows the name from then on (sessions.Service.RetitleForSchedule: live sessions the owner
 // has not renamed). Every change of a name comes here after it is stored: the helper's name (askName), an update
-// (Update), and a target's start (start), whose create may have read the name just before another of them changed
+// (Update), and a target's start (area.Start), whose create may have read the name just before another of them changed
 // it. The name is read here, under a lock: of two changes one after the other, the sync that comes last gives the
 // name stored last, whichever was stored first. A failure is logged, not returned: the name is stored, and the next
 // change or the next start of a run brings the titles up again.
@@ -634,7 +626,7 @@ func (s *Service) runView(ctx context.Context, run Run) RunView {
 			st, err := s.Sessions.RunState(ctx, *t.SessionID)
 			switch {
 			case err == nil:
-				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && waits(st)
+				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && runs.Waits(st)
 			case !errors.Is(err, sessions.ErrNotFound) && ctx.Err() == nil:
 				s.log().Warn("schedules: reading a target's session", "session", *t.SessionID, "err", err)
 			}
@@ -674,7 +666,7 @@ func (s *Service) RunNow(ctx context.Context, id string) (RunView, error) {
 		return RunView{}, err
 	}
 	s.publish(id)
-	s.wake()
+	s.loop.Wake()
 	return s.runView(ctx, run), nil
 }
 

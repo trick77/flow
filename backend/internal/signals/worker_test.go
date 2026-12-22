@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
@@ -329,7 +330,7 @@ func (r *workerRig) end(t Target, status string) {
 func (r *workerRig) endQuiet(t Target, status string) {
 	r.t.Helper()
 	r.end(t, status)
-	r.advance(doneQuiet)
+	r.advance(runs.DoneQuiet)
 }
 
 func (r *workerRig) report(t Target, outcome, summary string) {
