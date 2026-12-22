@@ -200,20 +200,30 @@ against targeted escapes.
   from the worktree. Exception: an implementer or review session (see 6) has no worktree and works in the directory of the
   session that started it (its worktree, or its session directory with several or none), resolved again at each start;
   a build forked from its spec session likewise in the spec session's ("From a spec", "Fork").
+- **Claude models** are Claude Code's family aliases, `fable`, `opus`, `sonnet`, `haiku`, never a release's id: the
+  owner's rule is always the newest release, no version pinned anywhere (catalog, compositions, chat, signals, stored
+  sessions, schedules and defaults; migration 0095 moved the stored ids). Claude Code resolves an alias at each start,
+  so a session moves to a new release at its next start and that start's first request writes its prompt cache anew.
+  `turn.ended.models` names the release that ran (`claude-opus-5-5`): whatever holds a requested model against a
+  reported one compares families (`apitypes.SameModel`: the cost shares of subagents), and the usage baseline prices
+  Fable's newest release the rows report, else the newest llmwire knows (llmwire prices releases, not aliases). The
+  catalog and the pickers name the family ("Opus"); the session's model picker names the release its last ended turn
+  ran on ("Opus 5.5"), the usage views every reported release. OpenCode's ids stay as they are: they have no alias,
+  and MiMo's price is entered by hand per release.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Three
-  compositions, fixed, not configurable. All: the orchestrator runs on `claude-fable-5-2` (plans, briefs, checks,
-  commits), subagent `Explore` on `claude-sonnet-5-5` (search; tools Read, Grep, Glob, Bash); a
+  compositions, fixed, not configurable. All: the orchestrator runs on `fable` (plans, briefs, checks,
+  commits), subagent `Explore` on `sonnet` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
-  Claude Code's own `code-review` skill, run by a subagent `code-reviewer` on `claude-opus-5-5` that does nothing else:
+  Claude Code's own `code-review` skill, run by a subagent `code-reviewer` on `opus` that does nothing else:
   the skill runs on the model of whoever calls it (measured on Claude Code 2.1.341), and called by the orchestrator it
-  was 69 % of a session's Fable spend (three sessions, 19.12.2026); a subagent `acceptance-reviewer` on `claude-opus-5-5` (Read, Grep, Glob,
+  was 69 % of a session's Fable spend (three sessions, 19.12.2026); a subagent `acceptance-reviewer` on `opus` (Read, Grep, Glob,
   Bash) checks a build from a spec against it, defined only there. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
-  both on `claude-opus-5-5`. No role names an effort: each runs at its model's own (the orchestrator row at
+  both on `opus`. No role names an effort: each runs at its model's own (the orchestrator row at
   `default`), the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
   worktrees, and check the plan (see 6, "Implementer sessions", "Review sessions"), at the model's default effort; the
@@ -2506,7 +2516,7 @@ a time (`signal_settings.last_delivery_at` follows every push):
 A target is `pending` → `running` → one of `changed`, `nothing`, `unreported`, `failed`, or `unmatched` at once; it
 keeps the project's name and its release and deploy switch as they were at the start, and outlives both its project
 and its session. Its session is the owner's create with the one repository the signal names (never every repository
-of the project), Opus (the newest `claude-opus-*` of the provider table, Opus when it names none), mode `auto`,
+of the project), `opus` (its newest release, see "Claude models"), mode `auto`,
 title `Radar: <repo> <vuln id>[ +n]` (further distinct ids counted), first message the prompt below, and the first
 message's clientId `signal-<target id>`: a create cut off by a crash answers the session the first call made. Only
 these sessions load the MCP server the signal settings name (entered under Settings → MCP servers, active in no
