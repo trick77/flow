@@ -176,7 +176,7 @@ type Checks interface {
 	ListFlakyTests(w http.ResponseWriter, r *http.Request)
 }
 
-// Decisions is the decisions area: the decision model's readings at the course's transitions (shadow phase).
+// Decisions is the decisions area: the decision model's readings of the final replies of turns.
 type Decisions interface {
 	ListCourseDecisions(w http.ResponseWriter, r *http.Request)
 }

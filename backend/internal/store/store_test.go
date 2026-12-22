@@ -424,6 +424,64 @@ func TestMigration0095_claudeModelAliases(t *testing.T) {
 	}
 }
 
+// 0096 keeps the open_decision rows with their text, probability and times, and drops those of the other questions.
+func TestMigration0096_openDecisions(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0096")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
+		`INSERT INTO course_decisions (id, project_id, session_id, seq, question, kind, state, input, choice, confidence,
+				probabilities, expected, actual, asked_at, answered_at, acted_at)
+			VALUES (1, 'p1', 's', 3, 'mock_review_reply', 'spec', 'answered', 'blue', 'change', 0.9, '{"change":0.9}', 'mock',
+				'mock', '2026-12-14T09:00:00Z', '2026-12-14T09:00:01Z', '2026-12-14T09:05:00Z'),
+			(2, 'p1', 's', 4, 'unit_report', 'build', 'pending', 'done', '', NULL, '{}', '', '', '2026-12-14T09:01:00Z', NULL,
+				NULL),
+			(3, 'p1', 's', 5, 'scope_change', 'build', 'pending', 'csv', '', NULL, '{}', '', '', '2026-12-14T09:02:00Z', NULL,
+				NULL)`,
+		`INSERT INTO course_decisions (id, project_id, session_id, seq, question, kind, state, input, error_class,
+				probability, refused, expected, asked_at, answered_at)
+			VALUES (4, 'p1', 's', 4, 'open_decision', 'build', 'answered', 'A or B?', '', 0.93, 0, 'owner',
+				'2026-12-14T09:03:00Z', '2026-12-14T09:03:01Z'),
+			(7, 'p1', 's', 9, 'open_decision', 'spec', 'answered', 'x', '', NULL, 1, 'owner', '2026-12-14T09:04:00Z',
+				'2026-12-14T09:04:01Z'),
+			(8, 'p1', 't', 9, 'open_decision', 'build', 'failed', '', 'dropped', NULL, 0, '', '2026-12-14T09:05:00Z', NULL)`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var got string
+	if err := db.QueryRowContext(t.Context(), `SELECT group_concat(concat_ws('|', id, project_id, session_id, seq, kind,
+			state, input, error_class, coalesce(probability, '-'), refused, asked_at, coalesce(answered_at, '-')), char(10)
+			ORDER BY id) FROM course_decisions`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if want := `4|p1|s|4|build|answered|A or B?||0.93|0|2026-12-14T09:03:00Z|2026-12-14T09:03:01Z
+7|p1|s|9|spec|answered|x||-|1|2026-12-14T09:04:00Z|2026-12-14T09:04:01Z
+8|p1|t|9|build|failed||dropped|-|0|2026-12-14T09:05:00Z|-`; got != want {
+		t.Errorf("rows:\n%s\nwant:\n%s", got, want)
+	}
+	// The event is the key now, and the rows still go with their project.
+	insert := `INSERT INTO course_decisions (project_id, session_id, seq, kind, state, asked_at)
+		VALUES ('p1', 's', 4, 'build', 'pending', '2026-12-14T10:00:00Z')`
+	if _, err := db.ExecContext(t.Context(), insert); err == nil {
+		t.Error("a second row for one event was accepted")
+	}
+	if _, err := db.ExecContext(t.Context(), `DELETE FROM projects WHERE id = 'p1'`); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM course_decisions`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d rows after their project's deletion, %v", n, err)
+	}
+}
+
 // 0087 and 0088 keep the sessions and worktrees there are: nothing counted as queued, the worktree without its pull
 // request columns.
 func TestMigration0088_keepsWorktrees(t *testing.T) {

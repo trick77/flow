@@ -43,11 +43,10 @@ func (r *rows) RecordHelperCall(_ context.Context, c metering.HelperCall) error 
 	return nil
 }
 
-var pick = Question{Name: "state", Instructions: "Which?", Choices: []Option{{Value: "a"}, {Value: "b"}}}
 var holds = Question{Name: "open", Instructions: "Does it?"}
 
 func TestBody(t *testing.T) {
-	b, err := Body(pick, "  text with Bearer abcdefghijklmnopqrstuvwxyz0123456789  ")
+	b, err := Body(holds, "  text with Bearer abcdefghijklmnopqrstuvwxyz0123456789  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,14 +55,13 @@ func TestBody(t *testing.T) {
 		Input     string `json:"input"`
 		Questions []struct {
 			Name, Type, Instructions string
-			Choices                  []Option
 		} `json:"questions"`
 	}
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Model != Model || len(got.Questions) != 1 || got.Questions[0].Type != "choice" ||
-		got.Questions[0].Name != "state" || len(got.Questions[0].Choices) != 2 {
+	if got.Model != Model || len(got.Questions) != 1 || got.Questions[0].Type != "predicate" ||
+		got.Questions[0].Name != "open" || got.Questions[0].Instructions != "Does it?" {
 		t.Errorf("body = %s", b)
 	}
 	if strings.Contains(got.Input, "abcdefghijklmnop") || !strings.HasPrefix(got.Input, "text with") {
@@ -72,32 +70,30 @@ func TestBody(t *testing.T) {
 	// A long text keeps its start and its end, where a report puts its conclusion.
 	b, _ = Body(holds, "START"+strings.Repeat("ä", InputRunes)+"2 tests still fail")
 	_ = json.Unmarshal(b, &got)
-	if got.Questions[0].Type != "predicate" || len([]rune(got.Input)) != InputRunes ||
-		!strings.HasPrefix(got.Input, "START") || !strings.HasSuffix(got.Input, "2 tests still fail") ||
-		!strings.Contains(got.Input, cutMark) {
-		t.Errorf("predicate body: type %q, %d runes", got.Questions[0].Type, len([]rune(got.Input)))
+	if len([]rune(got.Input)) != InputRunes || !strings.HasPrefix(got.Input, "START") ||
+		!strings.HasSuffix(got.Input, "2 tests still fail") || !strings.Contains(got.Input, cutMark) {
+		t.Errorf("long input: %d runes", len([]rune(got.Input)))
 	}
 }
 
-func TestAskChoice(t *testing.T) {
-	f := &fakeCaller{reply: `{"answers":[{"name":"state","type":"choice","choice":"b","confidence":0.9,
-		"probabilities":[{"value":"a","probability":0.1},{"value":"b","probability":0.9}]}],
+func TestAsk(t *testing.T) {
+	f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"predicate","probability":0.73}],
 		"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":150,"cache_write_tokens":50},
 		"output_tokens":0,"total_tokens":1000}}`}
 	m := &rows{}
 	c := &Client{Caller: f, Meter: m}
-	a, err := c.Ask(context.Background(), "unit_report", "s1", "p1", pick, "x")
+	a, err := c.Ask(context.Background(), "open_decision", "s1", "p1", holds, "x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.route != "/decisions" || a.Choice != "b" || a.Confidence != 0.9 || a.Probabilities["a"] != 0.1 {
+	if f.route != "/decisions" || a.Probability != 0.73 || a.Refused {
 		t.Errorf("route %q, answer %+v", f.route, a)
 	}
 	if len(m.list) != 1 {
 		t.Fatalf("%d rows", len(m.list))
 	}
 	r := m.list[0]
-	if r.Task != "unit_report" || *r.SessionID != "s1" || r.ProjectID != "p1" || r.Provider != Provider ||
+	if r.Task != "open_decision" || *r.SessionID != "s1" || r.ProjectID != "p1" || r.Provider != Provider ||
 		r.Model != Model || r.Outcome != metering.HelperOK || *r.PromptTokens != 1000 || r.InputTokens != 800 ||
 		*r.CacheReadTokens != 150 || *r.CacheWriteTokens != 50 || r.OutputTokens != 0 {
 		t.Errorf("row = %+v", r)
@@ -107,18 +103,10 @@ func TestAskChoice(t *testing.T) {
 	}
 }
 
-func TestAskPredicate(t *testing.T) {
-	f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"predicate","probability":0.73}],"usage":{"input_tokens":10}}`}
-	a, err := (&Client{Caller: f}).Ask(context.Background(), "open_decision", "", "p", holds, "x")
-	if err != nil || a.Probability != 0.73 {
-		t.Errorf("answer %+v, err %v", a, err)
-	}
-}
-
 func TestAskRefusal(t *testing.T) {
-	f := &fakeCaller{reply: `{"answers":[{"name":"state","type":"refusal"}],"usage":{"input_tokens":10}}`}
+	f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"refusal"}],"usage":{"input_tokens":10}}`}
 	m := &rows{}
-	a, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", pick, "x")
+	a, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x")
 	if err != nil || !a.Refused {
 		t.Errorf("answer %+v, err %v", a, err)
 	}
@@ -130,18 +118,13 @@ func TestAskRefusal(t *testing.T) {
 func TestAskUnusable(t *testing.T) {
 	for name, reply := range map[string]string{
 		"no json":          `nope`,
-		"other question":   `{"answers":[{"name":"x","type":"choice","choice":"a","confidence":1}]}`,
-		"value not asked":  `{"answers":[{"name":"state","type":"choice","choice":"c","confidence":1}]}`,
+		"other question":   `{"answers":[{"name":"x","type":"predicate","probability":1}]}`,
 		"no answers":       `{"answers":[]}`,
 		"probability > 1":  `{"answers":[{"name":"open","type":"predicate","probability":1.5}]}`,
 		"probability gone": `{"answers":[{"name":"open","type":"predicate"}]}`,
 	} {
-		q := pick
-		if strings.Contains(name, "probability") {
-			q = holds
-		}
 		m := &rows{}
-		_, err := (&Client{Caller: &fakeCaller{reply: reply}, Meter: m}).Ask(context.Background(), "t", "", "p", q, "x")
+		_, err := (&Client{Caller: &fakeCaller{reply: reply}, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x")
 		if !errors.Is(err, ErrUnusable) {
 			t.Errorf("%s: err %v", name, err)
 		}
@@ -154,7 +137,7 @@ func TestAskUnusable(t *testing.T) {
 func TestAskFailure(t *testing.T) {
 	m := &rows{}
 	f := &fakeCaller{err: &llmwire.APIError{StatusCode: 503, Class: llmwire.ErrUpstream}}
-	if _, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", pick, "x"); err == nil {
+	if _, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x"); err == nil {
 		t.Fatal("no error")
 	}
 	if r := m.list[0]; r.Outcome != metering.HelperError || r.ErrorClass != "upstream" || r.CostUSD != nil {
@@ -165,7 +148,7 @@ func TestAskFailure(t *testing.T) {
 	defer dcancel()
 	m = &rows{}
 	f = &fakeCaller{err: context.DeadlineExceeded}
-	_, _ = (&Client{Caller: f, Meter: m}).Ask(dctx, "t", "", "p", pick, "x")
+	_, _ = (&Client{Caller: f, Meter: m}).Ask(dctx, "t", "", "p", holds, "x")
 	if len(m.list) != 1 || m.list[0].ErrorClass != "timeout" {
 		t.Errorf("timed out call: rows %+v", m.list)
 	}
@@ -174,7 +157,7 @@ func TestAskFailure(t *testing.T) {
 	cancel()
 	m = &rows{}
 	f = &fakeCaller{err: context.Canceled}
-	_, _ = (&Client{Caller: f, Meter: m}).Ask(ctx, "t", "", "p", pick, "x")
+	_, _ = (&Client{Caller: f, Meter: m}).Ask(ctx, "t", "", "p", holds, "x")
 	if len(m.list) != 0 {
 		t.Errorf("cancelled call metered: %+v", m.list)
 	}

@@ -1,5 +1,5 @@
-// Package decide asks OpenAI's Decisions API (POST /v1/decisions) one typed question about a piece of text: a choice
-// among values or a predicate's probability. Flow uses it to read free text at the course's transitions
+// Package decide asks OpenAI's Decisions API (POST /v1/decisions) one yes/no question (a predicate, in its words)
+// about a piece of text: the answer is the probability of a yes. Flow reads the final reply of a turn with it
 // (internal/decisions). Every call is metered as a helper call. Built in Flow first; it moves to llmwire once its shape
 // is known and a second app wants it.
 package decide
@@ -39,30 +39,20 @@ const inputUSDPerToken = 0.10 / 1e6
 // meterTimeout bounds the metering write after a call, as helper's does.
 const meterTimeout = 5 * time.Second
 
-// InputRunes caps the text one call sends: a message, a report or an agent's final reply, never a whole log.
+// InputRunes caps the text one call sends: an agent's final reply, never a whole log.
 const InputRunes = 6000
 
-// Option is one value of a choice.
-type Option struct {
-	Value       string `json:"value"`
-	Description string `json:"description,omitempty"`
-}
-
-// Question is what one call asks. Choices set: a choice among them; none: a predicate.
+// Question is what one call asks, answered with yes or no.
 type Question struct {
 	Name         string
 	Instructions string
-	Choices      []Option
 }
 
-// Answer is the API's answer to a Question. For a choice: Choice, Probabilities per value and Confidence. For a
-// predicate: Probability that it holds. Refused: the model declined, nothing else is set.
+// Answer is the API's answer to a Question: the Probability of a yes. Refused: the model declined, nothing else is
+// set.
 type Answer struct {
-	Choice        string
-	Probabilities map[string]float64
-	Confidence    float64
-	Probability   float64
-	Refused       bool
+	Probability float64
+	Refused     bool
 }
 
 // Meter records a call; *metering.Recorder is one.
@@ -107,23 +97,16 @@ type request struct {
 }
 
 type questionDTO struct {
-	Name         string   `json:"name"`
-	Type         string   `json:"type"`
-	Instructions string   `json:"instructions"`
-	Choices      []Option `json:"choices,omitempty"`
+	Name         string `json:"name"`
+	Type         string `json:"type"`
+	Instructions string `json:"instructions"`
 }
 
 type response struct {
 	Answers []struct {
-		Name          string   `json:"name"`
-		Type          string   `json:"type"`
-		Choice        string   `json:"choice"`
-		Probability   *float64 `json:"probability"`
-		Confidence    float64  `json:"confidence"`
-		Probabilities []struct {
-			Value       string  `json:"value"`
-			Probability float64 `json:"probability"`
-		} `json:"probabilities"`
+		Name        string   `json:"name"`
+		Type        string   `json:"type"`
+		Probability *float64 `json:"probability"`
 	} `json:"answers"`
 	// As the API answered on 2026-12-14: input_tokens, and the cache counts in input_tokens_details.
 	Usage struct {
@@ -138,9 +121,6 @@ type response struct {
 // Body is the request Ask sends for q about input: input redacted and cut to InputRunes.
 func Body(q Question, input string) ([]byte, error) {
 	d := questionDTO{Name: q.Name, Type: "predicate", Instructions: q.Instructions}
-	if len(q.Choices) > 0 {
-		d.Type, d.Choices = "choice", q.Choices
-	}
 	return json.Marshal(request{Model: Model, Input: Text(input), Questions: []questionDTO{d}})
 }
 
@@ -225,30 +205,12 @@ func parse(raw json.RawMessage, q Question) (Answer, usage, error) {
 		switch {
 		case x.Type == "refusal":
 			return Answer{Refused: true}, u, nil
-		case len(q.Choices) > 0:
-			if !hasValue(q.Choices, x.Choice) {
-				return Answer{}, u, ErrUnusable
-			}
-			a := Answer{Choice: x.Choice, Confidence: x.Confidence, Probabilities: map[string]float64{}}
-			for _, p := range x.Probabilities {
-				a.Probabilities[p.Value] = p.Probability
-			}
-			return a, u, nil
 		case x.Probability != nil && *x.Probability >= 0 && *x.Probability <= 1:
 			return Answer{Probability: *x.Probability}, u, nil
 		}
 		return Answer{}, u, ErrUnusable
 	}
 	return Answer{}, u, ErrUnusable
-}
-
-func hasValue(opts []Option, v string) bool {
-	for _, o := range opts {
-		if o.Value == v {
-			return true
-		}
-	}
-	return false
 }
 
 func (c *Client) now() time.Time {

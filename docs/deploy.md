@@ -305,6 +305,12 @@ encrypted for the browser; the push service sees the endpoint, the size and the 
 owner turns notifications on for a device. It needs egress to those hosts on 443, and to each deploy server's URL
 ("Deploy servers") once one is registered.
 
+## Decision model
+
+Optional. `LLMWIRE_OPENAI_API_KEY` lets OpenAI's Decisions API (`gpt-6-luna`) read the final reply of each turn (up to
+6000 characters, redacted), so a session whose reply leaves a decision to you shows "asks you"; without the key no
+session does, and the start-up log says `decision model off`.
+
 ## Previews
 
 A session's dev server is opened from Flow at `https://preview-<12 hex>-<port>.<BACKEND_PREVIEW_DOMAIN>`
