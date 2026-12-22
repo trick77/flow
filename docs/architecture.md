@@ -207,8 +207,8 @@ against targeted escapes.
   `turn.ended.models` names the release that ran (`claude-opus-5-5`): whatever holds a requested model against a
   reported one compares families (`apitypes.SameModel`: the cost shares of subagents), and the usage baseline prices
   Fable's newest release the rows report, else the newest llmwire knows (llmwire prices releases, not aliases). The
-  catalog and the pickers name the family ("Opus"); the session's model picker names the release its last ended turn
-  ran on ("Opus 5.5"), the usage views every reported release. OpenCode's ids stay as they are: they have no alias,
+  catalog and every picker, a running session's too, name the family ("Opus"), never a release (owner's call); the
+  usage views name every reported release ("Opus 5.5"). OpenCode's ids stay as they are: they have no alias,
   and MiMo's price is entered by hand per release.
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row

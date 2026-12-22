@@ -14,7 +14,7 @@ import type {
 } from "../api/types.gen";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { Icon } from "../shell/Icon";
-import { aboveCap, modelLabel, ranLabel } from "./catalog";
+import { aboveCap, modelLabel } from "./catalog";
 import { modeHintKey, modeKeys } from "./modes";
 import { Picker, type PickerOption } from "./Picker";
 
@@ -96,7 +96,6 @@ export function SessionPickers({
   composition,
   kind,
   model,
-  ran,
   mode,
   modeCap,
   fromSpec = false,
@@ -109,8 +108,6 @@ export function SessionPickers({
   composition?: string;
   kind?: SessionKind;
   model: string;
-  // The models the last ended turn ran on (Folded.ran).
-  ran?: readonly string[];
   mode: PermissionMode;
   modeCap?: PermissionMode;
   fromSpec?: boolean;
@@ -123,11 +120,9 @@ export function SessionPickers({
   const agentName = useAgentName();
   const shownModel = pending.model ?? model;
   const shownMode = pending.mode ?? mode;
-  // A pending change names the family: it has not run yet.
-  const label =
-    pending.model === undefined
-      ? ranLabel(catalog, provider, shownModel, ran)
-      : modelLabel(catalog, provider, shownModel);
+  // A Claude model names its family, never the release it ran on (owner's
+  // rule: the picker shows the family).
+  const label = modelLabel(catalog, provider, shownModel);
 
   const busy = settingsBusy(pending);
   const spec = kind === "spec";

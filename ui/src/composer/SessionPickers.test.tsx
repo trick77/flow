@@ -101,7 +101,7 @@ describe("SessionPickers", () => {
     return props;
   }
 
-  it("names an alias by the release its last turn ran on", () => {
+  it("names an alias by its family, never the release", () => {
     const aliases: AgentCatalog = {
       ...catalog,
       providers: [
@@ -117,15 +117,6 @@ describe("SessionPickers", () => {
     view({ model: "opus", catalog: aliases });
     expect(screen.getByRole("button", { name: /Opus/ })).not.toHaveTextContent(
       "Opus 5",
-    );
-    cleanup();
-    view({
-      model: "opus",
-      catalog: aliases,
-      ran: ["claude-sonnet-5-5", "claude-opus-5-5"],
-    });
-    expect(screen.getByRole("button", { name: /Opus/ })).toHaveTextContent(
-      "Opus 5.5",
     );
   });
 

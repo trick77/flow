@@ -151,26 +151,6 @@ export function modelLabel(
   );
 }
 
-// ranLabel names a session's model by the release it last ran on: an alias
-// (opus) with a release of its family among ran is that release's name
-// ("Opus 5.5"), anything else modelLabel.
-export function ranLabel(
-  catalog: AgentCatalog | undefined,
-  provider: Provider,
-  model: string,
-  ran: readonly string[] | undefined,
-): string {
-  const family = claudeFamily(model);
-  if (family === model) {
-    const release = ran?.find(
-      (r) => claudeFamily(r) === family && r !== family,
-    );
-    const label = release && releaseLabel(release);
-    if (label) return label;
-  }
-  return modelLabel(catalog, provider, model);
-}
-
 // capabilitiesOf is what a provider declares it can do; undefined while the
 // catalog is not loaded or does not list it.
 export function capabilitiesOf(

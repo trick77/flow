@@ -1788,7 +1788,6 @@ function MainView({
           background={!down && folded.lateWork}
           shellRunning={shown.shellRunning}
           context={folded.context}
-          ran={folded.ran}
           compactions={folded.compactions}
           compactedNow={folded.compactedNow}
           backgroundTasks={backgroundTasks}
