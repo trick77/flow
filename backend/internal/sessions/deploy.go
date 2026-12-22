@@ -15,7 +15,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
-// Deployer is what the deploy tool asks: the deploy servers (*deploy.Service). Flow talks to the agents; their
+// Deployer is what the deploy tools ask: the deploy servers (*deploy.Service). Flow talks to the agents; their
 // tokens never reach a sandbox.
 type Deployer interface {
 	// Any reports whether a deploy server is registered.
@@ -53,7 +53,7 @@ const (
 const (
 	deployNoServer  = "no deploy server is registered"
 	deployNoTarget  = "no target of this project runs on a deploy server"
-	deployStillRuns = "still running: call deploy with server and id to read the result"
+	deployStillRuns = "still running: read the result with deploy_status (server and id)"
 )
 
 // deployOffered reports whether the tool server of a session no session started offers deploy: a deploy server is
@@ -77,7 +77,7 @@ func (s *Service) deployOffered(ctx context.Context) bool {
 // send for the inventory's full askTimeout. The lookup goes on behind it and answers the next start.
 const deployTargetWait = 3 * time.Second
 
-// deployTargeted reports whether a project has a target on a registered deploy server, as the deploy tool's target
+// deployTargeted reports whether a project has a target on a registered deploy server, as deploy_status's target
 // list reads them (deployTargets): only then may the owner's go reach a deploy (SessionSpec.DeployTarget). A server
 // that cannot be asked counts as none, as does a failed read.
 func (s *Service) deployTargeted(ctx context.Context, projectID string) bool {
@@ -116,8 +116,9 @@ func (s *Service) controlDeploy(ctx context.Context, r flowdproto.ControlRequest
 	return flowdproto.DeployReply{Text: text}, nil
 }
 
-// deploy is the deploy tool's answer to request r of caller's: a run's status (ID), a deploy followed to its end or
-// for deployWait (Project or Service), else the project's targets.
+// deploy is the answer to request r of caller's, which the tools deploy and deploy_status both send: a run's status
+// (ID; deploy_status), a deploy followed to its end or for deployWait (Project or Service; deploy), else the
+// project's targets (deploy_status).
 func (s *Service) deploy(ctx context.Context, r flowdproto.ControlRequest, caller Session, in flowdproto.Deploy) (
 	string, error) {
 	switch {
@@ -206,8 +207,8 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 
 // signalDeployed tells the signals area of a signal session's deploy that ended in StateDone (SignalDeployed). Only
 // a run the session's own deploy request started counts: one deployAndWait followed to its end (own), and one its
-// status call read done when this session started it. `deploy` without arguments lists each target's last run, and
-// an old run read there must not mark the signal deployed.
+// status call read done when this session started it. `deploy_status` without arguments lists each target's last
+// run, and an old run read there must not mark the signal deployed.
 func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy.Run, own bool) {
 	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !run.Ended() || run.State != deploy.StateDone {
 		return

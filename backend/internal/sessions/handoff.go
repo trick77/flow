@@ -23,9 +23,8 @@ const (
 // New session form would pick. Only a turn the owner's own message started may ask for it.
 func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in flowdproto.ChildCreate) (
 	flowdproto.ChildInfo, error) {
-	if in.Role != "" || in.Provider != "" || in.Model != "" || in.Mode != "" {
-		return flowdproto.ChildInfo{}, refuse("leave role, provider, model and mode out: Flow picks them for the " +
-			"owner's session")
+	if in.Role != "" || in.Mode != "" {
+		return flowdproto.ChildInfo{}, refuse("leave role and mode out: Flow picks them for the owner's session")
 	}
 	if in.Kind != string(apitypes.SessionKindSpec) && in.Kind != string(apitypes.SessionKindBuild) {
 		return flowdproto.ChildInfo{}, refuse("unknown kind %s", in.Kind)
