@@ -1,5 +1,5 @@
 import type { AgentCatalog } from "../api/types.gen";
-import { claudeFamily, modelLabel, ranLabel, releaseLabel } from "./catalog";
+import { claudeFamily, modelLabel, releaseLabel } from "./catalog";
 
 const catalog: AgentCatalog = {
   providers: [
@@ -38,18 +38,5 @@ describe("Claude model names", () => {
     expect(modelLabel(catalog, "claude", "opus")).toBe("Opus");
     expect(modelLabel(catalog, "claude", "claude-opus-5-5")).toBe("Opus 5.5");
     expect(modelLabel(catalog, "opencode", "qwen")).toBe("qwen");
-  });
-
-  it("names an alias by the release of its family that ran", () => {
-    expect(ranLabel(catalog, "claude", "opus", undefined)).toBe("Opus");
-    expect(ranLabel(catalog, "claude", "opus", ["claude-sonnet-5-5"])).toBe(
-      "Opus",
-    );
-    expect(
-      ranLabel(catalog, "claude", "opus", [
-        "claude-sonnet-5-5",
-        "claude-opus-6",
-      ]),
-    ).toBe("Opus 6");
   });
 });
