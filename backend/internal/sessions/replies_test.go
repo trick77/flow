@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"iter"
 	"strings"
 	"testing"
 	"time"
@@ -241,6 +242,105 @@ func TestPeerSend_planToAuto(t *testing.T) {
 	if ms := messagesIn(t, r, "target", "req-1"); len(ms) != 1 || ms[0].Origin != event.MessageOriginPeerSession {
 		t.Errorf("messages %+v", ms)
 	}
+}
+
+// A session switched to plan messages one it started in auto only in the owner's turn; in auto itself, in any turn.
+func TestStartedSend_planToAuto(t *testing.T) {
+	r, par := reportRows(t, "kid")
+	r.sb.api.Script = holdScript(t)
+	setMode := func(mode string) {
+		t.Helper()
+		if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET mode = ? WHERE id = ?`,
+			mode, par); err != nil {
+			t.Fatal(err)
+		}
+	}
+	say(t, r, par, "hold peer", event.MessageOriginPeerSession)
+	if _, err := send(t, r, "auto", par, "kid", "x"); err != nil {
+		t.Errorf("caller in auto: %v", err)
+	}
+	setMode("plan")
+	_, err := send(t, r, "foreign", par, "kid", "x")
+	failsWith(t, "not the owner's turn", err, apitypes.ErrorCodeForbidden)
+	if ms := messagesIn(t, r, "kid", "foreign"); len(ms) != 0 {
+		t.Errorf("messages %+v", ms)
+	}
+	// Sent before the change, asked again after it: the message is there, so it is no refusal.
+	if _, err := send(t, r, "auto", par, "kid", "x"); err != nil {
+		t.Errorf("sent again: %v", err)
+	}
+	if ms := messagesIn(t, r, "kid", "auto"); len(ms) != 1 {
+		t.Errorf("sent again: messages %+v", ms)
+	}
+	release(t, r, par, "hold peer")
+	say(t, r, par, "hold owner", event.MessageOriginUser)
+	if _, err := send(t, r, "owner", par, "kid", "x"); err != nil {
+		t.Errorf("owner's turn: %v", err)
+	}
+}
+
+// The caller's log says which mode it runs in, not its row, which may still show the one before the change.
+func TestStartedSend_modeFromLog(t *testing.T) {
+	r, par := reportRows(t, "kid")
+	r.sb.api.Script = holdScript(t)
+	say(t, r, par, "hold peer", event.MessageOriginPeerSession)
+	set := func(id string, mode event.PermissionMode) {
+		t.Helper()
+		if _, err := r.svc.Command(t.Context(), par, id, event.CmdSettingsSet, event.SettingsSet{Mode: mode}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("to-plan", event.PermissionModePlan)
+	if m := row(t, r, par).Mode; m != "auto" {
+		t.Fatalf("row's mode %s: nothing follows it", m)
+	}
+	_, err := send(t, r, "in plan", par, "kid", "x")
+	failsWith(t, "in plan by its log", err, apitypes.ErrorCodeForbidden)
+	set("to-auto", event.PermissionModeAuto)
+	if _, err := send(t, r, "in auto", par, "kid", "x"); err != nil {
+		t.Errorf("back in auto: %v", err)
+	}
+}
+
+// logDown answers a read of session down's log with an error.
+type logDown struct {
+	*flowdfake.Fake
+	down string
+}
+
+func (l logDown) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	if id == l.down {
+		return func(yield func(event.Event, error) bool) { yield(event.Event{}, flowdproto.ErrUnavailable) }
+	}
+	return l.Fake.Events(ctx, id, after)
+}
+
+// A caller whose log cannot be read counts as in plan. A target whose log cannot be read is no refusal: nobody knows
+// whether an earlier try reached it. One still queued there did.
+func TestStartedSend_logDown(t *testing.T) {
+	r, par := reportRows(t, "kid")
+	r.sb.api.Script = holdScript(t)
+	say(t, r, par, "hold peer", event.MessageOriginPeerSession)
+	say(t, r, "kid", "hold kid", event.MessageOriginUser)
+	if _, err := send(t, r, "queued", par, "kid", "x"); err != nil {
+		t.Fatal(err)
+	}
+	if ms := messagesIn(t, r, "kid", "queued"); len(ms) != 0 {
+		t.Fatalf("not queued: %+v", ms)
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: logDown{r.sb.api, par}}
+	_, err := send(t, r, "new", par, "kid", "x")
+	failsWith(t, "caller's log down", err, apitypes.ErrorCodeForbidden)
+	if _, err := send(t, r, "queued", par, "kid", "x"); err != nil {
+		t.Errorf("queued, sent again: %v", err)
+	}
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: logDown{r.sb.api, "kid"}}
+	if _, err := r.svc.Command(t.Context(), par, "to-plan", event.CmdSettingsSet,
+		event.SettingsSet{Mode: event.PermissionModePlan}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = send(t, r, "new", par, "kid", "x")
+	failsWith(t, "target's log down", err, apitypes.ErrorCodeSandboxUnavailable)
 }
 
 // A schedule's or signal's session has no owner turn in the turn its creating message starts; a later owner message
