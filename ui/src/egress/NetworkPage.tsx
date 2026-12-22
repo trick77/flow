@@ -72,8 +72,8 @@ const matches = (q: string, ...texts: (string | undefined)[]) =>
 // (Built-in). One list for the whole sandbox: a project is only the one that
 // asked first. rev changes with the app stream's network questions,
 // descriptions and unseen hosts: each change reads the lists again. The page
-// opens on Unapproved when it has unseen hosts; that tab shown in a visible
-// window marks them seen.
+// opens on Unapproved, its first tab; that tab shown in a visible window
+// marks its hosts seen.
 export function NetworkPage({
   projects,
   rev = 0,
@@ -88,7 +88,7 @@ export function NetworkPage({
   const { t } = useTranslation("egress");
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<ErrorCode | null>(null);
-  const [tab, setTab] = useState<Tab>("allowed");
+  const [tab, setTab] = useState<Tab>("unapproved");
   const [filter, setFilter] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -96,8 +96,6 @@ export function NetworkPage({
   // Reads come in quick succession (egress.described, own changes): only
   // the newest one's answer counts, an older one never overwrites it.
   const generation = useRef(0);
-  // started: the first answer picked the tab; later ones never switch it.
-  const started = useRef(false);
   const load = useCallback(() => {
     const gen = ++generation.current;
     Promise.all([
@@ -110,10 +108,6 @@ export function NetworkPage({
         if (gen !== generation.current) return;
         setData({ overview, rules, log, unapproved });
         setError(null);
-        if (!started.current) {
-          started.current = true;
-          setTab(unapproved.unseen > 0 ? "unapproved" : "allowed");
-        }
       },
       (err: unknown) => {
         if (gen === generation.current) setError(errorCode(err));

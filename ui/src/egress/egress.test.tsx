@@ -420,9 +420,17 @@ describe("NetworkPage", () => {
       ...more,
     });
 
+  // The page opens on Unapproved; the rule tests start on Allowed. Shown,
+  // Unapproved posts its seen mark: the tests count only rule posts.
+  const openAllowed = async () =>
+    fireEvent.click(await screen.findByRole("tab", { name: /Allowed/ }));
+  const isRulePost = (c: FetchCall) =>
+    c.method === "POST" && c.url === "/api/egress/rules";
+
   it("removes behind a confirm and adds by hand", async () => {
     const calls = routes();
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await openAllowed();
     const row = (await screen.findByText("api.stripe.com")).closest("tr")!;
     fireEvent.click(
       within(row).getByRole("button", { name: "Remove api.stripe.com" }),
@@ -448,12 +456,10 @@ describe("NetworkPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: en.allow }));
     await waitFor(() => expect(host).toHaveValue(""));
-    expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual(
-      [
-        { pattern: "bad.example", verdict: "allow" },
-        { pattern: "ok.example", verdict: "allow", port: 8443 },
-      ],
-    );
+    expect(calls.filter(isRulePost).map((c) => c.body)).toEqual([
+      { pattern: "bad.example", verdict: "allow" },
+      { pattern: "ok.example", verdict: "allow", port: 8443 },
+    ]);
   });
 
   it("merges sibling rules into their pattern, on their verdict's tab only", async () => {
@@ -472,14 +478,15 @@ describe("NetworkPage", () => {
       "POST /api/egress/rules": json(201, rules[0]),
     });
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await openAllowed();
     await screen.findByText("api.stripe.com");
     const line = screen.getByText("sa*.blob.example.net").closest("div")!;
     expect(line).toHaveTextContent("6 rules fit");
     fireEvent.click(within(line).getByRole("button", { name: en.merge }));
     await waitFor(() =>
-      expect(
-        calls.filter((c) => c.method === "POST").map((c) => c.body),
-      ).toEqual([{ pattern: "sa*.blob.example.net", verdict: "allow" }]),
+      expect(calls.filter(isRulePost).map((c) => c.body)).toEqual([
+        { pattern: "sa*.blob.example.net", verdict: "allow" },
+      ]),
     );
     fireEvent.click(screen.getByRole("tab", { name: /Blocked 2/ }));
     expect(screen.queryByText("sa*.blob.example.net")).toBeNull();
@@ -488,6 +495,7 @@ describe("NetworkPage", () => {
   it("refuses an IPv6 net and a bad port before sending a block", async () => {
     const calls = routes();
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await openAllowed();
     await screen.findByText("api.stripe.com");
     fireEvent.click(screen.getByRole("tab", { name: /Blocked 2/ }));
     expect(screen.getByText("paste.rs")).toBeInTheDocument();
@@ -505,20 +513,19 @@ describe("NetworkPage", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: en.block }));
     expect(screen.getByText(en.invalidPattern)).toBeInTheDocument();
-    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(calls.some(isRulePost)).toBe(false);
   });
 
   it("allows from Recent for the project that asked", async () => {
     const calls = routes();
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await openAllowed();
     await screen.findByText("api.stripe.com");
     fireEvent.click(screen.getByRole("tab", { name: /Recent 1/ }));
     const waiting = screen.getByText("w.example").closest("tr")!;
     fireEvent.click(within(waiting).getByRole("button", { name: en.allow }));
-    await waitFor(() =>
-      expect(calls.filter((c) => c.method === "POST")).toHaveLength(1),
-    );
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({
+    await waitFor(() => expect(calls.filter(isRulePost)).toHaveLength(1));
+    expect(calls.find(isRulePost)?.body).toEqual({
       pattern: "w.example",
       port: 443,
       verdict: "allow",
@@ -554,6 +561,7 @@ describe("NetworkPage", () => {
     const what = (text: string) =>
       screen.getByText(text).closest("tr, li")!.querySelector(".eg-what");
 
+    await openAllowed();
     const stripe = (await screen.findByText("api.stripe.com")).closest("tr")!;
     expect(stripe.querySelector(".eg-what")).toHaveTextContent("Payments API");
     expect(what("plain.example")).toBeNull();
@@ -600,6 +608,7 @@ describe("NetworkPage", () => {
       held[1](json(200, [{ ...rules[0], pattern: "second.example" }]));
       held[0](json(200, [{ ...rules[0], pattern: "first.example" }]));
     });
+    await openAllowed();
     await screen.findByText("second.example");
     expect(screen.queryByText("first.example")).toBeNull();
   });
@@ -635,10 +644,8 @@ describe("NetworkPage", () => {
       ),
     });
     render(<NetworkPage projects={projects} onSettings={() => {}} />);
-    await screen.findByText("api.stripe.com");
-    expect(tab(/Allowed/)).toHaveAttribute("aria-selected", "true");
-    expect(seen(calls)).toEqual([]);
-    fireEvent.click(tab(/Unapproved 600/));
+    await screen.findByText("w.example");
+    expect(tab(/Unapproved 600/)).toHaveAttribute("aria-selected", "true");
     expect(hostsShown()).toEqual([
       "w.example",
       "203.0.113.7",
@@ -666,18 +673,8 @@ describe("NetworkPage", () => {
     expect(screen.getByText(en.nothing)).toBeInTheDocument();
   });
 
-  it("opens on Unapproved with unseen hosts", async () => {
+  it("opens on Unapproved without unseen hosts, and a later read does not switch", async () => {
     routes({
-      "GET /api/egress/unapproved": json(200, unapproved({ unseen: 1 })),
-    });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
-    await screen.findByText("w.example");
-    expect(tab(/Unapproved 1/)).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText(en.unapprovedNote)).toBeInTheDocument();
-  });
-
-  it("opens on Allowed without, and a later read does not switch", async () => {
-    const calls = routes({
       "GET /api/egress/unapproved": [
         json(200, unapproved()),
         json(
@@ -694,12 +691,13 @@ describe("NetworkPage", () => {
     const { rerender } = render(
       <NetworkPage projects={projects} rev="0" onSettings={() => {}} />,
     );
-    await screen.findByText("api.stripe.com");
-    expect(tab(/Allowed/)).toHaveAttribute("aria-selected", "true");
+    await screen.findByText("w.example");
+    expect(tab(/Unapproved 1/)).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(en.unapprovedNote)).toBeInTheDocument();
+    fireEvent.click(tab(/Allowed/));
     rerender(<NetworkPage projects={projects} rev="1" onSettings={() => {}} />);
     await screen.findByRole("tab", { name: /Unapproved 2/ });
     expect(tab(/Allowed/)).toHaveAttribute("aria-selected", "true");
-    expect(seen(calls)).toEqual([]);
   });
 
   it("marks seen only in a visible window, each mark once", async () => {
