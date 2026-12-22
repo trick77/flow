@@ -349,6 +349,44 @@ func TestMessagesSince(t *testing.T) {
 	}
 }
 
+// A part's time.ran and an entry's error are read; an error of another shape than expected leaves the entry, and the
+// page with it, readable.
+func TestMessage_ranAndError(t *testing.T) {
+	t.Parallel()
+	decode := func(errJSON string) Message {
+		var page []Message
+		if err := json.Unmarshal([]byte(`[{"id":"msg_1","type":"assistant","content":[{"type":"tool","id":"call_1",`+
+			`"time":{"created":10,"ran":11,"completed":19}},{"type":"tool","id":"call_2","time":{"created":20}}]`+
+			errJSON+`}]`), &page); err != nil {
+			t.Fatalf("%s: %v", errJSON, err)
+		}
+		if len(page) != 1 || page[0].ID != "msg_1" || len(page[0].Parts) != 2 {
+			t.Fatalf("%s: page %+v", errJSON, page)
+		}
+		return page[0]
+	}
+	m := decode(`,"error":{"type":"aborted","message":"Step interrupted"}`)
+	if m.Error == nil || *m.Error != (frameError{Type: "aborted", Message: "Step interrupted"}) {
+		t.Errorf("error %+v", m.Error)
+	}
+	if ran, waits := m.Parts[0], m.Parts[1]; ran.RanMs != 11 || !ran.Ran || waits.RanMs != 0 || waits.Ran {
+		t.Errorf("parts %+v, want time.ran 11 and none", m.Parts)
+	}
+	for _, none := range []string{``, `,"error":null`} {
+		if m := decode(none); m.Error != nil {
+			t.Errorf("%q: error %+v, want none", none, m.Error)
+		}
+	}
+	for odd, want := range oddErrors {
+		if odd == "null" {
+			continue // no error, see above
+		}
+		if m := decode(`,"error":` + odd); m.Error == nil || m.Error.Message != want {
+			t.Errorf("%s: error %+v, want the message %q", odd, m.Error, want)
+		}
+	}
+}
+
 // A session's pending requests come back as the frames' own data: they are what a catch-up cannot read off the
 // message list.
 func TestPendingPermissions(t *testing.T) {

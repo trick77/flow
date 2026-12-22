@@ -3,14 +3,16 @@ package opencode
 import (
 	"slices"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
 // resync maps the server's record of this turn to the drafts the log is missing: msgs are the message list's entries
 // since the turn's prompt, oldest first, as MessagesSince returns them. What the stream delivered before it broke is
 // already in the log, so the turn's emitted blocks and finished calls keep their frame from coming twice; what came
-// after the break comes from here instead. The entries carry no deltas and no progress, and a failure is no notice:
-// the record is the log's content, not a stream.
+// after the break comes from here instead. The entries carry no deltas and no progress: the record is the log's
+// content, not a stream. A step's error the list holds is the notice its frame would have been, once (resyncError); an
+// idle entry's failure is only the turn's outcome.
 //
 // An idle entry is the execution's end and ends the turn: ended is true from there and the entries after the first
 // one are ignored. The adapter drops a turn at its end, so an ended turn gets no further frames, and its record is
@@ -24,6 +26,7 @@ func (t *turn) resync(msgs []Message) (drafts []event.EventDraft, ended bool) {
 		switch m.Type {
 		case "assistant":
 			drafts = append(drafts, t.resyncParts(m)...)
+			drafts = append(drafts, t.resyncError(m)...)
 		case "idle":
 			outcome, code := idleOutcome(m.Outcome)
 			// The idle entry carries no time this turn can measure from: an open call's duration is left unknown
@@ -125,6 +128,7 @@ func (t *turn) resyncChild(msgs []Message) (drafts []event.EventDraft, ended boo
 		switch m.Type {
 		case "assistant":
 			drafts = append(drafts, t.resyncParts(m)...)
+			drafts = append(drafts, t.resyncError(m)...)
 		case "idle":
 			// No time to measure an open call's duration from, as in resync.
 			return append(drafts, t.closeOpenTools(0)...), true, m.Outcome
@@ -163,6 +167,16 @@ func (t *turn) resyncParts(m Message) []event.EventDraft {
 	return drafts
 }
 
+// resyncError is the notice for the error of a failed step's entry, none when the log has it (failed). An aborted step
+// is the interrupt's own and gets none, as on the stream. An entry without an id gets none either: nothing would keep
+// the next resync from repeating it.
+func (t *turn) resyncError(m Message) []event.EventDraft {
+	if m.Error == nil || m.Error.Type == "aborted" || m.ID == "" || t.markFailed(m.ID) {
+		return nil
+	}
+	return []event.EventDraft{adapterkit.Draft(event.KindNotice, providerError(*m.Error))}
+}
+
 // resyncTool is one call from the message list: its start when the log has none, and its end when its state is final
 // and the log has none either. A call the turn still holds open gets no second start, and a call it already closed
 // gets nothing at all. A call that has not run yet is left to the stream: its input is still being collected, so the
@@ -190,7 +204,14 @@ func (t *turn) resyncTool(p Part) []event.EventDraft {
 	tool.input = input
 	var drafts []event.EventDraft
 	if !tool.started {
-		t.started(p.ID, tool, p.CreatedMs)
+		// Live, the call starts at its session.tool.called frame's created, which equals the record's time.ran for
+		// every call of the recorded tool-turn and edit-search fixtures; time.created is when its input started
+		// streaming, 21 to 175 ms earlier there.
+		at := p.RanMs
+		if at == 0 {
+			at = p.CreatedMs
+		}
+		t.started(p.ID, tool, at)
 		drafts = append(drafts, t.toolStartedDraft(p.ID, tool.name, input))
 	}
 	if !final {

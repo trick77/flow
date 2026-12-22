@@ -71,7 +71,10 @@ type turn struct {
 	// counted is the assistant message of every step whose usage the turn took from the message list or a step frame:
 	// that step's end frame, repeated or arriving after the list, must not count the same tokens again.
 	counted map[string]bool
-	cwd     string
+	// failed is the assistant message of every step whose error the log holds as a notice: the step's frame and the
+	// message list both carry it, and the list is read again at every resync.
+	failed map[string]bool
+	cwd    string
 
 	// limitOf is the context limit of a "<providerID>/<modelID>" model, 0 when unknown; nil knows none.
 	limitOf func(model string) int64
@@ -287,6 +290,10 @@ func (t *turn) translate(e Envelope) (drafts []event.EventDraft, ended bool) {
 		}
 		if d.Error.Type == "aborted" {
 			// The interrupt's own step: the execution frame that follows says the turn ended.
+			return drafts, false
+		}
+		if t.markFailed(d.AssistantMessageID) {
+			// A resync brought the step's error from the message list, or the frame came twice.
 			return drafts, false
 		}
 		return append(drafts, adapterkit.Draft(event.KindNotice, providerError(d.Error))), false
@@ -509,6 +516,20 @@ func (t *turn) started(id string, tool *openTool, at int64) {
 	}
 	tool.started = true
 	tool.startedMs = at
+}
+
+// markFailed marks a step's error as reported, so neither the record nor a repeated frame reports it a second time;
+// known says it was marked already. A step without an id is never known.
+func (t *turn) markFailed(id string) (known bool) {
+	if id == "" {
+		return false
+	}
+	if t.failed == nil {
+		t.failed = map[string]bool{}
+	}
+	known = t.failed[id]
+	t.failed[id] = true
+	return known
 }
 
 // finish marks a call's end as in the log and forgets the call; its start order entry is skipped once the map no
