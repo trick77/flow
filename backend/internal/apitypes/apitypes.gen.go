@@ -3305,11 +3305,6 @@ type PreviewList struct {
 	Items []Preview `json:"items"`
 }
 
-// PreviewCreate is part of the contract.
-type PreviewCreate struct {
-	Port int `json:"port"`
-}
-
 // PreviewLog is part of the contract.
 type PreviewLog struct {
 	// Names this log, random per log: another value (a restart, a log made again) starts seq over, so a reader drops

@@ -89,7 +89,6 @@ export {
   markEgressSeen,
   markSessionSeen,
   onUnauthenticated,
-  openPreview,
   overrideCourse,
   parseSchedule,
   pollGitHubDeviceFlow,

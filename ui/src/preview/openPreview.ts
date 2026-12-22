@@ -10,9 +10,7 @@ export type OpenResult = "opened" | "blocked" | ErrorCode;
 // the ticket once ticket() gives one. A refused ticket closes the tab. A
 // blocked tab is not retried after the await: the blocker refuses that one
 // too, outside the click.
-export function openInTab(
-  ticket: () => Promise<PreviewTicket>,
-): Promise<OpenResult> {
+function openInTab(ticket: () => Promise<PreviewTicket>): Promise<OpenResult> {
   const w = window.open("", "_blank");
   if (!w) return Promise.resolve("blocked");
   w.opener = null;
@@ -37,12 +35,4 @@ export function openPreview(
   to?: string,
 ): Promise<OpenResult> {
   return openInTab(() => createPreviewTicket(sessionId, port, to));
-}
-
-// parsePort reads a port number typed by the owner: 1 to 65535, digits only.
-export function parsePort(text: string): number | null {
-  const s = text.trim();
-  if (!/^\d{1,5}$/.test(s)) return null;
-  const n = Number(s);
-  return n >= 1 && n <= 65535 ? n : null;
 }

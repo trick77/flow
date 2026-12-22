@@ -12,8 +12,8 @@ export const previewSlot = (sessionId: string) => `preview-open-${sessionId}`;
 // click: the tab opens before any await.
 export function useOpenPreview(sessionId: string) {
   const { t } = useTranslation("preview");
-  // follow tells the outcome of a tab opened another way (openInTab, another
-  // session's preview).
+  // follow tells the outcome of a tab opened another way (openPreview of
+  // another session).
   const follow = async (tab: Promise<OpenResult>): Promise<boolean> => {
     const slot = previewSlot(sessionId);
     clear(slot);

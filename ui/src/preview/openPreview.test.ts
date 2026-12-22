@@ -1,6 +1,6 @@
 import { waitFor } from "@testing-library/react";
 
-import { openPreview, parsePort } from "./openPreview";
+import { openPreview } from "./openPreview";
 
 type Answer = { status: number; body: unknown };
 
@@ -24,15 +24,6 @@ function fakeWindow() {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-});
-
-describe("parsePort", () => {
-  it("takes 1 to 65535, digits only", () => {
-    expect(parsePort(" 8080 ")).toBe(8080);
-    for (const bad of ["0", "65536", "80.5", "abc"]) {
-      expect(parsePort(bad)).toBeNull();
-    }
-  });
 });
 
 describe("openPreview", () => {

@@ -10,10 +10,6 @@ export const preview = {
   shared: "shared",
   // Read out with the badge: the listener belongs to no session.
   sharedHint: "Started outside a session; every session lists it.",
-  portField: "Port",
-  portPlaceholder: "Port, e.g. 5173",
-  openPort: "Open port",
-  portInvalid: "Enter a port from 1 to 65535.",
   openFailed: "The preview could not be opened.",
   popupBlocked: "The browser blocked the new tab. Allow pop-ups for Flow.",
   menuItem: "Preview",
@@ -21,8 +17,6 @@ export const preview = {
   // first row is what that page asked for (a path or a port).
   fromPreview: "Open the preview from here.",
   asked: "Asked for: {{target}}",
-  // A port opened by hand that has no listener yet.
-  notListening: "not listening",
   nothingRunning: "No dev server running. Ask the agent to start one.",
   readFailed: "The previews could not be read.",
   // A preview card's port while the sandbox is stopped.

@@ -2,21 +2,18 @@ import {
   useEffect,
   useRef,
   useState,
-  type FormEvent,
   type KeyboardEvent,
   type RefObject,
 } from "react";
 import { useTranslation } from "react-i18next";
 
-import { createPreviewTicket, openPreview as addPort } from "../api";
 import { readPreviewLog } from "../api/client";
 import type { ErrorCode, Preview } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 import { clear, show } from "../notify";
-import { openInTab, parsePort } from "./openPreview";
 import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
 import { PreviewRequests } from "./PreviewRequests";
-import { previewSlot, useOpenPreview } from "./useOpenPreview";
+import { useOpenPreview } from "./useOpenPreview";
 import { usePreviews } from "./usePreviews";
 import "./preview.css";
 
@@ -26,9 +23,9 @@ export interface PreviewFile {
   path: string;
 }
 
-// PreviewTargets is what can be opened: the session's ports (a port opened
-// by hand that does not listen yet too) and the files; count: the listening
-// ports and the files. error: the ports could not be read.
+// PreviewTargets is what can be opened: the session's ports (the server
+// lists only listening ones) and the files; count: both together. error:
+// the ports could not be read.
 export interface PreviewTargets {
   ports: Preview[];
   files: PreviewFile[];
@@ -67,8 +64,7 @@ export function usePreviewTargets(
   // A stray (no session's, not opened here) is no target: cards and links
   // open it by its address, then it is one.
   const ports = state.items.filter((p) => !p.stray);
-  const count = ports.filter((p) => p.listening).length + files.length;
-  return { ports, files, count, refresh };
+  return { ports, files, count: ports.length + files.length, refresh };
 }
 
 // useColdRequests says whether the session's preview log holds a request,
@@ -105,10 +101,10 @@ export function useColdRequests(sessionId: string, enabled: boolean): boolean {
 }
 
 // PreviewPopup is the list of targets under its button (anchor): a row per
-// file and port opens it in a new tab, the port field opens a port by
-// number. Up and Down move between the rows; Escape, a click outside and an
-// opened tab close it, the focus goes back to the anchor. Without targets
-// (the sandbox does not run) it holds just the Requests row.
+// file and port opens it in a new tab. Up and Down move between the rows;
+// Escape, a click outside and an opened tab close it, the focus goes back
+// to the anchor. Without targets (the sandbox does not run) it holds just
+// the Requests row.
 export function PreviewPopup({
   sessionId,
   targets,
@@ -127,11 +123,6 @@ export function PreviewPopup({
 }) {
   const { t } = useTranslation("preview");
   const root = useRef<HTMLDivElement>(null);
-  // invalid: the port field holds no port; said below the field until it
-  // changes.
-  const [invalid, setInvalid] = useState(false);
-  const [portText, setPortText] = useState("");
-  const [busy, setBusy] = useState(false);
   // The Requests dialog: under the session's provider it is the provider's
   // (it outlives this list and its button) and the list just closes.
   // Without one (a lone button) it stands in for the list, which its owner
@@ -193,7 +184,6 @@ export function PreviewPopup({
       return;
     }
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    if (e.target instanceof HTMLInputElement) return;
     const items = [
       ...(root.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ??
         []),
@@ -207,35 +197,10 @@ export function PreviewPopup({
 
   const preview = useOpenPreview(sessionId);
   const open = (port: number, to?: string) => {
-    setInvalid(false);
     void preview.open(port, to).then((opened) => {
       if (!opened) return;
       // Opening a port can change the list (a stray is listed from then on).
       if (port !== 0) targets?.refresh();
-      close();
-    });
-  };
-
-  // openByNumber opens the tab inside the submit, then makes the port the
-  // session's and asks for its ticket.
-  const openByNumber = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    const port = parsePort(portText);
-    if (port === null) {
-      clear(previewSlot(sessionId));
-      setInvalid(true);
-      return;
-    }
-    setInvalid(false);
-    setBusy(true);
-    const tab = openInTab(() =>
-      addPort(sessionId, port).then(() => createPreviewTicket(sessionId, port)),
-    );
-    void preview.follow(tab).then((opened) => {
-      setBusy(false);
-      if (!opened) return;
-      setPortText("");
-      targets?.refresh();
       close();
     });
   };
@@ -321,9 +286,6 @@ export function PreviewPopup({
               {t("port", { port: String(p.port) })}
             </span>
             <span className="grow pv-proc mono">{p.process}</span>
-            {!p.listening && (
-              <span className="pv-idle">{t("notListening")}</span>
-            )}
             {p.shared && (
               <span className="label-pill pill-cold" title={t("sharedHint")}>
                 {t("shared")}
@@ -354,32 +316,6 @@ export function PreviewPopup({
       {/* Not a target to open: its own group under the list. Up and Down
           still reach it, they walk every row of the popup. */}
       {requestsMenu}
-      <div className="pop-sep" role="separator" />
-      <form className="pv-add" onSubmit={openByNumber} noValidate>
-        <input
-          className="pv-input mono"
-          type="text"
-          inputMode="numeric"
-          autoComplete="off"
-          aria-label={t("portField")}
-          placeholder={t("portPlaceholder")}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? "pv-err" : undefined}
-          value={portText}
-          onChange={(e) => {
-            setPortText(e.target.value);
-            setInvalid(false);
-          }}
-        />
-        <button type="submit" className="btn sm" disabled={busy}>
-          {t("openPort")}
-        </button>
-      </form>
-      {invalid && (
-        <p className="pv-err" id="pv-err" role="alert">
-          {t("portInvalid")}
-        </p>
-      )}
     </div>
   );
 }
@@ -474,13 +410,13 @@ function PreviewMenuButton({
     else if (o) ctx.openList();
     else ctx.closeList();
   };
-  const listening = targets?.ports.filter((p) => p.listening) ?? [];
+  const ports = targets?.ports ?? [];
   const count = targets?.count ?? 0;
   // Nothing to open: a faint button, just its name.
   const idle = count === 0;
   const one =
-    listening.length === 1 && targets?.files.length === 0
-      ? t("port", { port: String(listening[0].port) })
+    ports.length === 1 && targets?.files.length === 0
+      ? t("port", { port: String(ports[0].port) })
       : formatNumber(count);
   return (
     <div className="pv-wrap">

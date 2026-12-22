@@ -2960,10 +2960,6 @@ export interface PreviewList {
   items: Preview[];
 }
 
-export interface PreviewCreate {
-  port: number;
-}
-
 export interface PreviewLog {
   /**
    * Names this log, random per log: another value (a restart, a log made again) starts seq over, so a
