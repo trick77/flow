@@ -1532,7 +1532,7 @@ describe("SessionView", () => {
       await screen.findByText("Run");
       expect(container.querySelector(".factory")).not.toBeNull();
       expect(
-        screen.getByText("Units", { selector: ".tl-step" }),
+        screen.getByText("Build", { selector: ".tl-step" }),
       ).toBeInTheDocument();
       expect(
         screen.getByText("Deploy step reads the target"),

@@ -987,10 +987,10 @@ describe("Sidebar", () => {
       ) as HTMLElement;
     const stat = (id: string) =>
       document.querySelector(`[data-session="${id}"] > .srow .s-stat`);
-    expect(last("run")).toHaveTextContent(/^Workshop · Units 1 of 2$/);
+    expect(last("run")).toHaveTextContent(/^Workshop · Build 1 of 2$/);
     expect(last("run").querySelector(".s-lead.work")).not.toBeNull();
     expect(stat("run")).toHaveTextContent(en.statusWorking);
-    expect(last("rest")).toHaveTextContent(/^Workshop · Units waits on you$/);
+    expect(last("rest")).toHaveTextContent(/^Workshop · Build waits on you$/);
     expect(last("merge")).toHaveTextContent(
       /^Shipping · Merge #372 waits on you$/,
     );
@@ -1157,7 +1157,7 @@ describe("Sidebar", () => {
       );
       expect(kidsOf("bld")).toEqual([]);
       expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
-        /^Workshop · Units$/,
+        /^Workshop · Build$/,
       );
       expect(row("bld")).toHaveAttribute("aria-current", "true");
     });

@@ -111,7 +111,7 @@ describe("ResultRow", () => {
     };
     render(<ResultRow item={fixes} full={false} sessionId="s1" />);
     expect(
-      screen.getByRole("region", { name: "Fixes" }).querySelector(".res-m")
+      screen.getByRole("region", { name: "Fix" }).querySelector(".res-m")
         ?.textContent,
     ).toBe(`${en.sm.sep}Sonnet 5.5`);
   });

@@ -274,7 +274,7 @@ export const composer = {
   kindDiaOrchBuild: "Build the units",
   kindDiaOrchBuild1: "independent ones",
   kindDiaOrchBuild2: "at the same time",
-  kindDiaOrchFixes: "Fixes",
+  kindDiaOrchFixes: "Fix",
   kindDiaOrchFixes1: "one brief,",
   kindDiaOrchFixes2: "no second review",
   kindDiaOrchReview: "Code review",
@@ -424,7 +424,7 @@ export const composer = {
   kindInfoOrchReviewWho: "The inspector.",
   kindInfoOrchReviewWhat:
     "One code review of the whole change, once: when the last unit is committed and the check is green.",
-  kindInfoOrchFixesName: "Fixes",
+  kindInfoOrchFixesName: "Fix",
   kindInfoOrchFixesWho: "A builder writes them; the orchestrator commits them.",
   kindInfoOrchFixesWhat:
     "The findings go to a builder in one brief. No second review. What the acceptance check finds not met and what a red gate shows is fixed here too.",
