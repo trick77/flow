@@ -385,6 +385,45 @@ func TestMigration0068_existingSessionsBuild(t *testing.T) {
 	}
 }
 
+// 0095 turns every stored Claude release id into its family's alias and leaves other models alone.
+func TestMigration0095_claudeModelAliases(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0095")
+	for _, q := range []string{
+		`INSERT INTO projects (id, name, dir, default_model) VALUES ('p1', 'demo', 'demo-p1', 'claude-sonnet-5-5')`,
+		`UPDATE owner_profile SET default_model = 'claude-fable-5-2'`,
+		`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch)
+			VALUES ('s', 'p1', 's', 'claude', 'claude-opus-5-5', 'plan', 'b'),
+			('o', 'p1', 'o', 'opencode', 'xiaomi-token-plan-sgp/mimo-v2.6-pro', 'plan', 'c')`,
+		`INSERT INTO session_pending_settings (seq, session_id, cmd_id, model) VALUES (1, 's', 'c1', 'claude-haiku-5-5')`,
+		`INSERT INTO schedules (id, name, prompt, provider, model, interval_text, cron_template, cron, time_zone)
+			VALUES ('h', 'h', 'p', 'claude', 'claude-opus-5-5', 'daily', '0 9 * * *', '0 9 * * *', 'UTC')`,
+	} {
+		if _, err := db.ExecContext(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	for q, want := range map[string]string{
+		`SELECT model FROM sessions WHERE id = 's'`:                         "opus",
+		`SELECT model FROM sessions WHERE id = 'o'`:                         "xiaomi-token-plan-sgp/mimo-v2.6-pro",
+		`SELECT model FROM session_pending_settings WHERE session_id = 's'`: "haiku",
+		`SELECT model FROM schedules WHERE id = 'h'`:                        "opus",
+		`SELECT default_model FROM projects WHERE id = 'p1'`:                "sonnet",
+		`SELECT default_model FROM owner_profile`:                           "fable",
+	} {
+		var got string
+		if err := db.QueryRowContext(t.Context(), q).Scan(&got); err != nil || got != want {
+			t.Errorf("%s: %q, %v; want %q", q, got, err, want)
+		}
+	}
+}
+
 // 0087 and 0088 keep the sessions and worktrees there are: nothing counted as queued, the worktree without its pull
 // request columns.
 func TestMigration0088_keepsWorktrees(t *testing.T) {
