@@ -1507,17 +1507,41 @@ func (r *run) executeRunning(t *turn) (runs, ok bool) {
 
 // pendingRequests shows the requests the server raised while the stream was down: a permission prompt and a form are
 // the agent's own frames, and the record holds neither, so only the server's pending lists can say what still waits
-// for the owner. The subagent sessions' too (see childCreated, ownSessions). Each goes through the frame routing a request frame takes, so it is shown, queued or refused the same way;
-// one the requests already hold is not shown a second time. retry says whether a failed read may be asked once more
-// after the reconnect wait, since a server the break left may not answer the first time.
+// for the owner. The subagent sessions' too (see childCreated, ownSessions). Each goes through the frame routing a
+// request frame takes, so it is shown, queued or refused the same way; one the requests already hold is not shown a
+// second time. The other way round, a request held here that its session's lists no longer have was settled in the
+// break, its reply frame lost: it goes (requests.reconcile), or its card would block every later one. Every list is
+// read before anything is dropped, and everything stale is dropped before anything new is routed: either step shows
+// the next waiting request, and a stale one would flash up only to expire. A session whose lists could not be read
+// keeps what it has. retry says whether a failed read may be asked once more after the reconnect wait, since a server
+// the break left may not answer the first time.
 func (r *run) pendingRequests(retry bool) {
 	t := r.turn
 	if t == nil {
 		return
 	}
+	ids := r.ownSessions()
+	lists := make(map[string]pendingLists, len(ids))
+	for _, id := range ids {
+		l := r.readPending(id, t)
+		// A session the server deleted waits on nobody: its lists are read, and empty.
+		if IsNotFound(l.permsErr) {
+			l.permsErr = nil
+		}
+		if IsNotFound(l.formsErr) {
+			l.formsErr = nil
+		}
+		lists[id] = l
+	}
+	for _, id := range r.requests.sessions() {
+		l, ok := lists[id]
+		if ok && l.read() && !r.emitAll(r.requests.reconcile(id, l.ids())) {
+			return
+		}
+	}
 	failed := false
-	for _, id := range r.ownSessions() {
-		if !r.pendingFor(id, t) {
+	for _, id := range ids {
+		if !r.routePending(id, lists[id]) {
 			failed = true
 		}
 	}
@@ -1526,20 +1550,56 @@ func (r *run) pendingRequests(retry bool) {
 	}
 }
 
-// pendingFor asks one session's two pending lists and routes what they hold as that session's frames; false when a
-// read failed, or the answer to a plan or question form not to be shown (pendingPlan, pendingForm). t is the turn
-// open, nil for none: then what the lists hold is refused, as such a frame would be.
+// pendingFor asks one session's two pending lists and routes what they hold (routePending). t is the turn open, nil
+// for none: then what the lists hold is refused, as such a frame would be.
 func (r *run) pendingFor(id string, t *turn) bool {
+	return r.routePending(id, r.readPending(id, t))
+}
+
+// pendingLists is one session's two pending lists as read, each with the error that left it empty.
+type pendingLists struct {
+	perms, forms       []json.RawMessage
+	permsErr, formsErr error
+}
+
+// read reports whether both lists were read: only then does a request missing in them no longer wait.
+func (l pendingLists) read() bool { return l.permsErr == nil && l.formsErr == nil }
+
+// ids are the ids of the requests in both lists.
+func (l pendingLists) ids() map[string]bool {
+	ids := map[string]bool{}
+	for _, raw := range slices.Concat(l.perms, l.forms) {
+		var d struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(raw, &d) // one without a readable id was never shown
+		ids[d.ID] = true
+	}
+	return ids
+}
+
+// readPending asks one session's two pending lists; t is the turn open, nil for none.
+func (r *run) readPending(id string, t *turn) (l pendingLists) {
 	message := ""
 	if t != nil {
 		message = t.message
 	}
-	perms, permsErr := r.a.cfg.Client.PendingPermissions(r.ctx, id)
-	if permsErr != nil {
-		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, "err", permsErr)
+	l.perms, l.permsErr = r.a.cfg.Client.PendingPermissions(r.ctx, id)
+	if l.permsErr != nil {
+		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, "err", l.permsErr)
 	}
+	l.forms, l.formsErr = r.a.cfg.Client.PendingForms(r.ctx, id)
+	if l.formsErr != nil {
+		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, "err", l.formsErr)
+	}
+	return l
+}
+
+// routePending routes what one session's pending lists hold as that session's frames; false when a read failed, or
+// the answer to a plan or question form not to be shown (pendingPlan, pendingForm).
+func (r *run) routePending(id string, l pendingLists) bool {
 	var planErr error
-	for _, p := range perms {
+	for _, p := range l.perms {
 		// Until this life posted something, the run may be an earlier host's, which showed the plan already.
 		if handled, err := r.requests.pendingPlan(r.ctx, id, p, !r.ensured || r.unposted); handled {
 			planErr = errors.Join(planErr, err)
@@ -1547,12 +1607,8 @@ func (r *run) pendingFor(id string, t *turn) bool {
 		}
 		r.requestFrame(Envelope{Type: "permission.asked", SessionID: id, Data: p})
 	}
-	forms, formsErr := r.a.cfg.Client.PendingForms(r.ctx, id)
-	if formsErr != nil {
-		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, "err", formsErr)
-	}
 	var formErr error
-	for _, f := range forms {
+	for _, f := range l.forms {
 		// The same for a question form: an earlier host may have shown it, under an id its owner's answer may have
 		// taken already.
 		if handled, err := r.requests.pendingForm(r.ctx, id, f, !r.ensured || r.unposted); handled {
@@ -1562,17 +1618,26 @@ func (r *run) pendingFor(id string, t *turn) bool {
 		// A form frame carries the form inside its data, where the request code looks for the session it belongs to.
 		r.requestFrame(Envelope{Type: "form.created", Data: json.RawMessage(`{"form":` + string(f) + `}`)})
 	}
-	return permsErr == nil && formsErr == nil && planErr == nil && formErr == nil
+	return l.read() && planErr == nil && formErr == nil
 }
 
 // ownSessions are the sessions whose requests are the owner's to answer: this one, and the subagent sessions created
 // under it that may be waiting on one. Each child costs two calls, and a long session gathers many that ended long
 // ago (idle), so an idle child is asked only when the job list holds it running again (woken in the break, its start
-// frame lost); a list that cannot be read asks every idle child too.
+// frame lost); a list that cannot be read asks every idle child too. A session with a request held here is always
+// asked, an idle child or one deleted since: only its lists can say that the request is gone (pendingRequests).
 func (r *run) ownSessions() []string {
 	ids := []string{r.sid}
+	for _, id := range slices.Sorted(slices.Values(r.requests.sessions())) {
+		if id != r.sid {
+			ids = append(ids, id)
+		}
+	}
 	var idle []string
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
+		if slices.Contains(ids, id) {
+			continue
+		}
 		if r.idle[id] {
 			idle = append(idle, id)
 		} else {
