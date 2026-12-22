@@ -327,6 +327,56 @@ func TestWorksIn_describe(t *testing.T) {
 	}
 }
 
+// An orchestrator fork's worker works in the fork (works_in = parent_id = the fork's id) and resolves its workplace two
+// hops up to the spec session: repositories, branch and worktrees are the spec session's, and it has a repository.
+func TestWorksIn_orchestratorFork(t *testing.T) {
+	r := newRig(t)
+	spec := ranSpec(t, r, "r1", "r2")
+	w := create(t, r, `{"projectId":"p1","repoIds":["r1","r2"],"provider":"claude","model":"orchestrated-opencode",
+		"mode":"auto","specId":"`+spec+`","message":{"clientId":"cf-`+spec+`","text":""}}`)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	var got apitypes.Session
+	_ = json.Unmarshal(w.Body.Bytes(), &got)
+	fork := row(t, r, got.Summary.ID)
+	if fork.WorksIn == nil || *fork.WorksIn != spec || forkOf(fork) != spec {
+		t.Fatalf("fork row %+v", fork)
+	}
+	c := worker(t, r, "c1", fork)
+	if c.WorksIn == nil || *c.WorksIn != fork.ID || c.ParentID == nil || *c.ParentID != fork.ID || !isWorker(c) {
+		t.Fatalf("worker row %+v", c)
+	}
+	for name, caller := range map[string]Session{"fork": fork, "worker": c} {
+		repos, err := r.svc.childRepos(t.Context(), caller, nil)
+		if err != nil || !slices.Equal(repos, []string{"r1", "r2"}) {
+			t.Errorf("%s childRepos %v, %v", name, repos, err)
+		}
+	}
+	if r.svc.usesNoRepo(t.Context(), c) {
+		t.Error("worker uses no repository")
+	}
+	specRow := row(t, r, spec)
+	specWts, err := r.svc.Store.Worktrees(t.Context(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	branch, wts, err := r.svc.workplace(t.Context(), c)
+	if err != nil || branch != specRow.Branch || len(wts) != len(specWts) || len(wts) != 2 {
+		t.Errorf("workplace branch %q, %d worktrees, %v (spec %s, %d)", branch, len(wts), err, specRow.Branch, len(specWts))
+	}
+	d, err := r.svc.Describe(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.WorksIn != fork.ID || d.Worktrees == nil || len(d.Worktrees) != 0 {
+		t.Errorf("session %+v", d)
+	}
+	if s := d.Summary; s.WorksIn != fork.ID || s.Branch != specRow.Branch || !slices.Equal(s.Repos, []string{"r1", "r2"}) {
+		t.Errorf("summary %+v, want branch %s", s, specRow.Branch)
+	}
+}
+
 // stopLog records the sessions stopped, "-" before one removed.
 type stopLog struct {
 	flowdproto.API
