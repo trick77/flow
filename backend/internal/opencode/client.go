@@ -66,6 +66,10 @@ type Message struct {
 	Tokens *Tokens  `json:"tokens"`
 	// Outcome is an idle entry's: succeeded, interrupted or failed.
 	Outcome string `json:"outcome"`
+	// Error is the error of an assistant entry whose step failed, nil without one. Measured only for a step an
+	// interrupt cut off (aborted, tool-turn fixture); how the list holds a provider's failure is unmeasured, so any
+	// shape is read and none costs the page (frameError).
+	Error *frameError `json:"error"`
 	// Metadata is a synthetic entry's: what the background result it carries came from.
 	Metadata ItemMetadata `json:"metadata"`
 	// Done is the entry's time.completed: a step still streaming has none.
@@ -145,6 +149,8 @@ type Part struct {
 	// Ran is the part's time.ran: a call that still collects its input has none, a call that waits for a permission
 	// or runs has one.
 	Ran bool `json:"-"`
+	// RanMs is that time.ran, 0 without one: when the call was made, which its duration counts from.
+	RanMs int64 `json:"-"`
 }
 
 // UnmarshalJSON reads a part's times: they sit in a "time" object beside the fields the row uses, so the decode
@@ -163,7 +169,7 @@ func (p *Part) UnmarshalJSON(b []byte) error {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return err
 	}
-	p.CreatedMs, p.CompletedMs = v.Time.Created, v.Time.Completed
+	p.CreatedMs, p.RanMs, p.CompletedMs = v.Time.Created, v.Time.Ran, v.Time.Completed
 	p.Done, p.Ran = v.Time.Completed != 0, v.Time.Ran != 0
 	return nil
 }

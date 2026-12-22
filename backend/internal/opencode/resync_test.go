@@ -2,6 +2,7 @@ package opencode
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"math"
 	"os"
@@ -15,7 +16,8 @@ import (
 
 const messagesFixture = "../../../contract/fixtures/opencode/tool-turn.messages.json"
 
-// The same recorded turn live and through catch-up: each call's row ends with the same status and result.
+// The same recorded turn live and through catch-up: each call's row ends with the same status, duration and
+// result.
 func TestResync_resultsAsLive(t *testing.T) {
 	t.Parallel()
 	results := func(drafts []event.EventDraft) map[string]string {
@@ -28,7 +30,7 @@ func TestResync_resultsAsLive(t *testing.T) {
 			if err := json.Unmarshal(d.Data, &tf); err != nil {
 				t.Fatal(err)
 			}
-			out[tf.ToolID] = string(tf.Status) + " " + finishedResult(t, d)
+			out[tf.ToolID] = fmt.Sprintf("%s %dms %s", tf.Status, tf.DurationMs, finishedResult(t, d))
 		}
 		return out
 	}
@@ -45,6 +47,75 @@ func TestResync_resultsAsLive(t *testing.T) {
 	want, got := results(live), results(caughtUp)
 	if len(want) != 7 || !maps.Equal(got, want) {
 		t.Errorf("catch-up %q\nlive %q, want the same 7", got, want)
+	}
+}
+
+// A failed step's error is one notice, whether the stream, the record or both brought it, however often the record is
+// read; a subagent's record reads the same.
+func TestResync_stepErrorOnce(t *testing.T) {
+	t.Parallel()
+	const boom = `{"type":"provider.boom","message":"it broke"}`
+	entry := func(id, errJSON string) Message {
+		var m Message
+		if err := json.Unmarshal([]byte(`{"id":"`+id+`","type":"assistant","time":{"completed":9},"content":[`+
+			`{"type":"text","text":"half"}],"error":`+errJSON+`}`), &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	failed := func(id, errJSON string) Envelope {
+		return envOf(t, "session.step.failed", `{"assistantMessageID":"`+id+`","error":`+errJSON+`}`)
+	}
+	const text, notice = event.KindAssistantText, event.KindNotice
+	for _, c := range []struct {
+		name          string
+		before, after []Envelope
+		entry         Message
+		want          []event.EventKind
+	}{
+		{"live, then the record", []Envelope{failed("msg_1", boom)}, nil, entry("msg_1", boom),
+			[]event.EventKind{notice, text}},
+		{"the record only", nil, nil, entry("msg_1", boom), []event.EventKind{text, notice}},
+		{"the record, then the frame", nil, []Envelope{failed("msg_1", boom)}, entry("msg_1", boom),
+			[]event.EventKind{text, notice}},
+		{"another step's error", []Envelope{failed("msg_0", boom)}, nil, entry("msg_1", boom),
+			[]event.EventKind{notice, text, notice}},
+		{"aborted", nil, nil, entry("msg_1", `{"type":"aborted","message":"Step interrupted"}`),
+			[]event.EventKind{text}},
+		{"no error", nil, nil, entry("msg_1", `null`), []event.EventKind{text}},
+		{"an entry without an id", nil, nil, entry("", boom), []event.EventKind{text}},
+	} {
+		for _, child := range []bool{false, true} {
+			tr := &turn{noContext: child}
+			drafts, _ := through(t, tr, c.before...)
+			for range 2 {
+				var more []event.EventDraft
+				if child {
+					more, _, _ = tr.resyncChild([]Message{c.entry})
+				} else {
+					more, _ = tr.resync([]Message{c.entry})
+				}
+				drafts = append(drafts, more...)
+			}
+			more, _ := through(t, tr, c.after...)
+			drafts = append(drafts, more...)
+			if got := kinds(drafts); !slices.Equal(got, c.want) {
+				t.Errorf("%s (child %v): drafts %v, want %v", c.name, child, got, c.want)
+			}
+			for _, d := range drafts {
+				if d.Kind != notice {
+					continue
+				}
+				var n event.Notice
+				if err := json.Unmarshal(d.Data, &n); err != nil {
+					t.Fatal(err)
+				}
+				if n.Code != "provider_error" || n.Params["type"] != "provider.boom" ||
+					n.Params["message"] != "it broke" {
+					t.Errorf("%s (child %v): notice %+v", c.name, child, n)
+				}
+			}
+		}
 	}
 }
 
@@ -189,9 +260,9 @@ func TestResync_firstTurnFromScratch(t *testing.T) {
 	}
 	var shellDone event.ToolFinished
 	_ = json.Unmarshal(drafts[1].Data, &shellDone)
-	// The part's own times: the call ran for 348 ms.
+	// The part's own times, measured from time.ran as the live frames do: the call ran for 272 ms.
 	if shellDone.ToolID != shell.ToolID || shellDone.Status != event.ToolStatusOk ||
-		shellDone.Output != "flow-probe\n" || shellDone.OutputTruncated || shellDone.DurationMs != 348 ||
+		shellDone.Output != "flow-probe\n" || shellDone.OutputTruncated || shellDone.DurationMs != 272 ||
 		shellDone.Result != nil {
 		t.Errorf("shell finish %+v", shellDone)
 	}
@@ -203,7 +274,7 @@ func TestResync_firstTurnFromScratch(t *testing.T) {
 	}
 	var readDone event.ToolFinished
 	_ = json.Unmarshal(drafts[3].Data, &readDone)
-	if readDone.ToolID != read.ToolID || readDone.Status != event.ToolStatusOk || readDone.DurationMs != 77 ||
+	if readDone.ToolID != read.ToolID || readDone.Status != event.ToolStatusOk || readDone.DurationMs != 4 ||
 		!strings.HasPrefix(readDone.Output, "Read file note.txt") {
 		t.Errorf("read finish %+v", readDone)
 	}
