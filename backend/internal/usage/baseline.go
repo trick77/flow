@@ -7,8 +7,22 @@ import (
 	"github.com/trick77/toolkit/llmwire"
 )
 
-// baselineModel is the model an orchestrator session's tokens are priced at for comparison.
-const baselineModel = apitypes.ModelFable
+// baselineFamily is the family an orchestrator session's tokens are priced at for comparison: its newest release the
+// session's rows report (what ran), else the newest llmwire lists (a session that ran no Fable), since llmwire prices
+// releases, not Claude Code's alias.
+const baselineFamily = apitypes.ModelFable
+
+// baselineModel is the release of baselineFamily the rows are priced at; "" when neither the rows nor llmwire name one.
+func baselineModel(rows []metering.TurnModel) string {
+	ran := make([]string, 0, len(rows))
+	for _, m := range rows {
+		ran = append(ran, m.Model)
+	}
+	if id := apitypes.NewestRelease(baselineFamily, ran); id != "" {
+		return id
+	}
+	return apitypes.NewestRelease(baselineFamily, llmwire.Default().Models())
+}
 
 // baseline compares, for the session and the ones it started, the model rows of every turn whose rows all carry a
 // cost: their tokens at baselineModel's list rate against what those rows cost. Both sides come from the same rows,
@@ -45,7 +59,11 @@ func baseline(se sessions.Session, turns []metering.Turn, rows []metering.TurnMo
 	if tokens == (apitypes.TokenUsage{}) {
 		return nil
 	}
-	p, err := llmwire.Default().Lookup(baselineModel)
+	model := baselineModel(rows)
+	if model == "" {
+		return nil
+	}
+	p, err := llmwire.Default().Lookup(model)
 	if err != nil || p.Cost == nil {
 		return nil
 	}
@@ -58,6 +76,6 @@ func baseline(se sessions.Session, turns []metering.Turn, rows []metering.TurnMo
 		float64(tokens.CacheReadTokens)*float64(*c.CacheRead)/1e15 +
 		float64(tokens.CacheWriteTokens)*float64(*c.CacheWrite)/1e15 +
 		float64(tokens.OutputTokens)*float64(*c.Output)/1e15
-	return &apitypes.UsageBaseline{Model: baselineModel, CostUSD: cost, ComparedCostUSD: compared,
+	return &apitypes.UsageBaseline{Model: model, CostUSD: cost, ComparedCostUSD: compared,
 		SkippedTurns: skipped}
 }

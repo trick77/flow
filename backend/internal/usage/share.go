@@ -3,6 +3,7 @@ package usage
 import (
 	"slices"
 
+	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/metering"
 )
 
@@ -28,7 +29,7 @@ func turnShares(t metering.Turn, startModel string, models []metering.TurnModel,
 	// Two copies, each with the other's subagents set to background, which leaves them out of its split.
 	rest, started := slices.Clone(subs), slices.Clone(subs)
 	for i, s := range subs {
-		if startModel != "" && modelOf(s) == startModel {
+		if startModel != "" && apitypes.SameModel(startModel, modelOf(s)) {
 			rest[i].Background = true
 		} else {
 			started[i].Background = true
@@ -36,11 +37,11 @@ func turnShares(t metering.Turn, startModel string, models []metering.TurnModel,
 	}
 	var restModels, startModels []metering.TurnModel
 	for _, m := range models {
-		if m.Model == startModel {
+		if apitypes.SameModel(startModel, m.Model) {
 			restModels, startModels = append(restModels, m), append(startModels, m)
 			continue
 		}
-		mine := func(s metering.Subagent) bool { return !s.Background && modelOf(s) == m.Model }
+		mine := func(s metering.Subagent) bool { return !s.Background && apitypes.SameModel(modelOf(s), m.Model) }
 		if !slices.ContainsFunc(subs, mine) {
 			restModels = append(restModels, m)
 			continue
@@ -119,7 +120,7 @@ func restShares(t metering.Turn, startModel string, models []metering.TurnModel,
 	cost := *t.CostUSD
 	other, hasOther := 0.0, false
 	for _, m := range models {
-		if m.Model != startModel {
+		if !apitypes.SameModel(startModel, m.Model) {
 			hasOther = true
 			if m.CostUSD != nil {
 				other += *m.CostUSD

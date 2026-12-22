@@ -239,6 +239,18 @@ func TestTurnShares_knownModels(t *testing.T) {
 			sameShares(t, "shares", turnShares(c.turn, "fable", c.rows, c.subs, ranOn), c.want)
 		})
 	}
+	// The session and its roles ask for aliases; the rows name the releases that ran. Same shares.
+	t.Run("aliases against the releases the rows report", func(t *testing.T) {
+		released := []metering.TurnModel{model("claude-fable-5-2", usd(1.8)), model("claude-opus-5-5", usd(1.1)),
+			model("claude-sonnet-5-5", usd(0.2)), model("claude-haiku-5-5", usd(0.1))}
+		sameShares(t, "roles", turnShares(turn, "fable", released,
+			[]metering.Subagent{sub("Explore", intp(900), 1), sub("code-reviewer", intp(800), 1),
+				sub("acceptance-reviewer", intp(300), 1)}, ranOn),
+			[]*float64{usd(0.2), usd(0.8), usd(0.3)})
+		sameShares(t, "start model", turnShares(turn, "fable", released,
+			[]metering.Subagent{sub("Plan", intp(500), 1), sub("Explore", intp(5), 1)}, ranOn),
+			[]*float64{usd(0.9), usd(0.2)})
+	})
 }
 
 func TestTurnSharesClampAndSum(t *testing.T) {
