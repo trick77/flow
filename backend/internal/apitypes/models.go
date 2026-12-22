@@ -35,6 +35,15 @@ func ClaudeFamily(id string) string {
 	return ""
 }
 
+// ClaudeAlias is the family alias of a Claude model ("claude-opus-5-5" → "opus"), any other model unchanged: a session
+// log from before the aliases names a release, and the session would stay on it.
+func ClaudeAlias(id string) string {
+	if f := ClaudeFamily(id); f != "" {
+		return f
+	}
+	return id
+}
+
 // SameModel reports whether a reported model is the one requested: the same id, or the same Claude family (an alias
 // runs on whatever release Claude Code resolves it to).
 func SameModel(requested, reported string) bool {
