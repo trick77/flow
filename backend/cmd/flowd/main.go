@@ -2,7 +2,8 @@
 // pushes the binary matching the sandbox's architecture into it. Multi-call: "flowd host" is a session host, started
 // by flowd as a transient systemd unit; "flowd term" a terminal, "flowd job" a job's runner (a repository's setup
 // script), "flowd git-credential" git's credential helper for github.com (asks flowd for the token), "flowd mcp" the
-// flow tool server each agent starts (MCP over stdio).
+// flow tool server each agent starts (MCP over stdio), "flowd land" the agent's command that merges a pull request in
+// its turn.
 package main
 
 import (
@@ -16,6 +17,7 @@ import (
 	"github.com/trick77/ship/kit/version"
 
 	"github.com/trick77/flow/internal/host"
+	"github.com/trick77/flow/internal/land"
 	"github.com/trick77/flow/internal/mcp"
 	"github.com/trick77/flow/internal/supervisor"
 	"github.com/trick77/flow/internal/terminals/term"
@@ -29,6 +31,13 @@ func main() {
 	// The MCP server likewise: its stdout belongs to JSON-RPC, so logging.Setup must not run.
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		os.Exit(mcp.Run(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// An agent reads what it prints: plain lines, no log.
+	if len(os.Args) > 1 && os.Args[1] == "land" {
+		ctx, stop := run.Context(context.Background())
+		code := land.Run(ctx, os.Args[2:], os.Stdout)
+		stop()
+		os.Exit(code)
 	}
 	if err := start(); err != nil {
 		slog.Error("fatal", logging.Err(err))
