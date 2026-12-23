@@ -9,8 +9,9 @@ package adapterkit
 // instead of a search tool whose description would cost on every request; the project's flaky tests lie there too
 // (layout.FlakyTestsFile, written by the checks area), read when the owner asks to fix them, again without a tool.
 // The egress sentence: Flow's proxy refuses a host no rule names with a 403 (or a reset on the intercepted path); the agent
-// should say so instead of working around it. The last one: internal/land, a command and no tool, so it costs one
-// sentence and both providers run it alike.
+// should say so instead of working around it. The land sentence: internal/land, a command and no tool, so it costs one
+// sentence and both providers run it alike. The last one: a request in plain text calls the owner only when the reply
+// ends with it as a question (internal/decisions, closingQuestion); a card always does.
 const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
 	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
 	"`preview` and share its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
@@ -18,7 +19,8 @@ const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositori
 	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +
 	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow." +
 	" Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
-	"sessions on the same files land one after another."
+	"sessions on the same files land one after another." +
+	" Need the owner's answer to go on? Ask with the question tool: a request inside a reply does not call them."
 
 // DeployRule is when a session with the deploy tool deploys, the same whatever the provider: an orchestrator's role
 // text carries it as one of its rules, any other session gets it beside FlowNote while it has the tool.
