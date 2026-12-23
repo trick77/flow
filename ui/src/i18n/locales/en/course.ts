@@ -216,7 +216,7 @@ export const course = {
     met: "met",
     not_met: "not met",
     changed: "changed",
-    not_checked: "not checked",
+    not_checked: "not checked yet",
     extras: "Built, but not in the spec",
     lead: ": ",
     all: "Show all",
@@ -321,12 +321,15 @@ export const course = {
     runs_other: "{{count}} runs",
     afterFindings_one: "after {{count}} finding",
     afterFindings_other: "after {{count}} findings",
-    // The acceptance check: the criteria met, then each that is not.
+    // The acceptance check: the criteria met (of those checked, when one
+    // failed), then each that is not, then each not checked.
     acceptAll_one: "{{count}} criterion met",
     acceptAll_other: "all {{count}} criteria met",
     acceptOf: "{{met}} of {{total}} met",
+    acceptMet: "{{count}} met",
     acceptOne: "{{id}} {{word}}",
     acceptOpen: "{{count}} to look at",
+    acceptUnchecked: "{{count}} not checked yet",
     acceptExtras: "{{count}} not in the spec",
     acceptStale: "from before the last changes",
     acceptRunning: "checking the build against the spec",
