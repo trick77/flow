@@ -2511,6 +2511,49 @@ button.files-open:focus-visible .files-ic {
   background: linear-gradient(to top, var(--color-bg), transparent);
   pointer-events: none;
 }
+/* The jump button's place: the scroller's lower edge, or the dock's upper
+   one. It takes no room and scrolls with nothing. No higher than a dock
+   outside the scroller (.factory-dock), whose menus open over it; the button
+   stands clear of that dock's fade instead. */
+.tl-jump-at {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  flex: none;
+  height: 0;
+}
+.dock > .tl-jump-at {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 100%;
+}
+.tl-jump {
+  position: absolute;
+  left: 50%;
+  bottom: 36px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  transform: translateX(-50%);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.tl-jump:hover {
+  background: var(--color-border-side);
+}
+.tl-jump .i {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
 .dock-in {
   max-width: 776px;
   margin: 0 auto;

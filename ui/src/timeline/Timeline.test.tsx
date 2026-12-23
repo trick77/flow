@@ -561,6 +561,70 @@ describe("Timeline scroll", () => {
     expect(el.scrollTop).toBe(2300);
   });
 
+  const jump = () => screen.queryByRole("button", { name: "Jump to latest" });
+
+  it("shows an arrow away from the end that leads back there", () => {
+    const { container, rerender } = show(running(2), true);
+    const el = container.querySelector(".timeline") as HTMLElement;
+    // No layout yet (hidden under a page): no arrow.
+    expect(jump()).toBeNull();
+    const height = { scroll: 2000 };
+    layout(el, height);
+    const at = (n: number) =>
+      rerender(<Timeline sessionId="s1" folded={running(n)} working />);
+    at(3);
+    expect(el.scrollTop).toBe(1500);
+    expect(jump()).toBeNull();
+    // 48px from the end is still there, one more is away.
+    scrollTo(el, 1452);
+    expect(jump()).toBeNull();
+    scrollTo(el, 1451);
+    expect(jump()).toBeInTheDocument();
+    // Text arriving below leaves the reader and the arrow.
+    height.scroll = 2400;
+    at(4);
+    expect(el.scrollTop).toBe(1451);
+    expect(jump()).toBeInTheDocument();
+    // The arrow: to the end, gone, and following from there.
+    fireEvent.click(jump()!);
+    expect(el.scrollTop).toBe(1900);
+    expect(jump()).toBeNull();
+    height.scroll = 2800;
+    at(5);
+    expect(el.scrollTop).toBe(2300);
+    expect(jump()).toBeNull();
+    // The owner's own way back takes it down too.
+    scrollTo(el, 1000);
+    expect(jump()).toBeInTheDocument();
+    scrollTo(el, 2300);
+    expect(jump()).toBeNull();
+  });
+
+  it("puts the arrow in the dock when the timeline holds the composer", () => {
+    const view = (n: number) => (
+      <Timeline
+        sessionId="s1"
+        folded={running(n)}
+        working
+        dock={<textarea aria-label="composer" />}
+      />
+    );
+    const { container, rerender } = render(view(2));
+    const el = container.querySelector(".timeline") as HTMLElement;
+    const height = { scroll: 2000 };
+    layout(el, height);
+    rerender(view(3));
+    scrollTo(el, 600);
+    expect(jump()?.closest(".dock")).not.toBeNull();
+    // A press on it leaves the focus in the composer.
+    const composer = screen.getByLabelText("composer");
+    composer.focus();
+    expect(fireEvent.mouseDown(jump()!)).toBe(false);
+    fireEvent.click(jump()!);
+    expect(composer).toHaveFocus();
+    expect(el.scrollTop).toBe(1500);
+  });
+
   describe("at a waiting card", () => {
     afterEach(() => vi.restoreAllMocks());
     // jsdom has no layout: a card's place in the scroll content, in px. Its
@@ -659,6 +723,29 @@ describe("Timeline scroll", () => {
       expect(el.scrollTop).toBe(560);
       rerender(view(revealed([])));
       expect(el.scrollTop).toBe(1500);
+    });
+
+    it("shows the arrow at a held card; it lets go and follows", () => {
+      const q = question("q");
+      place({ "question:q": 600 });
+      const { container, rerender } = render(view(hidden([q])));
+      const el = container.querySelector(".timeline") as HTMLElement;
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(560);
+      fireEvent.click(jump()!);
+      expect(el.scrollTop).toBe(1500);
+      expect(jump()).toBeNull();
+      height.scroll = 2600;
+      rerender(view(revealed([q])));
+      expect(el.scrollTop).toBe(2100);
+      // A further card does not take the view back to the first.
+      const q2 = question("q2", 21);
+      place({ "question:q": 600, "question:q2": 2400 });
+      height.scroll = 3000;
+      rerender(view(revealed([q, q2])));
+      expect(el.scrollTop).toBe(2500);
     });
   });
 });
