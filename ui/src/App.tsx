@@ -12,19 +12,22 @@ import {
   AskBanner,
   focusAskBanner,
   joinFollowers,
-  NetworkPage,
   useEgressAsks,
   useEgressUnseen,
 } from "./egress";
+// The lazy pages' styles keep their place in the cascade, before the sidebar's
+// and index.css: left to the pages' chunks they would come last and win.
+import "./pages/pages.css";
+import "./usage/usage.css";
+import "./system/system.css";
+import "./schedules/schedules.css";
 import { formatNumber } from "./i18n/format";
 import {
   uploadAll,
   type Draft,
   type FailedDraft,
 } from "./composer/attachments";
-import { LogPage } from "./logs/LogPage";
-import { SystemPage } from "./system/SystemPage";
-import { UsagePage } from "./usage/UsagePage";
+import { lazyPage, preloadChunks } from "./lazyPage";
 import {
   useAttentionBadge,
   useNavigateTarget,
@@ -40,7 +43,6 @@ import {
   useSandboxUpdateNotice,
   useStaleBuild,
 } from "./notify";
-import { ArchivedPage, ProjectsPage, SettingsPage } from "./pages";
 import {
   parseLabel,
   SessionByShort,
@@ -67,13 +69,9 @@ import {
   specFromSearch,
   type SettingsTab,
 } from "./shell/route";
-import { ScheduleDetailPage, SchedulesPage, useSchedules } from "./schedules";
-import {
-  SignalDetailPage,
-  SignalsPage,
-  useSignals,
-  useSignalNotice,
-} from "./signals";
+import { useSchedules } from "./schedules/useSchedules";
+import { useSignalNotice } from "./signals/useSignalNotice";
+import { useSignals } from "./signals/useSignals";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
 import {
@@ -92,6 +90,52 @@ import {
   OpenSession,
 } from "./timeline/SessionLink";
 import { OpenUnit, RevealContext, type Reveal } from "./timeline/reveal";
+
+// The pages, each a chunk of its own: the app starts without them. An area's
+// index that exports its page must not be imported here, not even for a hook:
+// it would pull the page back into the start.
+const ProjectsPage = lazyPage(() =>
+  import("./pages/ProjectsPage").then((m) => m.ProjectsPage),
+);
+const SettingsPage = lazyPage(() =>
+  import("./pages/SettingsPage").then((m) => m.SettingsPage),
+);
+const ArchivedPage = lazyPage(() =>
+  import("./pages/ArchivedPage").then((m) => m.ArchivedPage),
+);
+const NetworkPage = lazyPage(() =>
+  import("./egress/NetworkPage").then((m) => m.NetworkPage),
+);
+const SchedulesPage = lazyPage(() =>
+  import("./schedules/SchedulesPage").then((m) => m.SchedulesPage),
+);
+const ScheduleDetailPage = lazyPage(() =>
+  import("./schedules/ScheduleDetailPage").then((m) => m.ScheduleDetailPage),
+);
+const SignalsPage = lazyPage(() =>
+  import("./signals/SignalsPage").then((m) => m.SignalsPage),
+);
+const SignalDetailPage = lazyPage(() =>
+  import("./signals/SignalDetailPage").then((m) => m.SignalDetailPage),
+);
+const LogPage = lazyPage(() => import("./logs/LogPage").then((m) => m.LogPage));
+const UsagePage = lazyPage(() =>
+  import("./usage/UsagePage").then((m) => m.UsagePage),
+);
+const SystemPage = lazyPage(() =>
+  import("./system/SystemPage").then((m) => m.SystemPage),
+);
+
+// whenIdle runs fn once the browser has nothing to do; the answer cancels it.
+// Safari has no requestIdleCallback: there it waits out the start's work.
+function whenIdle(fn: () => void): () => void {
+  if (typeof window.requestIdleCallback !== "function") {
+    const timer = setTimeout(fn, 3000);
+    return () => clearTimeout(timer);
+  }
+  const id = window.requestIdleCallback(fn, { timeout: 10_000 });
+  return () => window.cancelIdleCallback(id);
+}
 
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
@@ -176,6 +220,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     reload,
     reads,
   } = useSessions(EventSource, follower);
+  // The app is up: the pages and the terminal load in the background, so the
+  // first look at one does not wait for its chunk.
+  useEffect(() => {
+    if (!loaded) return;
+    return whenIdle(() => void preloadChunks());
+  }, [loaded]);
   // Every answer the lists take.
   const apply = useCallback(
     (e: Parameters<typeof applyList>[0]) => {

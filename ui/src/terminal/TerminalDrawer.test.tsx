@@ -60,14 +60,29 @@ class FakeEmulator implements Emulator {
 
 const tab: TerminalTab = { key: "s1-1", projectId: "p1", sessionId: "s1" };
 
-function Harness() {
+// How often the pane's chunk fails to load from here on.
+const chunk = vi.hoisted(() => ({ failures: 0 }));
+vi.mock("./TerminalPane", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./TerminalPane")>();
+  return {
+    get TerminalPane() {
+      if (chunk.failures > 0) {
+        chunk.failures--;
+        throw new Error("offline");
+      }
+      return real.TerminalPane;
+    },
+  };
+});
+
+function Harness({ Drawer = TerminalDrawer }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button type="button" onClick={() => setOpen((o) => !o)}>
         toggle
       </button>
-      <TerminalDrawer
+      <Drawer
         tab={tab}
         open={open}
         onClose={() => setOpen(false)}
@@ -104,8 +119,9 @@ describe("TerminalDrawer", () => {
   it("opens on demand, shows the directory and relays keystrokes", async () => {
     render(<Harness />);
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole("region", { hidden: true })).toBeNull();
     const ws = await openDrawer();
-    expect(screen.getByRole("region", { name: en.title })).toBeVisible();
+    expect(await screen.findByRole("region", { name: en.title })).toBeVisible();
     expect(screen.getByText(created.cwd)).toBeInTheDocument();
     const emu = FakeEmulator.all[0];
     act(() => ws.bytes("$ "));
@@ -121,10 +137,46 @@ describe("TerminalDrawer", () => {
     act(() => ws.bytes("kept output"));
     const region = screen.getByRole("region", { name: en.title });
     fireEvent.click(screen.getByRole("button", { name: en.close }));
+    expect(region).toBeInTheDocument();
     expect(region).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "toggle" }));
+    expect(region).toBeVisible();
+    expect(FakeEmulator.all).toHaveLength(1);
+    expect(emu.disposed).toBe(false);
     expect(emu.text).toBe("kept output");
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries a chunk that failed again on request and when opened again", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // A drawer whose pane no test has loaded yet.
+    vi.resetModules();
+    const { TerminalDrawer: Fresh } = await import("./TerminalDrawer");
+    chunk.failures = 3;
+    render(<Harness Drawer={Fresh} />);
+    const toggle = screen.getByRole("button", { name: "toggle" });
+    fireEvent.click(toggle);
+    const again = await screen.findByRole("button", {
+      name: resources.en.shell.tryAgain,
+    });
+    expect(
+      screen.getByRole("button", { name: resources.en.shell.reload }),
+    ).toBeVisible();
+    fireEvent.click(again);
+    await waitFor(() => expect(chunk.failures).toBe(1));
+    await screen.findByRole("alert");
+    // Closed: no try. Opened: the third, which fails, then the fourth.
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(toggle);
+    await waitFor(() => expect(chunk.failures).toBe(0));
+    await screen.findByRole("alert");
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(logged).toHaveBeenCalledTimes(3);
+    logged.mockRestore();
   });
 
   it("shows the exit status and restarts on request", async () => {

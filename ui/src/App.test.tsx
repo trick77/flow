@@ -457,7 +457,13 @@ describe("App", () => {
     vi.stubGlobal(
       "matchMedia",
       () =>
-        ({ matches: false, addListener() {}, removeListener() {} }) as unknown,
+        ({
+          matches: false,
+          addListener() {},
+          removeListener() {},
+          addEventListener() {},
+          removeEventListener() {},
+        }) as unknown,
     );
     FakeWebSocket.reset();
     serve({ sessions: [summary({})], projects: [project], calls: [] });
@@ -466,12 +472,11 @@ describe("App", () => {
     fireEvent.change(screen.getByLabelText(en.composer.placeholder), {
       target: { value: "half a message" },
     });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: en.terminal.toggle }));
-    });
+    fireEvent.click(screen.getByRole("button", { name: en.terminal.toggle }));
+    await waitFor(() => expect(FakeWebSocket.instances).toHaveLength(1));
     openPage(en.shell.settings);
     expect(
-      screen.getByRole("heading", { level: 1, name: en.settings.title }),
+      await screen.findByRole("heading", { level: 1, name: en.settings.title }),
     ).toBeInTheDocument();
     // The session is out of view (hidden), not gone.
     expect(screen.queryByRole("region", { name: en.shell.session })).toBeNull();
@@ -698,6 +703,44 @@ describe("App address", () => {
     await travel(-1);
     await screen.findByRole("heading", { level: 1, name: en.logs.title });
     expect(path()).toBe("/logs");
+  });
+
+  it.each([
+    ["/projects", en.projects.title],
+    ["/settings", en.settings.title],
+    ["/settings/network", en.egress.title],
+    ["/archived", en.projects.archivedTitle],
+    ["/schedules", en.schedules.title],
+    ["/schedules/x1", en.schedules.title],
+    ["/signals", en.signals.title],
+    ["/signals/x1", en.signals.title],
+    ["/logs", en.logs.title],
+    ["/usage", en.usage.title],
+    ["/system", en.system.title],
+  ])("shows the page %s names", async (address, title) => {
+    open(address);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: title }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(en.shell.viewBroken)).toBeNull();
+  });
+
+  it("loads the pages in the background once the lists are there", async () => {
+    const idle = vi.fn<typeof window.requestIdleCallback>(() => 7);
+    const cancelIdle = vi.fn();
+    vi.stubGlobal("requestIdleCallback", idle);
+    vi.stubGlobal("cancelIdleCallback", cancelIdle);
+    const { view } = open("/session/s2");
+    expect(idle).not.toHaveBeenCalled();
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    await waitFor(() => expect(idle).toHaveBeenCalled());
+    expect(idle).toHaveBeenCalledTimes(1);
+    expect(idle).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 10_000,
+    });
+    expect(cancelIdle).not.toHaveBeenCalled();
+    view.unmount();
+    expect(cancelIdle).toHaveBeenCalledWith(7);
   });
 
   describe("with a child", () => {

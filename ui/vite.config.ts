@@ -10,6 +10,9 @@ export default defineConfig({
     // ship empties the dir but for its .gitkeep before the build; vite's own
     // emptying would take the .gitkeep with it.
     emptyOutDir: false,
+    // One stylesheet for all chunks: split, a page's CSS would load with its
+    // chunk and the cascade depend on which pages were visited before.
+    cssCodeSplit: false,
   },
   test: {
     environment: "jsdom",
