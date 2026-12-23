@@ -29,11 +29,13 @@ An orchestrated task passes four stations:
 - **Inspection.** An inspector reviews the whole change once, and its findings go back to the workshop as one brief. Then a fresh pair of eyes checks the result against each acceptance criterion of the spec.
 - **Shipping.** Merge, release and deploy run on the owner's go; one control says how far it reaches.
 
+Planning up close: another model objects, the plan is revised, the owner approves it.
+
+![A spec session: another model reads version 1 and objects, one objection opens with its reason, version 2 marks what changed, the owner approves it and picks how it is built](docs/images/spec.webp)
+
 Flow stamps each step from what it saw, not from what the agent says. A merge guard refuses the merge while the code review or the repository's gate is missing; the owner can let a single commit through. The acceptance check is a model's judgement: it informs the owner and never holds the merge.
 
 Not every task needs the factory. With one model a build is one plain conversation, started from a spec or straight from a message.
-
-![A spec session: another model reads version 1 and objects, one objection opens with its reason, version 2 marks what changed, the owner approves it and picks how it is built](docs/images/spec.webp)
 
 ## What else it does
 
