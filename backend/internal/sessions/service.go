@@ -872,6 +872,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		} else {
 			s.setWorktreesUnsure(se.ID, false) // the row is gone
 			if se.SpecID != nil {
+				s.unsettleUnbuilt(ctx, *se.SpecID)
 				s.Publish(ctx, *se.SpecID) // no longer built
 			}
 		}
