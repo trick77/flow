@@ -51,9 +51,10 @@ const statusShown: Record<
 // McpServers is the register of central http MCP servers: each with its URL,
 // its headers (a secret one only as redacted), the status a session last
 // reported and the projects it is active in; its edit and removal, and the
-// form to add one. Read once when the page loads; an add, edit or removal
-// puts its answer in place, no polling.
-export function McpServers() {
+// form to add one. Read when the page loads and again when reloadKey changes
+// (another signal server chosen); an add, edit or removal puts its answer in
+// place, no polling.
+export function McpServers({ reloadKey = 0 }: { reloadKey?: number }) {
   const { t } = useTranslation("mcp");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
   // Project names by id, for where a server is active; an id not (yet)
@@ -78,7 +79,7 @@ export function McpServers() {
     return () => {
       live = false;
     };
-  }, [reads]);
+  }, [reads, reloadKey]);
 
   useEffect(() => {
     let live = true;
@@ -254,11 +255,14 @@ function ServerRow({
           </div>
         )}
         {seen?.error && <div className="ds msrv-err">{seen.error}</div>}
-        <div className="ds">
-          {projects.length === 0
-            ? t("activeNone")
-            : t("activeIn", { projects: formatList(projects) })}
-        </div>
+        {server.signalServer && <div className="ds">{t("signalSessions")}</div>}
+        {projects.length > 0 ? (
+          <div className="ds">
+            {t("activeIn", { projects: formatList(projects) })}
+          </div>
+        ) : (
+          !server.signalServer && <div className="ds">{t("activeNone")}</div>
+        )}
       </div>
       {confirming && (
         <div className="confirm" role="alertdialog" aria-label={server.name}>

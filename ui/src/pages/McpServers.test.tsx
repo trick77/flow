@@ -139,6 +139,26 @@ describe("McpServers", () => {
     ).toBeInTheDocument();
   });
 
+  it("says that signal sessions load the signal server", async () => {
+    serve([
+      { ...github, signalServer: true },
+      { ...broken, signalServer: true },
+      fresh,
+    ]);
+    renderServers();
+    const active = await screen.findByRole("group", { name: "github" });
+    expect(within(active).getByText(en.signalSessions)).toBeInTheDocument();
+    expect(
+      await within(active).findByText("Active in apps and web"),
+    ).toBeInTheDocument();
+    const idle = screen.getByRole("group", { name: "docs" });
+    expect(within(idle).getByText(en.signalSessions)).toBeInTheDocument();
+    expect(within(idle).queryByText(en.activeNone)).toBeNull();
+    const other = screen.getByRole("group", { name: "fresh" });
+    expect(within(other).queryByText(en.signalSessions)).toBeNull();
+    expect(within(other).getByText(en.activeNone)).toBeInTheDocument();
+  });
+
   it("says when no server is defined", async () => {
     serve([]);
     renderServers();

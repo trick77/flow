@@ -368,6 +368,11 @@ export interface McpServer {
    * report.
    */
   lastSeen?: McpServerLastSeen;
+  /**
+   * True for the server the signal settings name: signal sessions load it whatever the project. Absent
+   * otherwise.
+   */
+  signalServer?: boolean;
 }
 
 /** As the mcp.status event carries it (contract/events.schema.json, McpServerStatus). */
