@@ -149,6 +149,14 @@
   .factory .d-side > .recap-note {
     display: flex;
   }
+  /* The narrow column: a criterion's result goes below its text, as on a
+     phone. */
+  .factory .d-side .rs-criteria li {
+    grid-template-columns: 16px minmax(0, 1fr);
+  }
+  .factory .d-side .rs-criteria .rs-tail {
+    grid-column: 2;
+  }
 }
 
 /* The Run card. */
