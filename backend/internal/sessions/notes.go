@@ -52,6 +52,7 @@ type noteState struct {
 	// permission, question and plan are the last permission.requested's, question.asked's and plan.proposed's
 	// excerpts (permissionExcerpt, the first question, the plan's first line).
 	permission, question, plan string
+	meters                     []meterFails // by place in Service.Meter's Meters
 
 	mu sync.Mutex
 	// held is a note not sent yet, heldStatus its status: a waiting note (approval, secret, question, plan) whose

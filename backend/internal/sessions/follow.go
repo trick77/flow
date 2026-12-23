@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -174,6 +175,77 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 		stopStream()
 		sandboxwait.Wait(ctx, changes, next)
 	}
+}
+
+// meterFails is what a follower keeps of a failing Meter across its passes: the event it fails at, how often and since
+// when, and once the follower gave up waiting for it, the kind of that event.
+type meterFails struct {
+	seq    int64
+	tries  int
+	since  time.Time
+	gaveUp event.EventKind
+}
+
+// An event the Meter refuses is tried again this often and this long before the follower goes on without it: a locked
+// or full database passes, a fault in the event or the Meter does not, and the session's status would stand still.
+const (
+	meterTries = 10
+	meterWait  = time.Minute
+)
+
+// observe hands e to every Meter and reports whether the mirror goes on with it; false: the pass ends and the next one
+// tries the event again.
+func (s *Service) observe(ctx context.Context, ms metering.Session, e event.Event, ns *noteState) bool {
+	if s.Meter == nil {
+		return true
+	}
+	meters, ok := s.Meter.(Meters)
+	if !ok {
+		meters = Meters{s.Meter}
+	}
+	if ns.meters == nil {
+		ns.meters = make([]meterFails, len(meters))
+	}
+	goOn := true
+	for i, m := range meters {
+		err := m.Observe(ctx, ms, e)
+		if err != nil && ctx.Err() != nil {
+			return false // a shutdown cutting a write off is no error
+		}
+		if !s.metered(ms.ID, e, fmt.Sprintf("%T", m), &ns.meters[i], err) {
+			goOn = false
+		}
+	}
+	return goOn
+}
+
+// metered takes one Meter's answer for e and reports whether the mirror need not wait for it. Once given up on, the
+// Meter is still handed every event but not waited for, until it takes one of the kind it failed at: a fault of its
+// own would hold the mirror a minute per event otherwise. Taking another kind says nothing, most it does not record.
+func (s *Service) metered(id string, e event.Event, meter string, f *meterFails, err error) bool {
+	log := s.Log.With("meter", meter, "session", id, "seq", e.Seq, "kind", e.Kind)
+	if f.gaveUp != "" {
+		if err == nil && e.Kind == f.gaveUp {
+			log.Info("meter: takes events again")
+			*f = meterFails{}
+		}
+		return true
+	}
+	if err == nil {
+		*f = meterFails{}
+		return true
+	}
+	if f.tries == 0 || f.seq != e.Seq {
+		*f = meterFails{seq: e.Seq, since: s.now()}
+		log.Warn("meter: trying again", "err", err)
+	}
+	f.tries++
+	if f.tries < meterTries || s.now().Sub(f.since) < meterWait {
+		return false
+	}
+	f.gaveUp = e.Kind
+	log.Error("meter: going on without it, its numbers miss events from here", "err", err)
+	return true
 }
 
 // turnCutOff ends the mirrored turn of a session whose sandbox is proven stopped: a stop ends every unit without a
@@ -450,13 +522,8 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 				m.WaitingFor, m.SetWaitingFor, publish = ns.waitingFor(status), true, true
 			}
 		}
-		if s.Meter != nil {
-			if err := s.Meter.Observe(ctx, ms, e); err != nil {
-				if ctx.Err() == nil { // a shutdown cutting a write off is no error
-					s.Log.Error("meter", "session", se.ID, "seq", e.Seq, "err", err)
-				}
-				return false
-			}
+		if !s.observe(ctx, ms, e, ns) {
+			return false
 		}
 		// Before the apply: one that fails replays the event, which repeats this harmlessly.
 		if err := s.mirrorRequests(ctx, se.ID, e, m); err != nil {

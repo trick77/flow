@@ -43,24 +43,24 @@ type Sandboxes interface {
 
 // Meter takes each event of a session's log before the follower records its progress: one handed on just before
 // a crash is handed on again after it, so a Meter is idempotent by session and seq. An error stops this pass of
-// the follower, which retries from the same event. Forget ends a session's follow. *metering.Recorder is one.
+// the follower, which retries from the same event for a while and then goes on without it (meterFails). Forget ends a
+// session's follow. *metering.Recorder is one.
 type Meter interface {
 	Observe(ctx context.Context, se metering.Session, e event.Event) error
 	Forget(sessionID string)
 }
 
-// Meters hands each event to every Meter in turn; the first error stops the pass (each is idempotent, so the retry
-// repeats the ones before harmlessly).
+// Meters hands each event to every Meter, also after one failed (each is idempotent, so a retry repeats the others
+// harmlessly). The follower keeps count of each on its own (Service.observe).
 type Meters []Meter
 
 // Observe implements Meter.
 func (ms Meters) Observe(ctx context.Context, se metering.Session, e event.Event) error {
+	var errs []error
 	for _, m := range ms {
-		if err := m.Observe(ctx, se, e); err != nil {
-			return err
-		}
+		errs = append(errs, m.Observe(ctx, se, e))
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // Forget implements Meter.
