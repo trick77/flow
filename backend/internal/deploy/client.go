@@ -225,7 +225,7 @@ func (c Client) do(ctx context.Context, method, baseURL, token string, body []by
 	if body != nil {
 		rd = bytes.NewReader(body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd)
+	req, err := http.NewRequestWithContext(ctx, method, u.String(), rd) //nolint:gosec // the owner's registered server; a run id is one escaped segment
 	if err != nil {
 		return 0, err
 	}
@@ -234,7 +234,7 @@ func (c Client) do(ctx context.Context, method, baseURL, token string, body []by
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http().Do(req)
+	resp, err := c.http().Do(req) //nolint:gosec // as above; no redirect is followed
 	if err != nil {
 		return 0, err
 	}
