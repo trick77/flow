@@ -98,6 +98,85 @@ func TestLaunch_theCommitsOwnPushStays(t *testing.T) {
 	want(t, l.f.Steps(nil), event.CourseStepIdRelease, event.CourseStatePending, 0)
 }
 
+// The push that ships the new cycle's commits keeps its repository and its gate's pass, from the push call to its end.
+func TestLaunch_theCommitsOwnPushKeepsItsGate(t *testing.T) {
+	for name, r := range orderRepos {
+		t.Run(name, func(t *testing.T) {
+			l := newShipLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/flow"})
+			for _, w := range []string{"first", "other"} {
+				l.add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: orderRepos[w].repo, Branch: "agent",
+					Path: orderRepos[w].dir, BaseRef: "origin/master"})
+			}
+			l.bashIn("m", "git push origin HEAD:master", "/w/s/flow", event.ToolStatusOk).turnEnded()
+			l.turn = "t2"
+			start := l.seq() + 1
+			l.background("p", "git push origin x", r.dir)
+			l.add(event.KindCommitsAdded, event.CommitsAdded{Repo: r.repo, Count: 1, Ahead: 1, Head: "c4"}).turnEnded()
+			if len(l.f.Earlier()) != 1 {
+				t.Fatal("no next cycle")
+			}
+			named := r.repo // the first repository, alone in the cycle, goes unnamed
+			if name == "first" {
+				named = ""
+			}
+			git := []Git{{Repo: r.repo, Dir: r.dir, Head: "c4", Hook: true, Ahead: 1}}
+			l.saw(git)
+			if g := repoStep(t, l.f.Steps(git), event.CourseStepIdGate, named); g.State != event.CourseStateRunning {
+				t.Fatalf("gate %+v, want running", g)
+			}
+			if s := spanOf(t, l, event.CourseStepIdGate, named); s.Seq != start || s.End != nil {
+				t.Fatalf("span %+v, want it open from seq %d", s, start)
+			}
+			l.turn = "t3"
+			l.completed("p")
+			end := l.at
+			git[0].Pushed = "c4"
+			l.saw(git)
+			if g := repoStep(t, l.f.Steps(git), event.CourseStepIdGate, named); g.State != event.CourseStateDone {
+				t.Fatalf("gate %+v, want done", g)
+			}
+			if s := spanOf(t, l, event.CourseStepIdGate, named); s.Seq != start || s.End == nil || !s.End.Equal(end) {
+				t.Fatalf("span %+v, want seq %d ended at %v", s, start, end)
+			}
+			if len(l.f.pushMarks)+len(l.f.pushRepos)+len(l.f.pushing) != 0 {
+				t.Fatalf("kept %v %v %v", l.f.pushMarks, l.f.pushRepos, l.f.pushing)
+			}
+		})
+	}
+}
+
+// What a background merge stamps is its launch's: a commit made while it ran is neither gated nor merged by it.
+func TestLaunch_theGateAndCommitAreTheLaunchs(t *testing.T) {
+	for cmd, before := range map[string]string{"git push origin HEAD:master": "", "gh pr merge 5 --rebase": "c3"} {
+		t.Run(cmd, func(t *testing.T) {
+			eachRepo(t, func(t *testing.T, l *log, repo, dir string) {
+				git := func(head, pushed string, ahead int) []Git {
+					return []Git{{Repo: repo, Dir: dir, Branch: "agent", Head: head, Pushed: pushed, Hook: true, Ahead: ahead}}
+				}
+				l.saw(git("c3", before, 1))
+				l.background("m", cmd, dir).turnEnded()
+				l.turn = "t2"
+				l.bashIn("c", "git commit -am y", dir, event.ToolStatusOk)
+				l.saw(git("c4", before, 2))
+				l.completed("m")
+				l.saw(git("c4", before, 2))
+				gone := git("c3", "", 0) // nothing left to push: the kept gate shows
+				named := repo
+				if repo == orderMain {
+					named = ""
+					if m := repoStep(t, l.f.Steps(gone), event.CourseStepIdMerge, ""); m.Commit != "c3" {
+						t.Fatalf("merge %+v, want c3", m)
+					}
+				}
+				g := repoStep(t, l.f.Steps(gone), event.CourseStepIdGate, named)
+				if g.State != event.CourseStateDone || g.Commit != "c3" {
+					t.Fatalf("gate %+v, want done on c3", g)
+				}
+			})
+		})
+	}
+}
+
 // A merge another call made while the release command ran is not in that release: the step waits for the next one, a
 // deploy with it. A tag that holds the merge closes it.
 func TestLaunch_aReleaseOvertakenByAMerge(t *testing.T) {
@@ -316,6 +395,9 @@ func TestDeployErrorOfAStart(t *testing.T) {
 		"internal: the server's token is unreadable",
 		"unauthorized",
 		"The arguments do not fit: `server`, `project`, `service`, `version` and `id` are strings.",
+		"The arguments do not fit: `server`, `project`, `service` and `version` are strings.",
+		"A deploy needs `server`, `project` and `service`. Targets and a run's status: `deploy_status`.",
+		"Flow does not answer; nothing was started. Try again in a moment.",
 		"This session cannot start sessions.",
 		"<tool_use_error>InputValidationError: mcp__flow__deploy failed</tool_use_error>",
 		"Permission for this action was denied by the classifier",

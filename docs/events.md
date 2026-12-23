@@ -445,7 +445,8 @@ that names its run (`flowd_unreachable`, as when Flow deploys itself and restart
 error that does not prove none began; interrupted; its turn ended): that one holds the step until a later start of its
 target is answered with a run, or a later answer (the list of targets too, there only a `done` run) reports a run of its server, project/service and asked version (a start without
 one claims nothing) that no call begun before the start named. A start refused (denied, or an error that proves no
-run began: `conflict`, `not_found`, `forbidden`, `invalid_request`, no agent at the URL, token unreadable) changes
+run began: `conflict`, `not_found`, `forbidden`, `invalid_request`, no agent at the URL, token unreadable, or the tool's own before it asked Flow:
+arguments missing or of another type, no session, Flow not reached) changes
 nothing; a new start after `done` takes the step back until it is refused or its run ended `done`. A target's `failed`
 run is done once a later list of targets shows the target `running/healthy` on the version the start asked for, another
 than it ran before (the container came up after the agent stopped waiting), or on a newer plain `major.minor.patch`,
@@ -467,11 +468,12 @@ A shell call in the background (its task's `task.started`, `parentTool` the call
 `task.updated` moves it there) ends for gate, merge and release with its `task.ended`, across turns: its
 `tool.finished` is only the launch. `completed` is its ok: a merge, release or default-branch push in it is stamped
 then, with `failed` or `stopped` not at all. Of the gate that status says nothing (a push piped into `tail` completes
-though its gate failed): git and `check.ran` decide, as after any push. Directory, checked-out branch, merged HEAD and
-turn are those of its launch, whatever the session switched to since. One called before the current cycle opened stamps
+though its gate failed): git and `check.ran` decide, as after any push. Directory, checked-out branch, merged HEAD, the
+gate the merge keeps and turn are those of its launch, whatever the session switched to or committed since. One called before the current cycle opened stamps
 nothing in it, nor does its push run that cycle's gate; but where new commits open the cycle (`ship`, below), a push or
-merge called in their turn is the new cycle's. A `lost` turn, the agent process gone or a host
-restart ends such a call without a stamp, its gate no longer `running`.
+merge called in their turn is the new cycle's, a push with its repository and its gate's pass. A `lost` turn, the agent
+process gone or a host restart (in a replay each `session.resumed`, at the last event before that start) ends such a
+call without a stamp, its gate no longer `running`.
 Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
 time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate no hook ran)
 while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` or `missing` (no hook)
@@ -553,7 +555,7 @@ that event, `at` = `end`. A plan proposed while the last one still waits (reject
 check pass began since that one's pass: a plan pass of its own, the waiting plan's ending where that check pass began
 (a plan round too). Sorted by `seq`; a
 new cycle clears them but those of a plan check or mock round it keeps (begun since the approval, an open one
-too); at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
+too) and the gate's of a push still running that is the new cycle's; at most 64, the oldest dropped. A run counted later (as unit or mock round) spans from its
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
 approval belong to the mock, the short plan's checks drop), and a run that turns out a unit puts the spans back as
 before. A unit's start taken back (a message not delivered, a session never started) drops the pass it opened. Gate:

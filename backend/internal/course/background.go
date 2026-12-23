@@ -120,7 +120,7 @@ func (f *Fold) shellTaskEnded(i int, status event.ToolStatus, e event.Event) {
 	f.starts = append(f.starts, started{s.tool, s.start})
 	defer f.ended(s.tool)
 	f.stampedIn(s.turn, func() {
-		f.shellEnded(e.TS, &event.ToolFinished{ToolID: s.tool, Status: status, Cwd: s.cwd}, s.git)
+		f.shellEnded(e.TS, &event.ToolFinished{ToolID: s.tool, Status: status, Cwd: s.cwd}, s)
 	})
 }
 
@@ -186,6 +186,27 @@ func (f *Fold) staleShells(turn string, at time.Time) {
 		s.stale = true
 		if s.launched {
 			f.pushGone(s.tool, at)
+		}
+	}
+}
+
+// pushesGoOn puts the running pushes staleShells kept into the cycle just opened: each its repository, and the gate a
+// pass from the first one's call. What the closed cycle knew of any other push goes.
+func (f *Fold) pushesGoOn() {
+	over := func(tool string) bool {
+		i := f.shellAt(tool)
+		return i < 0 || f.shells[i].stale
+	}
+	maps.DeleteFunc(f.pushRepos, func(tool, _ string) bool { return over(tool) })
+	maps.DeleteFunc(f.pushMarks, func(tool string, _ mark) bool { return over(tool) })
+	tools := slices.SortedFunc(maps.Keys(f.pushMarks), func(a, b string) int {
+		return cmp.Compare(f.pushMarks[a].seq, f.pushMarks[b].seq)
+	})
+	for _, tool := range tools {
+		if o := f.join(f.pushRepos[tool]); o != nil {
+			f.pushStarted(o, tool, f.pushMarks[tool])
+		} else if _, first := f.pushing[tool]; first && !f.gateOpen() {
+			f.addSpan(event.CourseStepIdGate, f.pushMarks[tool])
 		}
 	}
 }

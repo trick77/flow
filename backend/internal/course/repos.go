@@ -841,7 +841,7 @@ func (f *Fold) mergedIn(o *other, mg Merge, cmd string, git []Git, m mark, at ti
 		if o.pushedOk {
 			pushed = period{o.pushStart, o.pushEnd}
 		}
-		o.gateKept = f.keptGateOf(o.repo, mg, cmd, pushed, period{m.at, at})
+		o.gateKept = f.keptGateOf(o.repo, mg, cmd, git, pushed, period{m.at, at})
 		if mg.PRMerge {
 			o.pull = mergedPull(o.pull, mg, at)
 		}

@@ -130,7 +130,7 @@ const lostAnswer = "(flowd_unreachable)"
 var startRefused = regexp.MustCompile(
 	`(?:^|[\s>])(?:conflict|not_found|forbidden|invalid_request|not_implemented): ` +
 		`|no deploy agent answers at that server's URL|the server's token is unreadable|nothing was started` +
-		`|^(?:invalid|unauthorized)$|^The arguments do not fit|^This session cannot start sessions` +
+		`|^(?:invalid|unauthorized)$|^The arguments do not fit|^A deploy needs |^This session cannot start sessions` +
 		`|InputValidationError|^Permission for this action was denied`)
 
 // beganNoRun reports whether a start that ended with this status and answer began no run for sure.

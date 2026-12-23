@@ -315,7 +315,7 @@ type Fold struct {
 
 	spans  []event.CourseSpan // where each pass of a step in this cycle began, by seq
 	seq    int                // the seq of the last event applied
-	now    time.Time          // the time of the last event applied
+	now    time.Time          // the time of the last event applied, a session.background of 0 left out
 	starts []started          // main-thread tool calls not yet ended, oldest first: a pass a call makes begins there
 	fig    figures            // the cycle's runs and mock pages (Units, Mocks)
 	acc    acceptance         // the check of what was built against the spec (Acceptance)
@@ -785,6 +785,7 @@ func (f *Fold) Apply(e event.Event) {
 }
 
 func (f *Fold) apply(e event.Event) {
+	last := f.now
 	f.seq, f.now = int(e.Seq), e.TS
 	defer f.settleSpans(e.TS)
 	if e.ParentTool != "" {
@@ -1040,6 +1041,14 @@ func (f *Fold) apply(e event.Event) {
 		f.RunEnded(p.Run, p.Conclusion, at)
 	case *event.SessionStarted:
 		f.sawCwd(p.Cwd)
+	case *event.SessionBackground:
+		// A restarted host logs a count of 0 before its session.resumed: the log ended for the old process before it.
+		if p.Count == 0 {
+			f.now = last
+		}
+	case *event.SessionResumed:
+		// A host started again, as Recovered told the fold then: the old agent process ended with the log before.
+		f.shellsGone(last)
 	case *event.WorktreeAdded:
 		f.Worktree(p)
 	}
@@ -1899,14 +1908,18 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.unitEnded(at)
 	default:
 		if end := f.shellReturned(at, p); end != nil {
-			f.shellEnded(at, end, f.git)
+			f.shellEnded(at, end, nil)
 		}
 	}
 }
 
-// shellEnded takes the end of a shell call's command: the gate a push ran, the merge or release it made. git is what
-// git said about the worktrees the command found.
-func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, git []Git) {
+// shellEnded takes the end of a shell call's command: the gate a push ran, the merge or release it made. launch is the
+// call when it ran on in the background: what git said then counts, not what it says at the end (nil: it did not).
+func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
+	git := f.git
+	if launch != nil {
+		git = launch.git
+	}
 	cmd, ok := f.bash[p.ToolID]
 	delete(f.bash, p.ToolID)
 	if f.spec {
@@ -1999,7 +2012,10 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, git []Git) {
 	if found && merges {
 		s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 		s.pr, s.commit = m.PR, "" // from git (SawGit)
-		f.keepGate(m, cmd, period{f.startOf(p.ToolID, at).at, at})
+		if launch != nil && !changesWork(cmd) {
+			s.commit = headOf(f.gitOf(took, ""), "") // the next read may find a later one
+		}
+		f.keepGate(m, cmd, took, period{f.startOf(p.ToolID, at).at, at})
 		f.pullMerged(m, at)
 		f.mergedHeadOf("", took)
 		own = s
@@ -2349,17 +2365,17 @@ func (k *keptGate) shown(cs event.CourseStep) event.CourseStep {
 	return cs
 }
 
-// keptGateOf is the gate as a merge in one repository found it (repo "" the first). What git last said about it
-// decides (none read: a replay keeps done on the head the log knows, at pushed); a default push that ran the gate
-// in its own call is done at that push's end, missing when a worktree had a gate but no hook to run it. pushed is the
-// repository's last push call that ended ok with nothing committed since (zero: none), call the merge's own. A gate in
-// any other state keeps nothing.
-func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, call period) *keptGate {
+// keptGateOf is the gate as a merge in one repository found it (repo "" the first). What git said to the merge's
+// command (all: every worktree) decides (none read: a replay keeps done on the head the log knows, at pushed); a
+// default push that ran the gate in its own call is done at that push's end, missing when a worktree had a gate but no
+// hook to run it. pushed is the repository's last push call that ended ok with nothing committed since (zero: none),
+// call the merge's own. A gate in any other state keeps nothing.
+func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, all []Git, pushed, call period) *keptGate {
 	head := f.heads[repo]
 	if repo == "" {
 		head = f.head()
 	}
-	git := f.gitOf(f.git, repo)
+	git := f.gitOf(all, repo)
 	if mg.DefaultPush && pushes(cmd) && !mg.NoVerify {
 		// The push that is the merge ran the gate in its own call: done at that push's end. One that skipped it
 		// (--no-verify, a dry run) keeps no pass of its own: what git said decides, as for a gh pr merge.
@@ -2370,12 +2386,12 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, call period
 			return &keptGate{state: event.CourseStateMissing}
 		}
 		k := &keptGate{state: event.CourseStateDone, commit: headOf(git, head), at: call.to}
-		if f.git == nil {
+		if all == nil {
 			k.guessed = call
 		}
 		return k
 	}
-	if f.git == nil {
+	if all == nil {
 		if pushed.to.IsZero() {
 			return nil
 		}
@@ -2398,13 +2414,13 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, pushed, call period
 	return &keptGate{state: g.State, commit: g.Commit, at: when}
 }
 
-// keepGate records the gate as this cycle's merge of the first repository found it.
-func (f *Fold) keepGate(mg Merge, cmd string, call period) {
+// keepGate records the gate as this cycle's merge of the first repository found it, git what git said to its command.
+func (f *Fold) keepGate(mg Merge, cmd string, git []Git, call period) {
 	pushed := period{}
 	if f.pushedOk {
 		pushed = period{f.pushStart, f.pushEnd}
 	}
-	f.gateKept = f.keptGateOf("", mg, cmd, pushed, call)
+	f.gateKept = f.keptGateOf("", mg, cmd, git, pushed, call)
 }
 
 // bindKept gives a kept gate that still has no commit one: the HEAD the first git read after its merge found, per
