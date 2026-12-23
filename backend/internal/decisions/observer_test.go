@@ -244,7 +244,7 @@ func TestAsksAboutTheFinalReply(t *testing.T) {
 // A turn without a text of its own asks nothing: the reply before it is another turn's.
 func TestTurnWithoutTextAsksNothing(t *testing.T) {
 	f := newFixture(t, Info{}, &asker{})
-	first := f.turn("Done.")
+	first := f.turn("Shall I go on?")
 	f.send(event.KindTurnEnded, event.TurnEnded{})
 	f.send(event.KindAssistantText, event.AssistantText{Text: "left over"})
 	f.send(event.KindTurnStarted, event.TurnStarted{})
@@ -339,10 +339,10 @@ func TestRunWithoutAsker(t *testing.T) {
 // A replayed event asks nothing twice and leaves the open turn's text alone.
 func TestReplay(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build"}, &asker{})
-	first := f.turn("Done.")
+	first := f.turn("Shall I go on?")
 	f.send(event.KindTurnStarted, event.TurnStarted{})
 	f.send(event.KindAssistantText, event.AssistantText{Text: "A or B?"})
-	f.observe(first-1, "", event.KindAssistantText, event.AssistantText{Text: "Done."})
+	f.observe(first-1, "", event.KindAssistantText, event.AssistantText{Text: "Shall I go on?"})
 	f.observe(first, "", event.KindTurnEnded, event.TurnEnded{})
 	second := f.send(event.KindTurnEnded, event.TurnEnded{})
 	if d, _ := f.store.get(second); d.Input != "A or B?" {
@@ -380,7 +380,7 @@ func TestObserveNeverWaits(t *testing.T) {
 
 func TestFailedQuestion(t *testing.T) {
 	f := newFixture(t, Info{Kind: "build"}, &asker{err: errors.New("503")})
-	if d := f.answered(f.turn("x")); d.State != StateFailed || d.ErrorClass != "error" {
+	if d := f.answered(f.turn("x?")); d.State != StateFailed || d.ErrorClass != "error" {
 		t.Errorf("decision = %+v", d)
 	}
 }
