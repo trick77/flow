@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -285,4 +286,93 @@ func TestCourse_restarts(t *testing.T) {
 	r.turn("Are you there?")
 	r.reaches(shipped)
 	r.wantRefused()
+}
+
+// A red gate stops the push and the merge; green, both go through.
+func TestCourse_failedGate(t *testing.T) {
+	r := begin(t, []string{"e2e/app"}, planned, built, []step{
+		do(review(".")),
+		bash(pushBranch),
+		bash(merge),
+		say("The gate is red."),
+		bash(pushBranch),
+		bash(merge),
+		say("Merged."),
+	})
+	r.write("work/app/red", "", 0o600)
+	start := r.onOrigin("e2e/app", "master")
+	r.askPlan()
+	r.approve()
+	r.ended(1)
+	r.reaches(map[string]event.CourseState{"code_review": stDone, "gate": stFailed})
+	r.wantRefused([]event.CourseStepId{event.CourseStepIdGate})
+	if m := r.onOrigin("e2e/app", "master"); m != start {
+		t.Errorf("master moved to %s behind a red gate", m)
+	}
+	if err := os.Remove(filepath.Join(r.dir, "work/app/red")); err != nil {
+		t.Fatal(err)
+	}
+	r.turn("Fixed, go on.")
+	r.reaches(map[string]event.CourseState{"gate": stDone, "merge": stDone, "release": stPending})
+}
+
+// Master moved: the rebased commits no gate has seen are refused until the branch is pushed again.
+func TestCourse_rebase(t *testing.T) {
+	r := begin(t, []string{"e2e/app"}, planned, built, []step{
+		do(review(".")),
+		bash(pushBranch),
+		say("Built."),
+		bash("git fetch -q origin && git rebase -q origin/master"),
+		bash(merge),
+		bash("git push --force-with-lease origin " + branch),
+		bash(merge),
+		bash(release),
+		say("Released."),
+	})
+	r.askPlan()
+	r.approve()
+	r.ended(1)
+	r.reaches(map[string]event.CourseState{"gate": stDone})
+	clone := filepath.Join(r.dir, "clone", "app")
+	r.write("clone/app/other.txt", "other\n", 0o600)
+	r.git(clone, "add", "other.txt")
+	r.git(clone, "commit", "-qm", "other")
+	r.git(clone, "push", "-q", "origin", "HEAD:master")
+	r.turn("Release it.")
+	r.reaches(shipped)
+	r.wantRefused([]event.CourseStepId{event.CourseStepIdGate})
+}
+
+// Two repositories: each has its own gate, merge and release; the first one's do not let the second merge.
+func TestCourse_twoRepositories(t *testing.T) {
+	in := func(dir, args string) string { return "git -C " + dir + " " + args }
+	commit := func(dir, file string) string {
+		return in(dir, "add "+file) + " && " + in(dir, "commit -qm "+file)
+	}
+	r := begin(t, []string{"e2e/app", "e2e/lib"}, planned, []step{
+		do(unit("app/one.txt"), unit("lib/two.txt")),
+		bash(commit("app", "one.txt") + " && " + commit("lib", "two.txt")),
+		do(review("app"), review("lib")),
+		bash(in("app", "push origin "+branch)),
+		bash(in("app", "push origin HEAD:master")),
+		bash(in("lib", "push origin HEAD:master")), // its own gate has not run
+		say("One is merged."),
+		bash(in("lib", "push origin "+branch)),
+		bash(in("lib", "push origin HEAD:master")),
+		say("Both are merged."),
+	})
+	r.askPlan()
+	r.approve()
+	r.ended(1)
+	r.reaches(map[string]event.CourseState{"code_review": stDone, "gate e2e/app": stDone, "merge e2e/app": stDone,
+		"merge e2e/lib": event.CourseStateRefused})
+	r.wantRefused([]event.CourseStepId{event.CourseStepIdGate})
+	r.turn("The other one too.")
+	r.reaches(map[string]event.CourseState{"gate e2e/app": stDone, "merge e2e/app": stDone, "gate e2e/lib": stDone,
+		"merge e2e/lib": stDone})
+	for _, wt := range r.spec.Worktrees {
+		if head := r.git(wt.Path, "rev-parse", "HEAD"); r.onOrigin(wt.Repo, "master") != head {
+			t.Errorf("%s: master is not at HEAD", wt.Repo)
+		}
+	}
 }
