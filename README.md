@@ -49,7 +49,7 @@ Not every task needs the factory. With one model a build is one plain conversati
 
 ## Run it
 
-Flow needs a Debian 13 host with Docker, Traefik in front of it, an OIDC provider and a Claude credential. Private repositories, pushes and pull requests need a GitHub App, plan checks by other models and the cheaper builders a key for those models. [INSTALL.md](INSTALL.md) is the short path to the first session, [docs/deploy.md](docs/deploy.md) has every setting. The egress proxy and its firewall lock are off at first; [Sandbox egress](docs/deploy.md#sandbox-egress) says how to switch them on.
+Flow needs a Debian 13 host with Docker, Traefik in front of it, an OIDC provider and a Claude credential. The software factory also needs a key for at least one other model, such as DeepSeek or MiMo, since no plan goes unchecked; without one, only builds with one model run. Private repositories, pushes and pull requests need a GitHub App. [INSTALL.md](INSTALL.md) is the short path to the first session, [docs/deploy.md](docs/deploy.md) has every setting. The egress proxy and its firewall lock are off at first; [Sandbox egress](docs/deploy.md#sandbox-egress) says how to switch them on.
 
 ## How it is built
 
