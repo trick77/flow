@@ -657,6 +657,39 @@ func (s SQL) MarkReported(ctx context.Context, id string, seq int64) error {
 	return affected(res, err, "session "+id)
 }
 
+// AddDeploy implements Store.
+func (s SQL) AddDeploy(ctx context.Context, sessionID string, d OwnDeploy) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO session_deploys (session_id, run_id, server, project, service,
+		version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (session_id, run_id) DO NOTHING`,
+		sessionID, d.RunID, d.Server, d.Project, d.Service, d.Version, store.Format(time.Now()))
+	return err
+}
+
+// Deploys implements Store.
+func (s SQL) Deploys(ctx context.Context, sessionID string) ([]OwnDeploy, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT run_id, server, project, service, version FROM session_deploys
+		WHERE session_id = ? ORDER BY rowid DESC`, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []OwnDeploy
+	for rows.Next() {
+		var d OwnDeploy
+		if err := rows.Scan(&d.RunID, &d.Server, &d.Project, &d.Service, &d.Version); err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// DropDeploys implements Store.
+func (s SQL) DropDeploys(ctx context.Context, sessionID string) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM session_deploys WHERE session_id = ?`, sessionID)
+	return err
+}
+
 // AddRequest implements Store.
 func (s SQL) AddRequest(ctx context.Context, r Request) (bool, error) {
 	now := store.Format(time.Now())

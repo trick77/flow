@@ -284,10 +284,6 @@ type Service struct {
 	// inflight holds the control requests whose handler runs, by request id: a message of one may be on its way to its
 	// session with nothing in that session's log yet (deciding). An entry goes when its handler returns.
 	inflight map[string]bool
-	// deploys holds, per session, the deploy runs its own deploy requests started (the ones a signal session's
-	// deploy counts for), by run id with what each asked for, in memory only: a restart counts such a run as not
-	// deployed, the safe side. An entry goes when the session is archived, deleted or ended.
-	deploys map[string]map[string]ownRun
 	// waitHolds counts, per session, what holds its report: the child.waits running that name it, as a wait's answer
 	// may tell the parent the same state, its end by the parent and its parent's archive. An entry goes with the last.
 	waitHolds map[string]int
@@ -874,7 +870,6 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		// No follower ever ran for it: what the host's start and stop and the first message left in memory goes here.
 		s.forgetSession(se.ID)
 		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
-		s.forgetDeploys(se.ID)
 		if s.Archived != nil {
 			s.Archived(se.ID)
 		}

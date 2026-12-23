@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"slices"
 	"sync"
 	"testing"
@@ -180,11 +179,12 @@ func TestControl_runReport_signal(t *testing.T) {
 func TestDeploy_signalDeployed(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
-	svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(_ context.Context, id string) {
+	svc := signalRows(t, "sig").svc
+	svc.SignalDeployed = func(_ context.Context, id string) {
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, id)
-	}}
+	}
 	target := "t1"
 	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
 	for _, c := range []struct {

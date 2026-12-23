@@ -2,7 +2,7 @@
 
 # Database schema
 
-55 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+56 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -1155,6 +1155,26 @@ Checks:
 - `CHECK (disabled_reason IN ('', 'failures', 'no_projects'))`
 - `CHECK (name_source IN ('', 'owner', 'prompt', 'helper'))`
 
+## session_deploys
+
+Go types:
+
+- `sessions.OwnDeploy` (internal/sessions): OwnDeploy is a deploy run a session's own deploy request started, with what the request asked for.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `session_id` | TEXT | no |  | 1 |
+| `run_id` | TEXT | no |  | 2 |
+| `server` | TEXT | no |  |  |
+| `project` | TEXT | no |  |  |
+| `service` | TEXT | no |  |  |
+| `version` | TEXT | no | `''` |  |
+| `created_at` | TEXT | no |  |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete CASCADE
+
 ## session_pending_settings
 
 Go types:
@@ -2070,6 +2090,15 @@ erDiagram
         TEXT updated_at
         TEXT name_source
     }
+    session_deploys {
+        TEXT session_id PK, FK
+        TEXT run_id PK
+        TEXT server
+        TEXT project
+        TEXT service
+        TEXT version
+        TEXT created_at
+    }
     session_pending_settings {
         INTEGER seq PK
         TEXT session_id FK
@@ -2260,6 +2289,7 @@ erDiagram
     schedule_run_targets }o--|| schedules : "schedule_id"
     schedule_run_targets }o--|| schedule_runs : "run_id"
     schedule_runs }o--|| schedules : "schedule_id"
+    session_deploys }o--|| sessions : "session_id"
     session_pending_settings }o--|| sessions : "session_id"
     session_recap_entries }o--|| sessions : "session_id"
     session_requests }o--|| sessions : "from_session"

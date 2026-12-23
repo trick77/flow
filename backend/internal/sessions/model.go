@@ -166,6 +166,17 @@ type Request struct {
 	UpdatedAt   time.Time
 }
 
+// OwnDeploy is a deploy run a session's own deploy request started, with what the request asked for.
+//
+// Table: session_deploys
+type OwnDeploy struct {
+	RunID   string
+	Server  string // the deploy server's id
+	Project string
+	Service string
+	Version string // "" when the request named none
+}
+
 // Worktree is one repository of a session, on the session's branch.
 //
 // Table: session_worktrees
