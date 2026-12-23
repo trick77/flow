@@ -1,6 +1,23 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 
-import { useUsagePopup } from "./usagePopup";
+import * as api from "../api";
+import type { SessionUsage } from "../api/types.gen";
+import { forgetReads } from "../shell/lastRead";
+import {
+  useUsagePopup,
+  useUsageRead,
+  useUsageReadState,
+  warmUsage,
+  type UsageReading,
+} from "./usagePopup";
+
+vi.mock("../api", { spy: true });
 
 // The popover's CSS height; the cap only ever lowers it.
 const CSS_MAX = 400;
@@ -110,5 +127,124 @@ describe("useUsagePopup's height", () => {
     fireEvent.click(screen.getByRole("button", { name: "cost" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(observers[0].disconnected).toBe(true);
+  });
+});
+
+describe("useUsageRead's last answer", () => {
+  const usage = (turns: number): SessionUsage => ({
+    sessionId: "s1",
+    provider: "claude",
+    totals: {
+      turns,
+      unreportedTurns: 0,
+      durationMs: 0,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      costUsd: turns,
+    },
+    models: [],
+    helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
+    started: [],
+    linked: [],
+    turns: [],
+  });
+  const reads = vi.mocked(api.getSessionUsage);
+  const settled = () => act(async () => {});
+
+  // mount records the reading of every render.
+  function mount(id = "s1", opts?: { turns?: boolean; tail?: number }) {
+    const seen: UsageReading["state"][] = [];
+    const view = renderHook(() => {
+      const reading = useUsageRead(id, 0, false, opts);
+      const read = useUsageReadState(id, opts);
+      seen.push(reading.state);
+      return { ...reading, read };
+    });
+    return { ...view, seen };
+  }
+
+  beforeEach(() => {
+    reads.mockReset();
+    reads.mockImplementation(async () => usage(1));
+  });
+
+  it("shows in the next view's first render, which reads again", async () => {
+    const first = mount();
+    expect(first.seen[0]).toEqual({ state: "loading" });
+    expect(first.result.current.read).toBe("reading");
+    await settled();
+    expect(first.result.current.read).toBe("answered");
+    const { state } = first.result.current;
+    first.unmount();
+
+    const next = mount();
+    expect(next.seen[0]).toEqual(state);
+    expect(reads).toHaveBeenCalledTimes(2);
+    await settled();
+    // An equal answer renders nothing again.
+    expect(new Set(next.seen).size).toBe(1);
+    expect(next.seen[0]).toHaveProperty(
+      "usage",
+      state.state === "ready" ? state.usage : undefined,
+    );
+    reads.mockImplementation(async () => usage(2));
+    act(() => next.result.current.refresh());
+    await settled();
+    expect(next.result.current.state).toEqual({
+      state: "ready",
+      usage: usage(2),
+      stale: false,
+    });
+  });
+
+  it("is read ahead, per session and what was asked for", async () => {
+    warmUsage("s1", { turns: true });
+    warmUsage("s1", { turns: true });
+    await settled();
+    expect(reads).toHaveBeenCalledExactlyOnceWith("s1", { turns: true });
+    expect(mount("s1", { turns: true }).seen[0].state).toBe("ready");
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(mount("s1").seen[0].state).toBe("loading");
+    expect(mount("s1", { turns: true, tail: 5 }).seen[0].state).toBe("loading");
+    expect(mount("s2", { turns: true }).seen[0].state).toBe("loading");
+    await settled();
+  });
+
+  it("is failed while none is held, stale once one is", async () => {
+    reads.mockRejectedValueOnce(new Error("down"));
+    const { result } = mount();
+    await settled();
+    expect(result.current.read).toBe("failed");
+    act(() => result.current.refresh());
+    await settled();
+    expect(result.current.read).toBe("answered");
+    reads.mockRejectedValueOnce(new Error("down"));
+    act(() => result.current.refresh());
+    await settled();
+    expect(result.current.state).toMatchObject({ state: "ready", stale: true });
+    expect(result.current.read).toBe("answered");
+    // An equal answer still ends the staleness.
+    act(() => result.current.refresh());
+    await settled();
+    expect(result.current.state).toMatchObject({ stale: false });
+  });
+
+  it("goes with its session, a read on its way too", async () => {
+    const first = mount();
+    await settled();
+    let answer!: (u: SessionUsage) => void;
+    reads.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    act(() => first.result.current.refresh());
+    act(() => forgetReads("s1"));
+    await act(async () => answer(usage(2)));
+    expect(first.result.current.state).toMatchObject({ usage: usage(2) });
+    expect(first.result.current.read).toBe("reading");
+    first.unmount();
+    expect(mount().seen[0]).toEqual({ state: "loading" });
+    await settled();
   });
 });

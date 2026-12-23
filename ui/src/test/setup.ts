@@ -14,6 +14,7 @@ import "../i18n/lazy/notifications";
 import "../i18n/lazy/projects";
 import "../i18n/lazy/settings";
 import "../i18n/lazy/system";
+import { clearReads } from "../shell/lastRead";
 
 // The gate runs the suites side by side on a loaded machine: findBy* and
 // waitFor are hang guards there, not performance limits. A wait that passes
@@ -21,8 +22,10 @@ import "../i18n/lazy/system";
 // (test.testTimeout is 60 s).
 configure({ asyncUtilTimeout: 30_000 });
 
-// The app writes its view into the address: each test starts on "/".
+// The app writes its view into the address: each test starts on "/", and
+// without the answers the last one's views kept.
 afterEach(() => {
+  clearReads();
   window.history.replaceState(null, "", "/");
   window.sessionStorage.clear();
 });
