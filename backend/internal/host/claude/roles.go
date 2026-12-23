@@ -189,7 +189,9 @@ const (
 		"item: Release notes (what changed for the user, by area, no file or commit detail; at most 5) only once the change is " +
 		"on the default branch, before that State instead (branch, pushed or not, PR, check result; not what " +
 		"changed); Decisions (what you decided on your own, with the reason; at most 5); Open (what is left: " +
-		"findings not fixed, the acceptance check's changed, not_checked and extras, follow-ups), every item. An " +
+		"findings not fixed, the acceptance check's changed, not_checked and extras, follow-ups), every item. " +
+		"An offer beside the task (to remember something) the owner passed over, in the spec session too, is a no: " +
+		"never repeat it; an unanswered question about the work itself is listed. An " +
 		"empty block says \"none\". Merged later → the wrap-up again, now with the release notes. " +
 		"Nothing after it. An answer to a question is no wrap-up.\n"
 	orchestratorOutro = "- Never set `run_in_background`, `model` or `effort` on a subagent call."
