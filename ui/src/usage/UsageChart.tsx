@@ -289,35 +289,39 @@ export function UsageChart({
           </div>
         )}
       </div>
-      <table className="up-sr">
-        <caption>
-          {single
-            ? t("chartSingle", { model: shownSeries[0]?.label ?? single })
-            : t("chartTable")}
-        </caption>
-        <thead>
-          <tr>
-            <th>{t("chartPeriod")}</th>
-            {shownSeries.map((s) => (
-              <th key={s.key}>{s.label}</th>
-            ))}
-            <th>{t("total")}</th>
-          </tr>
-        </thead>
-        <tbody>
-          {buckets.map((bucket) => (
-            <tr key={bucket.key}>
-              <td>{span(bucket)}</td>
+      {/* The box hides it, not the table itself: a table takes its content's
+          width whatever its own says, and the page would scroll sideways. */}
+      <div className="up-sr">
+        <table>
+          <caption>
+            {single
+              ? t("chartSingle", { model: shownSeries[0]?.label ?? single })
+              : t("chartTable")}
+          </caption>
+          <thead>
+            <tr>
+              <th>{t("chartPeriod")}</th>
               {shownSeries.map((s) => (
-                <td key={s.key}>
-                  {valueText(bucket.values.get(s.key) ?? 0, measure)}
-                </td>
+                <th key={s.key}>{s.label}</th>
               ))}
-              <td>{valueText(bucket.total, measure)}</td>
+              <th>{t("total")}</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {buckets.map((bucket) => (
+              <tr key={bucket.key}>
+                <td>{span(bucket)}</td>
+                {shownSeries.map((s) => (
+                  <td key={s.key}>
+                    {valueText(bucket.values.get(s.key) ?? 0, measure)}
+                  </td>
+                ))}
+                <td>{valueText(bucket.total, measure)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
