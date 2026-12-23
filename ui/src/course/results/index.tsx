@@ -31,6 +31,7 @@ export function resultOf(d: ResultData, sessionId: string): ReactNode {
           objections={d.objections}
           passes={d.passes}
           running={d.running}
+          said={d.said}
         />
       );
     case "units":

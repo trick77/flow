@@ -33,6 +33,7 @@ export type ResultData =
       objections: CourseObjection[];
       passes: number;
       running: boolean;
+      said: CheckSaid[];
     }
   | { id: "units"; units: CourseUnit[]; total?: number }
   | { id: "code_review"; passes: CoursePass[]; level?: string }
@@ -73,6 +74,7 @@ export function resultData(
             objections: c.objections,
             passes: checkPass(c),
             running: step.state === "running",
+            said: checkSaid(c, step),
           }
         : undefined;
     case "units": {
@@ -133,6 +135,30 @@ export function resultData(
     }
   }
   return undefined;
+}
+
+// CheckSaid is what is known of a plan check pass: "clean", answered
+// with none; "silent", nobody gave an answer; "partly", not every reviewer
+// did; "unknown", nothing tells: the host counts a review
+// session's answers only, the newest 24, and an approval ends a pass unread.
+export type CheckSaid = "clean" | "silent" | "partly" | "unknown";
+
+// checkSaid is it for each pass, the first first. That an answer is missing is
+// known of the newest pass alone, by the step's state.
+function checkSaid(c: Course, step: CourseStep): CheckSaid[] {
+  const newest = checkPass(c);
+  return Array.from({ length: newest }, (_, i) => {
+    const n = i + 1;
+    const answers = (c.answers ?? []).filter((a) => a.pass === n);
+    if (n === newest && step.state === "missing")
+      return answers.length > 0 || c.objections?.some((o) => o.pass === n)
+        ? "partly"
+        : "silent";
+    // A count without its objections: the host dropped them (its cap).
+    return answers.length > 0 && answers.every((a) => a.count === 0)
+      ? "clean"
+      : "unknown";
+  });
 }
 
 // resultPrint is what makes a step's result new, as a string to compare;
