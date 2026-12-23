@@ -1587,6 +1587,14 @@ export function runModel(
       line.runs.map((r) => r.cost).filter((m) => m !== undefined),
     );
     if (cost !== undefined) line.cost = cost;
+    // The orchestrator did it itself: its cost is in the orchestrating, so a
+    // model here would stand without one.
+    if (
+      line.runs.length === 0 &&
+      line.cost === undefined &&
+      line.model === session.model
+    )
+      delete line.model;
   }
 
   const total = totalMoney(usage);

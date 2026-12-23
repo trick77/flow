@@ -138,7 +138,12 @@ function approved(
     const cost = own.cost ? sumCosts([own.cost, rest]) : rest;
     return {
       ...run,
-      steps: run.steps.map((l) => (l === own ? { ...l, cost } : l)),
+      // With a cost the row names its model again, the orchestrator's too.
+      steps: run.steps.map((l) =>
+        l === own
+          ? { ...l, cost, ...(l.step.model && { model: l.step.model }) }
+          : l,
+      ),
     };
   }
   const version = plan.version ?? spec.version;
