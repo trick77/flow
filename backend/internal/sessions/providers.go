@@ -55,10 +55,13 @@ var providerSpecs = providerTable{
 		// differ in the implementer and the plan reviewer:
 		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
 		// working in its worktrees. The orchestrator plans and runs the loop on Fable; another model checks the plan once,
-		// from its text alone, and writes the code. No role names an effort: each runs at its model's own, the owner's
-		// decision. A plan reviewer that is a session names no model: every OpenCode model with a stored key reads the plan,
-		// each in a session of its own (planReviewers). Fixed by decision, not configurable; read by session creation, the
-		// host's spec and the child-session rules.
+		// from its text alone, and writes the code. No role names an effort but the two reviewers on Opus, orchestrated's
+		// plan reviewer subagent and the acceptance reviewer, at high, the owner's decision: Claude Code's own for Opus is
+		// medium, a miss of theirs is costly and both run rarely. An OpenCode review session stays at its model's own:
+		// DeepSeek Flash's is high already, MiMo has only thinking on or off, on by default. A plan reviewer that is a
+		// session names no model: every OpenCode model with a stored key reads the plan, each in a session of its own
+		// (planReviewers). Fixed by decision, not configurable; read by session creation, the host's spec and the
+		// child-session rules.
 		Compositions: []apitypes.Composition{
 			{
 				ID:           apitypes.Orchestrated,
@@ -66,7 +69,7 @@ var providerSpecs = providerTable{
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
 					{Name: implementerName, Model: apitypes.ModelOpus},
-					{Name: planReviewerName, Model: apitypes.ModelOpus},
+					{Name: planReviewerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh},
 					codeReviewRole,
 					acceptanceRole,
 				},
@@ -133,7 +136,8 @@ var (
 	exploreRole      = apitypes.CompositionRole{Name: "Explore", Model: apitypes.ModelSonnet}
 	// acceptanceRole checks a build from a spec against it: a subagent of the orchestrator's process in every
 	// composition, as every orchestrator runs on Claude.
-	acceptanceRole = apitypes.CompositionRole{Name: "acceptance-reviewer", Model: apitypes.ModelOpus}
+	acceptanceRole = apitypes.CompositionRole{Name: "acceptance-reviewer", Model: apitypes.ModelOpus,
+		Effort: apitypes.EffortHigh}
 	// codeReviewRole runs the code review off the orchestrator's model, in every composition.
 	codeReviewRole = apitypes.CompositionRole{Name: "code-reviewer", Model: apitypes.ModelOpus}
 )

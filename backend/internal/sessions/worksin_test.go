@@ -120,14 +120,14 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "sonnet"}
 	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "opus"}
-	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "opus"}
+	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "opus", Effort: event.EffortHigh}
 	for _, tc := range []struct {
 		model, composition, role, runs, mode string
 		agents                               []flowdproto.AgentSpec
 	}{
 		{"orchestrated", "orchestrated", "orchestrator", "fable", "auto", []flowdproto.AgentSpec{explore,
 			{Name: "implementer", Model: "opus"},
-			{Name: "plan-reviewer", Model: "opus"}, review, accept}},
+			{Name: "plan-reviewer", Model: "opus", Effort: event.EffortHigh}, review, accept}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "fable", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
 		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "fable", "auto",
@@ -217,8 +217,9 @@ func TestChildCreate_worksInMimo(t *testing.T) {
 	}
 }
 
-// A composition's roles run on a model their provider lists and name no effort it does not take; an implementer on
-// OpenCode names none, so it runs at its model's default whatever model the catalog lists first.
+// A composition's roles run on a model their provider lists and name no effort it does not take; only the acceptance
+// reviewer and a plan reviewer that is a subagent name one, high. An implementer on OpenCode names none, so it runs at
+// its model's default whatever model the catalog lists first.
 func TestComposition_efforts(t *testing.T) {
 	for lead, spec := range providerSpecs {
 		for _, c := range spec.Compositions {
@@ -229,6 +230,13 @@ func TestComposition_efforts(t *testing.T) {
 				}
 				if !providerSpecs.takesEffort(p, role.Model, string(role.Effort)) {
 					t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
+				}
+				var want apitypes.Effort
+				if role.Name == "acceptance-reviewer" || role.Name == "plan-reviewer" && !role.Session {
+					want = apitypes.EffortHigh
+				}
+				if role.Effort != want {
+					t.Errorf("%s: %s names effort %q, want %q", c.ID, role.Name, role.Effort, want)
 				}
 			}
 		}
