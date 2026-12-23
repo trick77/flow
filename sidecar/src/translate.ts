@@ -28,6 +28,7 @@ import type {
   ToolStarted,
   ToolStatus,
   TurnEnded,
+  TurnWork,
   Usage,
 } from "./contract/events.gen.js";
 import { EPHEMERAL_EVENT_KINDS } from "./contract/events.gen.js";
@@ -119,6 +120,8 @@ interface OpenTool {
   input: Record<string, unknown>;
   startedAt: number;
   parentTool?: string;
+  // model is the one of the message that carried the call.
+  model?: string;
 }
 
 type Block = { type: string } & Record<string, unknown>;
@@ -631,6 +634,8 @@ export class Translator {
   // with the limit it went out with. A new query resumes the same
   // conversation, so endQuery keeps it.
   private context: ContextUsage | undefined;
+  // work is what turn.ended.work is built from.
+  private readonly work = new WorkLog();
 
   constructor(cfg: TranslatorConfig) {
     this.cfg = cfg;
@@ -752,10 +757,56 @@ export class Translator {
 
   // endQuery forgets the tasks' progress: the tasks went with the query, and
   // their ends (real or synthetic) say the rest. So did its messages: their
-  // block counts go too.
+  // block counts go too. Its model calls stay for the next turn that ends with
+  // a result, as their cost does; its unseen tasks ran up to now.
   endQuery(): void {
     this.taskProgress.clear();
     this.blockCounts.clear();
+    this.work.endTasks(this.now());
+  }
+
+  // topTool is the top-level tool call that parent runs under, parent itself
+  // when it is one; undefined for the main thread.
+  private topTool(parent: string | null | undefined): string | undefined {
+    let top = parent || undefined;
+    while (top !== undefined) {
+      const up = this.openTools.get(top)?.parentTool;
+      if (up === undefined) break;
+      top = up;
+    }
+    return top;
+  }
+
+  // countCall takes one frame of a model call into the turn's work.
+  private countCall(
+    id: unknown,
+    model: unknown,
+    usage: unknown,
+    parent: string | null,
+  ): void {
+    if (typeof id !== "string") return;
+    if (this.work.update(id, usage)) return;
+    const name = realModel(model);
+    if (name === undefined) return;
+    this.work.start(id, name, this.topTool(parent), this.now(), usage);
+  }
+
+  // unseenStarted remembers a forked skill's task: its model calls never
+  // arrive, only the task's start and end.
+  private unseenStarted(
+    m: Extract<SDKMessage, { subtype: "task_started" }>,
+  ): void {
+    if (m.task_type !== "local_agent" || m.skip_transcript !== true) return;
+    const tool =
+      m.tool_use_id === undefined
+        ? undefined
+        : this.openTools.get(m.tool_use_id);
+    this.work.startTask(
+      m.task_id,
+      tool?.model,
+      this.topTool(tool?.parentTool),
+      this.now(),
+    );
   }
 
   // selfStarted: m opens a turn Claude Code began by itself (a background
@@ -980,6 +1031,7 @@ export class Translator {
             // back goes out before the task's end, so the last one is never
             // lost.
             if (m.subtype === "task_started") {
+              this.unseenStarted(m);
               return {
                 drafts: [
                   passthrough(messageName(m), compactStarted(m), m.tool_use_id),
@@ -987,6 +1039,7 @@ export class Translator {
                 endsTurn: false,
               };
             }
+            this.work.endTask(m.task_id, this.now());
             const drafts: EventDraft[] = [];
             const held = this.taskProgress.get(m.task_id)?.held;
             if (held !== undefined) drafts.push(held);
@@ -1001,6 +1054,9 @@ export class Translator {
             return { drafts, endsTurn: false };
           }
           case "task_updated":
+            if (TASK_END_STATES.has(String(m.patch?.status))) {
+              this.work.endTask(m.task_id, this.now());
+            }
             return {
               drafts: [passthrough(messageName(m), compactUpdated(m))],
               endsTurn: false,
@@ -1015,8 +1071,14 @@ export class Translator {
     const e = m.event as { type: string } & Record<string, unknown>;
     const stream = m.parent_tool_use_id ?? "";
     if (e.type === "message_start") {
-      const msg = e.message as { id?: unknown } | undefined;
+      const msg = obj(e.message);
       if (typeof msg?.id === "string") this.streamMessages.set(stream, msg.id);
+      this.countCall(msg?.id, msg?.model, msg?.usage, m.parent_tool_use_id);
+      return [];
+    }
+    if (e.type === "message_delta") {
+      const id = this.streamMessages.get(stream);
+      if (id !== undefined) this.work.update(id, e.usage);
       return [];
     }
     if (e.type === "content_block_delta") {
@@ -1045,6 +1107,7 @@ export class Translator {
     const content = (Array.isArray(msg.content)
       ? msg.content
       : []) as unknown as Block[];
+    this.countCall(msg.id, msg.model, msg.usage, parent);
     // While a response streams the CLI sends one assistant message per
     // finished block, all with the same message id: the block index is the
     // number of blocks of that message seen before, as in the stream events.
@@ -1085,7 +1148,7 @@ export class Translator {
         case "tool_use":
         case "server_tool_use":
         case "mcp_tool_use":
-          out.push(...this.toolStarted(b, parent));
+          out.push(...this.toolStarted(b, parent, realModel(msg.model)));
           return;
       }
       if (
@@ -1136,7 +1199,11 @@ export class Translator {
     return out;
   }
 
-  private toolStarted(b: Block, parent: string | null): EventDraft[] {
+  private toolStarted(
+    b: Block,
+    parent: string | null,
+    model: string | undefined,
+  ): EventDraft[] {
     const id = String(b.id);
     const name = String(b.name);
     const input =
@@ -1160,6 +1227,7 @@ export class Translator {
       input,
       startedAt: this.now(),
       ...(parent ? { parentTool: parent } : {}),
+      ...(model !== undefined && { model }),
     });
     const out = [draft("tool.started", data, parent)];
     if (name === "TodoWrite" && this.todos.fromTodoWrite(input)) {
@@ -1457,6 +1525,9 @@ export class Translator {
     if (models.length > 0) t.models = models;
     if (snap !== undefined && this.modelTotals !== undefined)
       t.modelTotals = reportTotals(this.modelTotals);
+    // A zeroed result reports no cost: its calls wait for the turn that does.
+    const work = zero ? [] : this.work.take(this.now());
+    if (work.length > 0) t.work = work;
     if (this.context !== undefined) t.context = { ...this.context };
     if (model !== undefined) {
       t.provider = "claude";
@@ -1485,6 +1556,211 @@ export class Translator {
     if (total < prev - COST_TOLERANCE)
       return { costUsd: round(total), reset: true };
     return { costUsd: round(Math.max(0, total - prev)), reset: false };
+  }
+}
+
+// MAX_WORK bounds the entries of a turn.ended.work, MAX_CALLS the model calls
+// held one by one until a turn ends, MAX_UNSEEN the unseen tasks held.
+export const MAX_WORK = 500;
+export const MAX_CALLS = 2000;
+const MAX_UNSEEN = 100;
+
+// TASK_END_STATES are the task_updated states a task does not leave.
+const TASK_END_STATES = new Set(["completed", "failed", "killed"]);
+
+// realModel is a message's model id, or undefined when it names none: Claude
+// Code marks the messages it writes itself, without a model call.
+function realModel(v: unknown): string | undefined {
+  return typeof v === "string" && v !== "" && v !== "<synthetic>"
+    ? v
+    : undefined;
+}
+
+type Lanes = Required<
+  Pick<
+    TurnWork,
+    | "inputTokens"
+    | "outputTokens"
+    | "cacheReadTokens"
+    | "cacheWriteTokens"
+    | "cacheWrite1hTokens"
+  >
+>;
+
+const LANES = [
+  "inputTokens",
+  "outputTokens",
+  "cacheReadTokens",
+  "cacheWriteTokens",
+  "cacheWrite1hTokens",
+] as const satisfies readonly (keyof Lanes)[];
+
+function lanesOf(usage: unknown): Lanes {
+  const u = obj(usage);
+  return {
+    inputTokens: num(u?.input_tokens),
+    outputTokens: num(u?.output_tokens),
+    cacheReadTokens: num(u?.cache_read_input_tokens),
+    cacheWriteTokens: num(u?.cache_creation_input_tokens),
+    cacheWrite1hTokens: num(obj(u?.cache_creation)?.ephemeral_1h_input_tokens),
+  };
+}
+
+// WorkEntry is a model call, or several added up. top is the top-level tool
+// call it ran under, undefined for the main thread; unseenMs marks a task
+// whose calls the stream does not carry.
+interface WorkEntry {
+  at: number;
+  model: string;
+  top?: string;
+  lanes: Lanes;
+  unseenMs?: number;
+}
+
+function addTo(into: WorkEntry, e: WorkEntry): void {
+  into.at = Math.min(into.at, e.at);
+  for (const k of LANES) into.lanes[k] += e.lanes[k];
+}
+
+// addUp adds e to its (top, model) entry in sums.
+function addUp(sums: Map<string, WorkEntry>, e: WorkEntry): void {
+  const key = JSON.stringify([e.top ?? null, e.model]);
+  const sum = sums.get(key);
+  if (sum === undefined) sums.set(key, { ...e, lanes: { ...e.lanes } });
+  else addTo(sum, e);
+}
+
+// mergeOldest merges the two oldest neighbouring main thread calls of one
+// model in the time-ordered list; when no neighbours share a model, the two
+// oldest that do. False when nothing can be merged.
+function mergeOldest(list: WorkEntry[]): boolean {
+  const lastOf = new Map<string, number>();
+  let prev: number | undefined;
+  let apart: [number, number] | undefined;
+  const merge = (a: number, b: number): true => {
+    addTo(list[a], list[b]);
+    list.splice(b, 1);
+    return true;
+  };
+  for (const [i, e] of list.entries()) {
+    if (e.top !== undefined || e.unseenMs !== undefined) continue;
+    if (prev !== undefined && list[prev].model === e.model)
+      return merge(prev, i);
+    const same = lastOf.get(e.model);
+    if (same !== undefined) apart ??= [same, i];
+    lastOf.set(e.model, i);
+    prev = i;
+  }
+  return apart !== undefined && merge(...apart);
+}
+
+// WorkLog measures the model calls since the last turn end for
+// turn.ended.work (docs/events.md, "Model per turn").
+class WorkLog {
+  // calls by message id, oldest first.
+  private readonly calls = new Map<string, WorkEntry>();
+  // folded holds the calls past MAX_CALLS, added up per top and model.
+  private readonly folded = new Map<string, WorkEntry>();
+  // taken are the message ids of the last turn's work: a late frame of one
+  // must not count the call again.
+  private taken = new Set<string>();
+  // Unseen tasks by task id while they run, and the ended ones.
+  private readonly running = new Map<string, WorkEntry>();
+  private ended: WorkEntry[] = [];
+
+  // update raises a known call's lanes to what a further frame shows. The
+  // highest value counts: whether an early frame carries the final numbers is
+  // not measured. False: the call is not known.
+  update(id: string, usage: unknown): boolean {
+    if (this.taken.has(id)) return true;
+    const call = this.calls.get(id);
+    if (call === undefined) return false;
+    const seen = lanesOf(usage);
+    for (const k of LANES) call.lanes[k] = Math.max(call.lanes[k], seen[k]);
+    return true;
+  }
+
+  start(
+    id: string,
+    model: string,
+    top: string | undefined,
+    at: number,
+    usage: unknown,
+  ): void {
+    this.calls.set(id, { at, model, top, lanes: lanesOf(usage) });
+    if (this.calls.size <= MAX_CALLS) return;
+    const [oldest, e] = this.calls.entries().next().value as [
+      string,
+      WorkEntry,
+    ];
+    this.calls.delete(oldest);
+    addUp(this.folded, e);
+  }
+
+  // startTask begins an unseen task. With no model known for its caller, the
+  // last call under the same top stands in; without one it is left out.
+  startTask(
+    id: string,
+    model: string | undefined,
+    top: string | undefined,
+    at: number,
+  ): void {
+    if (this.running.has(id)) return;
+    let name = model;
+    if (name === undefined) {
+      for (const c of this.calls.values()) if (c.top === top) name = c.model;
+    }
+    if (name === undefined) return;
+    this.running.set(id, { at, model: name, top, lanes: lanesOf(undefined) });
+    if (this.running.size > MAX_UNSEEN) {
+      this.endTask(this.running.keys().next().value as string, at);
+    }
+  }
+
+  endTask(id: string, now: number): void {
+    const task = this.running.get(id);
+    if (task === undefined) return;
+    this.running.delete(id);
+    this.ended.push({
+      ...task,
+      unseenMs: Math.max(1, Math.round(now - task.at)),
+    });
+    // They carry no tokens: the oldest one's share goes to the others.
+    if (this.ended.length > MAX_UNSEEN) this.ended.shift();
+  }
+
+  endTasks(now: number): void {
+    for (const id of [...this.running.keys()]) this.endTask(id, now);
+  }
+
+  // take is the work since the last take, which it forgets.
+  take(now: number): TurnWork[] {
+    this.endTasks(now);
+    const list: WorkEntry[] = [];
+    const sums = new Map<string, WorkEntry>();
+    for (const e of [...this.folded.values(), ...this.calls.values()]) {
+      if (LANES.every((k) => e.lanes[k] === 0)) continue;
+      if (e.top === undefined) list.push(e);
+      else addUp(sums, e);
+    }
+    list.push(...sums.values(), ...this.ended);
+    list.sort((a, b) => a.at - b.at);
+    while (list.length > MAX_WORK && mergeOldest(list));
+    this.taken = new Set(this.calls.keys());
+    this.calls.clear();
+    this.folded.clear();
+    this.ended = [];
+    return list.map(({ at, model, top, lanes, unseenMs }) => {
+      const { cacheWrite1hTokens, ...rest } = lanes;
+      return {
+        at: new Date(at).toISOString(),
+        model,
+        ...(top !== undefined && { parentTool: top }),
+        ...rest,
+        ...(cacheWrite1hTokens > 0 && { cacheWrite1hTokens }),
+        ...(unseenMs !== undefined && { unseenMs }),
+      };
+    });
   }
 }
 

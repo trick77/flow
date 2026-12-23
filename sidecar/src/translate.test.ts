@@ -42,6 +42,8 @@ import {
   DOCUMENT_DATA_OMITTED,
   IMAGE_DATA_OMITTED,
   MAX_BLOCK_COUNTS,
+  MAX_CALLS,
+  MAX_WORK,
   Translator,
   type Turn,
 } from "./translate.js";
@@ -1477,6 +1479,368 @@ describe("size limits", () => {
       cmd: "c-1",
       data: { code: "draft_too_large" },
     });
+  });
+});
+
+describe("a turn's work", () => {
+  const LANES = [
+    "inputTokens",
+    "outputTokens",
+    "cacheReadTokens",
+    "cacheWriteTokens",
+    "cacheWrite1hTokens",
+  ] as const;
+
+  function setup() {
+    const clock = { now: 0 };
+    const tr = translator({ now: () => clock.now });
+    const send = (m: SDKMessage, t = turn()) =>
+      valid(tr.translate(m, t).drafts);
+    return {
+      clock,
+      tr,
+      send,
+      // end is the work of a turn ended by the result.
+      end: (over: Record<string, unknown> = {}) => {
+        const last = send(result(over)).at(-1);
+        expect(last?.kind).toBe("turn.ended");
+        return (last?.data as TurnEnded).work;
+      },
+    };
+  }
+
+  function call(
+    id: string,
+    usage: Record<string, unknown>,
+    opts: { model?: string; parent?: string; content?: unknown[] } = {},
+  ): SDKAssistantMessage {
+    const m = assistant(
+      id,
+      opts.content ?? [{ type: "text", text: "x" }],
+      opts.parent ?? null,
+    );
+    Object.assign(m.message, { model: opts.model ?? "opus", usage });
+    return m;
+  }
+
+  const tool = (id: string, name: string) => ({
+    type: "tool_use",
+    id,
+    name,
+    input: {},
+  });
+
+  const task = (
+    subtype: string,
+    id: string,
+    over: Record<string, unknown> = {},
+  ) =>
+    ({
+      type: "system",
+      subtype,
+      task_id: id,
+      description: "d",
+      uuid: U,
+      session_id: SID,
+      ...over,
+    }) as unknown as SDKMessage;
+
+  const fork = (id: string, toolId?: string) =>
+    task("task_started", id, {
+      tool_use_id: toolId,
+      task_type: "local_agent",
+      skip_transcript: true,
+    });
+
+  const at = (ms: number) => new Date(ms).toISOString();
+  const none = {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+
+  const sums = (work: TurnEnded["work"]) =>
+    LANES.map((k) => (work ?? []).reduce((n, e) => n + (e[k] ?? 0), 0));
+
+  it("counts a message once, whatever the number of its frames", () => {
+    const s = setup();
+    const usage = {
+      input_tokens: 10,
+      output_tokens: 5,
+      cache_read_input_tokens: 300,
+      cache_creation_input_tokens: 40,
+      cache_creation: { ephemeral_1h_input_tokens: 30 },
+    };
+    for (const now of [1000, 2000, 3000]) {
+      s.clock.now = now;
+      s.send(call("msg_1", usage));
+    }
+    expect(s.end()).toEqual([
+      {
+        at: at(1000),
+        model: "opus",
+        inputTokens: 10,
+        outputTokens: 5,
+        cacheReadTokens: 300,
+        cacheWriteTokens: 40,
+        cacheWrite1hTokens: 30,
+      },
+    ]);
+  });
+
+  it("keeps the highest value any frame showed", () => {
+    const s = setup();
+    const start = (id: string) =>
+      stream({
+        type: "message_start",
+        message: {
+          id,
+          model: "opus",
+          usage: { input_tokens: 10, output_tokens: 8 },
+        },
+      });
+    const delta = (n: number) =>
+      stream({ type: "message_delta", usage: { output_tokens: n } });
+    s.clock.now = 500;
+    s.send(start("msg_1"));
+    s.clock.now = 900;
+    s.send(call("msg_1", { input_tokens: 10, output_tokens: 8 }));
+    s.send(delta(70));
+    s.send(stream({ type: "message_stop" }));
+    s.send(start("msg_2"));
+    s.send(delta(3));
+    expect(s.end()).toMatchObject([
+      { at: at(500), inputTokens: 10, outputTokens: 70 },
+      { at: at(900), inputTokens: 10, outputTokens: 8 },
+    ]);
+  });
+
+  it("leaves out messages without a model call or tokens, and an empty list", () => {
+    const s = setup();
+    s.send(call("msg_1", { input_tokens: 5 }, { model: "<synthetic>" }));
+    s.send(call("msg_2", {}));
+    s.send(assistant("msg_3", [{ type: "text", text: "x" }]));
+    expect(s.end()).toBeUndefined();
+  });
+
+  it("main thread calls stay apart; a subagent's and its nested agent's add up per model", () => {
+    const s = setup();
+    const steps: SDKMessage[] = [
+      call(
+        "msg_1",
+        { input_tokens: 1 },
+        { content: [tool("toolu_A", "Agent")] },
+      ),
+      call(
+        "msg_2",
+        { input_tokens: 10, output_tokens: 1 },
+        { parent: "toolu_A", model: "sonnet" },
+      ),
+      call(
+        "msg_3",
+        { input_tokens: 20, output_tokens: 2 },
+        {
+          parent: "toolu_A",
+          model: "sonnet",
+          content: [tool("toolu_N", "Agent")],
+        },
+      ),
+      call(
+        "msg_4",
+        { input_tokens: 40, output_tokens: 4 },
+        { parent: "toolu_N", model: "sonnet" },
+      ),
+      call(
+        "msg_5",
+        { input_tokens: 80, output_tokens: 8 },
+        { parent: "toolu_N", model: "haiku" },
+      ),
+      toolResult("toolu_A", "done"),
+      call("msg_6", { input_tokens: 2 }),
+    ];
+    steps.forEach((m, i) => {
+      s.clock.now = (i + 1) * 1000;
+      s.send(m);
+    });
+    expect(s.end()).toEqual([
+      { ...none, at: at(1000), model: "opus", inputTokens: 1 },
+      {
+        ...none,
+        at: at(2000),
+        model: "sonnet",
+        parentTool: "toolu_A",
+        inputTokens: 70,
+        outputTokens: 7,
+      },
+      {
+        ...none,
+        at: at(5000),
+        model: "haiku",
+        parentTool: "toolu_A",
+        inputTokens: 80,
+        outputTokens: 8,
+      },
+      { ...none, at: at(7000), model: "opus", inputTokens: 2 },
+    ]);
+  });
+
+  it("a forked skill is an entry with its run time on its caller's model", () => {
+    const s = setup();
+    s.send(
+      call(
+        "msg_1",
+        {},
+        { content: [tool("toolu_A", "Agent"), tool("toolu_M", "Skill")] },
+      ),
+    );
+    s.send(
+      call(
+        "msg_2",
+        {},
+        {
+          parent: "toolu_A",
+          model: "sonnet",
+          content: [tool("toolu_S", "Skill")],
+        },
+      ),
+    );
+    s.clock.now = 1000;
+    s.send(fork("t_sub", "toolu_S"));
+    s.clock.now = 2000;
+    s.send(fork("t_main", "toolu_M"));
+    s.clock.now = 3000;
+    s.send(fork("t_open", "toolu_M"));
+    // A subagent's calls do arrive: it is no unseen task.
+    s.send(
+      task("task_started", "t_seen", {
+        tool_use_id: "toolu_A",
+        task_type: "local_agent",
+      }),
+    );
+    s.clock.now = 6000;
+    s.send(task("task_updated", "t_sub", { patch: { status: "running" } }));
+    s.clock.now = 7000;
+    s.send(task("task_updated", "t_sub", { patch: { status: "completed" } }));
+    s.clock.now = 9000;
+    for (const id of ["t_sub", "t_main"]) {
+      s.send(
+        task("task_notification", id, {
+          status: "completed",
+          summary: "",
+          output_file: "",
+        }),
+      );
+    }
+    s.clock.now = 10000;
+    expect(s.end()).toEqual([
+      {
+        ...none,
+        at: at(1000),
+        model: "sonnet",
+        parentTool: "toolu_A",
+        unseenMs: 6000,
+      },
+      { ...none, at: at(2000), model: "opus", unseenMs: 7000 },
+      { ...none, at: at(3000), model: "opus", unseenMs: 7000 },
+    ]);
+    expect(s.end()).toBeUndefined();
+  });
+
+  it("a forked skill whose call is unknown takes the last call's model, else is left out", () => {
+    const s = setup();
+    s.send(fork("t_1"));
+    s.send(call("msg_1", { input_tokens: 1 }, { model: "sonnet" }));
+    s.send(call("msg_2", { input_tokens: 1 }));
+    s.send(fork("t_2"));
+    s.tr.endQuery();
+    s.clock.now = 5000;
+    expect(s.end()?.filter((e) => e.unseenMs !== undefined)).toEqual([
+      { ...none, at: at(0), model: "opus", unseenMs: 1 },
+    ]);
+  });
+
+  it("a result that ends no turn, or a zeroed one, keeps the calls for the next turn end", () => {
+    const s = setup();
+    s.send(call("msg_1", { input_tokens: 1 }));
+    const foreign = s.tr.translate(
+      result({ user_message_uuid: "22222222-2222-4222-8222-222222222222" }),
+      turn(),
+    );
+    expect(foreign.endsTurn).toBe(false);
+    s.send(call("msg_2", { input_tokens: 2 }));
+    expect(
+      s.end({
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [],
+        total_cost_usd: 0,
+      }),
+    ).toBeUndefined();
+    s.send(call("msg_3", { input_tokens: 4 }));
+    const own = { user_message_uuid: U };
+    expect(s.end(own)?.map((e) => e.inputTokens)).toEqual([1, 2, 4]);
+    // A late frame of a reported call does not count it again.
+    s.send(call("msg_3", { input_tokens: 4 }));
+    s.send(call("msg_4", { input_tokens: 8 }));
+    expect(s.end(own)?.map((e) => e.inputTokens)).toEqual([8]);
+  });
+
+  it.each([MAX_WORK + 1, MAX_CALLS + 300])(
+    "%i calls of alternating agents and models fit the cap with every token",
+    (n) => {
+      const s = setup();
+      const want = [0, 0, 0, 0, 0];
+      for (let i = 0; i < n; i++) {
+        s.clock.now = i;
+        const lanes = [i + 1, 2 * i, 3 * i, 5 * i, 4 * i];
+        lanes.forEach((v, k) => (want[k] += v));
+        s.send(
+          call(
+            `msg_${i}`,
+            {
+              input_tokens: lanes[0],
+              output_tokens: lanes[1],
+              cache_read_input_tokens: lanes[2],
+              cache_creation_input_tokens: lanes[3],
+              cache_creation: { ephemeral_1h_input_tokens: lanes[4] },
+            },
+            {
+              model: i % 2 === 0 ? "opus" : "sonnet",
+              ...(i % 100 === 50 && { parent: "toolu_A" }),
+            },
+          ),
+        );
+      }
+      const work = s.end();
+      expect(work?.length).toBeLessThanOrEqual(MAX_WORK);
+      expect(sums(work)).toEqual(want);
+      expect(work?.[0].at).toBe(at(0));
+      // The newest calls stay as they were.
+      expect(work?.at(-2)?.inputTokens).toBe(n - 1);
+      expect(work?.at(-1)?.inputTokens).toBe(n);
+    },
+  );
+
+  it("past the cap only the oldest neighbours of one model merge", () => {
+    const s = setup();
+    for (let i = 0; i < MAX_WORK + 1; i++) {
+      s.clock.now = i;
+      s.send(
+        call(
+          `msg_${i}`,
+          { input_tokens: i + 1 },
+          { model: i === 0 ? "sonnet" : "opus" },
+        ),
+      );
+    }
+    const work = s.end();
+    expect(work).toHaveLength(MAX_WORK);
+    expect(work?.slice(0, 3)).toMatchObject([
+      { at: at(0), model: "sonnet", inputTokens: 1 },
+      { at: at(1), model: "opus", inputTokens: 5 },
+      { at: at(3), model: "opus", inputTokens: 4 },
+    ]);
   });
 });
 
