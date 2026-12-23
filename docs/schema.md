@@ -2,7 +2,7 @@
 
 # Database schema
 
-54 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+55 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
