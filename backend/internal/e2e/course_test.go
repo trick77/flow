@@ -247,3 +247,42 @@ func TestCourse(t *testing.T) {
 		}
 	}
 }
+
+// The host stops while the plan waits, between build and merge, and after the release: the course read back from the
+// log is the one it had, and the run goes on.
+func TestCourse_restarts(t *testing.T) {
+	r := begin(t, []string{"e2e/app"}, planned, built, []step{
+		do(review(".")),
+		bash(pushBranch),
+		say("Built."),
+		say("Still here."),
+		bash(merge),
+		bash(release),
+		say("Released."),
+		say("Still here."),
+	})
+	r.askPlan()
+	r.restart()
+	r.approve()
+	r.wait("the build's end", func() bool {
+		var a event.AssistantText
+		if r.count(event.KindAssistantText) == 0 {
+			return false
+		}
+		r.last(event.KindAssistantText, &a)
+		return a.Text == "Built."
+	})
+	r.ended(r.count(event.KindTurnStarted))
+	built := map[string]event.CourseState{"plan": stDone, "plan_check": stDone, "units": stDone, "code_review": stDone,
+		"gate": stDone, "merge": stPending, "release": stPending}
+	r.reaches(built)
+	r.restart()
+	r.turn("Are you there?")
+	r.reaches(built)
+	r.turn("Release it.")
+	r.reaches(shipped)
+	r.restart()
+	r.turn("Are you there?")
+	r.reaches(shipped)
+	r.wantRefused()
+}
