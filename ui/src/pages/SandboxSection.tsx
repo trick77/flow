@@ -327,7 +327,7 @@ export function SandboxSection({
           <div className="conn-note">
             <p className="ds warn">
               {setupFailed
-                ? t("sandboxSetupFailed")
+                ? t("sandboxSetupFailed", { ns: "notify" })
                 : t(sb.errorCode, { ns: "errors" })}
             </p>
             {setupFailed && logToggle}

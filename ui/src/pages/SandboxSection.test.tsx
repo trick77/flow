@@ -108,7 +108,9 @@ describe("SandboxSection", () => {
         sandbox={{ state: "failed", errorCode: "sandbox_setup_failed" }}
       />,
     );
-    expect(screen.getByText(en.sandboxSetupFailed)).toBeInTheDocument();
+    expect(
+      screen.getByText(resources.en.notify.sandboxSetupFailed),
+    ).toBeInTheDocument();
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: setupLog }));
     });

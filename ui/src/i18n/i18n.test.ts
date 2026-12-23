@@ -1,5 +1,5 @@
 import i18n from ".";
-import { namespaces, resources } from "./resources";
+import { resources } from "./resources";
 
 describe("i18n", () => {
   it("runs English under the en-CH locale", () => {
@@ -8,7 +8,7 @@ describe("i18n", () => {
   });
 
   it("serves every namespace from the en resources", () => {
-    for (const ns of namespaces) {
+    for (const ns of Object.keys(resources.en)) {
       expect(i18n.hasResourceBundle("en", ns)).toBe(true);
     }
     expect(i18n.t("appName")).toBe(resources.en.common.appName);

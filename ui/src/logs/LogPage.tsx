@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { errorCode, listLogs, type LogQuery } from "../api";
 import type { ErrorCode, LogRecord, Project } from "../api/types.gen";
 import { formatDate, formatTime } from "../i18n/format";
+import "../i18n/lazy/logs";
 import { copyText } from "../pages/clipboard";
 import { Page } from "../pages/Page";
 import { Segment } from "../shell/Segment";

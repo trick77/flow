@@ -67,7 +67,7 @@ describe("useSandboxNotice", () => {
   it("shows a failed sandbox with its error", () => {
     mount({ state: "failed", errorCode: "sandbox_setup_failed" });
     expect(slot()).toHaveAttribute("role", "alert");
-    expect(slot()).toHaveTextContent(resources.en.settings.sandboxSetupFailed);
+    expect(slot()).toHaveTextContent(resources.en.notify.sandboxSetupFailed);
   });
 
   it("starts a stopped sandbox and says why a start was refused", async () => {

@@ -16,6 +16,7 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import { formatDateTime, formatNumber } from "../i18n/format";
+import "../i18n/lazy/projects";
 import { shortBranch } from "../shell/branch";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";

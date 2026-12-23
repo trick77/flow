@@ -11,7 +11,8 @@ below. A change to a contract or a shared file goes through the coordinator.
 - `ship.yaml`, `Makefile`, `backend/Containerfile`, `compose.yaml`, `.github/`, `.spectral.yaml`
 - `contract/` (event model and fixtures), `backend/api/openapi.json`, every `*.gen.go` / `*.gen.ts`
 - `backend/internal/httpapi/routes.go`, `areas.go`, `httpapi.go`, `respond.go`; `backend/cmd/flow/main.go` (wiring)
-- UI globals: `ui/src/i18n/resources.ts` (namespace index), `ui/src/i18n/{index,format}.ts`,
+- UI globals: `ui/src/i18n/resources.ts` (namespace index), `ui/src/i18n/start.ts` (namespaces the app starts with),
+  `ui/src/i18n/lazy/` (those that come with their pages), `ui/src/i18n/{index,format}.ts`,
   `ui/src/i18n/locales/en/common.ts`, `ui/src/App.tsx`, `ui/src/main.tsx`, `ui/src/index.css`, `ui/index.html`,
   `ui/vite.config.ts`, `ui/tsconfig*.json`, `ui/src/test/setup.ts`, `ui/.prettierignore`
 - sidecar config: `sidecar/tsconfig*.json`, `sidecar/eslint.config.js`, `sidecar/.prettierignore`

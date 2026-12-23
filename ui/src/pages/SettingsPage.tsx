@@ -29,6 +29,10 @@ import {
 } from "../api/types.gen";
 import { refreshCatalog } from "../composer";
 import { formatDateTime, formatNumber } from "../i18n/format";
+import "../i18n/lazy/mcp";
+import "../i18n/lazy/notifications";
+import "../i18n/lazy/projects";
+import "../i18n/lazy/settings";
 import { NotificationsSection } from "../notifications/NotificationsSection";
 import { clear, notify, showFailure } from "../notify";
 import { Icon, type IconName } from "../shell";
