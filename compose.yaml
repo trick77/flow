@@ -30,11 +30,14 @@ services:
       BACKEND_INCUS_CERT: /etc/flow/incus/client.crt
       BACKEND_INCUS_KEY: /etc/flow/incus/client.key
       BACKEND_INCUS_SERVER_CERT: /etc/flow/incus/server.crt
+      BACKEND_EGRESS_GATE_DIR: /gate
     # No published port: browsers come through Traefik on the proxy network. Flow refuses every request that
     # arrives over the sandbox network.
     volumes:
       - ./data:/data
       - ${INCUS_CERT_DIR:-/etc/flow-host/incus}:/etc/flow/incus:ro
+      # The socket the egress gate asks Flow over; unused without the gate.
+      - ./gate:/gate
     networks:
       sandbox:
         # Static, outside Docker's and the sandboxes' ranges: host-setup.sh (its CONTAINER_ADDRESS, same name) lets
@@ -73,6 +76,39 @@ services:
       start_period: 30s
       start_interval: 5s
       retries: 3
+
+  # Carries the sandbox's connections in a container of its own, so they outlive an update of Flow (docs/deploy.md,
+  # Sandbox egress). Only with COMPOSE_PROFILES=egress-gate in .env. No ship.deploy label and no depends_on: an update
+  # of Flow must not touch it. No env_file: it takes the sandbox's connections and gets none of Flow's secrets.
+  egress-gate:
+    image: ghcr.io/trick77/flow:latest
+    profiles: [egress-gate]
+    command: ["egress-gate"]
+    user: "65532:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging:
+      driver: local
+    environment:
+      TZ: ${TIMEZONE}
+      BACKEND_LOG_LEVEL: ${BACKEND_LOG_LEVEL:-info}
+      BACKEND_EGRESS_GATE: ${BACKEND_EGRESS_GATE:-}
+      BACKEND_EGRESS_GATE_DIR: /gate
+      # As Flow reads them: whose connections it takes, and the subnet it never dials.
+      BACKEND_SANDBOX_BRIDGE: ${BACKEND_SANDBOX_BRIDGE:-}
+      BACKEND_SANDBOX_SUBNET: ${BACKEND_SANDBOX_SUBNET:-}
+      BACKEND_SANDBOX_RANGE: ${BACKEND_SANDBOX_RANGE:-}
+      BACKEND_SANDBOX_GATEWAY: ${BACKEND_SANDBOX_GATEWAY:-}
+      BACKEND_SANDBOX_ADDRESS: ${BACKEND_SANDBOX_ADDRESS:-}
+    volumes:
+      - ./gate:/gate
+    networks:
+      sandbox:
+        # Static like Flow's: host-setup.sh (its EGRESS_ADDRESS, same name) lets the sandbox reach it. With a
+        # CONTAINER_ADDRESS of your own set this one too: compose cannot count up from it as host-setup.sh does.
+        ipv4_address: ${EGRESS_ADDRESS:-172.30.1.3}
 
 networks:
   # host-setup.sh's Docker network (its DOCKER_NETWORK): Flow dials flowd in the sandboxes there.

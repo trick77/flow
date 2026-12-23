@@ -350,6 +350,17 @@ start and every 10 min). A public network you added to `LAN_DESTINATIONS` must a
 Blocked (it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
 host), or the sandbox reaches it through the proxy.
 
+**The egress gate.** A restart of Flow closes every connection its proxy carries, an agent's model stream among them:
+the agent starts that answer again, minutes lost. Compose's service `egress-gate` carries them in a container of its
+own that an update of Flow leaves alone; Flow still decides every target. Once per host: run this release's
+`deploy/host-setup.sh` (`flow-sb-lan` also accepts `EGRESS_ADDRESS`, default the address after `CONTAINER_ADDRESS`,
+172.30.1.3; with a `CONTAINER_ADDRESS` of your own put `EGRESS_ADDRESS` into `.env` too), make the shared directory with `install -d -o 65532 -g 65532 -m 0700 gate`, set
+`COMPOSE_PROFILES=egress-gate` and `BACKEND_EGRESS_GATE=<EGRESS_ADDRESS>:3128` in `.env` (`BACKEND_EGRESS_LISTEN`
+stays: sessions started before still use it), `docker compose up -d`. A deploy agent's update of Flow does not touch
+the gate; `docker compose pull && docker compose up -d` renews it too and cuts the connections that once. An older
+gate works with a newer Flow. Back: empty both settings, `docker compose up -d flow` (Flow keeps answering the gate, for the
+sessions started meanwhile), and once those have ended `docker compose --profile egress-gate rm -sf egress-gate`.
+
 Order of switching on, each step only after the one before looks right:
 
 1. `BACKEND_EGRESS_PROXY=1`, restart Flow. The mode (Settings › Network) starts `off`: everything is allowed and
@@ -362,7 +373,7 @@ Order of switching on, each step only after the one before looks right:
 4. Mode `ask`: an unknown host waits for your answer in a banner (Always allow, Allow for 1 h, Block), or `strict`.
 
 The status line in Settings › Network: green "Egress lock active" (the sandbox cannot get past Flow), orange "Not
-locked" (it can: step 3 is missing or was undone), red "Proxy not running" (Flow's listener or flowd's DNS and
+locked" (it can: step 3 is missing or was undone), red "Proxy not running" (Flow's listener, the gate, or flowd's DNS and
 interception, with the reason), grey "Unknown" (sandbox stopped, or the check got no answer). Checked at each
 sandbox start and every 10 min; red and orange also send a push note.
 

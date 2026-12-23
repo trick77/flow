@@ -17,8 +17,9 @@ sidecar/coverage/
 /backend/internal/flowdocs/docs/*
 !/backend/internal/flowdocs/docs/.gitkeep
 
-# Local data and secrets: compose's bind mount and env file.
+# Local data and secrets: compose's bind mounts and env file.
 /data/
+/gate/
 .env
 .env.*
 !.env.example

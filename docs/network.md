@@ -192,6 +192,18 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   aggregated in memory per UTC day, host, port, verdict and project and written in one transaction every 30 s
   (at most 10'000 distinct rows between writes), 30 days kept; a deleted project's rows keep their counts without
   it.
+  The gate (`BACKEND_EGRESS_GATE`, `flow egress-gate`, a container of its own): the same proxy without the decision.
+  Why: each stop of Flow closed all tunnels (39 starts in 3 days, one cost a reviewer 9.5 min of a model's answer);
+  the client reconnects in under a second but its answer begins again. Set, `Env.Egress` names the gate; Flow's own
+  listener stays for units started before. Per connection the gate asks Flow over a unix socket in a shared directory
+  (`decide.sock`; host, port, session, intercepted), gets the checked addresses or a refusal's code, and refuses the
+  fixed ranges and the sandbox subnet itself before it dials. It has no rules, no database, no secret: it is what the
+  sandbox talks to. Flow away: open tunnels go on, a new connection (one held for the owner's answer too) is asked again for up to
+  20 s (8 s on Way 2), then refused with a 503; never let through undecided. flowd's probe gets its 204 from the
+  gate only once Flow answered it, so a gate without its socket never takes the sandbox over. Flow serves the socket
+  without the setting too, for units still on the gate after a switch back. The calls carry a version in their path
+  and keep their meaning, since a gate runs on over many releases. The gate reports every 10 s whether it listens; 30 s
+  without a report is `proxy_down`. Way 2's connections still end with a flowd restart: flowd carries them.
   Two ways in, one decision. Way 1, the explicit proxy: with the switch on, Flow's push carries `Env.Egress` (proxy,
   sandbox address); session, terminal and job units get `HTTP(S)_PROXY`/`http(s)_proxy` (`s-<session>:@` for a
   session's or terminal's, none for a job), `GIT_HTTP_PROXY_AUTHMETHOD=basic`, `NODE_USE_ENV_PROXY=1`,
@@ -221,9 +233,10 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   dead uplink look alike). Flow names an address of github.com (built-in, so every network reaches it; `1.1.1.1:443`,
   flowd's fallback when github.com does not resolve, is often filtered and reads as unknown); Flow asks 20 s after
   each bring-up and every 10 min. The lock's state for the settings page:
-  `locked` (refused), `not_locked` (reached: host-setup's `flow-sb-egress` missing), `proxy_down` (Flow's listener
-  or flowd's DNS and interception not running, or Flow's own public address not resolved yet: looked up before the
-  proxy listens, retried every 30 s), `unknown` (sandbox not warm, no answer, timeout), `off` (switch off).
+  `locked` (refused), `not_locked` (reached: host-setup's `flow-sb-egress` missing), `proxy_down` (Flow's listener,
+  the gate, or flowd's DNS and interception not running, or the sandbox still on an earlier proxy because the wanted one
+  fails its probe, or Flow's own public address not resolved yet: looked up before the
+  proxy listens, retried every 30 s), `unknown` (sandbox not warm, no answer, timeout, Flow just started), `off` (switch off).
   Turning `proxy_down` or `not_locked` sends a system push note, once per bad state: a sandbox stop and start in
   between (unknown) is no change, only a good state is. Flow's own stop (a deploy) is neither: the listener's end
   with the server is not reported. The lock itself is the host's

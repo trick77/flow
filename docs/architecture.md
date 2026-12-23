@@ -39,6 +39,7 @@ sandbox (Incus system container `flow-sandbox`, one for all projects)
 | Process | Owns | Survives |
 |---|---|---|
 | Flow | DB, credentials (sealed), browser streams; child-session rules and reports | nothing in the sandbox depends on it staying up |
+| egress gate (optional, a container of its own) | the sandbox's outgoing connections; asks Flow about each new one (network.md) | Flow restarts and updates |
 | flowd | unit management, credential delivery, diffs, repo/worktree git; control requests; load admission | restart and update: no unit is its child |
 | session host | the session's event log (single writer), command socket, message queue, status | flowd restarts and updates |
 | sidecar | Claude Agent SDK translation, plus what only the SDK's process knows or must happen before the pipe (processes.md, The sidecar's share) | — it is the host's child |
@@ -81,6 +82,8 @@ against targeted escapes.
 |---|---|---|
 | Browser disconnect | nothing in Flow or the sandbox changes | EventSource reconnects with `Last-Event-ID`; durable gap filled from the log, then `live.snapshot` |
 | Flow restart or update | hosts keep running turns; control requests wait in flowd | Flow reads `last_seq` per session, re-dials flowd, re-follows from there; flowd sends the pending control requests again on Flow's next control stream; reports still owed are read from the session rows (`status_seq`, `reported_seq`) |
+| Flow away, sandbox egress on | without the gate every open connection of the sandbox closes, a running answer begins again; with it open ones go on, new ones wait up to 20 s, then are refused | the gate asks the next Flow |
+| egress gate stopped | the sandbox's open connections close, new ones fail; status `proxy_down` after 30 s, a push note | Docker restarts it |
 | flowd restart or update | no unit is its child; turns go on, logs keep growing; open control requests are dropped with their callers' connections (`wait_for_sessions` asks again by itself, any other tool call fails) | flowd reattaches by unit name and socket; Flow's streams reconnect; the agent may call a failed tool again, but not a `deploy` whose answer was lost: it reads the run with `deploy_status` |
 | host crash | sidecar dies with it; turn lost | flowd restarts it on the next message: `turn.ended {lost}`, an open approval `expired`, an open plan or question left open (status `plan`/`question`), `session.resumed` |
 | sidecar exit or broken pipe | during a turn: `notice {message_may_not_have_run}` (not for a turn the provider began), `turn.ended {error, adapter_exited}`, open request `expired`; between turns: nothing | the host lives on; the owner re-sends if needed; the next message starts a sidecar with `resume` |
