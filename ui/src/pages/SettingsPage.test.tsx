@@ -693,7 +693,7 @@ describe("SettingsPage", () => {
     ).toEqual(["/api/connections/github"]);
   });
 
-  it("reads the MCP servers again after Signals chose another one", async () => {
+  it("marks the MCP server Signals chose without reading the list again", async () => {
     const mcp = resources.en.mcp;
     const server = (id: string, name: string): McpServer => ({
       id,
@@ -712,8 +712,15 @@ describe("SettingsPage", () => {
     const radar = screen.getByRole("group", { name: "radar" });
     expect(within(github).getByText(mcp.signalSessions)).toBeInTheDocument();
     expect(within(radar).getByText(mcp.activeNone)).toBeInTheDocument();
+    const choice = await screen.findByRole("radio", { name: /radar/ });
+    // The MCP servers and the Signals section each read the list once.
+    const listReads = () =>
+      vi
+        .mocked(fetch)
+        .mock.calls.filter(([url]) => String(url) === "/api/mcp/servers");
+    expect(listReads()).toHaveLength(2);
 
-    fireEvent.click(await screen.findByRole("radio", { name: /radar/ }));
+    fireEvent.click(choice);
     expect(
       await within(radar).findByText(mcp.signalSessions),
     ).toBeInTheDocument();
@@ -726,6 +733,7 @@ describe("SettingsPage", () => {
     );
     expect(await within(radar).findByText(mcp.activeNone)).toBeInTheDocument();
     expect(screen.queryByText(mcp.signalSessions)).toBeNull();
+    expect(listReads()).toHaveLength(2);
   });
 
   describe("tabs", () => {

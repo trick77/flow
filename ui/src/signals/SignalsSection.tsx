@@ -34,11 +34,12 @@ const sameDay = (a: Date, b: Date) =>
 // SignalsSection is Settings' Signals section: the inbound's switch, where
 // Radar posts its findings and with which token, what its sessions run with
 // and, per project, whether they release and deploy. Each change saves on
-// its own; onServerChosen is told once a choice of the MCP server is saved.
+// its own; onServerChosen gets the MCP server's id ("" for none) once a
+// choice of it is saved.
 export function SignalsSection({
   onServerChosen,
 }: {
-  onServerChosen?: () => void;
+  onServerChosen?: (serverId: string) => void;
 }) {
   const { t } = useTranslation("signals");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
@@ -69,7 +70,8 @@ export function SignalsSection({
     updateSignalSettings(body).then(
       (settings) => {
         setListed({ kind: "ready", settings });
-        if (body.mcpServerId !== undefined) onServerChosen?.();
+        if (body.mcpServerId !== undefined)
+          onServerChosen?.(settings.mcpServerId ?? "");
       },
       (err: unknown) => setSaveError(errorCode(err)),
     );

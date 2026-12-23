@@ -73,10 +73,10 @@ function serve(servers: McpServer[], more: Record<string, Response> = {}) {
   });
 }
 
-function renderServers() {
+function renderServers(signalServerId?: string) {
   render(
     <>
-      <McpServers />
+      <McpServers signalServerId={signalServerId} />
       <Notifications />
     </>,
   );
@@ -157,6 +157,25 @@ describe("McpServers", () => {
     const other = screen.getByRole("group", { name: "fresh" });
     expect(within(other).queryByText(en.signalSessions)).toBeNull();
     expect(within(other).getByText(en.activeNone)).toBeInTheDocument();
+  });
+
+  it("marks the given signal server, whatever the list says", async () => {
+    serve([{ ...broken, signalServer: true }, fresh]);
+    renderServers("m3");
+    const chosen = await screen.findByRole("group", { name: "fresh" });
+    expect(within(chosen).getByText(en.signalSessions)).toBeInTheDocument();
+    expect(within(chosen).queryByText(en.activeNone)).toBeNull();
+    const flagged = screen.getByRole("group", { name: "docs" });
+    expect(within(flagged).queryByText(en.signalSessions)).toBeNull();
+    expect(within(flagged).getByText(en.activeNone)).toBeInTheDocument();
+  });
+
+  it("marks no server when none is given as the signal server", async () => {
+    serve([{ ...broken, signalServer: true }]);
+    renderServers("");
+    const flagged = await screen.findByRole("group", { name: "docs" });
+    expect(within(flagged).getByText(en.activeNone)).toBeInTheDocument();
+    expect(within(flagged).queryByText(en.signalSessions)).toBeNull();
   });
 
   it("says when no server is defined", async () => {

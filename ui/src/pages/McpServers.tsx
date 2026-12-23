@@ -51,10 +51,10 @@ const statusShown: Record<
 // McpServers is the register of central http MCP servers: each with its URL,
 // its headers (a secret one only as redacted), the status a session last
 // reported and the projects it is active in; its edit and removal, and the
-// form to add one. Read when the page loads and again when reloadKey changes
-// (another signal server chosen); an add, edit or removal puts its answer in
-// place, no polling.
-export function McpServers({ reloadKey = 0 }: { reloadKey?: number }) {
+// form to add one. Read once when the page loads; an add, edit or removal
+// puts its answer in place, no polling. signalServerId, when given, names the
+// server signal sessions load ("" for none) in place of the list's flag.
+export function McpServers({ signalServerId }: { signalServerId?: string }) {
   const { t } = useTranslation("mcp");
   const [listed, setListed] = useState<Listed>({ kind: "loading" });
   // Project names by id, for where a server is active; an id not (yet)
@@ -79,7 +79,7 @@ export function McpServers({ reloadKey = 0 }: { reloadKey?: number }) {
     return () => {
       live = false;
     };
-  }, [reads, reloadKey]);
+  }, [reads]);
 
   useEffect(() => {
     let live = true;
@@ -132,6 +132,11 @@ export function McpServers({ reloadKey = 0 }: { reloadKey?: number }) {
               <ServerRow
                 key={s.id}
                 server={s}
+                signalServer={
+                  signalServerId === undefined
+                    ? s.signalServer === true
+                    : s.id === signalServerId
+                }
                 names={names}
                 editing={editing === s.id}
                 onEdit={(on) => setEditing(on ? s.id : null)}
@@ -163,6 +168,7 @@ export function McpServers({ reloadKey = 0 }: { reloadKey?: number }) {
 // asks first.
 function ServerRow({
   server,
+  signalServer,
   names,
   editing,
   onEdit,
@@ -170,6 +176,7 @@ function ServerRow({
   onRemoved,
 }: {
   server: McpServer;
+  signalServer: boolean;
   names: Map<string, string>;
   editing: boolean;
   onEdit: (on: boolean) => void;
@@ -255,13 +262,13 @@ function ServerRow({
           </div>
         )}
         {seen?.error && <div className="ds msrv-err">{seen.error}</div>}
-        {server.signalServer && <div className="ds">{t("signalSessions")}</div>}
+        {signalServer && <div className="ds">{t("signalSessions")}</div>}
         {projects.length > 0 ? (
           <div className="ds">
             {t("activeIn", { projects: formatList(projects) })}
           </div>
         ) : (
-          !server.signalServer && <div className="ds">{t("activeNone")}</div>
+          !signalServer && <div className="ds">{t("activeNone")}</div>
         )}
       </div>
       {confirming && (
