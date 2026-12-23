@@ -42,6 +42,60 @@ var (
 	stopped    = regexp.MustCompile(` not deployable: not_running(?: |$)`)
 )
 
+// listedImage is any target's line in that list, with its image.
+var listedImage = regexp.MustCompile(`^(.+ \S*/\S*) (\S+) version=\S+ `)
+
+// seeImages keeps the images of a list of targets, in place of the last list's; an answer that lists none (a run's)
+// changes nothing.
+func (f *Fold) seeImages(output string) {
+	images := map[string]string{}
+	for l := range strings.Lines(output) {
+		if m := listedImage.FindStringSubmatch(l); m != nil {
+			images[m[1]] = m[2]
+		}
+	}
+	if len(images) > 0 {
+		f.images = images
+	}
+}
+
+// publishedFrom reports whether image is repo's ("owner/name") own: ghcr.io/<owner>/<name>. Not one with a -suffix,
+// which deploy.Owners takes for the repository's too: it may be another repository's of the project
+// (trick77/ship-kit beside trick77/ship), and a session host does not know them all.
+func publishedFrom(image, repo string) bool {
+	image, _, _ = strings.Cut(strings.ToLower(image), "@")
+	if i := strings.LastIndexByte(image, ':'); i > strings.LastIndexByte(image, '/') {
+		image = image[:i]
+	}
+	return image == "ghcr.io/"+strings.ToLower(repo)
+}
+
+// OwnRelease is a release workflow run a command of this session dispatched, and its repository.
+type OwnRelease struct{ Repo, Run string }
+
+// OwnReleases are the cycle's releases a deploy to the target may be of: dispatched by a command of this session, in
+// the repository that publishes the image the last list of targets named for it, no merge since. How the run ended
+// and which version it made is GitHub's and origin's to say, not the fold's: a tag that holds the merge may be
+// another session's.
+func (f *Fold) OwnReleases(server, project, service string) []OwnRelease {
+	image := f.images[server+" "+project+"/"+service]
+	if image == "" || f.spec {
+		return nil
+	}
+	var out []OwnRelease
+	look := func(repo string, unreleased bool, rel *event.CourseRelease) {
+		if rel != nil && !unreleased && f.ownRuns[rel.Run] && publishedFrom(image, repo) &&
+			strings.HasPrefix(strings.ToLower(rel.Run), "https://github.com/"+strings.ToLower(repo)+"/actions/") {
+			out = append(out, OwnRelease{Repo: repo, Run: rel.Run})
+		}
+	}
+	look(f.mainRepo(), f.unreleased, f.sh.release)
+	for _, o := range f.others {
+		look(o.repo, o.unreleased, o.rel)
+	}
+	return out
+}
+
 // provesTarget reports whether the answer of call c says the project has a target: a start had a run, or a call that
 // is no run's answer listed a labelled one.
 func provesTarget(c deployCall, output string) bool {
@@ -188,6 +242,9 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	defer f.seeRuns(output, c.at) // after the claim: a run first named in this answer is not one seen before
 	if provesTarget(c, output) {
 		f.targetSeen = true
+	}
+	if ok && !c.start {
+		f.seeImages(output)
 	}
 	if c.stale {
 		return

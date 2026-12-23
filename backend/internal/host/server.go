@@ -109,6 +109,12 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			} else {
 				resp.Error = hostproto.CodeShutdown
 			}
+		case hostproto.OpDeployCheck:
+			if req.Deploy == nil {
+				resp.Error = hostproto.CodeInvalid
+				break
+			}
+			resp.Deploy = &hostproto.DeployFact{Released: h.DeployCheck(ctx, *req.Deploy)}
 		case hostproto.OpTaskOutput:
 			if req.Task == nil || req.Task.ID == "" || req.Task.Limit <= 0 {
 				resp.Error = hostproto.CodeInvalid

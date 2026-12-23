@@ -52,6 +52,7 @@ type Run struct {
 	Attempt    int    // from 1
 	Ended      bool   // the attempt is completed
 	Conclusion string // of an ended one, as GitHub names it: success, failure, cancelled, ...
+	Head       string // the commit it ran on
 }
 
 // runAddress reads a run's address: owner/name and the run's id.
@@ -68,7 +69,7 @@ func (Repos) Run(ctx context.Context, url string) (Run, error) {
 	}
 	// The path is the two matches above, a repository name and digits; the rest are fixed words.
 	cmd := exec.CommandContext(ctx, "gh", "api", "repos/"+m[1]+"/actions/runs/"+m[2], //nolint:gosec // see above
-		"--jq", `[.status, (.conclusion // ""), (.run_attempt // 1 | tostring)] | join(",")`)
+		"--jq", `[.status, (.conclusion // ""), (.run_attempt // 1 | tostring), (.head_sha // "")] | join(",")`)
 	cmd.Env = os.Environ()
 	if _, ok := os.LookupEnv("GH_CONFIG_DIR"); !ok {
 		cmd.Env = append(cmd.Env, "GH_CONFIG_DIR="+layout.GHConfigDir)
@@ -85,20 +86,20 @@ func (Repos) Run(ctx context.Context, url string) (Run, error) {
 	return parseRun(string(out.Bytes()))
 }
 
-// errRunAnswer: gh's answer is not the three fields asked for.
+// errRunAnswer: gh's answer is not the four fields asked for.
 var errRunAnswer = errors.New("run answer not read")
 
-// parseRun reads "<status>,<conclusion>,<attempt>".
+// parseRun reads "<status>,<conclusion>,<attempt>,<head commit>".
 func parseRun(out string) (Run, error) {
 	f := strings.Split(strings.TrimSpace(out), ",")
-	if len(f) != 3 || f[0] == "" {
+	if len(f) != 4 || f[0] == "" {
 		return Run{}, errRunAnswer
 	}
 	n, err := strconv.Atoi(f[2])
 	if err != nil || n < 1 {
 		return Run{}, errRunAnswer
 	}
-	r := Run{Attempt: n, Ended: f[0] == "completed"}
+	r := Run{Attempt: n, Ended: f[0] == "completed", Head: f[3]}
 	if r.Ended {
 		r.Conclusion = cmp.Or(f[1], "unknown")
 	}

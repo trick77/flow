@@ -30,7 +30,7 @@ import { obj, setTimer, str } from "./util.js";
 // before it answers.
 export const GUARD_DEADLINE_MS = 30_000;
 // GUARD_HOOK_TIMEOUT_S: the matcher's own limit, past the deadline.
-const GUARD_HOOK_TIMEOUT_S = GUARD_DEADLINE_MS / 1000 + 30;
+export const GUARD_HOOK_TIMEOUT_S = GUARD_DEADLINE_MS / 1000 + 30;
 const MAX_ANSWER = 16 << 10;
 
 const UNREACHABLE =
@@ -445,6 +445,31 @@ export async function planChecked(
   const line = JSON.stringify({ id: "plan", op: "plan_check" }) + "\n";
   const p = obj((await askHost(socket, line, signal))?.plan);
   return typeof p?.checked === "boolean" ? p.checked : undefined;
+}
+
+// releasedHere asks the host whether the deploy with that input is of a
+// release this session made (op deploy_check); false on any failure and for
+// an input that names no full target and version: nothing is allowed then.
+export async function releasedHere(
+  socket: string,
+  input: unknown,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const i = obj(input);
+  const deploy = {
+    server: str(i?.server),
+    project: str(i?.project),
+    service: str(i?.service),
+    version: str(i?.version),
+  };
+  if (Object.values(deploy).some((v) => v === undefined || v === "")) {
+    return false;
+  }
+  const line =
+    JSON.stringify({ id: "deploy", op: "deploy_check", deploy }) + "\n";
+  if (byteLength(line) > MAX_LINE) return false;
+  const d = obj((await askHost(socket, line, signal))?.deploy);
+  return d?.released === true;
 }
 
 export function deny(reason: string): HookJSONOutput {

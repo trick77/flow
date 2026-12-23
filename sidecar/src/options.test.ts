@@ -3,7 +3,7 @@
 // that keeps the lead's tools from subagents.
 
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
   buildOptions,
@@ -11,6 +11,7 @@ import {
   type QueryState,
   type StartSpec,
 } from "./options.js";
+import { FakeFlowd } from "./testing/flowd.js";
 
 const SID = "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5d";
 
@@ -66,8 +67,12 @@ describe("lead only hook", () => {
     );
   }
 
-  function call(tool: string, over: Record<string, unknown>) {
-    const hook = matcher()?.hooks[0];
+  function call(
+    tool: string,
+    over: Record<string, unknown>,
+    spec: Record<string, unknown> = {},
+  ) {
+    const hook = matcher(spec)?.hooks[0];
     if (hook === undefined) throw new Error("no lead only hook");
     return hook(
       {
@@ -125,6 +130,78 @@ describe("lead only hook", () => {
       expect(await call(tool, { permission_mode: "auto" })).toEqual({});
     },
   );
+
+  describe("the main thread's deploy with a host to ask", () => {
+    let f: FakeFlowd;
+    beforeEach(async () => {
+      f = await FakeFlowd.start();
+    });
+    afterEach(async () => {
+      await f.stop();
+    });
+    const target = { server: "s", project: "p", service: "w" };
+    const deploy = (over: Record<string, unknown> = {}) =>
+      call(
+        "mcp__flow__deploy",
+        {
+          permission_mode: "auto",
+          tool_input: { ...target, version: "1.2.3" },
+          ...over,
+        },
+        { deploySocket: f.path },
+      );
+
+    it.each([
+      ["allows it when the session released it", { released: true }, "allow"],
+      ["leaves it undecided when not", { released: false }, undefined],
+      ["leaves it undecided on a bad answer", undefined, undefined],
+    ])("%s", async (_name, answer, want) => {
+      const p = deploy();
+      const c = await f.next();
+      expect(c.req).toEqual({
+        id: "deploy",
+        op: "deploy_check",
+        deploy: { ...target, version: "1.2.3" },
+      });
+      c.answer({ id: "deploy", deploy: answer });
+      expect(await p).toEqual(
+        want === undefined
+          ? {}
+          : {
+              hookSpecificOutput: {
+                hookEventName: "PreToolUse",
+                permissionDecision: want,
+              },
+            },
+      );
+    });
+
+    // Never asked, so the fake host that answers nobody would hang these.
+    it.each([
+      ["another mode", { permission_mode: "default" }],
+      [
+        "no version",
+        { tool_input: { server: "s", project: "p", service: "w" } },
+      ],
+      [
+        "no service",
+        { tool_input: { server: "s", project: "p", version: "1" } },
+      ],
+    ])("does not ask with %s", async (_name, over) => {
+      expect(await deploy(over)).toEqual({});
+    });
+
+    it("refuses a subagent's without asking", async () => {
+      expect(await deploy({ agent_id: "agent_1" })).toMatchObject({
+        hookSpecificOutput: { permissionDecision: "deny" },
+      });
+    });
+
+    it("leaves it undecided when the host is gone", async () => {
+      await f.stop();
+      expect(await deploy()).toEqual({});
+    });
+  });
 
   it("decides no other tool", async () => {
     for (const over of [{}, { agent_id: "agent_1" }]) {

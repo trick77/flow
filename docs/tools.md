@@ -83,12 +83,18 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   server of an older release, whose `deploy` takes all three forms, sends the same request.
   Why two tools: Claude Code's auto-mode classifier refused the list of targets as destructive while it was a `deploy`
   call without arguments (15 of 106 calls, measured). `deploy_status` carries `readOnlyHint`, and a sidecar PreToolUse
-  hook (`leadOnlyHook`) allows the main thread's call in every mode without asking the owner. Not measured: that the
-  hook's allow overrides the classifier for an MCP tool; it is proven for `Agent` only. Subagents get neither tool:
+  hook (`leadOnlyHook`) allows the main thread's call in every mode without asking the owner. The hook's allow
+  overrides the classifier for an MCP tool too (measured on Claude Code 2.1.354 with an `autoMode.hard_deny` rule for
+  every deploy: 5 of 5 calls ran with the hook, 0 of 5 without). Subagents get neither tool:
   the ones Flow defines through `disallowedTools` (or no tools at all), any other's call (Claude Code's own
   `general-purpose`, say) is denied by the same hook, and in `canUseTool` too (`LEAD_ONLY`, `end_session` included).
   Why the hook: `canUseTool` never hears of a call the auto-mode classifier decides, so a deploy it let through would
-  run. The main thread's `deploy` and `end_session` the hook leaves undecided. A run still going answers with how to
+  run. The main thread's `end_session` the hook leaves undecided, and its `deploy` but for one case: in `auto`, a
+  `deploy` whose `version` is a release this session made itself is allowed. The hook asks the session host
+  (`deploy_check`, docs/course.md); no answer, no `version`, another version, image or mode: undecided, the classifier or
+  the owner decides as before. Why: the classifier refused the deploy after a release the owner had asked for, and an
+  unattended run has nobody to clear it (0.1.310 deployed 5 h late, 0.1.350 never). Given up: its say on that deploy,
+  so an owner's "release, but do not deploy" is held by the agent alone. A run still going answers with how to
   read it, naming `deploy_status` and `deploy` with `server` and `id`: a session whose host started on an older
   release has only the latter.
   A lost answer: Flow deploying itself restarts flowd under the call (41 of 44 self-deploys, measured). When the

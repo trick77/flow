@@ -245,6 +245,14 @@ func dispatchedRun(output string) string {
 	return all[len(all)-1]
 }
 
+// onlyRun reports whether a dispatching command's output can mean no other run than the one it dispatched: it
+// dispatched one workflow and printed one run's address. A list of runs beside it may end with another session's.
+func onlyRun(cmd, output string) bool {
+	all := runURL.FindAllString(output, -1)
+	slices.Sort(all)
+	return len(slices.Compact(all)) == 1 && strings.Count(cmd, "workflow run") == 1
+}
+
 // released takes a release command that ended ok: when it began, the run it printed, the tag it named.
 func (f *Fold) released(cmd, output string, at time.Time) {
 	f.sh.release = &event.CourseRelease{At: at, Run: runURL.FindString(output), Version: releaseTag(cmd)}
