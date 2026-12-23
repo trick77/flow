@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -36,8 +37,8 @@ func TestSpec_role(t *testing.T) {
 		`{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"orchestrated","mode":"auto","title":"o"}`))
 	want := []flowdproto.AgentSpec{{Name: "Explore", Model: "sonnet"},
 		{Name: "implementer", Model: "opus"},
-		{Name: "plan-reviewer", Model: "opus"}, {Name: "code-reviewer", Model: "opus"},
-		{Name: "acceptance-reviewer", Model: "opus"}}
+		{Name: "plan-reviewer", Model: "opus", Effort: event.EffortHigh}, {Name: "code-reviewer", Model: "opus"},
+		{Name: "acceptance-reviewer", Model: "opus", Effort: event.EffortHigh}}
 	if sp.Role != "orchestrator" || !slices.Equal(sp.Agents, want) {
 		t.Errorf("orchestrator: role %q, agents %+v; want %+v", sp.Role, sp.Agents, want)
 	}

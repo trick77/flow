@@ -164,8 +164,10 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. An orchestrator built from a spec forks the spec session like any Claude build and keeps its role,
   subagents and policy at every start (**Fork**). `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
-  both on `opus`. No role names an effort: each runs at its model's own (the orchestrator row at
-  `default`), the owner's decision.
+  both on `opus`. No role names an effort but two reviewers on `opus`, at `high`: the `plan-reviewer` subagent of
+  `orchestrated` and the `acceptance-reviewer` of every composition. Why: Claude Code's own effort for Opus is
+  `medium`, a miss of theirs is costly and both run rarely. Every other role runs at its model's own (the
+  orchestrator row at `default`), the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
   worktrees, and check the plan (see tools.md, Implementer sessions, Review sessions), at the model's default effort; the
   implementer on `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. Their `plan-reviewer` role
