@@ -2342,7 +2342,7 @@
           "effort": { "$ref": "#/components/schemas/Effort" },
           "mode": { "$ref": "#/components/schemas/PermissionMode" },
           "pinned": { "type": "boolean", "description": "True is conflict for a session another one started." },
-          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, and while the session or one it started is busy." }
+          "settled": { "type": "boolean", "description": "True is conflict for a session another one started, while the session or one it started is busy, and for an approved spec no build was started from." }
         }
       },
       "SeenMark": { "type": "object", "required": ["seq"], "properties": { "seq": { "type": "integer", "format": "int64" } } },

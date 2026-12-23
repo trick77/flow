@@ -2044,7 +2044,8 @@ type SessionUpdate struct {
 	Mode   PermissionMode `json:"mode,omitempty"`
 	// True is conflict for a session another one started.
 	Pinned bool `json:"pinned,omitempty"`
-	// True is conflict for a session another one started, and while the session or one it started is busy.
+	// True is conflict for a session another one started, while the session or one it started is busy, and for an
+	// approved spec no build was started from.
 	Settled bool `json:"settled,omitempty"`
 }
 

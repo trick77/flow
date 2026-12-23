@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"net/http"
 	"testing"
 	"time"
@@ -107,6 +108,33 @@ func TestSettleIdle_skips(t *testing.T) {
 		if settledRow(t, r, id) {
 			t.Errorf("%s set aside", name)
 		}
+	}
+}
+
+// An approved spec is not set aside, by the idle rule or by hand, until a build was started from it.
+func TestSettle_readySpec(t *testing.T) {
+	r := newRig(t)
+	now := time.Now()
+	r.svc.Now = func() time.Time { return now }
+	r.svc.SettleAfter = 7 * day
+	spec := approvedSpec(t, r, "p1")
+	quietSince(t, r, spec, now.Add(-30*day), "done")
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 0 {
+		t.Errorf("idle rule settled %d, %v", n, err)
+	}
+	if w := patch(t, r, spec, `{"settled":true}`); w.Code != http.StatusConflict {
+		t.Errorf("by hand: %d %s", w.Code, w.Body)
+	}
+	yes := true
+	if err := r.svc.Store.Update(t.Context(), spec, Patch{Settled: &yes}); !errors.Is(err, ErrBusy) {
+		t.Errorf("the write's own guard: %v", err)
+	}
+	if settledRow(t, r, spec) {
+		t.Fatal("ready spec set aside")
+	}
+	builtRow(t, r, spec)
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 || !settledRow(t, r, spec) {
+		t.Errorf("built: settled %d, %v", n, err)
 	}
 }
 

@@ -225,8 +225,9 @@ a stopped sandbox for it), one warning per session and failed try.
 other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
 agent and worktrees stay as they are. A session that is working, queued or waiting for the
 owner (approval, question, plan), or has a child not archived that is, is never set aside: `conflict` (field
-`settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one may be. A child (a session
-another one started, also once that one is archived) belongs to its parent: pinning it, setting it aside or giving it
+`settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one may be. Neither is an approved spec
+no build was started from (`specReady`), by the owner or by the server: it is open work, and one the owner drops is
+archived. A child (a session another one started, also once that one is archived) belongs to its parent: pinning it, setting it aside or giving it
 a title is `conflict` (that field), clearing a flag is not, and it is never marked unseen. The mirror clears `settled_at` on whatever needs the owner: a turn start, a status approval, question, plan
 or failed, and an unseen mark the owner has not seen yet (`seen_seq` below the event's seq); a set-aside session
 never hides one. Bringing a session back, pinning it, or a seen mark that

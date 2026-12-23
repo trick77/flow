@@ -1773,7 +1773,10 @@ export interface SessionUpdate {
   mode?: PermissionMode;
   /** True is conflict for a session another one started. */
   pinned?: boolean;
-  /** True is conflict for a session another one started, and while the session or one it started is busy. */
+  /**
+   * True is conflict for a session another one started, while the session or one it started is busy, and
+   * for an approved spec no build was started from.
+   */
   settled?: boolean;
 }
 

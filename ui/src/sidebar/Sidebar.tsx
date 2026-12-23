@@ -279,10 +279,11 @@ function RowMenu({
             style={at}
           >
             {/* Nothing that waits for the owner or works is put out of sight
-                by hand: no Mark done. Reopen stays. */}
+                by hand, nor a spec ready to build: no Mark done. Reopen
+                stays. */}
             {!archiveOnly && (
               <>
-                {(settled || !busy) &&
+                {(settled || (!busy && !specReady(session))) &&
                   item(t(settled ? "unsettle" : "settle"), "check", () =>
                     handlers.onSettle(session.id, !settled),
                   )}

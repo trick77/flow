@@ -25,10 +25,14 @@ export const buildOf = (s: Pick<S, "kind" | "builtBy" | "revisionOf">) =>
   isSpec(s) ? s.builtBy || s.revisionOf || undefined : undefined;
 
 // specReady: approved and waiting to be built. A revision never is: its plan
-// goes to its build by itself.
+// goes to its build by itself, and one sent stays built once that build is
+// deleted (revisionOf gone).
 export const specReady = (
-  s: Pick<S, "kind" | "specApprovedAt" | "builtBy" | "revisionOf">,
-) => isSpec(s) && !!s.specApprovedAt && !s.builtBy && !s.revisionOf;
+  s: Pick<
+    S,
+    "kind" | "specApprovedAt" | "builtBy" | "revisionOf" | "revisionSentAt"
+  >,
+) => isSpec(s) && !!s.specApprovedAt && !specFrozen(s) && !s.revisionOf;
 
 // readySpecs are the project's ready specs a new build can start from, not
 // archived, newest approval first.

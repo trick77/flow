@@ -37,6 +37,16 @@ func approvedSpec(t *testing.T, r *rig, projectID string, repoIDs ...string) str
 	return id
 }
 
+// builtRow adds the row of a build started from the spec, without the create's own steps (settleBuilt).
+func builtRow(t *testing.T, r *rig, spec string) {
+	t.Helper()
+	id := store.NewID()
+	if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: "build-" + id, Provider: "claude",
+		Model: "m", Mode: "auto", SpecID: &spec, FromSpec: true}, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // specSlot in a parent's body for childRig stands for the id of a new approved spec session of p1.
 const specSlot = "{spec}"
 
@@ -500,6 +510,7 @@ func TestFromSpec_buildRepeatKeepsAReopen(t *testing.T) {
 func TestFromSpec_settleOutlivesTheRequest(t *testing.T) {
 	r := newRig(t)
 	spec := approvedSpec(t, r, "p1")
+	builtRow(t, r, spec)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	r.svc.settleBuilt(ctx, spec)
