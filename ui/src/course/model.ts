@@ -287,6 +287,7 @@ type NowWhy =
   | "gate"
   | "ci"
   | "working"
+  | "background"
   | "children";
 
 // Now is where the course stands: the step, on whom it waits, why, and since
@@ -303,6 +304,59 @@ const needs = (status: SessionSummary["status"]) =>
   status === "approval" || status === "plan" || status === "question";
 const works = (status: SessionSummary["status"]) =>
   status === "working" || status === "queued";
+
+// deployOpen: the session is offered the deploy tool. A listed deploy step
+// alone is not enough: the server refuses a word through deploy (the whole
+// message) unless the session is deployable.
+export function deployOpen(c: Course): boolean {
+  return c.deployable === true;
+}
+
+// releasesOut: every release of the cycle is out (one in CI is not yet).
+export function releasesOut(c: Course): boolean {
+  return c.steps.every(
+    (s) => s.id !== "release" || s.state === "done" || offState(s.state),
+  );
+}
+
+// ownersStep is what the course asks the owner for at a step that comes only
+// on their word: the merge, release or deploy, ready to be asked. Undefined
+// for any other step.
+export function ownersStep(
+  c: Course,
+  at: CourseStep,
+): "merge" | "release" | "deploy" | undefined {
+  // With several repositories: the gate and merge of the step's own. A repo
+  // without a pre-push hook has no gate to pass (off): the merge waits on
+  // nothing else.
+  const gate = stepOf(c, "gate", at.repo)?.state;
+  if (
+    at.id === "merge" &&
+    at.state === "pending" &&
+    (gate === "done" || gate === "off")
+  )
+    return "merge";
+  // A release the repository's CI cuts (ci, selfRelease) is never the owner's.
+  // One whose dispatched run failed is the owner's to ask again.
+  if (
+    at.id === "release" &&
+    (at.state === "pending" || at.state === "failed") &&
+    at.selfRelease !== true &&
+    stepOf(c, "merge", at.repo)?.state === "done"
+  )
+    return "release";
+  // The deploy once every release is out (one in CI keeps now() on the
+  // machine) and none runs; only while the server takes its word.
+  if (
+    at.id === "deploy" &&
+    at.state === "pending" &&
+    deployOpen(c) &&
+    c.deploy?.state !== "running" &&
+    releasesOut(c)
+  )
+    return "deploy";
+  return undefined;
+}
 
 // now reads where an orchestrator session's course stands from what Flow
 // already holds: the session's status, its course, the sessions it started.
@@ -323,7 +377,8 @@ export function now(
     | "builtBy"
     | "revisionSentAt"
     | "asksOwner"
-  >,
+  > &
+    Partial<Pick<SessionSummary, "backgroundTasks">>,
   started: readonly Pick<SessionSummary, "status" | "turnStartedAt">[],
 ): Now | undefined {
   const c = session.course;
@@ -339,9 +394,9 @@ export function now(
     };
   if (started.some((s) => needs(s.status)))
     return { mode: "you", why: "child", step, since: idle };
+  // The gate of any repository running inside the push.
+  const gate = c.steps.find((s) => s.id === "gate" && s.state === "running");
   if (works(session.status)) {
-    // The gate of any repository running inside the push.
-    const gate = c.steps.find((s) => s.id === "gate" && s.state === "running");
     return gate
       ? { mode: "machine", why: "gate", step: gate, since: gate.at }
       : { mode: "work", why: "working", step, since: session.turnStartedAt };
@@ -382,8 +437,22 @@ export function now(
     session.status !== "failed" &&
     step?.id === "plan" &&
     !c.steps.some(begins);
-  if (step && !talked)
+  if (step && !talked) {
+    // The turn ended over a background task (a push through its gate): its end
+    // wakes the agent, which goes on by itself. A failed turn does not, nor
+    // does a step that is the owner's to ask (ownersStep) without their go:
+    // a dev server left running must not take its buttons away.
+    const asked = ownersStep(c, step) !== undefined && c.go === undefined;
+    if (
+      session.status !== "failed" &&
+      !asked &&
+      (session.backgroundTasks ?? 0) > 0
+    )
+      return gate
+        ? { mode: "machine", why: "gate", step: gate, since: gate.at }
+        : { mode: "work", why: "background", step };
     return { mode: "you", why: "stopped", step, since: idle };
+  }
   // No step waits, but the last reply asks the owner. A spec at its end waits
   // on the choice of its build alone.
   return session.asksOwner && !ci && (talked || !spec)

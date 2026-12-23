@@ -707,6 +707,22 @@ describe("SessionView", () => {
       expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
     });
 
+    it("does not wait on the owner while a background push runs after the turn", async () => {
+      const course: Course = {
+        steps: [
+          { id: "units", state: "done", round: 1, at },
+          { id: "code_review", state: "pending", round: 1 },
+          { id: "gate", state: "stale", round: 1 },
+        ],
+      };
+      const more = { status: "done", backgroundTasks: 1 } as const;
+      open(lead(course, "background-push", more));
+      await screen.findByText("Run");
+      expect(nextCard()).toHaveTextContent("Nothing for you to do");
+      expect(screen.queryByText(/reply to go on/)).toBeNull();
+      expect(screen.queryByText(/waiting on you/i)).toBeNull();
+    });
+
     it("folds the roles out of the Summary card, not with the recap", async () => {
       open(lead({ steps }, "way-run", { recap: "Units merged.", recapAt: at }));
       await screen.findByText("Run");

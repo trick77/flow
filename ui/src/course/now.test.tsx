@@ -125,6 +125,70 @@ describe("now", () => {
       });
   });
 
+  it("works while a background task outlives the turn, not on the owner", () => {
+    const pushing = course(
+      step("units", "done"),
+      step("code_review", "pending"),
+      step("gate", "stale"),
+      step("merge", "pending"),
+    );
+    const bg = (s: Parameters<typeof session>[0], c: Course) => ({
+      ...session(s, c),
+      backgroundTasks: 1,
+    });
+    for (const status of ["done", "idle"] as const)
+      expect(now(bg(status, pushing), [])).toMatchObject({
+        mode: "work",
+        why: "background",
+        step: { id: "code_review" },
+      });
+    expect(now(session("done", pushing), [])).toMatchObject({
+      mode: "you",
+      why: "stopped",
+    });
+    expect(now(bg("failed", pushing), [])).toMatchObject({ mode: "you" });
+    // The gate inside the push, once the course says it runs.
+    const gating = course(step("units", "done"), step("gate", "running"));
+    expect(now(bg("done", gating), [])).toMatchObject({
+      mode: "machine",
+      why: "gate",
+      step: { id: "gate" },
+    });
+    // What only the owner can settle still waits on them.
+    const looking = course(
+      step("mock", "done"),
+      step("mock_review", "running"),
+    );
+    expect(now(bg("done", looking), [])).toMatchObject({ mode: "you" });
+    const refused = course(step("gate", "missing"), step("merge", "refused"));
+    expect(now(bg("done", refused), [])).toMatchObject({
+      mode: "you",
+      why: "refused",
+    });
+    // A merge, release or deploy keeps its buttons beside a dev server,
+    // until the owner's go stands.
+    const o = { idle: true, sending: false };
+    const passed = step("gate", "done");
+    const asks = {
+      merge: course(passed, step("merge", "pending")),
+      release: course(
+        passed,
+        step("merge", "done"),
+        step("release", "pending"),
+      ),
+      deploy: {
+        ...course(step("release", "done"), step("deploy", "pending")),
+        deployable: true,
+      },
+    };
+    for (const [kind, c] of Object.entries(asks)) {
+      const at = now(bg("done", c), []);
+      expect(waitOf(c, at, undefined, o)).toMatchObject({ kind });
+      const told: Course = { ...c, go: { through: "deploy" } };
+      expect(now(bg("done", told), [])).toMatchObject({ mode: "work" });
+    }
+  });
+
   it("works while the turn runs", () => {
     expect(now(session("working", building), [])).toMatchObject({
       mode: "work",
