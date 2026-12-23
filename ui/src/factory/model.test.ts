@@ -27,11 +27,13 @@ import {
   latest,
   releaseNotes,
   workSeq,
+  endedAgents,
   liveAgents,
   passRows,
   roleCosts,
   runModel,
   waitRow,
+  type EndedAgent,
   type LiveAgent,
   type RunModel,
 } from "./model";
@@ -1952,6 +1954,88 @@ describe("runModel the running turn", () => {
     expect(m.orchestrating.cost).toEqual(estimate(0));
   });
 
+  it("keeps an ended subagent's share at its step until the ledger has it", () => {
+    // It starts before its review's span, which its Skill call begins.
+    const rev: EndedAgent = {
+      toolId: "rev",
+      agentType: "code-reviewer",
+      startedAt: T("13:21"),
+      state: "done",
+      ms: 180_000,
+    };
+    const agents = new Map<string, EndedAgent>([
+      ["rev", rev],
+      // An earlier turn's, no work of the running one.
+      ["old", { ...rev, toolId: "old" }],
+    ]);
+    const show = (usage: SessionUsage) =>
+      runModel(
+        ses({ id: "orch", role: "orchestrator", status: "working", course }),
+        [],
+        usage,
+        new Map(),
+        NOW,
+        agents,
+      );
+    const estimate = (usd: number) => ({ usd, atLeast: false, estimate: true });
+
+    const m = show(
+      usageOf({
+        totals: totals({ turns: 0 }),
+        open: {
+          own: [],
+          subagents: [
+            { toolId: "impl", costUsd: 3 },
+            { toolId: "rev", costUsd: 0.6 },
+          ],
+          models: [],
+          costUsd: 4,
+        },
+      }),
+    );
+    expect(at(m, "code_review").runs).toEqual([
+      {
+        kind: "unit",
+        id: "rev",
+        title: "code-reviewer",
+        model: "review-model",
+        state: "done",
+        at: T("13:21"),
+        ms: 180_000,
+        cost: estimate(0.6),
+      },
+    ]);
+    // A unit that ended too.
+    expect(at(m, "units").runs).toMatchObject([
+      { id: "impl", state: "done", cost: estimate(3) },
+    ]);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(0.4, 10);
+
+    const after = show(
+      usageOf({
+        totals: totals({ costUsd: 4 }),
+        turns: [
+          turn({
+            seq: 1,
+            costUsd: 4,
+            subagents: [
+              subagent({
+                toolId: "rev",
+                agentType: "code-reviewer",
+                startedAt: T("13:21"),
+                durationMs: 180_000,
+                costUsd: 0.7,
+              }),
+            ],
+          }),
+        ],
+      }),
+    );
+    expect(at(after, "code_review").runs).toMatchObject([
+      { id: "rev", state: "done", cost: { usd: 0.7, atLeast: false } },
+    ]);
+  });
+
   it("knows what a started session spent before its first turn ended", () => {
     const usage = usageOf({
       totals: totals({ costUsd: 1 }),
@@ -2093,6 +2177,29 @@ describe("runModel the owner's decisions", () => {
       at: T("13:09"),
       decision: { kind: "override", missing },
     });
+  });
+
+  it("wants no go for a merge let through, still for another repository's", () => {
+    const override = { kind: "override" as const, at: T("13:09") };
+    const lines = rows(ship("pending", "pending", { decisions: [override] }));
+    expect(lines.map((l) => l.key)).toEqual([
+      "gate",
+      "decision:override:0",
+      "merge",
+      "release",
+    ]);
+    expect(waitRow(lines, "merge")).toBe("merge");
+    expect(
+      keys({
+        steps: ["o/a", "o/b"].map((repo) => step("merge", "pending", { repo })),
+        decisions: [{ ...override, repo: "o/a" }],
+      }),
+    ).toEqual([
+      "decision:override:0",
+      "merge@o/a",
+      "decision:go:0",
+      "merge@o/b",
+    ]);
   });
 
   it("wants a go before a merge to come, waited on once the run waits there", () => {
@@ -2323,6 +2430,53 @@ describe("liveAgents", () => {
         ],
       ]),
     );
+  });
+});
+
+describe("endedAgents", () => {
+  it("collects the top-level subagent calls that ended, a background one by its task", () => {
+    const row = (toolId: string, more: Partial<ToolRow> = {}): ToolRow => ({
+      type: "tool",
+      key: toolId,
+      toolId,
+      name: "Agent",
+      kind: "subagent",
+      nested: false,
+      agentType: "code-reviewer",
+      startedAt: T("13:00"),
+      finished: { status: "ok", durationMs: 2000 },
+      ...more,
+    });
+    const task = { taskId: "a", background: true, ambient: false };
+    const items: TimelineItem[] = [
+      {
+        type: "fold",
+        key: "fold",
+        running: true,
+        latest: true,
+        rows: [
+          row("fg"),
+          row("failed", { finished: { status: "error" } }),
+          row("bg", {
+            task: {
+              ...task,
+              status: "completed",
+              usage: { durationMs: 90_000 },
+            },
+          }),
+          row("bg-runs", { task }),
+          row("runs", { finished: undefined }),
+          row("nested", { nested: true }),
+          row("bash", { kind: "bash" }),
+        ],
+      },
+    ];
+    const agent = { agentType: "code-reviewer", startedAt: T("13:00") };
+    expect([...endedAgents({ items }).values()]).toEqual([
+      { ...agent, toolId: "fg", state: "done", ms: 2000 },
+      { ...agent, toolId: "failed", state: "failed" },
+      { ...agent, toolId: "bg", state: "done", ms: 90_000 },
+    ]);
   });
 });
 

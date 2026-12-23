@@ -517,6 +517,15 @@ describe("SessionView", () => {
       });
     const nextCard = () =>
       screen.getByText("Next").closest(".box-card") as HTMLElement;
+    // Said twice and no more: the pill, and the row of the decision asked for.
+    const waitsOnOwner = (decision: string) => {
+      const row = screen.getByText(decision).closest("li") as HTMLElement;
+      expect(within(row).getByText("Waiting on you")).toBeInTheDocument();
+      expect(
+        screen.getByText(/waiting on/i, { selector: ".label-pill" }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByText(/waiting on/i)).toHaveLength(2);
+    };
     const viewTab = (name: "Factory" | "Conversation") =>
       screen.getByRole("radio", { name });
     const word = () =>
@@ -770,7 +779,7 @@ describe("SessionView", () => {
       feed(es, mk("plan.proposed", plan, { seq: 1, ts: at }));
       const card = nextCard();
       await within(card).findByText("Approve the plan");
-      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+      waitsOnOwner("Your approval");
       const show = within(card).getByText(factoryEn.showPlan);
       expect(show.closest("details")).not.toHaveAttribute("open");
       fireEvent.click(show);
@@ -856,7 +865,7 @@ describe("SessionView", () => {
       open(s);
       const card = await screen.findByText("Next").then(nextCard);
       expect(await within(card).findByText("Merge next")).toBeInTheDocument();
-      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+      waitsOnOwner("Your go");
       expect(
         await within(card).findByRole("radiogroup", {
           name: resources.en.course.go.how,
@@ -1573,7 +1582,7 @@ describe("SessionView", () => {
         spans: [{ step: "spec", seq: 1, at }],
       };
 
-      it("shows the spec step in the Run card", async () => {
+      it("shows the approved plan in the Run card in place of the spec step", async () => {
         const lead = {
           ...build,
           id: "wo-factory-spec",
@@ -1593,7 +1602,7 @@ describe("SessionView", () => {
         await screen.findByText("Run");
         expect(container.querySelector(".factory")).not.toBeNull();
         expect(
-          screen.getByText("Spec", { selector: ".tl-step *" }),
+          screen.getByText("You approved Plan v3", { selector: ".tl-step *" }),
         ).toBeInTheDocument();
         expect(openSession).not.toHaveBeenCalled();
       });

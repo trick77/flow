@@ -78,6 +78,12 @@ export interface LiveAgent {
   tokens?: number;
 }
 
+// EndedAgent is a subagent tool row of the stream that ended.
+export interface EndedAgent extends LiveAgent {
+  state: "done" | "failed";
+  ms?: number;
+}
+
 // PassLine is one run-through of a step that ran more than once.
 export interface PassLine {
   n: number;
@@ -968,38 +974,71 @@ export function agentKinds(folded: Pick<Folded, "items">): Map<string, string> {
   return out;
 }
 
+// agentEnded: a background call returns at once while its task runs on: the
+// task's status decides, not the call's finish; a foreground call without a
+// task yet runs while the call does.
+const agentEnded = ({ task, finished }: ToolRow): boolean =>
+  task !== undefined ? task.status !== undefined : finished !== undefined;
+
+// agentOf is what the stream knows of a subagent call: its kind and start.
+function agentOf(tool: ToolRow): LiveAgent {
+  const startedAt = tool.startedAt ?? tool.task?.startedAt;
+  return {
+    toolId: tool.toolId,
+    ...(tool.agentType !== undefined &&
+      tool.agentType !== "" && { agentType: tool.agentType }),
+    ...(startedAt !== undefined && { startedAt }),
+  };
+}
+
 // liveAgents maps each running subagent tool call to what the stream knows
-// of it: its kind, start and tokens so far. A background call returns at once
-// while its task runs on: the task's status decides, not the call's finish;
-// a foreground call without a task yet counts while the call runs.
+// of it, its tokens so far too.
 export function liveAgents(
   folded: Pick<Folded, "items">,
 ): Map<string, LiveAgent> {
   const out = new Map<string, LiveAgent>();
   for (const tool of subagentTools(folded)) {
-    const task = tool.task;
-    const ended =
-      task !== undefined
-        ? task.status !== undefined
-        : tool.finished !== undefined;
-    if (ended) continue;
-    const startedAt = tool.startedAt ?? task?.startedAt;
-    const tokens = task?.usage?.tokens;
+    if (agentEnded(tool)) continue;
+    const tokens = tool.task?.usage?.tokens;
     out.set(tool.toolId, {
-      toolId: tool.toolId,
-      ...(tool.agentType !== undefined &&
-        tool.agentType !== "" && { agentType: tool.agentType }),
-      ...(startedAt !== undefined && { startedAt }),
+      ...agentOf(tool),
       ...(tokens !== undefined && { tokens }),
     });
   }
   return out;
 }
 
-// liveAgentRun is a running subagent call placed under a step by its span,
-// with what it cost so far (open).
-function liveAgentRun(
-  agent: LiveAgent,
+// endedAgents maps each top-level subagent call that ended to what the stream
+// knows of it. The ledger has it only once its turn ended.
+export function endedAgents(
+  folded: Pick<Folded, "items">,
+): Map<string, EndedAgent> {
+  const out = new Map<string, EndedAgent>();
+  for (const tool of subagentTools(folded)) {
+    if (tool.nested || !agentEnded(tool)) continue;
+    const { task, finished } = tool;
+    const background = task?.background || tool.background;
+    // A background call's finish is its launch's.
+    const ms =
+      (background ? undefined : finished?.durationMs) ??
+      task?.usage?.durationMs;
+    const failed =
+      (finished !== undefined && finished.status !== "ok") ||
+      task?.status === "failed" ||
+      task?.status === "stopped";
+    out.set(tool.toolId, {
+      ...agentOf(tool),
+      state: failed ? "failed" : "done",
+      ...(ms !== undefined && { ms }),
+    });
+  }
+  return out;
+}
+
+// agentRun is a subagent call the ledger lacks, placed under a step, with
+// what it cost so far (open).
+function agentRun(
+  agent: LiveAgent & Partial<EndedAgent>,
   step: CourseStep,
   at: string,
   open: number | undefined,
@@ -1013,8 +1052,9 @@ function liveAgentRun(
         title: agent.agentType,
       }),
     ...(model !== undefined && { model }),
-    state: "running",
+    state: agent.state ?? "running",
     at,
+    ...(agent.ms !== undefined && { ms: agent.ms }),
     ...(open !== undefined && { cost: openCost(open) }),
     ...(agent.tokens !== undefined && { tokens: agent.tokens }),
   };
@@ -1262,7 +1302,8 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
       s.id === "merge" &&
       s.state !== "done" &&
       !offState(s.state) &&
-      !goes.some((d) => goCovers(d, s)),
+      // An override lets its merge through as a go through the merge does.
+      !given.some((d) => goCovers(d, s)),
   );
   if (open)
     put(
@@ -1296,13 +1337,15 @@ export function waitRow(
 
 // runModel builds the factory view's rows from the session's course, the
 // sessions of the run, the usage ledger and the live subagent tokens. now is
-// the clock for open spans, in ms.
+// the clock for open spans, in ms. ended are the log's ended subagent calls
+// (endedAgents): the ledger lacks the running turn's.
 export function runModel(
   session: SessionSummary,
   started: readonly SessionSummary[],
   usage: SessionUsage | undefined,
   live: ReadonlyMap<string, LiveAgent>,
   now: number,
+  ended: ReadonlyMap<string, EndedAgent> = new Map(),
 ): RunModel {
   const c: Course = session.course ?? { steps: [] };
   const lines = startedLines({ session, children: [...started] });
@@ -1471,20 +1514,25 @@ export function runModel(
     }
   }
 
-  // A running subagent call that is no unit and not yet finished in the
-  // ledger belongs to the step whose span contains its start.
-  for (const agent of live.values()) {
+  // A subagent call that is no unit and not yet in the ledger is placed the
+  // same way: a running one, and one that ended in the running turn.
+  const unbooked: (LiveAgent & Partial<EndedAgent>)[] = [
+    ...live.values(),
+    ...[...ended.values()].filter((a) => open.has(a.toolId)),
+  ];
+  for (const agent of unbooked) {
     if (unitIds.has(agent.toolId) || finishedSubagents.has(agent.toolId))
       continue;
     if (placedSubagents.has(agent.toolId) || agent.startedAt === undefined)
       continue;
+    const from = Date.parse(agent.startedAt);
     const line =
       (agent.agentType === "code-reviewer"
-        ? reviewLine(c, stepLines, Date.parse(agent.startedAt), Infinity)
+        ? reviewLine(c, stepLines, from, from + (agent.ms ?? Infinity))
         : undefined) ?? lineAt(agent.startedAt);
     if (!line) continue;
     line.runs.push(
-      liveAgentRun(agent, line.step, agent.startedAt, open.get(agent.toolId)),
+      agentRun(agent, line.step, agent.startedAt, open.get(agent.toolId)),
     );
     placedSubagents.add(agent.toolId);
   }
