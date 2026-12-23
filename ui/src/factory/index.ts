@@ -5,6 +5,7 @@ export {
   runModel,
   roleCosts,
   liveAgents,
+  endedAgents,
   agentKinds,
   latest,
   workSeq,
