@@ -258,9 +258,15 @@ yes; `internal/decide`). Optional: without `LLMWIRE_OPENAI_API_KEY` no question 
 A probability of 0.85 or more writes the turn's end to `sessions.owner_ask_seq`, and the summary says
 `asksOwner` while that is still the last turn's end, so the sidebar and the factory view call the owner for a question
 asked in plain text. An undecided answer, a refusal or a failed call shows nothing. A display only: no step, guard or
-note hangs on it. A session with a pull
-request open and not merged is not called waiting by that alone: Flow does not see a merge made on GitHub, so it
-would wait for good.
+note hangs on it.
+
+The model reads only a reply that ends with a question (`closingQuestion`): its last paragraph is prose, no list item,
+heading, table, quote or code, and holds a question mark. Nearly every final report lists leftovers, and one put as a
+question ("should the head get a total after all?") reads as a question to the owner whatever the wording asked:
+decision 707 said 0.99 the day its wording was fixed. So a list calls nobody, by its form. Measured on the 455 replies
+kept until 23.12.2026: of 166 sure answers 74 stay, all with a question at the end; 92 go, among them 36 of the 38
+with a block of leftovers and all four known false alarms, but also real requests without a closing question ("1ab, 2a
+is enough"). For those the agents are told to use the question tool (`adapterkit.FlowNote`), which needs no reading.
 
 Up to three narrow questions make the reading, the highest answer counts, a sure yes ends the asking: must the owner
 reply before the work goes on, does the reply put a question to them, did the agent give up its task. One wording for
@@ -269,8 +275,8 @@ still without the owner's word. No is a task
 reported done with leftovers listed, a "your decision" among them too: asked as "does it leave a decision", every
 such list called the owner, and a deployed build waited for good on a side question from its spec session. The course
 cannot answer it instead: after a deploy the owner asks on in the same session, and those replies ask back. The
-wording is checked against `internal/decisions/testdata/replies` (`yes-*`, `no-*`; a wrong reading seen live becomes a
-case) by the real model, never in the gate, in `backend/` with the key set:
+wording is checked against `internal/decisions/testdata/replies` (`yes-*`, `no-*`; `no-closing-*` never reach the model;
+a wrong reading seen live becomes a case) by the real model, never in the gate, in `backend/` with the key set:
 `BACKEND_DECISIONS_LIVE=1 go test ./internal/decisions/ -run TestOpenDecisionLive -v`. Green cases are not enough for
 a new wording: read the saved replies again too. Two wordings passed or nearly passed the cases and called the owner
 for a push still in its gate, or for plain leftovers.
@@ -280,7 +286,7 @@ of scope in a build and an implementer's report. 203 of 221 were clear, while of
 sure answers to `scope_change` 10 read Flow's own merge button as a change of the spec. No transition can rest on
 that, and an answer that shows nothing is not worth its call.
 
-- Asked at the end of each turn that has a text, about the agent's last one, in any session the owner talks to, spec
+- Asked at the end of each turn whose last text ends with a question, about that text, in any session the owner talks to, spec
   or build, from a spec or not. Workers' sessions are not observed: their replies reach their parent.
 - Server only (`internal/decisions`): one more meter in the follower's fan-out (`sessions.Meters`). Observe never
   fails and never waits: a question is a row (`course_decisions`, unique by session and seq, so a replayed
