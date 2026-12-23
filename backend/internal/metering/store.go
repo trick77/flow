@@ -2,11 +2,10 @@ package metering
 
 import "context"
 
-// Store keeps the ledger. Every Record method inserts one row (RecordTurnWork several) and never updates one: a row
-// whose id, or whose session and seq, is already there is left as it is, so recording twice is recording once. One
-// exception:
-// SetSubagentTokens fills in a subagent row's tokens once, because its task end and its tool finish can arrive in
-// either order. Lookups by seq take only rows before it, so a re-follow reads what the first pass read.
+// Store keeps the ledger. Every Record method inserts one row (RecordTurnWork and RecordOpenWork several) and never
+// updates one: a row whose id, or whose session and seq, is already there is left as it is, so recording twice is
+// recording once. Two exceptions: SetSubagentTokens fills in a subagent row's tokens once, because its task end and its
+// tool finish can arrive in either order, and RecordTurnWork deletes the session's open work. Lookups by seq take only rows before it, so a re-follow reads what the first pass read.
 type Store interface {
 	RecordTurnStart(ctx context.Context, s TurnStart) error
 	// TurnStart is the start of the session's turn before seq; ok is false when metering never saw it.
@@ -15,8 +14,13 @@ type Store interface {
 	LastTurnStart(ctx context.Context, sessionID string, beforeSeq int64) (s TurnStart, ok bool, err error)
 	RecordTurn(ctx context.Context, t Turn) error
 	RecordTurnModel(ctx context.Context, m TurnModel) error
-	// RecordTurnWork inserts a turn's rows, all or none.
-	RecordTurnWork(ctx context.Context, rows ...TurnWork) error
+	// RecordTurnWork inserts an ended turn's rows, possibly none, and deletes the session's open work, all or nothing.
+	RecordTurnWork(ctx context.Context, sessionID string, rows ...TurnWork) error
+	// RecordOpenWork inserts a running turn's rows, all or none; rows of an id that is no session (the Flow chat, a
+	// deleted session) are left out without error.
+	RecordOpenWork(ctx context.Context, rows ...OpenWork) error
+	// TurnEnded reports whether the ledger holds the session's turn as ended.
+	TurnEnded(ctx context.Context, sessionID, turn string) (bool, error)
 	// SessionRepos are the session's repositories, owner/name, in worktree order.
 	SessionRepos(ctx context.Context, sessionID string) ([]string, error)
 	RecordStatusChange(ctx context.Context, c StatusChange) error

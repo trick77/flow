@@ -113,6 +113,34 @@ type TurnWork struct {
 	RecordedAt time.Time
 }
 
+// OpenWork is one entry of a running turn's turn.work events, for an estimate of what the turn cost so far. The
+// session's next turn end deletes it: the turn's own rows replace it.
+//
+// Table: metering_open_work
+type OpenWork struct {
+	ID              string
+	SessionID       string
+	ProjectID       string
+	ParentSessionID *string
+	// Seq is the turn.work event's position in the session's log.
+	Seq int64
+	// Idx is the entry's place in the event's work, from 0.
+	Idx  int64
+	Turn string
+	// At is when the call's first frame arrived (an added-up entry: its first call's).
+	At    time.Time
+	Model string
+	// ParentTool is the top-level tool call the work ran under, empty for the main thread's own call.
+	ParentTool       string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	// CacheWrite1hTokens is the part of CacheWriteTokens written to the 1-hour cache.
+	CacheWrite1hTokens int64
+	RecordedAt         time.Time
+}
+
 // StatusChange is one session status transition: FromStatus held from FromAt until At.
 //
 // Table: metering_status_changes

@@ -293,7 +293,7 @@ func TestUsage_measuredTurn(t *testing.T) {
 	} {
 		w.ID, w.SessionID, w.ProjectID, w.Seq, w.Idx, w.Turn = "w"+string(rune('0'+i)), "s1", "p1", 20, int64(i), "t2"
 		w.At, w.EndedAt, w.Model = t0.Add(time.Duration(i)*time.Second), t0, "claude-opus-5-5"
-		if err := r.meter.RecordTurnWork(t.Context(), w); err != nil {
+		if err := r.meter.RecordTurnWork(t.Context(), "s1", w); err != nil {
 			t.Fatal(err)
 		}
 	}

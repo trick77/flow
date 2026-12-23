@@ -343,6 +343,11 @@ only move the split within a pot. What a model's reported tokens weigh beyond th
 skills on that model, else to nobody (a lost turn's spend lands in the next reported one). A background subagent's part
 stays unallocated too, so the shares can add up to less than the turn.
 Older turns and OpenCode have no `own` and keep the estimate by reported tokens.
+A running turn's cost so far is `open`: its `turn.work` entries (open work, `metering_open_work`) at list rate, an
+estimate outside the totals; a model without a list rate has no cost there. Every turn end, a lost one too, deletes the
+session's open work in the write that records the turn's own: the reported cost replaces the estimate, and a lost turn's
+spend lands in the next reported one as before. A `turn.work` that arrives after its turn's end is dropped, so nothing
+counts twice.
 
 **Usage across sessions.** `GET /api/usage?days=7|30|90` (default 30) reads the same ledger over a window: whole
 local calendar days in the owner profile's time zone, ending today, a turn counted on the day it ended. One row set
