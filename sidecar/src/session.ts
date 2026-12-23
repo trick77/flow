@@ -100,6 +100,10 @@ export const INTERRUPT_GRACE_MS = 30_000;
 // again then (setTimeout cannot wait the 30 days a cron lives).
 const EXPIRY_CHECK_MS = 60 * 60 * 1000;
 
+// WORK_EVERY_MS: how often a running turn reports the work measured since,
+// beside the ends of its top-level tool calls (turn.work).
+export const WORK_EVERY_MS = 30_000;
+
 // MAX_ANSWERED bounds the requests remembered as answered (markAnswered).
 export const MAX_ANSWERED = 256;
 
@@ -427,6 +431,8 @@ export class Session {
   // progressCancel: the timer that lets a held task_progress out once its
   // interval is over.
   private progressCancel: (() => void) | undefined;
+  // workCancel: the timer for the open turn's next turn.work.
+  private workCancel: (() => void) | undefined;
   // expiryCancel: the timer for the next schedule to expire.
   private expiryCancel: (() => void) | undefined;
 
@@ -1118,6 +1124,7 @@ export class Session {
       this.mcp = undefined;
       this.progressCancel?.();
       this.progressCancel = undefined;
+      this.cancelWork();
     }
     // None of them reports its own end now: each gets one here, or the UI
     // would show it running (and a stop for it) with nothing behind it. They
@@ -1212,6 +1219,36 @@ export class Session {
       }
     }
     if (!this.stopping) this.armProgress();
+  }
+
+  // armWork sets the open turn's turn.work timer, unless one is set already
+  // or the query is gone: its loss ends the turn.
+  private armWork(): void {
+    if (this.workCancel !== undefined || this.stopping) return;
+    if (this.turn === undefined || this.q === undefined) return;
+    this.workCancel = setTimer(() => {
+      this.workCancel = undefined;
+      void this.flushWork();
+    }, WORK_EVERY_MS);
+  }
+
+  private cancelWork(): void {
+    this.workCancel?.();
+    this.workCancel = undefined;
+  }
+
+  // flushWork writes the open turn's work measured since its last turn.work.
+  private async flushWork(): Promise<void> {
+    if (this.stopping || this.turn === undefined) return;
+    const d = this.translator.workAdded();
+    if (d !== undefined) {
+      try {
+        await this.emit(d);
+      } catch (err) {
+        this.deps.log(`turn work not written: ${errorText(err)}`);
+      }
+    }
+    this.armWork();
   }
 
   // lifecycle follows command_lifecycle, which Claude Code sends around a
@@ -1345,6 +1382,7 @@ export class Session {
         this.toolStarted((d.data as { toolId: string }).toolId);
     }
     if (!this.stopping) this.armProgress();
+    this.armWork();
     // A schedule tool's result changes the list at once, right after its
     // own drafts.
     let changed = false;
@@ -1636,6 +1674,7 @@ export class Session {
     this.turn = undefined;
     if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
     this.interruptTimer = undefined;
+    this.cancelWork();
     // Requests still open belong to the ended turn.
     this.cancelRequests(CANCELLED);
     this.startedTools.clear();
@@ -2335,6 +2374,7 @@ export class Session {
       if (this.interruptTimer !== undefined) clearTimeout(this.interruptTimer);
       this.progressCancel?.();
       this.progressCancel = undefined;
+      this.cancelWork();
       this.expiryCancel?.();
       this.expiryCancel = undefined;
       this.heldCancel?.();

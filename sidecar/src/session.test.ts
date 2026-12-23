@@ -30,7 +30,11 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { EventDraft, TypedCommand } from "./contract/events.gen.js";
+import type {
+  EventDraft,
+  TurnWorkAdded,
+  TypedCommand,
+} from "./contract/events.gen.js";
 import { MOCK_RUNNING, MOCK_UNSEEN, parseStartSpec } from "./options.js";
 import { answeredAll, LATE_DECLINED } from "./requests.js";
 import type { QueryFn } from "./session.js";
@@ -40,6 +44,7 @@ import {
   MAX_ANSWERED,
   messageUUID,
   Session,
+  WORK_EVERY_MS,
 } from "./session.js";
 import { parseLine, runSidecar } from "./stdio.js";
 import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
@@ -2282,6 +2287,85 @@ describe("turns Claude Code begins itself", () => {
     expect(next).toBe("more");
     expect(h.drafts.some((d) => d.kind === "notice")).toBe(false);
     for (const d of h.drafts) expect(draftErrors(d), d.kind).toEqual([]);
+  });
+});
+
+describe("a running turn's work", () => {
+  // measured is a main thread message that carries usage.
+  const measured = (id: string, tokens: number) => {
+    const m = assistant(id, [{ type: "text", text: id }]);
+    Object.assign(m.message, {
+      model: "opus",
+      usage: { input_tokens: tokens, output_tokens: 1 },
+    });
+    return m;
+  };
+
+  // running has the turn's first call measured, its timer on the fake clock.
+  async function running() {
+    let u: SDKUserMessage | undefined;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        u = await ctx.next();
+        ctx.emit(measured("msg_1", 10));
+        await ctx.interrupted();
+        ctx.emit(
+          result(u, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("assistant.text");
+    const ctx = sdk.calls[0];
+    await ctx.drained();
+    const works = () =>
+      h.drafts
+        .filter((d) => d.kind === "turn.work")
+        .map((d) => (d.data as TurnWorkAdded).work.map((e) => e.inputTokens));
+    return { h, ctx, works, end: () => ctx.emit(result(u)) };
+  }
+
+  it("goes out every 30 s with what is new, until the turn ends", async () => {
+    const { h, ctx, works, end } = await running();
+    await vi.advanceTimersByTimeAsync(WORK_EVERY_MS - 1);
+    expect(works()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    await h.kind("turn.work");
+    // Nothing new for two intervals: the next one that writes has only the
+    // second call.
+    await vi.advanceTimersByTimeAsync(2 * WORK_EVERY_MS);
+    ctx.emit(measured("msg_2", 20));
+    await h.kind("assistant.text");
+    await ctx.drained();
+    await vi.advanceTimersByTimeAsync(WORK_EVERY_MS);
+    await h.kind("turn.work");
+    expect(works()).toEqual([[10], [20]]);
+    end();
+    await h.kind("turn.ended");
+    await ctx.drained();
+    // A call after the end is measured, but no timer is left to report it.
+    ctx.emit(measured("msg_3", 40));
+    await h.kind("assistant.text");
+    await ctx.drained();
+    await vi.advanceTimersByTimeAsync(2 * WORK_EVERY_MS);
+    await h.close();
+    expect(works()).toEqual([[10], [20]]);
+  });
+
+  it("stops with the shutdown", async () => {
+    const { h, works } = await running();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    await h.close();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(works()).toEqual([]);
   });
 });
 

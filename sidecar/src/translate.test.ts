@@ -23,6 +23,8 @@ import type {
   ModelUsage,
   PermissionMode,
   TurnEnded,
+  TurnWork,
+  TurnWorkAdded,
 } from "./contract/events.gen.js";
 import { BashCwds, MAX_CWDS } from "./cwds.js";
 import { CAP, LINE_BUDGET, byteLength, fitDraft, goSize } from "./limits.js";
@@ -1869,6 +1871,261 @@ describe("a turn's work", () => {
       { at: at(1), model: "opus", inputTokens: 5 },
       { at: at(3), model: "opus", inputTokens: 4 },
     ]);
+  });
+
+  describe("while it runs", () => {
+    // works are the lists of the drafts' turn.work.
+    const works = (drafts: EventDraft[]) =>
+      drafts
+        .filter((d) => d.kind === "turn.work")
+        .map((d) => (d.data as TurnWorkAdded).work);
+    const flush = (s: ReturnType<typeof setup>) => {
+      const d = s.tr.workAdded();
+      return d === undefined ? undefined : works(valid([d]))[0];
+    };
+    const start = (id: string, usage: Record<string, unknown>) =>
+      stream({ type: "message_start", message: { id, model: "opus", usage } });
+    const delta = (n: number) =>
+      stream({ type: "message_delta", usage: { output_tokens: n } });
+    const stop = stream({ type: "message_stop" });
+    // perKey adds up the lanes per (parentTool, model).
+    const perKey = (work: TurnEnded["work"]) => {
+      const out: Record<string, number[]> = {};
+      for (const e of work ?? []) {
+        const key = `${e.parentTool ?? ""}/${e.model}`;
+        const had = out[key] ?? LANES.map(() => 0);
+        out[key] = LANES.map((k, i) => had[i] + (e[k] ?? 0));
+      }
+      return out;
+    };
+
+    it("a complete main thread call is in exactly one turn.work, right after the tool's end, and in turn.ended", () => {
+      const s = setup();
+      s.send(
+        call(
+          "msg_1",
+          { input_tokens: 10, output_tokens: 5 },
+          { content: [tool("toolu_1", "Read"), tool("toolu_2", "Read")] },
+        ),
+      );
+      const first = s.send(toolResult("toolu_1", "a"));
+      expect(first.map((d) => d.kind)).toEqual(["tool.finished", "turn.work"]);
+      const entry = {
+        ...none,
+        at: at(0),
+        model: "opus",
+        inputTokens: 10,
+        outputTokens: 5,
+      };
+      expect(works(first)).toEqual([[entry]]);
+      expect(works(s.send(toolResult("toolu_2", "b")))).toEqual([]);
+      expect(flush(s)).toBeUndefined();
+      expect(s.end()).toEqual([entry]);
+    });
+
+    it("a subagent's entry carries only its growth, and the sums meet turn.ended's", () => {
+      const s = setup();
+      const sub = (id: string, n: number, model = "sonnet") =>
+        s.send(
+          call(
+            id,
+            { input_tokens: n, output_tokens: 2 * n },
+            { parent: "toolu_A", model },
+          ),
+        );
+      const all: TurnWork[] = [];
+      s.send(
+        call(
+          "msg_1",
+          { input_tokens: 1 },
+          { content: [tool("toolu_A", "Agent")] },
+        ),
+      );
+      s.clock.now = 1000;
+      sub("msg_2", 10);
+      const one = flush(s) ?? [];
+      all.push(...one);
+      expect(one).toMatchObject([
+        { model: "opus", inputTokens: 1 },
+        { at: at(1000), parentTool: "toolu_A", inputTokens: 10 },
+      ]);
+      s.clock.now = 2000;
+      sub("msg_2", 15); // a late frame raises it
+      sub("msg_3", 20);
+      sub("msg_4", 7, "haiku");
+      // A nested tool's end reports nothing.
+      s.send(
+        call(
+          "msg_5",
+          { input_tokens: 3 },
+          {
+            parent: "toolu_A",
+            model: "haiku",
+            content: [tool("toolu_N", "Read")],
+          },
+        ),
+      );
+      expect(works(s.send(toolResult("toolu_N", "x")))).toEqual([]);
+      const two = works(s.send(toolResult("toolu_A", "done")))[0];
+      all.push(...two);
+      expect(two).toEqual([
+        {
+          ...none,
+          at: at(1000),
+          model: "sonnet",
+          parentTool: "toolu_A",
+          inputTokens: 25,
+          outputTokens: 50,
+        },
+        {
+          ...none,
+          at: at(2000),
+          model: "haiku",
+          parentTool: "toolu_A",
+          inputTokens: 10,
+          outputTokens: 14,
+        },
+      ]);
+      expect(flush(s)).toBeUndefined();
+      expect(perKey(all)).toEqual(perKey(s.end()));
+    });
+
+    it("a streaming call waits for its end; a broken off one for the next call", () => {
+      const s = setup();
+      s.send(start("msg_1", { input_tokens: 10, output_tokens: 1 }));
+      s.send(
+        call(
+          "msg_1",
+          { input_tokens: 10, output_tokens: 1 },
+          { content: [tool("toolu_1", "Read")] },
+        ),
+      );
+      // A tool may end while its message still streams.
+      expect(works(s.send(toolResult("toolu_1", "x")))).toEqual([]);
+      s.send(delta(70));
+      expect(flush(s)).toBeUndefined();
+      s.send(stop);
+      expect(flush(s)).toMatchObject([{ inputTokens: 10, outputTokens: 70 }]);
+      s.send(start("msg_2", { input_tokens: 20 }));
+      expect(flush(s)).toBeUndefined();
+      s.send(start("msg_3", { input_tokens: 40 }));
+      expect(flush(s)).toMatchObject([{ inputTokens: 20 }]);
+      expect(s.end()?.map((e) => e.inputTokens)).toEqual([10, 20, 40]);
+    });
+
+    it("a late frame of a reported call shows only in turn.ended", () => {
+      const s = setup();
+      s.send(call("msg_1", { output_tokens: 5 }));
+      expect(flush(s)).toMatchObject([{ outputTokens: 5 }]);
+      s.send(call("msg_1", { output_tokens: 9 }));
+      expect(flush(s)).toBeUndefined();
+      expect(s.end()).toMatchObject([{ outputTokens: 9 }]);
+    });
+
+    it("a forked skill waits for turn.ended", () => {
+      const s = setup();
+      s.send(call("msg_1", {}, { content: [tool("toolu_S", "Skill")] }));
+      s.send(fork("t_1", "toolu_S"));
+      s.send(fork("t_2", "toolu_S"));
+      s.clock.now = 4000;
+      s.send(task("task_updated", "t_1", { patch: { status: "completed" } }));
+      expect(works(s.send(toolResult("toolu_S", "x")))).toEqual([]);
+      expect(flush(s)).toBeUndefined();
+      s.clock.now = 5000;
+      expect(s.end()?.map((e) => e.unseenMs)).toEqual([4000, 5000]);
+    });
+
+    it("none goes out with the turn's result, one with the end of a lost turn's tools", () => {
+      const zero = {
+        subtype: "error_during_execution",
+        is_error: true,
+        errors: [],
+        total_cost_usd: 0,
+      };
+      for (const over of [{}, zero]) {
+        const s = setup();
+        s.send(
+          call(
+            "msg_1",
+            { input_tokens: 1 },
+            { content: [tool("toolu_1", "Bash")] },
+          ),
+        );
+        expect(s.send(result(over)).map((d) => d.kind)).toEqual([
+          "tool.finished",
+          "turn.ended",
+        ]);
+      }
+      const s = setup();
+      s.send(
+        call(
+          "msg_1",
+          { input_tokens: 1 },
+          { content: [tool("toolu_1", "Bash")] },
+        ),
+      );
+      expect(valid(s.tr.closeOpenTools()).map((d) => d.kind)).toEqual([
+        "tool.finished",
+        "turn.work",
+      ]);
+    });
+
+    it("a tool that ends with no turn open keeps the work for the next one", () => {
+      const s = setup();
+      s.send(
+        call(
+          "msg_1",
+          { input_tokens: 1 },
+          { content: [tool("toolu_1", "Bash")] },
+        ),
+      );
+      const { drafts } = s.tr.translate(toolResult("toolu_1", "x"));
+      expect(works(drafts)).toEqual([]);
+      expect(flush(s)).toMatchObject([{ inputTokens: 1 }]);
+    });
+
+    it("the next turn starts clean", () => {
+      const s = setup();
+      const sub = (id: string, n: number) =>
+        s.send(call(id, { input_tokens: n }, { parent: "toolu_A" }));
+      s.send(call("msg_1", { input_tokens: 1 }));
+      sub("msg_2", 10);
+      expect(flush(s)).toHaveLength(2);
+      s.send(call("msg_3", { input_tokens: 2 })); // never reported
+      expect(sums(s.end())[0]).toBe(13);
+      expect(flush(s)).toBeUndefined();
+      // The same subagent goes on in the background: less than before counts.
+      sub("msg_4", 4);
+      s.send(call("msg_5", { input_tokens: 8 }));
+      expect(flush(s)).toMatchObject([
+        { inputTokens: 8 },
+        { parentTool: "toolu_A", inputTokens: 4 },
+      ]);
+      expect(sums(s.end())[0]).toBe(12);
+    });
+
+    it("calls folded past the cap are reported once and stay in turn.ended", () => {
+      const s = setup();
+      const n = MAX_CALLS * 2;
+      let got = 0;
+      for (let i = 0; i < n; i++) {
+        s.clock.now = i;
+        s.send(
+          call(
+            `msg_${i}`,
+            { input_tokens: 1 },
+            i % 10 === 5 ? { parent: "toolu_A" } : {},
+          ),
+        );
+        // The first ones are reported before they fold, the rest after.
+        if (i !== 99 && i !== n - 1) continue;
+        const work = flush(s);
+        expect(work?.length).toBeLessThanOrEqual(MAX_WORK);
+        got += sums(work)[0];
+        expect(got).toBe(i + 1);
+      }
+      expect(sums(s.end())[0]).toBe(n);
+    });
   });
 });
 
