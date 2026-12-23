@@ -35,7 +35,7 @@ const (
 // Root filesystem.
 const (
 	Home     = "/home/flow"
-	BinDir   = "/opt/flow/bin"        // flowd, multi-call: host, term, job, mcp, git-credential
+	BinDir   = "/opt/flow/bin"        // flowd, multi-call: host, term, job, mcp, git-credential, land
 	Releases = "/opt/flow/releases"   // Releases/<version>/{flowd,sidecar/}: never overwritten in place
 	State    = "/var/lib/flow"        // flowd state
 	Config   = "/etc/flow/flowd.json" // flowd's config and token, pushed by Flow, root 0600

@@ -141,6 +141,8 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		return
 	default:
 	}
+	// Before the answer: the command asks for its call as it starts.
+	defer s.landings.add(session, unit, req, t.Drop)()
 	writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, WaitedMs: t.Waited.Milliseconds(),
 		Heavy: t.Heavy()})
 	notes.started(t.Waited)

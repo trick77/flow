@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,9 +49,20 @@ func segments(repo, command string) []segment {
 		if c == "" || bareCD.MatchString(c) {
 			continue
 		}
+		if lands(c) {
+			out = append(out, segment{})
+			continue
+		}
 		out = append(out, segment{key: repo + ":" + c, listed: listed(c)})
 	}
 	return out
+}
+
+// lands reports whether c is flowd land (internal/land). It never counts as heavy and teaches nothing: it may wait
+// long for other landings, and asks for its push itself once it is its turn.
+func lands(c string) bool {
+	f := strings.Fields(c)
+	return len(f) > 1 && path.Base(f[0]) == "flowd" && f[1] == "land"
 }
 
 // subshell returns what a command wholly inside one pair of parentheses runs.

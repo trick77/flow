@@ -314,6 +314,25 @@ func TestChains(t *testing.T) {
 	})
 }
 
+// A landing may wait long for others: it holds nobody up and teaches nothing, whatever its run used.
+func TestLandingIsLight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		before := len(r.a.table)
+		for range 2 {
+			tk := mustAdmit(t, r, r.req("a", "/opt/flow/bin/flowd land 5 2>&1 | tail"))
+			r.u.add("u-a", 10*time.Minute)
+			tk.Release()
+			if tk.Heavy() {
+				t.Fatal("a landing counted heavy")
+			}
+		}
+		if len(r.a.table) != before {
+			t.Errorf("learnt %+v", r.a.table)
+		}
+	})
+}
+
 // The table survives a restart.
 func TestTablePersistence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

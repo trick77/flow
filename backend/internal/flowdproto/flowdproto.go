@@ -711,6 +711,30 @@ const (
 	SocketOpAdmitCancel = "admit.cancel"
 )
 
+// SocketOpLand is the flowd.sock request of a running "flowd land" (internal/land): one LandNote line in, one LandCall
+// line out.
+const SocketOpLand = "land"
+
+// LandNote is that request. With PR alone it asks which shell call this landing is: the admitted command that lands
+// that pull request, in the clone Repo when several do. With the call it tells its place in the landing queue, or, Position 0, that it waits no more; Failed: it
+// ended and merged nothing.
+type LandNote struct {
+	Op       string `json:"op"`
+	PR       int    `json:"pr,omitempty"`
+	Repo     string `json:"repo,omitempty"`
+	Session  string `json:"session,omitempty"`
+	ToolID   string `json:"toolId,omitempty"`
+	Position int    `json:"position,omitempty"`
+	WaitedMs int64  `json:"waitedMs,omitempty"`
+	Failed   bool   `json:"failed,omitempty"`
+}
+
+// LandCall is the shell call a landing runs in; empty when flowd knows none.
+type LandCall struct {
+	Session string `json:"session,omitempty"`
+	ToolID  string `json:"toolId,omitempty"`
+}
+
 // CodeCanceled answers a waiting admit whose calling session was interrupted (admit.cancel): interrupted, the command
 // does not run. Its caller holds no ticket and stops nothing itself: the interrupt stops the command anyway.
 const CodeCanceled = "canceled"

@@ -129,6 +129,8 @@ type Supervisor struct {
 	gate       *gate.Admitter
 	peerCgroup func(net.Conn) string
 	gateNote   func(ctx context.Context, c event.Command)
+	// landings are the admitted shell calls that run flowd land (land.go).
+	landings landings
 	// dirSizes holds the last measurement of the directory sizes Stats reports (stats.go).
 	dirSizes *sizeCache
 }

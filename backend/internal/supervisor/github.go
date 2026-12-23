@@ -415,6 +415,8 @@ func (s *Supervisor) serveSocket(ctx context.Context, conn net.Conn, release fun
 		s.serveAdmitOp(ctx, conn, line, release, admSlots)
 	case flowdproto.SocketOpAdmitCancel:
 		s.serveAdmitCancel(conn, line)
+	case flowdproto.SocketOpLand:
+		s.serveLand(ctx, conn, line)
 	default:
 		_ = json.NewEncoder(conn).Encode(credAnswer{Code: "invalid"})
 	}
