@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/deploy"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/versions"
 )
 
 // Deployer is what the deploy tools ask: the deploy servers (*deploy.Service). Flow talks to the agents; their
@@ -217,40 +218,58 @@ func (s *Service) signalDeployed(ctx context.Context, caller Session, run deploy
 	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !run.Ended() || run.State != deploy.StateDone {
 		return
 	}
-	if _, started := s.ownDeploy(caller.ID, run.ID); !own && !started {
+	if !own && !s.ownDeploy(caller.ID, run.ID) {
 		return
 	}
 	s.SignalDeployed(ctx, caller.ID)
 }
 
-// signalHealthy tells the signals area of a signal session's failed deploy whose target turns out healthy on the
-// version it asked for: the agent stopped waiting before the container came up. The same rule as the course's
-// listedHealthy: the target's last run is the session's own, only a passed health check proves it, and a run from the
-// asked version (or one not known) proves nothing, as the healthy container may be the old one. The run is read for
-// that; one that cannot be read marks nothing.
+// signalHealthy tells the signals area of a signal session's failed deploy whose target turns out healthy on what it
+// asked for or on a newer release (versions.Reached), whoever's run is the target's last. The same rule as the
+// course's listedHealthy: the session's latest run for the target counts, and only a passed health check proves it.
+// The run is read for its state and the version before it; one that cannot be read marks nothing.
 func (s *Service) signalHealthy(ctx context.Context, caller Session, pt deploy.ProjectTarget) {
 	t := pt.Target
-	if s.SignalDeployed == nil || caller.SignalTargetID == nil || t.LastDeploy == nil ||
-		t.LastDeploy.State != deploy.StateFailed || t.State != "running" || t.Health != "healthy" {
+	if s.SignalDeployed == nil || caller.SignalTargetID == nil || !t.Deployable || t.State != "running" ||
+		t.Health != "healthy" {
 		return
 	}
-	in, started := s.ownDeploy(caller.ID, t.LastDeploy.ID)
-	asked := strings.TrimPrefix(in.Version, "v")
-	if !started || asked == "" || in.Server != pt.Server.ID || in.Project != t.Project || in.Service != t.Service ||
-		asked != strings.TrimPrefix(t.Version, "v") {
+	id, asked := s.lastDeploy(caller.ID, pt)
+	if id == "" || !versions.Same(t.Version, asked) && !versions.Newer(t.Version, asked) {
 		return
 	}
-	_, run, err := s.Deploy.Status(ctx, in.Server, t.LastDeploy.ID)
+	_, run, err := s.Deploy.Status(ctx, pt.Server.ID, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("deploy: reading a run", "server", pt.Server.Name, "run", t.LastDeploy.ID, "err", err)
+			s.Log.Warn("deploy: reading a run", "server", pt.Server.Name, "run", id, "err", err)
 		}
 		return
 	}
-	if before := strings.TrimPrefix(run.Before.Version, "v"); before == "" || before == asked {
+	if !run.Ended() || run.State == deploy.StateDone || !versions.Reached(asked, run.Before.Version, t.Version) {
 		return
 	}
 	s.SignalDeployed(ctx, caller.ID)
+}
+
+// ownRun is a run a session's own deploy request started: the request, its server by id, and its place among them.
+type ownRun struct {
+	flowdproto.Deploy
+	n int
+}
+
+// lastDeploy is the latest run session's own requests started for a target and the version it asked for; "" when
+// there is none.
+func (s *Service) lastDeploy(sessionID string, pt deploy.ProjectTarget) (id, asked string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	last := -1
+	for run, in := range s.deploys[sessionID] {
+		if in.n > last && in.Server == pt.Server.ID && in.Project == pt.Target.Project &&
+			in.Service == pt.Target.Service {
+			last, id, asked = in.n, run, in.Version
+		}
+	}
+	return id, asked
 }
 
 // startedDeploy records that caller's own deploy request in started run id, so a later read of that run counts as
@@ -263,20 +282,24 @@ func (s *Service) startedDeploy(caller Session, runID string, in flowdproto.Depl
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.deploys == nil {
-		s.deploys = map[string]map[string]flowdproto.Deploy{}
+		s.deploys = map[string]map[string]ownRun{}
 	}
-	if s.deploys[caller.ID] == nil {
-		s.deploys[caller.ID] = map[string]flowdproto.Deploy{}
+	runs := s.deploys[caller.ID]
+	if runs == nil {
+		runs = map[string]ownRun{}
+		s.deploys[caller.ID] = runs
 	}
-	s.deploys[caller.ID][runID] = in
+	if _, ok := runs[runID]; !ok { // a request sent again names the run its first send started
+		runs[runID] = ownRun{Deploy: in, n: len(runs)}
+	}
 }
 
-// ownDeploy is the deploy request of session's that started run id; false: none of its own did.
-func (s *Service) ownDeploy(sessionID, runID string) (flowdproto.Deploy, bool) {
+// ownDeploy reports whether session's own deploy request started run id.
+func (s *Service) ownDeploy(sessionID, runID string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	in, ok := s.deploys[sessionID][runID]
-	return in, ok
+	_, ok := s.deploys[sessionID][runID]
+	return ok
 }
 
 // forgetDeploys drops the runs remembered for a session that was archived, deleted or ended: nothing of a gone

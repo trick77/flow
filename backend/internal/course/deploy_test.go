@@ -344,7 +344,9 @@ func TestDeployFailedThenHealthy(t *testing.T) {
 		"unknown version":  {"2", "prod app/web ghcr.io/o/app:latest version=? running/healthy last deploy r1 failed"},
 		"other target":     {"2", "prod app/api ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"},
 		"other server":     {"2", "staging app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"},
-		"other run":        {"2", "prod app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r2 failed"},
+		"older version":    {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.349 running/healthy last deploy r2 done"},
+		"newer, unhealthy": {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/unhealthy last deploy r2 failed"},
+		"newer, not plain": {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.2.0-rc.1 running/healthy last deploy r2 done"},
 		"no health check":  {"2", "prod app/web ghcr.io/o/app:latest version=2 running last deploy r1 failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -354,6 +356,23 @@ func TestDeployFailedThenHealthy(t *testing.T) {
 			want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 			if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed {
 				t.Fatalf("deploy %+v, want failed", d)
+			}
+		})
+	}
+	// Whoever's run is the target's last, the asked version or a newer release is live.
+	for name, c := range map[string]struct{ asked, out, version string }{
+		"asked, by another run": {"2", "prod app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r2 done", "2"},
+		"newer, own run":        {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy last deploy r1 failed", "0.1.353"},
+		"newer, by another run": {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy last deploy r2 done", "0.1.353"},
+		"newer, no run listed":  {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy", "0.1.353"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t)
+			start(l, c.asked)
+			listed(l, c.out)
+			want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
+			if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateDone || d.Version != c.version {
+				t.Fatalf("deploy %+v, want %s done", d, c.version)
 			}
 		})
 	}
