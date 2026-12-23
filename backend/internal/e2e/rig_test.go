@@ -2,7 +2,8 @@
 // git. Every other test replaces the part next to the one it checks, and what broke most often sat between two of them.
 //
 // BACKEND_E2E=fixed answers Claude Code from a script (no model, no cost); BACKEND_E2E=real runs a small task on Opus
-// and costs money. Unset: skipped, the push gate only compiles it. docs/processes.md says when to run which.
+// and costs money. Unset: skipped. gate.sh runs the fixed mode in the push gate when Claude Code
+// or the Agent SDK moves; docs/processes.md says when to run which.
 package e2e
 
 import (
