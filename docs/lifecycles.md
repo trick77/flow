@@ -378,7 +378,8 @@ are, and the dialog shows no mode while one is all it could offer. A slot's work
 (`schedule_run_targets`): `pending` (no session yet) → `running` → one of `changed`, `nothing`, `unreported`,
 `failed`. The first message ends with a fixed suffix telling the agent that nobody answers and to call the flow tool
 `report_run` before it finishes (see tools.md); the report (`changed` or `nothing`, one sentence, cut to 500 characters) is
-kept on the target while it is open, the last of several. Not to be confused with the agent's own timers
+kept on the target while it is open, the last of several. The decision model, when there is one, reads in that sentence
+whether something of the run stayed undone (`left_open`; course.md, "Course decisions"). Not to be confused with the agent's own timers
 (`schedule.updated` in the session log, `SessionSummary.scheduled`, "Session idle" above): those live in the agent
 process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects each, a name of 80 characters (empty:
 the prompt's first line, without the tabs, control and invisible characters a name is refused for, then the helper
@@ -453,6 +454,13 @@ schedules and signals each supply what differs. In order:
   (`archive_tries`), then flips the same way: a session that cannot be put away follows the `changed` rule, set aside
   and marked seen, and counted on Schedules. Seen is written after the archive, not before.
   `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
+- *Left open.* `nothing` says that nothing was changed, not that all is well: on 13. and 14.12.2026 the daily pin run
+  reported it with a bump the proxy had blocked, and was archived unseen. A sentence read as leaving something undone
+  puts "Left open" before the note; a `nothing` target is then told too (its session is archived all the same, the
+  note opens the schedule) and counts (`unacknowledged`) until the page was opened, and a flip to `changed` tells
+  nothing again. The reading runs beside the report and lands only while the target is open and the sentence is still
+  the last one: the run's end never waits for the model, a late yes is dropped. Not a third outcome of `report_run`
+  instead: the agent that calls a blocked bump `nothing` would have to judge itself, and tool text is budgeted.
 - *Replace.* A target that ends with a session the owner is shown (`changed`, `unreported`, `failed`; a `nothing`
   target that flips to `changed` too) replaces the sessions its schedule left in the same project before: a daily
   schedule keeps one session per project in the sidebar, not one per day. The end's own transaction marks them

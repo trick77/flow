@@ -101,16 +101,18 @@ type ScheduleDetail struct {
 	ScheduleID, Name, Project string
 	// ProjectID tells the schedule's notes apart by project; "" for a project deleted meanwhile (Project does then).
 	ProjectID string
-	// SessionID is the run's session; "" for a run that failed before it had one.
+	// SessionID is the run's session; "" for a run that failed before it had one, or whose session is archived.
 	SessionID string
 	// Failed: the run failed, with ErrorCode; else it ended, with or without a report.
 	Failed    bool
 	ErrorCode string
 	Summary   string
+	// LeftOpen: by its Summary something of the run stayed undone; the body says so first.
+	LeftOpen bool
 }
 
 // ScheduleNote is the note for a schedule's run in one project that the owner should look at: it changed something,
-// ended without a report, or failed. It stands in for the session's own done or failed note, under their switches
+// left something undone, ended without a report, or failed. It stands in for the session's own done or failed note, under their switches
 // (a failed run under Profile.NotifyTurnFailed, any other under Profile.NotifyTurnDone). The title is the schedule's
 // name and the project's; the body the reported sentence, else a fixed one. It links to the session, and shares its
 // tag, or to /schedules/<id> for a run without one, with a tag per project: a run that fails in several projects is
@@ -139,6 +141,8 @@ func ScheduleNote(d ScheduleDetail) Note {
 		}
 	case n.Body == "":
 		n.Body = "The scheduled run ended without a report."
+	case d.LeftOpen:
+		n.Body = "Left open: " + n.Body
 	}
 	return n
 }

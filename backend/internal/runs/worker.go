@@ -405,8 +405,18 @@ func (w Worker[T]) finalize(ctx context.Context, t T, e end) error {
 	if err != nil || !ok {
 		return err
 	}
+	// The row as it ended: what an area writes beside the run (a schedule's LeftOpen) may have come since the read
+	// above, and the note has to say what the page shows.
+	if ended, err := w.Store.Target(ctx, sh.ID); err == nil {
+		t = ended
+	} else if !errors.Is(err, w.NotFound) {
+		w.Log.Warn(w.Names.Area+": reading an ended target", "target", sh.ID, "err", err)
+	}
 	switch {
 	case f.Status == StatusNothing:
+		if !e.removed {
+			tell(t, f.Status) // the area's to say or not: most have no news
+		}
 		// At once, so the session does not sit unseen in the sidebar until the next pass.
 		err = w.archive(ctx, t, tell)
 	case !e.removed:

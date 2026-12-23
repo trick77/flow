@@ -1826,6 +1826,11 @@ export interface ScheduleRunTarget {
   /** The sentence the agent reported; empty without a report. */
   summary: string;
   /**
+   * Something the run was to do stayed undone, as the decision model read it in summary. Never true
+   * without the decision model's key.
+   */
+  leftOpen: boolean;
+  /**
    * Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too
    * long) or session_failed. On an unreported target session_removed: the owner archived or deleted its
    * session before the run was over. Empty otherwise.
@@ -1901,7 +1906,8 @@ export interface Schedule {
   lastRun?: ScheduleRun;
   /**
    * Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a
-   * session, and changed runs whose session Flow set aside.
+   * session, changed runs whose session Flow set aside, and runs that ended with nothing but left
+   * something undone (leftOpen).
    */
   unacknowledged: number;
   createdAt: string;

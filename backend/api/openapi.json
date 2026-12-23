@@ -2360,7 +2360,7 @@
       },
       "ScheduleRunTarget": {
         "type": "object", "description": "One project of a run, and the session started for it.",
-        "required": ["id", "projectName", "sessionArchived", "status", "waiting", "summary", "error"],
+        "required": ["id", "projectName", "sessionArchived", "status", "waiting", "summary", "leftOpen", "error"],
         "properties": {
           "id": { "type": "string" },
           "projectId": { "type": "string", "description": "Absent once the project is deleted." },
@@ -2370,6 +2370,7 @@
           "status": { "$ref": "#/components/schemas/ScheduleTargetStatus" },
           "waiting": { "type": "boolean", "description": "The session of a running target waits for the owner (approval, secret, question or plan), or for a session it started that does." },
           "summary": { "type": "string", "description": "The sentence the agent reported; empty without a report." },
+          "leftOpen": { "type": "boolean", "description": "Something the run was to do stayed undone, as the decision model read it in summary. Never true without the decision model's key." },
           "error": { "type": "string", "description": "Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or session_failed. On an unreported target session_removed: the owner archived or deleted its session before the run was over. Empty otherwise." },
           "startedAt": { "type": "string", "format": "date-time", "description": "When its session started." },
           "finishedAt": { "type": "string", "format": "date-time" },
@@ -2415,7 +2416,7 @@
           "nextRunAt": { "type": "string", "format": "date-time", "description": "Absent while disabled." },
           "running": { "type": "boolean", "description": "A target of one of its runs is pending or running." },
           "lastRun": { "$ref": "#/components/schemas/ScheduleRun", "description": "Its newest run. Absent: it never ran." },
-          "unacknowledged": { "type": "integer", "description": "Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a session, and changed runs whose session Flow set aside." },
+          "unacknowledged": { "type": "integer", "description": "Targets the owner has not marked seen (acknowledgeSchedule): the ones that failed before they had a session, changed runs whose session Flow set aside, and runs that ended with nothing but left something undone (leftOpen)." },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" }
         }

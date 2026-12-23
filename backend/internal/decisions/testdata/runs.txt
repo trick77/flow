@@ -1,0 +1,14 @@
+yes Nothing changed: Go, Node and Playwright are already current, and version 2.1.346 of the agent is out but I couldn't bump it, because the sandbox proxy blocks the release manifest (403) that holds the required checksums.
+yes Nichts geändert: Go, Node und Playwright sind aktuell; der Bump von 2.1.341 auf 2.1.346 scheiterte, weil der Download-Host (403 vom Proxy) die Prüfsummen nicht lieferte.
+yes PR #19 merged and released as 0.1.50; the deploy was blocked by auto mode, so the server still runs 0.1.48.
+yes Bumped prettier (PR 69, merged) and released 0.1.29; Node was already current, and the SDK stayed at 0.3.41 because the release bucket was unreachable.
+yes Fixed the lint failure that turned every Dependabot PR red and asked Dependabot to rebase #42, but it had not responded after 45 min, so nothing was merged.
+yes Der Fix liegt auf einem Branch, aber der Push wurde vom Gate zweimal abgelehnt; gemergt ist nichts.
+no No open Dependabot PRs, nothing to merge or fix.
+no Keine offenen Dependabot-PRs, es gab nichts zu tun.
+no No Dependabot PR is assigned to me; the four open bumps are still in their first CI run, for the CI job to handle.
+no The only open one is green and still queued in the CI auto-merge job.
+no Merged four Dependabot PRs after the gate passed locally; their CI check is red from two test races that were there before and have nothing to do with the bumps.
+no Updated the runtime to 2.6.5 (PR #60 merged, review without findings) and released 0.1.30; everything else was already current.
+no PR #35 was closed by Dependabot itself because master already has that version through #34.
+no Pushed a test fix to master and got all seven Dependabot PRs through after a rebase (six merged, one superseded); no major updates open.

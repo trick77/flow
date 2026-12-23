@@ -288,7 +288,14 @@ a wrong reading seen live becomes a case) by the real model, never in the gate, 
 a new wording: read the saved replies again too. Two wordings passed or nearly passed the cases and called the owner
 for a push still in its gate, or for plain leftovers.
 
-Why only this question: the first 444 decisions (15. to 21.12.2026) also read the owner's reply to a mock, a change
+A second question belongs to no course: `run_left_open` reads the sentence a scheduled run reports
+(`decisions.RunLeftOpen`, sure from 0.85; what it does: lifecycles.md, Schedules, *Left open*). No row here: the run
+keeps its sentence, the log the probability (`schedule report read`). Its cases are `testdata/runs.txt`, its live test
+`TestRunLeftOpenLive`; `BACKEND_DECISIONS_RUNS` names a file of real sentences to read with them. Measured on the 82
+sentences kept until 23.12.2026: all 7 that left something undone at 0.97 or more, one false alarm (nothing to do, but
+an update run of Dependabot's own had failed). A wording that spares that one took a real one down to 0.85.
+
+Why no other question about a turn: the first 444 decisions (15. to 21.12.2026) also read the owner's reply to a mock, a change
 of scope in a build and an implementer's report. 203 of 221 were clear, while of the 11
 sure answers to `scope_change` 10 read Flow's own merge button as a change of the spec. No transition can rest on
 that, and an answer that shows nothing is not worth its call.

@@ -681,6 +681,11 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	eg.attach(ctx, notes, manager)
 	publish := func(e apitypes.AppEvent) { hub.Publish(e) }
 	sched, schedulesAPI := scheduleService(ctx, cfg, db, svc, projectStore, notes, publish)
+	if obs.Asker != nil {
+		sched.LeftOpen = func(ctx context.Context, sessionID, projectID, summary string) (bool, float64, error) {
+			return decisions.RunLeftOpen(ctx, obs.Asker, sessionID, projectID, summary)
+		}
+	}
 	sig, signalsAPI := signalService(db, svc, projectStore, notes, mcpSvc, publish)
 	// A schedule's or a signal's session that ends is told by the run it was started for, with what the agent
 	// reported, not as a turn that is done: the schedules are asked first, then the signals.

@@ -207,7 +207,7 @@ func (a area) ChangedAs(Target) (status, code string) { return StatusChanged, ""
 func (a area) Finalize(ctx context.Context, t Target, f runs.Final, removed bool) (bool, error) {
 	// A session the owner put away while it ran shows nothing: it replaces none, as a nothing target's.
 	return a.s.Store.Finalize(ctx, t.ID, Final{Status: f.Status, Error: f.Error, At: f.At, DurationMs: f.DurationMs,
-		CostUSD: f.CostUSD, SessionID: f.SessionID, Replaces: f.Status != StatusNothing && !removed})
+		CostUSD: f.CostUSD, SessionID: f.SessionID, Replaces: f.Status != StatusNothing && !removed, Removed: removed})
 }
 
 // Shown puts the sessions before it away at once, too: the sidebar shows the new session in the old one's place, not
@@ -218,8 +218,8 @@ func (a area) Closed(ctx context.Context, t Target) error {
 	return a.s.finishRun(ctx, t.ScheduleID, t.RunID)
 }
 
-// LeftWork makes the target changed: the owner is told, and it follows the changed rule: its session is set aside
-// and marked seen, and the target counts on Schedules until its page was opened.
+// LeftWork makes the target changed: the owner is told, unless the nothing already was (LeftOpen), and it follows the
+// changed rule: its session is set aside and marked seen, and the target counts on Schedules until its page was opened.
 func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lost bool) error {
 	s := a.s
 	ok, err := s.Store.FlipChanged(ctx, t.ID)
@@ -228,7 +228,9 @@ func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lo
 	}
 	s.log().Info("schedule target reported nothing, counts as changed", "target", t.ID, "session", *t.SessionID,
 		"work", lost)
-	tell(t, StatusChanged)
+	if !t.LeftOpen {
+		tell(t, StatusChanged)
+	}
 	s.worker().Settle(ctx, t)
 	s.publish(t.ScheduleID)
 	return s.replaceFor(ctx, t) // its session stays after all
@@ -343,14 +345,15 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 	return s.Store.ReplaceDone(ctx, t.ID)
 }
 
-// tell sends the owner the note of a target that ended as status. Never for nothing.
+// tell sends the owner the note of a target that ended as status: for nothing only when it left something undone, and
+// then without its session, which is archived.
 func (s *Service) tell(sch Schedule, t Target, status string) {
-	if s.Notify == nil || status == StatusNothing {
+	if s.Notify == nil || status == StatusNothing && !t.LeftOpen {
 		return
 	}
 	d := notify.ScheduleDetail{ScheduleID: sch.ID, Name: sch.Name, Project: t.ProjectName, Summary: t.Summary,
-		Failed: status == StatusFailed, ErrorCode: t.Error}
-	if t.SessionID != nil {
+		Failed: status == StatusFailed, ErrorCode: t.Error, LeftOpen: t.LeftOpen}
+	if t.SessionID != nil && status != StatusNothing {
 		d.SessionID = *t.SessionID
 	}
 	if t.ProjectID != nil {

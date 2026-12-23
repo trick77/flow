@@ -252,10 +252,11 @@ notes do not replace it.
 A session a schedule started sends its `needs you` notes as any session. Its end is told by the schedule instead
 (lifecycles.md, Schedules): the session's `done` or `failed` note is dropped while its target runs and, after,
 while the session's status is still the one the target ended on, and one schedule note goes per target that ended
-`changed`, `unreported` or `failed`, a flip from `nothing` to `changed` included; `nothing` sends none, nor does a
-target whose session the owner archived or deleted while it was open. Title: the schedule's name and the project's;
-body: the reported sentence, else a fixed one (no report, or the failure with its error code). It opens the
-session and shares its tag, or opens `/schedules/<id>` for a target that failed before it had a session. No kind of
+`changed`, `unreported` or `failed`, a flip from `nothing` to `changed` included; `nothing` sends one only when it
+left something undone (lifecycles.md, *Left open*), a target whose session the owner archived or deleted while it was
+open none. Title: the schedule's name and the project's; body: the reported sentence, "Left open: " before it when it
+says so, else a fixed one (no report, or the failure with its error code). It opens the session and shares its tag, or
+opens `/schedules/<id>` for a `nothing` and for a target that failed before it had a session. No kind of
 its own: a failed target goes under `notifyTurnFailed`, any other under `notifyTurnDone`. It is sent when the
 target ends, also by the reconcile after a restart, so it has no 2 minute rule. A session the owner takes further
 after its run sends its own notes again.
