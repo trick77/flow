@@ -39,6 +39,7 @@ import {
   DEPLOY_STATUS,
   END_SESSION,
   LEAD_ONLY,
+  scratchWrite,
   type StartAgent,
   type StartSpec,
 } from "./options.js";
@@ -2171,6 +2172,10 @@ export class Session {
       // would wait for an owner who is not there. It changes nothing but
       // what Flow shows of the run.
       if (toolName === REPORT_RUN) {
+        p.resolve({ behavior: "allow", updatedInput: input });
+        return;
+      }
+      if (p.main && scratchWrite(this.spec, toolName, input)) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }

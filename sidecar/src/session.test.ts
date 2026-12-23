@@ -6,7 +6,13 @@
 // is taken from the SDK's documentation and types: "[docs only]" until a
 // recorded real session confirms it.
 
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -3161,6 +3167,31 @@ describe("lead calls", () => {
     const c = await call({ ...over, mode: "plan" }, name, input, agentID);
     expect(c.asked).toBe(true);
     expect(c.answer).toMatchObject({ behavior: "deny" });
+  });
+
+  // Claude Code asks for every write in plan mode; in a spec session's own
+  // scratch directory the owner has nothing to decide.
+  it.each<[string, boolean, Record<string, unknown>, string?]>([
+    ["a spec session's lead", false, { specSession: true }],
+    ["its subagent", true, { specSession: true }, "agent_1"],
+    ["another session", true, {}],
+  ])("a write to .scratch by %s asks: %s", async (_, asks, over, agentID) => {
+    const dir = mkdtempSync(join(tmpdir(), "scratch-"));
+    try {
+      const scratch = join(dir, ".scratch");
+      mkdirSync(scratch);
+      const input = { file_path: join(scratch, "notes.md"), content: "x" };
+      const c = await call(
+        { ...over, mode: "plan", additionalDirectories: [scratch] },
+        "Write",
+        input,
+        agentID,
+      );
+      expect(c.asked).toBe(asks);
+      expect(c.answer?.behavior).toBe(asks ? "deny" : "allow");
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
   });
 });
 

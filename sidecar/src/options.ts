@@ -1,8 +1,16 @@
 // The session specification the host starts the sidecar with, and the SDK
 // options it becomes (docs/processes.md, Claude SDK settings).
 
-import { realpathSync } from "node:fs";
-import { basename, dirname, resolve, sep } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 
 import type {
   AgentDefinition,
@@ -759,27 +767,76 @@ export function chatWrite(cwd: string, target: string): boolean {
   ) {
     return false;
   }
+  return realBelow(base, to) !== undefined;
+}
+
+// realBelow is where a write to the absolute path to lands, relative to the
+// real path of the directory base; undefined when that is outside base, by a
+// symlink or by its name, or cannot be checked.
+function realBelow(base: string, to: string): string | undefined {
   let real: string;
   try {
     real = realpathSync(base);
   } catch {
-    return false;
+    return undefined;
   }
   for (let p = to; ; p = dirname(p)) {
     try {
-      const r = realpathSync(p);
-      return r === real || r.startsWith(real + sep);
-    } catch (err) {
       // A name that is not there yet is judged by the nearest ancestor that
       // is: a link there would put the name where the link points.
+      const landed = join(realpathSync(p), relative(p, to));
+      return landed === real || landed.startsWith(real + sep)
+        ? relative(real, landed)
+        : undefined;
+    } catch (err) {
       if (
         (err as NodeJS.ErrnoException).code !== "ENOENT" ||
-        p === dirname(p)
+        p === dirname(p) ||
+        // A link to nothing: the write would make its target.
+        lstatSync(p, { throwIfNoEntry: false }) !== undefined
       ) {
-        return false;
+        return undefined;
       }
     }
   }
+}
+
+const SCRATCH = ".scratch";
+
+// scratchWrite reports whether a spec session's call writes a file in the
+// session's own scratch directory (docs/processes.md): Claude Code asks for
+// every write in plan mode, and the owner has nothing to decide there. Not
+// the mocks, which the mock-writer alone writes, nor spec.md, Flow's own.
+// The directory is an additional one, or below the working directory of an
+// agent that works in the session directory itself.
+export function scratchWrite(
+  spec: StartSpec,
+  toolName: string,
+  input: Record<string, unknown>,
+): boolean {
+  const target = input.file_path;
+  if (
+    spec.specSession !== true ||
+    !MOCK_WRITES.split("|").includes(toolName) ||
+    typeof target !== "string" ||
+    !isAbsolute(target)
+  ) {
+    return false;
+  }
+  const dir =
+    spec.additionalDirectories?.find((d) => basename(d) === SCRATCH) ??
+    (basename(dirname(resolve(spec.cwd))) === ".sessions" // layout.SessionsRoot
+      ? join(spec.cwd, SCRATCH)
+      : undefined);
+  // A link the agent put in the directory's place leads anywhere.
+  if (dir === undefined || realBelow(dirname(dir), dir) !== SCRATCH) {
+    return false;
+  }
+  const below = realBelow(dir, resolve(target));
+  return (
+    below !== undefined &&
+    !["", "mock", "spec.md"].includes(below.split(sep)[0])
+  );
 }
 
 // chatPermission is a chat's tool rule: the read tools and a skill run,
