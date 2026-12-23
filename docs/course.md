@@ -2,6 +2,10 @@
 
 The steps between the owner's request and the merge, what Flow checks of them, and what a model reads.
 
+"Course" is the code's name for this; the UI never shows the word. To the owner say "process" (German "Ablauf"),
+"phases" ("Phasen") for its four stations Planning, Workshop, Inspection and Shipping, and call a single step by its
+name (plan check, merge).
+
 ## How an orchestrated task runs
 
 What happens between the owner's request and the merge, in order. The wording the agents follow is
