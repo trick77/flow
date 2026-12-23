@@ -211,7 +211,7 @@
 }
 
 .factory .tl-row.skip .tl-time {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 
 .factory .tl-body {
@@ -258,7 +258,7 @@
 }
 
 .factory .tl-row.skip .tl-plain {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 
 .factory .tl-body > details > summary {

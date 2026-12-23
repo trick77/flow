@@ -129,7 +129,7 @@
   color: var(--color-ink);
 }
 .spec-view .rv-claim b {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-weight: 400;
 }
 .spec-view .rv dl {
@@ -139,7 +139,7 @@
   overflow-wrap: anywhere;
 }
 .spec-view .rv dt {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .spec-view .rv dd {
   margin: 0 0 6px;

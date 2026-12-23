@@ -202,7 +202,7 @@
 }
 .sys-spark-mm .lab {
   margin-right: 4px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 
 /* Line chart */

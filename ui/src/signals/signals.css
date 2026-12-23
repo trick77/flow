@@ -74,7 +74,7 @@
 }
 .tabs .n {
   margin-left: 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -165,7 +165,7 @@
   gap: 6px;
 }
 .sig-head .p.dim {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .sig-find {
   display: flex;
@@ -204,7 +204,7 @@
   color: var(--color-danger);
 }
 .sig-dim {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 
 .sig-end {
@@ -243,7 +243,7 @@
 }
 .list-foot {
   margin-top: 10px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 
@@ -373,7 +373,7 @@
 }
 .tbl .ver .ar {
   margin: 0 4px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 /* The images a folded finding affects: one full name per line. */
 .box-card .tbl td.aff {
@@ -394,7 +394,7 @@
 }
 .tbl .aff .run {
   margin-left: 8px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-family: var(--font-mono);
   font-size: 0.75rem;
   white-space: nowrap;
@@ -553,7 +553,7 @@ details.raw[open] summary svg.i {
 }
 details.raw summary .hint {
   margin-left: auto;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .sig-raw-h {
