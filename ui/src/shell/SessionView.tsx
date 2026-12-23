@@ -39,6 +39,7 @@ import {
   FactoryView,
   latest,
   workSeq,
+  agentKinds,
   liveAgents,
   moneyText,
   planningOf,
@@ -904,8 +905,12 @@ function FactoryHost({
   }
   const lastEnd = settled.ends === ended.ends ? settled.at : nowMs;
   const justEnded = ended.ends > 0 && nowMs - lastEnd < JUST_ENDED_MS;
-  const read = useRunUsage(session.id, ended.ends, justEnded, started);
   const live = useMemo(() => liveAgents(folded), [folded]);
+  const read = useRunUsage(session.id, ended.ends, justEnded, started, {
+    course: session.course,
+    live,
+    working: session.status === "working",
+  });
   const planning = useMemo(
     () => planningOf(session, sessions),
     [session, sessions],
@@ -922,7 +927,7 @@ function FactoryHost({
     [session, sessions, started, planning, read.usage, live, nowMs],
   );
   const way = useWayView(session, catalog, (roles) => {
-    const costs = roleCosts(read.usage, roles);
+    const costs = roleCosts(read.usage, roles, agentKinds(folded));
     return {
       roles: costs.roles.map(moneyText),
       other: costs.other && moneyText(costs.other),

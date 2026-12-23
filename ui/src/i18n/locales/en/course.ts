@@ -353,8 +353,6 @@ export const course = {
     checkMissing: "the review gave no answer",
     // In the build from that spec: approved all the same.
     checkNone: "v{{v}} was not checked",
-    planNoCheck: "approved {{at}} without a check",
-    planNoFurtherCheck: "approved {{at}} without a further check",
     unitsRunning_one: "{{count}} unit started",
     unitsRunning_other: "{{count}} units started",
     unitsDone_one: "{{count}} unit done",

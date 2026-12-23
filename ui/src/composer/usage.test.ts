@@ -1,10 +1,12 @@
 import type {
+  SessionSummary,
   SessionUsage,
   TokenUsage,
   UsageModel,
   UsageStarted,
   UsageTotals,
 } from "../api/types.gen";
+import { runModel } from "../factory/model";
 import {
   allTokens,
   cacheShare,
@@ -167,6 +169,80 @@ describe("unattributed", () => {
     });
     const rows = modelRows(u).reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
     expect(rows + unattributed(u)).toBe(money(u).total);
+  });
+});
+
+describe("a running turn", () => {
+  const open = (costUsd: number, name: string, provider = "claude") => ({
+    own: [],
+    subagents: [],
+    models: [
+      { provider, model: name, costUsd },
+      { provider, model: "free" },
+    ],
+    costUsd,
+  });
+  const u = usage({
+    totals: totals({ costUsd: 2 }),
+    models: [model({ costUsd: 2 }), model({ model: "haiku", costUsd: 0.25 })],
+    open: open(0.5, "opus"),
+    started: [
+      // Nothing ended yet.
+      started({ open: open(1, "mimo", "opencode") }),
+      started({
+        sessionId: "s3",
+        totals: totals({ costUsd: 1 }),
+        models: [model({ costUsd: 1 })],
+        open: open(0.25, "opus"),
+      }),
+    ],
+    linked: [started({ sessionId: "s4", open: open(0.125, "opus") })],
+  });
+
+  it("counts in the total, as an estimate", () => {
+    expect(money(u)).toEqual({
+      total: 4.875,
+      lowerBound: false,
+      estimate: true,
+    });
+  });
+
+  it("counts at its models, each session once", () => {
+    expect(
+      modelRows(u).map((r) => [
+        r.model,
+        r.costUsd,
+        r.estimate,
+        r.ownTurns,
+        r.sessions,
+      ]),
+    ).toEqual([
+      ["opus", 3.875, true, 1, 2],
+      ["mimo", 1, true, 0, 1],
+      ["haiku", 0.25, undefined, 1, 0],
+      ["free", undefined, undefined, 0, 2],
+      ["free", undefined, undefined, 0, 1],
+    ]);
+  });
+
+  it("leaves nothing unattributed", () => {
+    const all = { ...u, models: [model({ costUsd: 2 })] };
+    expect(unattributed(all)).toBe(0);
+  });
+
+  it("is the factory's total too", () => {
+    const session = { id: "s1", model: "opus", course: { steps: [] } };
+    const run = runModel(
+      session as unknown as SessionSummary,
+      [],
+      u,
+      new Map(),
+      0,
+    );
+    expect(run.total).toEqual({ usd: 4.875, atLeast: false, estimate: true });
+    expect(run.byModel.map((r) => r.cost?.usd)).toEqual(
+      modelRows(u).map((r) => r.costUsd),
+    );
   });
 });
 

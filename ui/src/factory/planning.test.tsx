@@ -202,16 +202,41 @@ describe("a build's planning", () => {
     });
     expect(run.steps.map((s) => s.key)).toEqual([
       "spec:mock",
-      "spec:mock_review",
+      "decision:mock:spec:mock_review",
       "spec:plan_check",
       "spec:plan",
-      "spec",
+      "decision:plan:spec",
       "breakdown",
       "units",
     ]);
     const c = show(run);
     expect(row(c, 0)).toHaveTextContent("a.html");
-    expect(row(c, 4)).toHaveTextContent("Approved, this build starts here");
+    expect(row(c, 1)).toHaveClass("dec", "given");
+    expect(run.steps[1].at).toBe(T("13:20"));
+    expect(row(c, 1).querySelector(".tl-step")).toHaveTextContent(
+      /^You accepted the mock$/,
+    );
+    expect(row(c, 3).querySelector(".s")).toHaveTextContent(/^Proposed/);
+    expect(row(c, 3)).not.toHaveTextContent(/approved/i);
+    const word = row(c, 4);
+    expect(word).toHaveClass("dec", "given");
+    expect(word.querySelector(".tl-plain")).toBeNull();
+    expect(within(word).getByRole("link")).toHaveTextContent(
+      "You approved Plan v1",
+    );
+    expect(word.querySelector(".tl-step")).toHaveTextContent(
+      `Build started ${timeOf(T("14:00"))}`,
+    );
+    expect(run.steps[4].at).toBe(plan.at);
+  });
+
+  it("says no word on a mock the spec never had one on", () => {
+    const run = planned({
+      steps: [step("mock", "done"), step("mock_review", "running"), plan],
+    });
+    const word = row(show(run), 1);
+    expect(word).toHaveClass("dec", "coming");
+    expect(word).toHaveTextContent("Your word on the mock");
   });
 
   it("is absent while the spec session is not listed", () => {
@@ -222,7 +247,11 @@ describe("a build's planning", () => {
       undefined,
       NOW,
     );
-    expect(run.steps.map((s) => s.key)).toEqual(["spec", "breakdown", "units"]);
+    expect(run.steps.map((s) => s.key)).toEqual([
+      "decision:plan:spec",
+      "breakdown",
+      "units",
+    ]);
   });
 
   it("names each reviewer's model with what it raised, none included", () => {
@@ -305,7 +334,7 @@ describe("a build's planning", () => {
     );
   });
 
-  it("marks a stale check, and the plan approved after it", () => {
+  it("marks a stale check, the plan proposed after it all the same", () => {
     const c = show(
       planned({
         steps: [{ ...plan, version: 2 }, check("stale", { read: 1 })],
@@ -318,9 +347,7 @@ describe("a build's planning", () => {
     expect(stale.querySelector(".s")?.textContent).toBe(
       ["Read v1", "v2 is not checked", "1 objection"].join(SEP),
     );
-    expect(row(c, 1)).toHaveTextContent(
-      `Approved ${timeOf(plan.at)} without a further check`,
-    );
+    expect(row(c, 1).querySelector(".s")).toHaveTextContent(/^Proposed$/);
   });
 
   it("says a stale step's word once", () => {
@@ -342,7 +369,7 @@ describe("a build's planning", () => {
     expect(none).toHaveClass("fail");
     expect(none).toHaveTextContent("missing");
     expect(none).toHaveTextContent("v1 was not checked");
-    expect(row(c, 1)).toHaveTextContent("without a check");
+    expect(row(c, 1).querySelector(".s")).toHaveTextContent(/^Proposed$/);
   });
 
   it("says which reviewer of a failed check gave no answer", () => {
@@ -463,7 +490,7 @@ describe("a build's planning", () => {
     expect(screen.queryByText("Planning")).toBeNull();
   });
 
-  it("puts the cost on the build's spec step without a spec session listed", () => {
+  it("puts the cost on a Plan row before the approval without a spec session listed", () => {
     const usage = usageOf(of("spec", 2), of("r1", 0.5));
     const run = withPlanning(
       runModel(build, [], usage, new Map(), NOW),
@@ -472,7 +499,38 @@ describe("a build's planning", () => {
       usage,
       NOW,
     );
-    expect(run.steps.find((s) => s.key === "spec")?.cost?.usd).toBe(2.5);
+    expect(run.steps.map((s) => s.key)).toEqual([
+      "spec:plan",
+      "decision:plan:spec",
+      "breakdown",
+      "units",
+    ]);
+    expect(run.steps[0].cost?.usd).toBe(2.5);
+    expect(sumOf(run)).toBe(run.total?.usd);
+
+    const c = show(run);
+    const cost = row(c, 0);
+    expect(cost.querySelector(".tl-step")).toHaveTextContent(/^Plan$/);
+    expect(cost.querySelector(".tl-time")).toHaveTextContent(/^–$/);
+    expect(cost.querySelector(".tl-plain")).toHaveTextContent(/^\$2\.50$/);
+    expect(row(c, 1)).toHaveTextContent(
+      `You approved Plan v2Build started ${timeOf(T("14:00"))}`,
+    );
+    // When it was given is the spec session's to know.
+    expect(row(c, 1).querySelector(".tl-time")).toBeEmptyDOMElement();
+  });
+
+  it("estimates the planning while a spec's turn runs", () => {
+    const spec = {
+      ...of("spec", 2),
+      open: { own: [], subagents: [], models: [], costUsd: 0.5 },
+    };
+    const run = planned({ steps: [plan] }, [], usageOf(spec));
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost).toEqual({
+      usd: 2.5,
+      atLeast: false,
+      estimate: true,
+    });
     expect(sumOf(run)).toBe(run.total?.usd);
   });
 
@@ -555,7 +613,7 @@ describe("a build's planning", () => {
     expect(at("spec:mock")).toHaveTextContent("cost in Plan");
   });
 
-  it("puts ≥$0.00 on the build's spec step with nothing reported", () => {
+  it("puts ≥$0.00 on that Plan row with nothing reported", () => {
     const usage = usageOf(of("spec", undefined, 1), of("r1", undefined, 1));
     const run = withPlanning(
       runModel(build, [], usage, new Map(), NOW),
@@ -564,7 +622,7 @@ describe("a build's planning", () => {
       usage,
       NOW,
     );
-    expect(run.steps.find((s) => s.key === "spec")?.cost).toEqual({
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost).toEqual({
       usd: 0,
       atLeast: true,
     });

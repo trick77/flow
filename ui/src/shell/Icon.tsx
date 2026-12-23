@@ -42,6 +42,12 @@ const paths = {
   list: (
     <path d="M9 6.5h11M9 12h11M9 17.5h11M4.5 6.5h.01M4.5 12h.01M4.5 17.5h.01" />
   ),
+  person: (
+    <>
+      <circle cx="12" cy="7.5" r="4" />
+      <path d="M3.9 21.3c.6-4.5 3.9-6.9 8.1-6.9s7.5 2.4 8.1 6.9" />
+    </>
+  ),
   agent: (
     <>
       <rect x="5" y="7" width="14" height="11" rx="3" />

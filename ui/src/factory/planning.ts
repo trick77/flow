@@ -5,22 +5,24 @@ import type {
   CourseStepId,
   SessionSummary,
   SessionUsage,
-  UsageTotals,
 } from "../api/types.gen";
 import { checkPass, planVersion, shownSteps } from "../course/model";
 import { specFrozen } from "../shell/specs";
 import {
   answersOf,
+  decisionLine,
+  mockDecision,
   passesOf,
   passRows,
   reviewerRun,
   spansOf,
   stepTime,
   sumCosts,
-  sumTotals,
+  sumSpent,
   type Money,
   type PassLine,
   type RunModel,
+  type Spent,
   type StepLine,
 } from "./model";
 
@@ -108,38 +110,71 @@ function planningPasses(
   });
 }
 
-// spentBy is what these sessions cost: sumTotals, and "≥$0.00" where no cost
+// spentBy is what these sessions cost: sumSpent, and "≥$0.00" where no cost
 // was reported at all but a turn went unpriced, so the amount stands as a
 // bound where nothing else is known.
-function spentBy(totals: readonly UsageTotals[]): Money | undefined {
-  const sum = sumTotals(totals);
+function spentBy(all: readonly Spent[]): Money | undefined {
+  const sum = sumSpent(all);
   if (sum !== undefined) return sum;
-  return totals.some((t) => t.unreportedTurns > 0)
+  return all.some((s) => s.totals.unreportedTurns > 0)
     ? { usd: 0, atLeast: true }
     : undefined;
 }
 
-// atSpec puts the planning's cost on the build's own spec step (its plan step
-// where there is none): no spec session is listed to hold it at. A line with a
-// cost of its own keeps it, summed; without either line the amount is dropped.
-function atSpec(run: RunModel, rest: Money | undefined): RunModel {
-  const line =
-    run.steps.find((l) => l.step.id === "spec") ??
-    run.steps.find((l) => l.step.id === "plan");
-  if (rest === undefined || !line) return run;
+// approved puts the owner's approval of the plan in place of the build's spec
+// step, whose start is the build's. rest is the planning's cost where no plan
+// line holds it: on a Plan row of its own before the approval. A build without
+// a spec step has it on its own plan step, summed; without either line the
+// amount is dropped.
+function approved(
+  run: RunModel,
+  rest?: Money,
+  plan: { version?: number; at?: string } = {},
+): RunModel {
+  const spec = run.steps.find((l) => l.step.id === "spec");
+  if (!spec) {
+    const own = run.steps.find((l) => l.step.id === "plan" && !l.decision);
+    if (rest === undefined || !own) return run;
+    const cost = own.cost ? sumCosts([own.cost, rest]) : rest;
+    return {
+      ...run,
+      steps: run.steps.map((l) => (l === own ? { ...l, cost } : l)),
+    };
+  }
+  const version = plan.version ?? spec.version;
+  const specId = spec.step.spec?.sessionId;
+  const costLine: StepLine = {
+    step: { id: "plan", state: "done", round: 1 },
+    key: "spec:plan",
+    costOnly: true,
+    passes: [],
+    runs: [],
+    cost: rest,
+  };
+  const word = decisionLine(
+    "spec",
+    {
+      kind: "plan",
+      given: true,
+      waits: [],
+      ...(version !== undefined && { version }),
+      ...(spec.step.at !== undefined && { buildAt: spec.step.at }),
+      ...(specId !== undefined && { specId }),
+    },
+    plan.at,
+  );
   return {
     ...run,
-    steps: run.steps.map((l) =>
-      l === line
-        ? { ...l, cost: line.cost ? sumCosts([line.cost, rest]) : rest }
-        : l,
+    steps: run.steps.flatMap((l) =>
+      l !== spec ? [l] : rest === undefined ? [word] : [costLine, word],
     ),
   };
 }
 
 // withPlanning puts the steps of the spec a build was started from before the
-// build's own: the spec step alone says neither who checked the plan nor
-// whether the approved version was checked. The planning cost stands at these
+// build's own, the approval between them in place of the spec step: that says
+// neither who checked the plan nor whether the approved version was checked.
+// Not listed, the approval stands alone. The planning cost stands at these
 // steps, part of the run's total: one conversation writes mock and plan, its
 // cost is not split over steps.
 export function withPlanning(
@@ -150,28 +185,31 @@ export function withPlanning(
   nowMs: number,
 ): RunModel {
   const linked = usage?.linked ?? [];
-  if (!planning?.session.course)
-    return atSpec(run, spentBy(linked.map((u) => u.totals)));
+  if (!planning?.session.course) return approved(run, spentBy(linked));
 
   const spec = planning.session;
   const c = planning.session.course;
   const frozen = specFrozen(spec);
   const now = frozen ? undefined : nowMs;
   const version = planVersion(c);
-  const approved = planning.steps.some(
+  const done = planning.steps.find(
     (s) => s.id === "plan" && s.state === "done",
   );
   const check = planning.steps.find((s) => s.id === "plan_check");
   // Approved though no check began: its reviewers could not be started.
-  const unchecked = approved && check?.state === "pending";
+  const unchecked = done !== undefined && check?.state === "pending";
   const stale = check?.state === "stale";
 
-  const lines = ORDER.flatMap((id) =>
+  const given = ORDER.flatMap((id) =>
     planning.steps.filter((s) => s.id === id),
-  ).map((given): StepLine => {
-    const s = frozen ? resting(given) : given;
+  );
+  const startOfStep = (s: CourseStep) => spansOf(c, s)[0]?.at ?? s.at;
+  const lines = given.map((from): StepLine => {
+    const s = frozen ? resting(from) : from;
+    // It waits on the owner in the spec session, not here.
+    if (s.id === "mock_review") return mockDecision(`spec:${s.id}`, s, []);
     const spans = spansOf(c, s);
-    const at = spans[0]?.at ?? s.at;
+    const at = startOfStep(s);
     const line: StepLine = {
       step: s,
       key: `spec:${s.id}`,
@@ -185,11 +223,7 @@ export function withPlanning(
       runs: [],
     };
     if (s.id === "mock" && s.state === "done") line.files = filesIn(c);
-    if (s.id === "plan") {
-      if (version) line.version = version;
-      if (approved && (unchecked || stale))
-        line.approvedUnchecked = stale ? "version" : "plan";
-    }
+    if (s.id === "plan" && version) line.version = version;
     if (s.id === "plan_check") {
       if (unchecked) line.unchecked = version ?? 1;
       // A reviewer from before this cycle's checks checked another plan,
@@ -222,7 +256,7 @@ export function withPlanning(
       const spent = spentBy(
         line.runs.flatMap((r) => {
           const u = linked.find((x) => x.sessionId === r.id);
-          return u ? [u.totals] : [];
+          return u ? [u] : [];
         }),
       );
       if (spent) line.cost = spent;
@@ -230,9 +264,10 @@ export function withPlanning(
     return line;
   });
 
+  // By the steps' starts: a decision's own time is its end.
   const startOf = (i: number): number => {
-    for (const l of lines.slice(i)) {
-      const t = Date.parse(l.at ?? "");
+    for (const s of given.slice(i)) {
+      const t = Date.parse(startOfStep(s) ?? "");
       if (!Number.isNaN(t)) return t;
     }
     return Infinity;
@@ -249,20 +284,17 @@ export function withPlanning(
     sorted.find((l) => l.key === "spec:plan_check")?.runs.map((r) => r.id) ??
       [],
   );
-  const rest = spentBy(
-    linked.filter((u) => !atCheck.has(u.sessionId)).map((u) => u.totals),
-  );
+  const rest = spentBy(linked.filter((u) => !atCheck.has(u.sessionId)));
   const plan = sorted.find((l) => l.key === "spec:plan");
-  // No plan line to hold it: the build's own spec step does.
-  if (!plan) {
-    const own = atSpec(run, rest);
-    return { ...own, steps: [...sorted, ...own.steps] };
-  }
-  const steps = [...sorted, ...run.steps];
-  if (rest === undefined) return { ...run, steps };
+  const own = approved(run, plan ? undefined : rest, {
+    version: version || undefined,
+    at: done?.at,
+  });
+  const steps = [...sorted, ...own.steps];
+  if (!plan || rest === undefined) return { ...own, steps };
   const mock = sorted.find((l) => l.key === "spec:mock");
   return {
-    ...run,
+    ...own,
     steps: steps.map((l) => {
       if (l === plan) return { ...l, cost: rest };
       // A mock that ran: its cost is in the plan's amount.

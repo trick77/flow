@@ -41,11 +41,24 @@ function addCost(a: number | undefined, b: number | undefined) {
 }
 
 // total: what the work costs at API prices, undefined when no cost was
-// reported. lowerBound: a turn's cost is missing in it.
+// reported. lowerBound: a turn's cost is missing in it. estimate: a running
+// turn's work is in it, at list rate.
 type Money = {
   total?: number;
   lowerBound: boolean;
+  estimate?: true;
 };
+
+// costOf is what a session costs so far: its ended turns and the running
+// one's estimate.
+export function costOf(u: Pick<UsageStarted, "totals" | "open">): Money {
+  const open = u.open?.costUsd;
+  return {
+    total: addCost(u.totals.costUsd, open),
+    lowerBound: u.totals.unreportedTurns > 0,
+    ...(open !== undefined && { estimate: true }),
+  };
+}
 
 // unreportedTurns counts the turns without a reported cost, of the session
 // and its others.
@@ -58,11 +71,15 @@ export function unreportedTurns(u: SessionUsage): number {
 
 // money adds up the session and its others.
 export function money(u: SessionUsage): Money {
-  let total: number | undefined;
-  for (const { totals } of [u, ...others(u)]) {
-    total = addCost(total, totals.costUsd);
-  }
-  return { total, lowerBound: unreportedTurns(u) > 0 };
+  const all = [u, ...others(u)].map(costOf);
+  return {
+    total: all.reduce<number | undefined>(
+      (n, m) => addCost(n, m.total),
+      undefined,
+    ),
+    lowerBound: all.some((m) => m.lowerBound),
+    ...(all.some((m) => m.estimate) && { estimate: true }),
+  };
 }
 
 // skipped: the turns the comparison left out.
@@ -98,26 +115,53 @@ export type ModelRow = {
   sessions: number;
   usage: TokenUsage;
   costUsd?: number;
+  // A running turn's work is in the cost, at list rate.
+  estimate?: true;
+};
+
+const NO_TOKENS: TokenUsage = {
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadTokens: 0,
+  cacheWriteTokens: 0,
 };
 
 // modelRows are the models of the session and of its others, the highest cost
-// first, those without one last.
+// first, those without one last. A running turn's models count with their
+// cost alone: their tokens come with its end.
 export function modelRows(u: SessionUsage): ModelRow[] {
   const rows = new Map<string, ModelRow>();
-  const add = (m: UsageModel, ownTurns: number, sessions: number) => {
+  const add = (
+    m: Pick<UsageModel, "provider" | "model" | "costUsd">,
+    usage: TokenUsage,
+    ownTurns: number,
+    sessions: number,
+    open = false,
+  ) => {
     const key = `${m.provider} ${m.model}`;
     const row = rows.get(key);
+    const estimate = row?.estimate || (open && m.costUsd !== undefined);
     rows.set(key, {
       provider: m.provider,
       model: m.model,
       ownTurns: (row?.ownTurns ?? 0) + ownTurns,
       sessions: (row?.sessions ?? 0) + sessions,
-      usage: row ? addTokens(row.usage, m.usage) : m.usage,
+      usage: row ? addTokens(row.usage, usage) : usage,
       costUsd: addCost(row?.costUsd, m.costUsd),
+      ...(estimate && { estimate }),
     });
   };
-  for (const m of u.models) add(m, m.turns, 0);
-  for (const s of others(u)) for (const m of s.models) add(m, 0, 1);
+  for (const m of u.models) add(m, m.usage, m.turns, 0);
+  for (const m of u.open?.models ?? []) add(m, NO_TOKENS, 0, 0, true);
+  for (const s of others(u)) {
+    for (const m of s.models) add(m, m.usage, 0, 1);
+    for (const m of s.open?.models ?? []) {
+      const known = s.models.some(
+        (x) => x.provider === m.provider && x.model === m.model,
+      );
+      add(m, NO_TOKENS, 0, known ? 0 : 1, true);
+    }
+  }
   return [...rows.values()].sort(
     (a, b) =>
       (b.costUsd ?? -1) - (a.costUsd ?? -1) || a.model.localeCompare(b.model),
@@ -128,10 +172,10 @@ export function modelRows(u: SessionUsage): ModelRow[] {
 // of its others; under half a cent it is none.
 export function unattributed(u: SessionUsage): number {
   let rest = 0;
-  for (const { totals, models } of [u, ...others(u)]) {
-    const left = models.reduce(
+  for (const s of [u, ...others(u)]) {
+    const left = [...s.models, ...(s.open?.models ?? [])].reduce(
       (sum, m) => sum - (m.costUsd ?? 0),
-      totals.costUsd ?? 0,
+      costOf(s).total ?? 0,
     );
     rest += Math.max(0, left);
   }
