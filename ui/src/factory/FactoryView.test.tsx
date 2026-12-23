@@ -699,6 +699,20 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
   });
 
+  it("keeps the last wrap-up under a later answer, and while none is there", () => {
+    const wrapUp = { text: "**Release notes**\n- faster", ts: at(13, 40) };
+    const { rerender } = render(view({ latest: { ...latestView(), wrapUp } }));
+    const of = within(word());
+    expect(of.getByText(/composer stays docked/)).toBeVisible();
+    expect(of.getByText("Wrap-up")).toBeVisible();
+    expect(of.getByText(formatTime(new Date(wrapUp.ts)))).toBeVisible();
+    expect(of.getByText("faster")).toBeVisible();
+
+    rerender(view({ latest: { you: latestView().you, wrapUp } }));
+    expect(of.getByRole("img", { name: "working" })).toBeInTheDocument();
+    expect(of.getByText("faster")).toBeVisible();
+  });
+
   it("brings the word into view once, when the log is read back", () => {
     const seen = vi.fn();
     const before = Element.prototype.scrollIntoView;

@@ -859,13 +859,72 @@ function liveAgentRun(agent: LiveAgent, step: CourseStep, at: string): RunLine {
   };
 }
 
+// notesTitle: the line is the wrap-up's "Release notes" as a title, a heading
+// or bold, with at most a version, a bracket or a colon and the rest after it.
+// The words come from the orchestrator's prompt (wrapUpRules in the backend's
+// roles.go), which prescribes no markup: changed there alone, the wrap-up
+// silently stops being kept.
+function notesTitle(line: string): boolean {
+  const title = /^ {0,3}(?:(?:[-*+]|\d+[.)]) +)?((?:#{1,6} |\*\*|__).*)$/.exec(
+    line,
+  )?.[1];
+  if (title === undefined) return false;
+  return /^release[ -]notes(?:\s*:.*|\s*(?:[–—\u00b7-]\s*)?(?:\([^)]*\)|v?\d[\w.]*)\s*:?)?$/i.test(
+    title.replace(/^#+ +|\*\*|__/g, "").trim(),
+  );
+}
+
+// releaseNotes is a text from its release notes' title on, the wrap-up's other
+// blocks with it; undefined for a text without, or with them in a code block.
+export function releaseNotes(text: string): string | undefined {
+  if (!/release[ -]notes/i.test(text)) return undefined;
+  const lines = text.split(/\r?\n/);
+  let fence: string | undefined;
+  for (const [i, line] of lines.entries()) {
+    if (fence !== undefined) {
+      const end = /^\s*(`{3,}|~{3,})\s*$/.exec(line);
+      if (end?.[1].startsWith(fence)) fence = undefined;
+      continue;
+    }
+    // A block may open on a list item's own line. Backticks after the opening
+    // ones make it inline code.
+    const open =
+      /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    if (open) fence = open[1] ?? open[2];
+    else if (notesTitle(line)) return lines.slice(i).join("\n");
+  }
+  return undefined;
+}
+
+// workSeq is where the newest unit, fix or code review began: a wrap-up from
+// before it is of finished work. Not where the cycle began: a mere plan
+// proposal opens one, and a cycle closed without a merge leaves no trace.
+export function workSeq(c: Course | undefined): number {
+  const spans = [
+    ...(c?.earlier?.slice(-1)[0]?.spans ?? []),
+    ...(c?.spans ?? []),
+  ];
+  return spans
+    .filter((sp) => ["units", "fixes", "code_review"].includes(sp.step))
+    .reduce((max, sp) => Math.max(max, sp.seq), 0);
+}
+
 // latest is the last owner message and the last assistant text of the log.
-export function latest(items: readonly TimelineItem[]): {
+// wrapUp is the last wrap-up with release notes, once a later message or
+// answer took its place: a question after it must not take the notes away.
+// Only a turn's last answer is one, a draft on the way is not. since is where
+// the newest work began (workSeq): a wrap-up from before it is history.
+export function latest(
+  items: readonly TimelineItem[],
+  since = 0,
+): {
   you?: { text: string; ts: string };
   said?: { text: string; ts?: string };
+  wrapUp?: { text: string; ts?: string };
 } {
   let you: { text: string; ts: string } | undefined;
   let said: { text: string; ts?: string } | undefined;
+  let saidItem: TimelineItem | undefined;
   for (const item of items) {
     if (item.type === "user") {
       if (item.origin !== "user" || item.fromSession !== undefined) continue;
@@ -873,17 +932,33 @@ export function latest(items: readonly TimelineItem[]): {
       you = { text: item.text, ts: item.ts };
       // An answer older than the newest owner message is not its answer.
       said = undefined;
+      saidItem = undefined;
     } else if (item.type === "text") {
       if (item.text.trim() === "") continue;
       said = {
         text: item.text,
         ...(item.ts !== undefined && { ts: item.ts }),
       };
+      saidItem = item;
     }
+  }
+  let wrapUp: { text: string; ts?: string } | undefined;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.seq !== undefined && item.seq < since) break;
+    if (item.type !== "text") continue;
+    // The latest answer shows its own.
+    if (item !== saidItem && !item.endsTurn) continue;
+    const text = releaseNotes(item.text);
+    if (text === undefined) continue;
+    if (item !== saidItem)
+      wrapUp = { text, ...(item.ts !== undefined && { ts: item.ts }) };
+    break;
   }
   return {
     ...(you !== undefined && { you }),
     ...(said !== undefined && { said }),
+    ...(wrapUp !== undefined && { wrapUp }),
   };
 }
 

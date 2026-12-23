@@ -17,10 +17,11 @@ export interface WordProps {
 
 // Word is the orchestrator's latest word, at the station the run stands at:
 // the owner's message it answers, quoted, and the whole answer, never cut
-// (owner decision: too important for a side card).
+// (owner decision: too important for a side card). The last wrap-up stays
+// under it when the owner asked on.
 export function Word({ latest, cards, you, working }: WordProps) {
   const { t } = useTranslation("factory");
-  const { said, you: asked } = latest;
+  const { said, you: asked, wrapUp } = latest;
   return (
     <section className={you ? "word you" : "word"} aria-label={t("latest")}>
       <div className="word-h">
@@ -48,6 +49,19 @@ export function Word({ latest, cards, you, working }: WordProps) {
         )
       )}
       {cards}
+      {wrapUp && (
+        <div className="word-kept">
+          <div className="word-h">
+            <span>{t("wrapUp")}</span>
+            {wrapUp.ts !== undefined && (
+              <span>{formatTime(new Date(wrapUp.ts))}</span>
+            )}
+          </div>
+          <div className="answer">
+            <Markdown text={wrapUp.text} />
+          </div>
+        </div>
+      )}
     </section>
   );
 }

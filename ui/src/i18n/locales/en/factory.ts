@@ -64,4 +64,6 @@ export const factory = {
   // The orchestrator's latest word, at the station the run stands at.
   latest: "Latest from the orchestrator",
   youAt: "You, {{at}}:",
+  // The last wrap-up (release notes, decisions, open), under a later answer.
+  wrapUp: "Wrap-up",
 };

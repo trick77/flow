@@ -632,8 +632,16 @@
   font-weight: 400;
 }
 
-.factory .word > .answer {
+.factory .word > .answer,
+.factory .word-kept > .answer {
   font-size: 0.9375rem;
+}
+
+/* The last wrap-up, under the answer to a later question. */
+.factory .word-kept {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border-strong);
 }
 
 /* The card has the colour inline code is usually set off with. */
