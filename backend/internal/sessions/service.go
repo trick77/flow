@@ -200,6 +200,13 @@ type Service struct {
 	// providerTable overrides providerSpecs (tests), set before the service is used; nil: providerSpecs.
 	providerTable providerTable
 
+	// PullOpen asks GitHub whether a pull request is open and no draft (github.Service.PullOpen); set before Start.
+	// nil: none is asked about, no session has open ones.
+	PullOpen func(ctx context.Context, repo string, number int) (bool, error)
+	// pulls is what GitHub said of the sessions' pull requests (pulls.go); pulling holds RunPulls started by GoPulls.
+	pulls   pullWatch
+	pulling sync.WaitGroup
+
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
 	// idling holds RunIdle started by GoIdle (WaitIdle waits for it).
@@ -2502,10 +2509,11 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 }
 
 // withScheduled sets what the summary has from memory: the clock from the session's scheduled work (an archived
-// session has none) and its running turn's words.
+// session has none), its running turn's words and its open pull requests.
 func (s *Service) withScheduled(sum apitypes.SessionSummary) apitypes.SessionSummary {
 	sum.Scheduled = sum.ArchivedAt == nil && s.isScheduled(sum.ID)
 	sum.Doing = s.words.doingOf(sum.ID)
+	sum.OpenPulls = s.openPulls(sum)
 	return sum
 }
 

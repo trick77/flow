@@ -278,6 +278,7 @@ func serve(logs *logstore.Store) (err error) {
 			cancel()
 			sched.WaitSchedules()
 			sig.Wait()
+			svc.WaitPulls()
 			svc.WaitSettle()
 			svc.WaitIdle()
 			svc.WaitRecap()
@@ -670,6 +671,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	svc := sessionService(db, projectStore, manager, hub, obs)
 	obs.AsksOwner = svc.AsksOwner
+	svc.PullOpen = gh.PullOpen
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {
@@ -839,6 +841,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	// After Reconcile: a renewal due at start pushes to sandbox rows that are settled. Waited for at shutdown: a renewal
 	// under way stores the rotated refresh token past ctx's end, and a lost one means signing in to GitHub again.
 	bg.Go(func() { gh.Run(ctx) })
+	svc.GoPulls(ctx)
 	svc.GoSettle(ctx)
 	svc.GoIdle(ctx)
 	svc.GoRecap(ctx)

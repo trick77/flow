@@ -1470,6 +1470,13 @@ type AgentCatalog struct {
 	Modes []PermissionMode `json:"modes"`
 }
 
+// OpenPull: A pull request open on GitHub.
+type OpenPull struct {
+	// owner/name.
+	Repo   string `json:"repo"`
+	Number int    `json:"number"`
+}
+
 // SessionSummary: What the sidebar shows of a session.
 type SessionSummary struct {
 	ID        string `json:"id"`
@@ -1530,7 +1537,11 @@ type SessionSummary struct {
 	// The session rests (status done) on a reply that leaves something to the owner, a question in plain text for
 	// one, as the decision model read it. Gone with the next turn; never set on a session another one started, nor
 	// on a new turn without the decision model's key.
-	AsksOwner     bool       `json:"asksOwner,omitempty"`
+	AsksOwner bool `json:"asksOwner,omitempty"`
+	// The session's pull requests that wait for their merge: not merged by the session, and open and no draft on
+	// GitHub when it was last asked (every minute and at each turn's end). Only while the status is done and the
+	// session is not set aside. Absent: none, or GitHub gave no answer for ten minutes.
+	OpenPulls     []OpenPull `json:"openPulls,omitempty"`
 	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
 	// While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once
 	// a minute). Absent before the first, after the turn, and without a helper model.

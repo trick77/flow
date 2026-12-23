@@ -20,8 +20,13 @@ func (s *Service) SettleIdle(ctx context.Context) (int, error) {
 	if s.SettleAfter <= 0 {
 		return 0, nil
 	}
+	// Read first: the pass at Flow's start knows no pull request yet, and would set aside a session that waits for a
+	// merge. GitHub away holds nothing back.
+	if err := s.readPulls(ctx); err != nil {
+		return 0, err
+	}
 	now := s.now()
-	ids, err := s.Store.SettleIdle(ctx, now.Add(-s.SettleAfter), now)
+	ids, err := s.Store.SettleIdle(ctx, now.Add(-s.SettleAfter), now, s.pullKeeps())
 	for _, id := range ids {
 		s.Publish(ctx, id)
 	}
