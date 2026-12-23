@@ -624,7 +624,7 @@ the run takes it from there or reports `changed` with the sentence that the rele
 stops), the radar tools for details, the plan as text and its plan-reviewer round (a review that does not answer
 after the wait stops nobody: the run goes on without it, and nobody is asked), bump and tests with a push (the push
 runs the gate) and a PR, a `code-review` at level high
-(and, with 10 or more findings, exactly one more at level medium), the merge with `gh pr merge --rebase`, then what
+(and, with 10 or more findings, exactly one more at level medium), the merge with `flowd land`, then what
 the project's switch says. The switch (Settings → Signals, per project, default off) is the owner's standing word
 in the prompt: on, the prompt says "The owner's standing word for this project: merge, release and deploy this fix
 without asking." and has the agent release by the repository's conventions, watch the release run (a failed run

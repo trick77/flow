@@ -15,7 +15,7 @@ below. A change to a contract or a shared file goes through the coordinator.
   `ui/src/i18n/locales/en/common.ts`, `ui/src/App.tsx`, `ui/src/main.tsx`, `ui/src/index.css`, `ui/index.html`,
   `ui/vite.config.ts`, `ui/tsconfig*.json`, `ui/src/test/setup.ts`, `ui/.prettierignore`
 - sidecar config: `sidecar/tsconfig*.json`, `sidecar/eslint.config.js`, `sidecar/.prettierignore`
-- `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`; each area
+- `backend/cmd/flowd/main.go` (subcommands `host`, `term`, `job`, `mcp`, `git-credential`, `land`; each area
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
   `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS` and `BACKEND_MAX_PEER_MESSAGES`, read by sessions;
@@ -92,7 +92,7 @@ the sessions service (one per server):
 
 | Record | Owner | When |
 |---|---|---|
-| `RecordWait` reason `check_queue` | metering follower, from `gate.started` `waitedMs` (flowd's load admission, `internal/gate`, via the host) | a held shell call leaves the queue |
+| `RecordWait` reason `check_queue` | metering follower, from `gate.started` `waitedMs` (flowd's load admission, `internal/gate`, via the host; not one with `landing`) | a held shell call leaves the queue |
 | `RecordWait` `started_sessions` | sessions (`child.wait`) | a parent's `wait_for_sessions` ends |
 | `RecordCounter` `credential_renewal_failure` | `cmd/flow`, for the GitHub App and credentials | a renewal failed |
 | `RecordHelperCall` | helper-model tasks | every llmwire call |

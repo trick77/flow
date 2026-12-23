@@ -27,8 +27,9 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 ## Working conventions
 - Commit subjects + PR titles: Go style `area: what` (`server: …`, `flowd: …`, `ui: …`, `sidecar: …`), gated by ship; release notes list them by area.
 - Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
-- No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes ~4 min (measured 3m53s):
-  `git push` with a 10 min timeout, never `--no-verify`.
+- No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes 6 to 8 min, up to 12
+  under load (156 runs, Dec 2026): `git push` in the background, never `--no-verify`.
+- Merge from a Flow sandbox: `flowd land <pr>` (docs/course.md, "Landing"), so sessions on the same files take turns.
 - Env vars: `BACKEND_*`, never the project name (a rename then touches no config). Host-only names Flow never reads (`PROXY_NETWORK`, `DOCKER_NETWORK`, `INCUS_CERT_DIR`, `CONTAINER_ADDRESS`, host-setup's) stay unprefixed. `PUBLIC_FQDN` too, the family's name for the Traefik host in every repo: compose hands it to Flow as `BACKEND_PUBLIC_FQDN`. llmwire's `LLMWIRE_*` (helper model's key) too: llmwire reads them, same names in every app on it.
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.
   Locale `en-CH`: numbers, dates, times via `ui/src/i18n/format.ts` (1'234.5, 26.11.2026, 14:05).
