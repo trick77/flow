@@ -43,7 +43,7 @@ Flow stamps each step from what it saw, not from what the agent says. An orchest
 - **Projects with several repositories.** A session can span a backend and a frontend repository at once, each in its own worktree on the same branch. Diffs and pull requests are visible per session.
 - **GitHub as the owner.** Through a GitHub App the agents clone private repositories, push branches and open pull requests in the owner's name.
 - **Egress control.** All of the sandbox's internet traffic goes through Flow's proxy. Every host shows in a log; hosts are allowed or blocked by rule, and in ask mode an unknown host waits for the owner's answer in a banner. A firewall lock on the server makes the proxy the sandbox's only way out.
-- **Deploys.** Deploy servers running ship's deploy agent are registered once; the orchestrator deploys a released image to the services of its own project. The token never enters the sandbox.
+- **Deploys.** Deploy servers running ship's deploy agent are registered once; the orchestrator deploys a released image to the services of its own project. A release that does not run yet shows on the project and on its session, and the owner deploys it with a click. The token never enters the sandbox.
 - **Preview of dev servers.** Whatever the agent starts in the sandbox is reachable under its own address, and so are the files a session produced; the agent can read what the preview received.
 - **A terminal in the browser** for direct access to the sandbox.
 - **Schedules.** Prompts that run on their own, with the interval written in plain words ("once a day, early in the morning").
