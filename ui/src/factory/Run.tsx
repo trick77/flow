@@ -1,4 +1,4 @@
-import { useContext, useState, type ReactNode } from "react";
+import { Fragment, useContext, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -19,6 +19,7 @@ import {
 import { useStepName } from "../course/Marks";
 import {
   calendarDay,
+  formatClock,
   formatCompact,
   formatDateTime,
   formatDayShort,
@@ -100,11 +101,41 @@ function Sep() {
   return <span className="fsep">·</span>;
 }
 
-// useSpan words how long something took, or has taken so far.
-function useSpan() {
+// Figures are a row's columns after its name and fact: how long it took (so far),
+// on which model, for how much. A column without a value stays empty.
+function Figures({
+  ms,
+  running = false,
+  model,
+  cost,
+}: {
+  ms?: number;
+  running?: boolean;
+  model?: string;
+  cost?: string;
+}) {
   const { t } = useTranslation("factory");
-  return (ms: number, running: boolean) =>
-    t(running ? "soFar" : "took", { span: formatDuration(ms) });
+  // Under a minute in seconds: a column of "0m" says nothing.
+  const span =
+    ms === undefined
+      ? undefined
+      : ms < 60_000
+        ? formatClock(ms)
+        : formatDuration(ms);
+  return (
+    <>
+      <span
+        className="tl-took"
+        title={span && t(running ? "soFar" : "took", { span })}
+      >
+        {span}
+      </span>
+      <span className="tl-model" title={model}>
+        {model}
+      </span>
+      <span className="tl-cost">{cost}</span>
+    </>
+  );
 }
 
 // StepTime is a step's start in the narrow time column: the time of day, under
@@ -134,7 +165,6 @@ function PassRow({
   by?: string;
 }) {
   const { t } = useTranslation("course");
-  const span = useSpan();
   const label =
     stepId === "plan" && pass.version !== undefined
       ? t("st.version", { n: formatNumber(pass.version) })
@@ -161,42 +191,30 @@ function PassRow({
   }
 
   const time = timeOf(pass.at);
+  const facts = [
+    time,
+    pass.read !== undefined
+      ? t("sm.read", { v: formatNumber(pass.read) })
+      : undefined,
+    pass.level,
+    by,
+  ].filter((x) => x);
   return (
     <li className="kid pass">
       <div className="tl-line">
         <div className="tl-step">
           <span className="kid-id">{label}</span>
           {found !== undefined && <span>{found}</span>}
-          <div className="s">
-            {time && <span>{time}</span>}
-            {pass.read !== undefined && (
-              <>
-                {time && <Sep />}
-                <span>{t("sm.read", { v: formatNumber(pass.read) })}</span>
-              </>
-            )}
-            {pass.level !== undefined && (
-              <>
-                {(time || pass.read !== undefined) && <Sep />}
-                <span>{pass.level}</span>
-              </>
-            )}
-            {pass.ms !== undefined && (
-              <>
-                {(time ||
-                  pass.read !== undefined ||
-                  pass.level !== undefined) && <Sep />}
-                <span>{span(pass.ms, pass.running === true)}</span>
-              </>
-            )}
-            {by && (
-              <>
-                <Sep />
-                <span>{by}</span>
-              </>
-            )}
-          </div>
+          <span className="s">
+            {facts.map((fact, i) => (
+              <Fragment key={i}>
+                {i > 0 && <Sep />}
+                <span>{fact}</span>
+              </Fragment>
+            ))}
+          </span>
         </div>
+        <Figures ms={pass.ms} running={pass.running === true} />
       </div>
     </li>
   );
@@ -241,7 +259,6 @@ function RunRow({
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
-  const span = useSpan();
   const listed = useListed();
   const sessionId = listed(run.sessionId) ? run.sessionId : undefined;
   const label = unitLabel(run.title);
@@ -285,7 +302,7 @@ function RunRow({
             {label.code && <span className="kid-id">{label.code}</span>}
             {title}
           </RowName>
-          <div className="s">
+          <span className="s">
             {state}
             {hasCounts && (
               <>
@@ -296,17 +313,20 @@ function RunRow({
                 </span>
               </>
             )}
-            {run.ms !== undefined && (
+            {tokens !== undefined && (
               <>
                 <Sep />
-                <span>{span(run.ms, run.state === "running")}</span>
+                <span>{tokens}</span>
               </>
             )}
-          </div>
+          </span>
         </div>
-        <span className="tl-plain">
-          {[model, amount, tokens].filter(Boolean).join(SEP)}
-        </span>
+        <Figures
+          ms={run.ms}
+          running={run.state === "running"}
+          model={model}
+          cost={amount}
+        />
       </div>
     </li>
   );
@@ -320,9 +340,7 @@ function OwnRow({ own, model }: { own: Money; model: string | undefined }) {
     <li className="kid run">
       <div className="tl-line">
         <div className="tl-step">{t("orchestrator")}</div>
-        <span className="tl-plain">
-          {[model, moneyText(own)].filter(Boolean).join(SEP)}
-        </span>
+        <Figures model={model} cost={moneyText(own)} />
       </div>
     </li>
   );
@@ -413,9 +431,9 @@ function ReviewerRow({
               {modelName(catalog, run.model) ?? t("unnamedRun")}
             </span>
           </RowName>
-          {said && <div className="s">{said}</div>}
+          {said && <span className="s">{said}</span>}
         </div>
-        {run.cost && <span className="tl-plain">{moneyText(run.cost)}</span>}
+        <Figures cost={run.cost && moneyText(run.cost)} />
       </div>
     </li>
   );
@@ -515,8 +533,8 @@ function DecisionRow({
             {state === "coming" && (
               <span className="sr-only">{tc("state.pending")}</span>
             )}
-            {under !== undefined && <div className="s">{under}</div>}
           </div>
+          {under !== undefined && <div className="s">{under}</div>}
         </div>
         {word}
       </div>
@@ -553,7 +571,6 @@ function StepRow({
   const { t } = useTranslation("course");
   const { t: tf } = useTranslation("factory");
   const name = useStepName();
-  const span = useSpan();
   const tag = useTag(st);
   const preparing = live && st.step.state === "pending";
   // A proposed plan runs on until it is approved: its own work is done.
@@ -587,9 +604,13 @@ function StepRow({
   // "not yet" is the empty dot's to say (owner decision), in words only to a
   // screen reader.
   const notYet = fact === t("state.pending");
+  // A step without a known cost shows none, no dash (owner decision). A mock's
+  // cost stands in the Plan line's amount, and says so.
   const rest = [
     st.objections ? t("sm.objections", { count: st.objections }) : undefined,
-    st.ms !== undefined ? span(st.ms, st.running === true) : undefined,
+    !st.cost && st.costInPlan
+      ? tf("costIn", { step: name("plan") })
+      : undefined,
   ].filter((x) => x !== undefined);
   // Nor the state's word when the tag beside the name says it.
   const said =
@@ -606,13 +627,6 @@ function StepRow({
     models > 1
       ? tf("models", { count: models })
       : modelName(catalog, st.model, st.step.provider);
-  // A step without a known cost shows none, no dash (owner decision). A mock's
-  // cost stands in the Plan line's amount, and says so.
-  const amount = st.cost
-    ? moneyText(st.cost)
-    : st.costInPlan
-      ? tf("costIn", { step: name("plan") })
-      : undefined;
   const byPass = (n: number) =>
     reviewers
       .flatMap((r) =>
@@ -652,19 +666,22 @@ function StepRow({
         {tag && <span className={`ftag ${tone}`}>{tag}</span>}
         {expandable && <Icon name="chevRight" className="fchev" />}
         {notYet && <span className="sr-only">{fact}</span>}
-        {meta && (
-          <div className="s">
-            {said !== undefined && (
-              <span className={tag && `ffact ${tone}`}>{said}</span>
-            )}
-            {said !== undefined && rest.length > 0 && SEP}
-            {said === undefined ? sentence(rest.join(SEP)) : rest.join(SEP)}
-          </div>
-        )}
       </div>
-      <span className="tl-plain">
-        {[model, amount].filter(Boolean).join(SEP)}
-      </span>
+      {meta && (
+        <div className="s">
+          {said !== undefined && (
+            <span className={tag && `ffact ${tone}`}>{said}</span>
+          )}
+          {said !== undefined && rest.length > 0 && SEP}
+          {said === undefined ? sentence(rest.join(SEP)) : rest.join(SEP)}
+        </div>
+      )}
+      <Figures
+        ms={st.ms}
+        running={st.running === true}
+        model={model}
+        cost={st.cost && moneyText(st.cost)}
+      />
     </>
   );
 
@@ -814,10 +831,8 @@ export function Run({
     : undefined;
 
   return (
-    <div className="box-card">
-      <div className="box-h">
-        <span>{t("run")}</span>
-      </div>
+    <div className="run-card">
+      <h2 className="sr-only">{t("run")}</h2>
       <ol className="tline">
         {run.steps.map((st) =>
           st.decision ? (
@@ -857,13 +872,12 @@ export function Run({
               <div className="tl-step">
                 {t("orchestrating")}
                 {between && <i className="fdot run" aria-hidden="true" />}
-                <div className="s">{t("orchestratingHint")}</div>
               </div>
-              <span className="tl-plain">
-                {[orchestrationModel, moneyText(run.orchestrating.cost)]
-                  .filter(Boolean)
-                  .join(SEP)}
-              </span>
+              <div className="s">{t("orchestratingHint")}</div>
+              <Figures
+                model={orchestrationModel}
+                cost={moneyText(run.orchestrating.cost)}
+              />
             </div>
           </div>
         </div>
@@ -873,7 +887,7 @@ export function Run({
               <div className="tl-body">
                 <div className="tl-line">
                   <div className="tl-step">{earlierLabel}</div>
-                  <span className="tl-plain">{moneyText(earlier.cost)}</span>
+                  <Figures cost={moneyText(earlier.cost)} />
                 </div>
               </div>
             </summary>
@@ -883,7 +897,7 @@ export function Run({
           <div className="tl-body">
             <div className="tl-line">
               <div className="tl-step">{t("total")}</div>
-              <span className="tl-plain">{moneyText(run.total)}</span>
+              <Figures cost={moneyText(run.total)} />
             </div>
           </div>
         </div>

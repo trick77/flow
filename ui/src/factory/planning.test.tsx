@@ -220,11 +220,11 @@ describe("a build's planning", () => {
     expect(row(c, 3)).not.toHaveTextContent(/approved/i);
     const word = row(c, 4);
     expect(word).toHaveClass("dec", "given");
-    expect(word.querySelector(".tl-plain")).toBeNull();
+    expect(word.querySelector(".tl-cost")).toBeNull();
     expect(within(word).getByRole("link")).toHaveTextContent(
       "You approved Plan v1",
     );
-    expect(word.querySelector(".tl-step")).toHaveTextContent(
+    expect(word.querySelector(".s")).toHaveTextContent(
       `Build started ${timeOf(T("14:00"))}`,
     );
     expect(run.steps[4].at).toBe(plan.at);
@@ -512,7 +512,7 @@ describe("a build's planning", () => {
     const cost = row(c, 0);
     expect(cost.querySelector(".tl-step")).toHaveTextContent(/^Plan$/);
     expect(cost.querySelector(".tl-time")).toHaveTextContent(/^–$/);
-    expect(cost.querySelector(".tl-plain")).toHaveTextContent(/^\$2\.50$/);
+    expect(cost.querySelector(".tl-cost")).toHaveTextContent(/^\$2\.50$/);
     expect(row(c, 1)).toHaveTextContent(
       `You approved Plan v2Build started ${timeOf(T("14:00"))}`,
     );

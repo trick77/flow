@@ -310,6 +310,9 @@ export function WaitLine({
   // (resolved) too, until the turn it starts shows (busy), or a Check again
   // would go out twice.
   if (busy && decided && plan === undefined) reply.release();
+  // The step of the chain the mouse is on: the words under it say what Go
+  // through there would do, before the pick.
+  const [over, setOver] = useState<CourseGoThrough>();
   // How far the owner picked on the chain, for the wait it was picked on.
   const [pick, setPick] = useState<{
     wait: string;
@@ -497,10 +500,14 @@ export function WaitLine({
                   chain={chain}
                   through={through}
                   onPick={(to) => setPick({ wait: waitKey, to })}
+                  onOver={setOver}
                 />,
                 button(t("go.go"), () => go(through), true),
               ];
-  const sub = chain.length > 1 ? subOf(chain, through) : undefined;
+  const sub =
+    chain.length > 1
+      ? subOf(chain, over && chain.includes(over) ? over : through)
+      : undefined;
   // A stale check always carries both; "?" only from a host that sends
   // neither, which never marks a check stale.
   const read = stepOf(course, "plan_check")?.read ?? "?";
@@ -589,10 +596,12 @@ function GoChain({
   chain,
   through,
   onPick,
+  onOver,
 }: {
   chain: readonly CourseGoThrough[];
   through: CourseGoThrough;
   onPick: (to: CourseGoThrough) => void;
+  onOver: (to: CourseGoThrough | undefined) => void;
 }) {
   const { t } = useTranslation("course");
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -620,6 +629,7 @@ function GoChain({
       role="radiogroup"
       aria-label={t("go.how")}
       onKeyDown={onKeyDown}
+      onPointerLeave={() => onOver(undefined)}
     >
       {chain.map((s, i) => (
         <button
@@ -634,6 +644,10 @@ function GoChain({
           tabIndex={i === at ? 0 : -1}
           className={i < at ? "go-seg in" : i === at ? "go-seg end" : "go-seg"}
           onClick={() => onPick(s)}
+          // A finger has no hover to leave again.
+          onPointerEnter={(e) => {
+            if (e.pointerType !== "touch") onOver(s);
+          }}
         >
           {t(`step.${s}`)}
         </button>
