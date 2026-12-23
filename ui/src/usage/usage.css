@@ -441,7 +441,7 @@
 }
 .up-bd .idx {
   width: 1.75rem;
-  color: var(--color-faint);
+  color: var(--color-muted);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
 }
@@ -549,7 +549,7 @@
   font-weight: 500;
 }
 .up-day tbody td.none {
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 .up-day tbody tr:hover td {
   background: var(--color-raised);

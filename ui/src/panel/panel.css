@@ -202,14 +202,14 @@
   width: 1%;
   min-width: 34px;
   padding: 0 8px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   text-align: right;
   user-select: none;
 }
 .diff td.sg {
   width: 1%;
   padding: 0 4px 0 2px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   user-select: none;
 }
 .diff td.code {
@@ -231,7 +231,7 @@
   color: var(--color-danger);
 }
 .diff tr.n td.code {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-style: italic;
 }
 .diff tr.h td {

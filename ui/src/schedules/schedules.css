@@ -330,7 +330,7 @@ svg.i.sch-chev {
   margin: 4px 0 8px;
 }
 .sch-run .gone {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 
 /* The dialog. */
@@ -441,7 +441,7 @@ svg.i.sch-chev {
   font-size: 0.8125rem;
 }
 .sch-picker-top input::placeholder {
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 .sch-picker-list {
   max-height: 150px;

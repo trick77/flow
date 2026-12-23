@@ -325,7 +325,7 @@ label.fc-prop-all {
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .fc-prop-open svg.i {
   width: 13px;
@@ -565,7 +565,7 @@ a.fc-prop-link:hover {
 }
 .fc-kept {
   padding: 10px 8px 2px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 /* The list's failed load, in line with the rows. */

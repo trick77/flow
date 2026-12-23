@@ -127,14 +127,14 @@
   max-width: 40%;
   margin-left: -10px;
   overflow: hidden;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .mk-f {
   min-width: 0;
   overflow: hidden;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -153,7 +153,7 @@
   order: 6;
   align-items: center;
   gap: 8px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -242,7 +242,7 @@
   min-width: 0;
   margin-left: -12px;
   overflow: hidden;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.8125rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -251,14 +251,14 @@
   min-width: 0;
   margin-left: auto;
   overflow: hidden;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.8125rem;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .res-t {
   flex: 0 0 auto;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.8125rem;
   font-variant-numeric: tabular-nums;
 }
@@ -442,7 +442,7 @@
 /* A quiet line under a wait line: what its optional button does. */
 .wl-fine {
   margin: 8px 0 0;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -481,7 +481,7 @@
 }
 /* The composer bar's word on whom the course waits. */
 .who {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   white-space: nowrap;
 }
@@ -538,7 +538,7 @@
 }
 .rs-line .rs-tail {
   margin-top: 2px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   line-height: 1.25rem;
@@ -578,7 +578,7 @@
 }
 .rs-note {
   margin: 8px 0 0;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 /* A list of lines: findings, objections, fix runs. */
@@ -613,17 +613,17 @@
 }
 .rs-subl {
   display: block;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .rs-list .rs-tail {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 .rs-n {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
@@ -737,7 +737,7 @@
   color: var(--color-muted);
 }
 .rs-th > * {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.6875rem;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -748,7 +748,7 @@
   color: var(--color-ink-bright);
 }
 .rs-tot .rs-seen {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .rs-runr > :not(.mkc) {
   color: var(--color-muted);
@@ -969,7 +969,7 @@
 }
 .cs-card .cs-fine {
   margin-top: 8px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   line-height: 1.1rem;
 }

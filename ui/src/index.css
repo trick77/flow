@@ -92,7 +92,9 @@
   --color-series-7: #99a659;
   --color-series-other: var(--color-ink-icon);
   /* Quieter than muted: frames and card buttons. The border token reads 1.3:1
-     on a card fill, invisible; faint reads 4:1. */
+     on a card fill, invisible; faint reads 3:1, enough for a frame or an icon,
+     not for words: those take muted-2 (4.6:1), on a raised or popover fill
+     muted. */
   --color-faint: #6f6d66;
   /* The session view (mock): the sidebar edge and selected row, the user
      bubble and code blocks, the activity trace, tints behind pills. */
@@ -304,7 +306,7 @@ svg.i.glyph {
 }
 .sb-empty {
   padding: 4px 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .sb-error {
@@ -754,7 +756,7 @@ a.spec-mark:hover {
 }
 .u-from {
   margin-bottom: 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 /* Links to another session in a card header, a message's sender line or above
@@ -795,7 +797,7 @@ a.spec-mark:hover {
   align-items: center;
   gap: 2px;
   margin-top: 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 /* Copy and read aloud beside the time: always shown (a touch screen has no
@@ -817,7 +819,7 @@ a.spec-mark:hover {
 .a-meta .code-copy {
   width: 24px;
   height: 24px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 /* loom's glyphs at loom's size. */
 .u-meta .code-copy svg,
@@ -1027,7 +1029,7 @@ a.spec-mark:hover {
 }
 .fold-note {
   margin-bottom: 6px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .fold-btn,
@@ -1292,7 +1294,7 @@ a.spec-mark:hover {
 }
 /* Looks like .tsrc, but wraps: .ttext around it does not. */
 .thought-note {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
   white-space: normal;
 }
@@ -1301,7 +1303,7 @@ a.spec-mark:hover {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.8125rem;
   cursor: pointer;
   transition: color 0.16s;
@@ -1312,7 +1314,7 @@ a.spec-mark:hover {
 }
 .tsrc {
   flex: 0 0 auto;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .tsrc.bad {
@@ -1476,7 +1478,7 @@ a.spec-mark:hover {
 }
 .code-lang {
   padding-right: 4px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
   line-height: 1rem;
@@ -1840,7 +1842,7 @@ a.spec-mark:hover {
 }
 .ac-check-k {
   flex: 0 0 auto;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.625rem;
   font-weight: 560;
   letter-spacing: 0.07em;
@@ -2073,7 +2075,7 @@ button.files-open:focus-visible .files-ic {
   white-space: pre;
 }
 .cmd .pr {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   user-select: none;
 }
 /* A command the owner decides on or reads in full: wrapped, never scrolled
@@ -2223,7 +2225,7 @@ button.files-open:focus-visible .files-ic {
   margin-bottom: 6px;
 }
 .todo-h .n {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .todo li {
   display: flex;
@@ -2270,7 +2272,7 @@ button.files-open:focus-visible .files-ic {
   display: flex;
   align-items: center;
   gap: 12px;
-  color: var(--color-faint);
+  color: var(--color-muted-2);
   font-size: 0.75rem;
 }
 .divider::before,
@@ -2383,7 +2385,7 @@ button.files-open:focus-visible .files-ic {
   display: contents;
 }
 .sched-fields dt {
-  color: var(--color-faint);
+  color: var(--color-muted-2);
 }
 .sched-fields dd {
   margin: 0;
