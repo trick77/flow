@@ -474,6 +474,8 @@ type McpServer struct {
 	UpdatedAt  time.Time `json:"updatedAt"`
 	// The newest status a session reported for it since the server started; absent before the first report.
 	LastSeen *McpServerLastSeen `json:"lastSeen,omitempty"`
+	// True for the server the signal settings name: signal sessions load it whatever the project. Absent otherwise.
+	SignalServer bool `json:"signalServer,omitempty"`
 }
 
 // McpConnectionStatus: As the mcp.status event carries it (contract/events.schema.json, McpServerStatus).

@@ -8,7 +8,7 @@ export const mcp = {
   noteHttp:
     "HTTP servers only, with a token in a header. Servers that need OAuth are not supported yet.",
   noteProjects:
-    "A server is active only in the projects where it is switched on, on the Projects page.",
+    "A server is active only in the projects where it is switched on, on the Projects page. The one chosen under Signals is not offered there.",
   noteEgress:
     "Saving a server adds a global network allow rule for its host. The rule stays when the server is deleted.",
   noteRestart: "Sessions pick up a change at their next agent start.",
@@ -19,6 +19,7 @@ export const mcp = {
   headersNone: "No headers",
   activeIn: "Active in {{projects}}",
   activeNone: "Active in no project",
+  signalSessions: "Loaded in signal sessions",
   lastSeen: "Last report {{time}}",
   notSeen: "not seen yet",
   statusConnected: "connected",
@@ -85,6 +86,7 @@ export const mcp = {
   // Project card
   projectLabel: "MCP servers",
   projectGroup: "MCP servers in {{name}}",
-  projectEmpty: "None defined: add one in Settings.",
+  projectEmpty: "None to switch on: add one in Settings.",
+  projectSignal: "Signal sessions load it anyway.",
   projectLoadFailed: "Could not read the MCP servers.",
 } as const;

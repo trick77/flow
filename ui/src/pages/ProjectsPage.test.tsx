@@ -691,6 +691,65 @@ describe("ProjectsPage", () => {
       ).toBeInTheDocument();
     });
 
+    it("does not offer the signal settings' server", async () => {
+      mcpServers = [
+        server("m1", "github"),
+        { ...server("m2", "radar"), signalServer: true },
+      ];
+      renderPage([project()]);
+      edit();
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      expect(box("github")).not.toBeChecked();
+      expect(screen.queryByRole("checkbox", { name: "radar" })).toBeNull();
+    });
+
+    it("says there is none to switch on when only the signal server is defined", async () => {
+      mcpServers = [{ ...server("m2", "radar"), signalServer: true }];
+      renderPage([project()]);
+      edit();
+      expect(
+        await screen.findByText(resources.en.mcp.projectEmpty),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox", { name: "radar" })).toBeNull();
+    });
+
+    it("keeps an active signal server until the project's ids drop it", async () => {
+      mcpServers = [
+        server("m1", "github"),
+        { ...server("m2", "radar"), signalServer: true },
+      ];
+      const calls = serve([json(204)]);
+      const { view } = renderPage([project({ mcpServerIds: ["m2"] })]);
+      edit();
+      await screen.findByRole("group", { name: "MCP servers in apps" });
+      expect(box("radar")).toBeChecked();
+      expect(box("radar")).toHaveAccessibleDescription(
+        `https://radar.example.org/mcp ${resources.en.mcp.projectSignal}`,
+      );
+      expect(box("github")).toHaveAccessibleDescription(
+        "https://github.example.org/mcp",
+      );
+      await act(async () => {
+        fireEvent.click(box("radar"));
+      });
+      expect(calls).toEqual([
+        { method: "DELETE", url: "/api/projects/p1/mcp-servers/m2" },
+      ]);
+      // Still listed: the stream has not brought the new ids yet.
+      expect(box("radar")).not.toBeChecked();
+      view.rerender(
+        <ProjectsPage
+          projects={[project({ mcpServerIds: [] })]}
+          loaded
+          error={null}
+          onEvent={() => undefined}
+          onBack={() => undefined}
+        />,
+      );
+      expect(screen.queryByRole("checkbox", { name: "radar" })).toBeNull();
+      expect(box("github")).toBeInTheDocument();
+    });
+
     it("switches a server on with PUT and off with DELETE", async () => {
       mcpServers = [server("m1", "github"), server("m2", "docs")];
       const calls = serve([json(204), json(204)]);

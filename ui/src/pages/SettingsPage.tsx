@@ -219,6 +219,8 @@ export function SettingsPage({
     setRefetch((n) => n + 1);
   }, []);
   const onChanged = useCallback(() => setRefetch((n) => n + 1), []);
+  // Bumped to read the MCP servers again after Signals chose another one.
+  const [signalServerRev, setSignalServerRev] = useState(0);
 
   // The tab bar; the Sandbox tab carries the dot and the alert reasons.
   const alert = (alerts ?? []).join(", ");
@@ -356,7 +358,7 @@ export function SettingsPage({
                 <h2 id="set-mcp">{t("section", { ns: "mcp" })}</h2>
                 <p className="sec-hint">{t("sectionHint", { ns: "mcp" })}</p>
               </div>
-              <McpServers />
+              <McpServers reloadKey={signalServerRev} />
             </section>
             <section className="set-sec" aria-labelledby="set-signals">
               <div>
@@ -365,7 +367,9 @@ export function SettingsPage({
                   {t("sectionHint", { ns: "signals" })}
                 </p>
               </div>
-              <SignalsSection />
+              <SignalsSection
+                onServerChosen={() => setSignalServerRev((n) => n + 1)}
+              />
             </section>
             <section className="set-sec" aria-labelledby="set-deploy">
               <div>

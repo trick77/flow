@@ -1385,7 +1385,8 @@
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "The projects it is active in, sorted." },
           "createdAt": { "type": "string", "format": "date-time" },
           "updatedAt": { "type": "string", "format": "date-time" },
-          "lastSeen": { "$ref": "#/components/schemas/McpServerLastSeen", "description": "The newest status a session reported for it since the server started; absent before the first report." }
+          "lastSeen": { "$ref": "#/components/schemas/McpServerLastSeen", "description": "The newest status a session reported for it since the server started; absent before the first report." },
+          "signalServer": { "type": "boolean", "description": "True for the server the signal settings name: signal sessions load it whatever the project. Absent otherwise." }
         }
       },
       "McpConnectionStatus": {

@@ -873,11 +873,12 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		projectsAPI.PublishProject(pctx, projectID)
 	}
 	// An activation changes Project.mcpServerIds: the owner's other tabs see it through project.updated.
-	areas.MCPServers = &mcpservers.API{Service: mcpSvc, ProjectChanged: func(ctx context.Context, projectID string) {
-		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
-		defer cancel()
-		projectsAPI.PublishProject(pctx, projectID)
-	}}
+	areas.MCPServers = &mcpservers.API{Service: mcpSvc, SignalServer: sig.MCPServerID,
+		ProjectChanged: func(ctx context.Context, projectID string) {
+			pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+			defer cancel()
+			projectsAPI.PublishProject(pctx, projectID)
+		}}
 	areas.Sandboxes = sandboxesAPI
 	areas.Harnesses = harnessesAPI
 	areas.Sessions = sessionsAPI

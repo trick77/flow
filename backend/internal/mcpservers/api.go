@@ -15,14 +15,26 @@ type API struct {
 	// ProjectChanged tells the projects area a project's active servers changed, so its project.updated carries
 	// the new mcpServerIds; nil: nobody.
 	ProjectChanged func(ctx context.Context, projectID string)
+	// SignalServer names the id of the server the signal settings chose, "" for none; nil: none.
+	SignalServer func(ctx context.Context) string
 }
 
 var _ httpapi.MCPServers = (*API)(nil)
 
-func serverView(v View) apitypes.McpServer {
+// signalServer is the hook's answer, "" without a hook.
+func (a *API) signalServer(ctx context.Context) string {
+	if a.SignalServer == nil {
+		return ""
+	}
+	return a.SignalServer(ctx)
+}
+
+// serverView is v as the API answers it; signalID is the signal settings' server, "" for none.
+func serverView(v View, signalID string) apitypes.McpServer {
 	out := apitypes.McpServer{ID: v.ID, Name: v.Name, URL: v.URL,
 		Headers:    make([]apitypes.McpServerHeader, 0, len(v.Headers)),
-		ProjectIds: v.ProjectIDs, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt}
+		ProjectIds: v.ProjectIDs, CreatedAt: v.CreatedAt, UpdatedAt: v.UpdatedAt,
+		SignalServer: signalID != "" && v.ID == signalID}
 	if out.ProjectIds == nil {
 		out.ProjectIds = []string{}
 	}
@@ -80,8 +92,9 @@ func (a *API) ListMcpServers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := apitypes.McpServers{Servers: make([]apitypes.McpServer, 0, len(list))}
+	signalID := a.signalServer(r.Context())
 	for _, v := range list {
-		out.Servers = append(out.Servers, serverView(v))
+		out.Servers = append(out.Servers, serverView(v, signalID))
 	}
 	httpapi.WriteJSON(w, http.StatusOK, out)
 }
@@ -98,7 +111,7 @@ func (a *API) CreateMcpServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusCreated, serverView(v))
+	httpapi.WriteJSON(w, http.StatusCreated, serverView(v, a.signalServer(r.Context())))
 }
 
 // UpdateMcpServer implements httpapi.MCPServers. An absent name or url (empty) stays; absent headers (null) stay,
@@ -121,7 +134,7 @@ func (a *API) UpdateMcpServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, serverView(v))
+	httpapi.WriteJSON(w, http.StatusOK, serverView(v, a.signalServer(r.Context())))
 }
 
 // DeleteMcpServer implements httpapi.MCPServers.

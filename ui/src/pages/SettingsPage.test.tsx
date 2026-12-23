@@ -5,6 +5,7 @@ import type {
   AgentCatalog,
   ApiKey,
   EgressOverview,
+  McpServer,
   Profile,
 } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
@@ -108,6 +109,20 @@ const egress: EgressOverview = {
   merge: [],
 };
 
+// The central MCP servers and which of them the signal settings name, as the
+// server holds them now; afterEach empties both.
+let mcpServers: McpServer[] = [];
+let signalServerId = "";
+
+const signalSettings = () => ({
+  enabled: true,
+  hasToken: false,
+  tokenPrefix: "",
+  model: "claude-opus-5-5",
+  mcpServerId: signalServerId,
+  projects: [],
+});
+
 // serve answers the first load (profile, connections, agent catalog), then
 // each call with the next queued response. A profile given as a function is
 // asked at every read: what the server holds now.
@@ -130,16 +145,14 @@ function serve(
         return json(200, { servers: [] });
       }
       if (method === "GET" && url === "/api/mcp/servers") {
-        return json(200, { servers: [] });
+        return json(200, {
+          servers: mcpServers.map((s) =>
+            s.id === signalServerId ? { ...s, signalServer: true } : s,
+          ),
+        });
       }
       if (method === "GET" && url === "/api/signals/settings") {
-        return json(200, {
-          enabled: true,
-          hasToken: false,
-          tokenPrefix: "",
-          model: "claude-opus-5-5",
-          projects: [],
-        });
+        return json(200, signalSettings());
       }
       if (method === "GET" && url === "/api/projects") {
         return json(200, { items: [] });
@@ -167,6 +180,10 @@ function serve(
         });
       }
       if (method === "GET" && url === "/api/agents") return json(200, catalog);
+      if (method === "PUT" && url === "/api/signals/settings") {
+        signalServerId = JSON.parse(String(init?.body)).mcpServerId;
+        return json(200, signalSettings());
+      }
       const next = answers.shift();
       if (!next) throw new Error("no answer queued for " + url);
       return next;
@@ -212,6 +229,8 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  mcpServers = [];
+  signalServerId = "";
   act(() => resetNotices());
 });
 
@@ -672,6 +691,41 @@ describe("SettingsPage", () => {
     expect(
       calls.filter((c) => c.method === "DELETE").map((c) => c.url),
     ).toEqual(["/api/connections/github"]);
+  });
+
+  it("reads the MCP servers again after Signals chose another one", async () => {
+    const mcp = resources.en.mcp;
+    const server = (id: string, name: string): McpServer => ({
+      id,
+      name,
+      url: `https://${name}.example.org/mcp`,
+      headers: [],
+      projectIds: [],
+      createdAt: "2026-12-01T09:00:00Z",
+      updatedAt: "2026-12-01T09:00:00Z",
+    });
+    mcpServers = [server("m1", "github"), server("m2", "radar")];
+    signalServerId = "m1";
+    const calls = serve(profile, []);
+    await renderPage("connections");
+    const github = await screen.findByRole("group", { name: "github" });
+    const radar = screen.getByRole("group", { name: "radar" });
+    expect(within(github).getByText(mcp.signalSessions)).toBeInTheDocument();
+    expect(within(radar).getByText(mcp.activeNone)).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("radio", { name: /radar/ }));
+    expect(
+      await within(radar).findByText(mcp.signalSessions),
+    ).toBeInTheDocument();
+    expect(within(radar).queryByText(mcp.activeNone)).toBeNull();
+    expect(within(github).getByText(mcp.activeNone)).toBeInTheDocument();
+    expect(lastBody(calls)).toEqual({ mcpServerId: "m2" });
+
+    fireEvent.click(
+      screen.getByRole("radio", { name: resources.en.signals.mcpNone }),
+    );
+    expect(await within(radar).findByText(mcp.activeNone)).toBeInTheDocument();
+    expect(screen.queryByText(mcp.signalSessions)).toBeNull();
   });
 
   describe("tabs", () => {

@@ -119,6 +119,82 @@ func TestAPI_neverAnswersTheSecret(t *testing.T) {
 	}
 }
 
+// Every answer marks the server the signal settings name and no other; without one the list is whole and unmarked.
+func TestAPI_signalServer(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	gh, err := f.svc.Add(ctx, github())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The hook names the server called radar, so it knows the one create makes.
+	a := &API{Service: f.svc, SignalServer: func(ctx context.Context) string {
+		list, err := f.svc.List(ctx)
+		if err != nil {
+			t.Error(err)
+		}
+		for _, v := range list {
+			if v.Name == "radar" {
+				return v.ID
+			}
+		}
+		return ""
+	}}
+	create := func(name string) apitypes.McpServer {
+		rec := call(t, a.CreateMcpServer, http.MethodPost,
+			`{"name":"`+name+`","url":"https://`+name+`.example.com/mcp","headers":[]}`, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s = %d %s", name, rec.Code, rec.Body)
+		}
+		return decodeAs[apitypes.McpServer](t, rec)
+	}
+	radar := create("radar")
+	if !radar.SignalServer {
+		t.Error("the created signal server is not marked")
+	}
+	if create("docs").SignalServer {
+		t.Error("another created server is marked")
+	}
+	for id, want := range map[string]bool{radar.ID: true, gh.ID: false} {
+		rec := call(t, a.UpdateMcpServer, http.MethodPatch, `{"url":"https://new.example.com/mcp"}`,
+			map[string]string{"mcpServerId": id})
+		if got := decodeAs[apitypes.McpServer](t, rec); rec.Code != http.StatusOK || got.SignalServer != want {
+			t.Errorf("update = %d %s, want signalServer %v", rec.Code, rec.Body, want)
+		}
+	}
+
+	for name, tc := range map[string]struct {
+		hook func(context.Context) string
+		want []string
+	}{
+		"chosen":  {a.SignalServer, []string{"radar"}},
+		"none":    {func(context.Context) string { return "" }, nil},
+		"no hook": {nil, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := &API{Service: f.svc, SignalServer: tc.hook}
+			rec := call(t, b.ListMcpServers, http.MethodGet, "", nil)
+			list := decodeAs[apitypes.McpServers](t, rec).Servers
+			if rec.Code != http.StatusOK || len(list) != 3 {
+				t.Fatalf("list = %d %s, want all 3 servers", rec.Code, rec.Body)
+			}
+			var marked []string
+			for _, sv := range list {
+				if sv.SignalServer {
+					marked = append(marked, sv.Name)
+				}
+			}
+			if !slices.Equal(marked, tc.want) {
+				t.Errorf("marked %v, want %v", marked, tc.want)
+			}
+			// Absent, not false, on every other server.
+			if n := strings.Count(rec.Body.String(), "signalServer"); n != len(tc.want) {
+				t.Errorf("signalServer stands %d times in %s", n, rec.Body)
+			}
+		})
+	}
+}
+
 // The list carries the newest status a session reported per server name; a rename or a delete drops it.
 func TestAPI_lastSeen(t *testing.T) {
 	f := newFixture(t)

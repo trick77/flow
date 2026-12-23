@@ -767,7 +767,9 @@ function useMcpServers(): McpListed {
 // after it. The answer carries no project, and the stream's project.updated
 // brings the ids: until it does, the choice the server took stays shown. A
 // refusal with no newer choice waiting shows the stored state again and says
-// why in a notice.
+// why in a notice. The signal settings' server is not offered: the signal
+// sessions load it whatever the project. Active here all the same, it stays
+// listed, with a hint, until the ids no longer hold it.
 function ProjectMcpServers({
   project,
   listed,
@@ -836,6 +838,10 @@ function ProjectMcpServers({
   };
 
   if (listed.kind === "loading") return null;
+  const servers =
+    listed.kind === "ready"
+      ? listed.servers.filter((s) => !s.signalServer || ids.includes(s.id))
+      : [];
   return (
     <div
       className="pcard-mcp"
@@ -845,17 +851,21 @@ function ProjectMcpServers({
       <div className="pcard-mcp-h">{t("projectLabel")}</div>
       {listed.kind === "failed" ? (
         <p className="pcard-mcp-none">{t("projectLoadFailed")}</p>
-      ) : listed.servers.length === 0 ? (
+      ) : servers.length === 0 ? (
         <p className="pcard-mcp-none">{t("projectEmpty")}</p>
       ) : (
         <ul>
-          {listed.servers.map((s) => (
+          {servers.map((s) => (
             <li key={s.id}>
               <label className="check">
                 <input
                   type="checkbox"
                   aria-label={s.name}
-                  aria-describedby={`${uid}-${s.id}`}
+                  aria-describedby={
+                    s.signalServer
+                      ? `${uid}-${s.id} ${uid}-${s.id}-signal`
+                      : `${uid}-${s.id}`
+                  }
                   checked={chosen[s.id] ?? ids.includes(s.id)}
                   onChange={(e) => choose(s.id, e.target.checked)}
                 />
@@ -867,6 +877,11 @@ function ProjectMcpServers({
                   <span className="d" id={`${uid}-${s.id}`} title={s.url}>
                     {s.url}
                   </span>
+                  {s.signalServer && (
+                    <span className="d" id={`${uid}-${s.id}-signal`}>
+                      {t("projectSignal")}
+                    </span>
+                  )}
                 </span>
               </label>
             </li>

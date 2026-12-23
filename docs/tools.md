@@ -163,8 +163,9 @@ write the address there.
   share its directory, which under OpenCode holds one registration per name; there an implementer's rules deny the
   tools of every server serve lists for the directory but `flow`, and a reviewer's deny every tool anyway), the chat
   has no project. One server of its own is delivered per signal settings: the server named there is loaded in the
-  sessions a signal starts and in no other, whatever project they belong to (lifecycles.md, Signals). The
-  implementer's list fails closed: read before its session is created, an empty answer read again
+  sessions a signal starts and in no other, whatever project they belong to (lifecycles.md, Signals). The project
+  cards do not offer that server, unless it is already active there, where it can be switched off; the API does not
+  refuse its activation. The implementer's list fails closed: read before its session is created, an empty answer read again
   for a moment (measured, 2.6.3: serve's first GET of a directory it has not loaded answers `[]` and loads it, the list
   is there ~0.3 s later), and without one read that succeeded the session is not created and the message's turn ends
   as an error; read again after each turn and on `mcp.status.changed`, a new name sends the rules again before the
