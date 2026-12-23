@@ -116,15 +116,15 @@ func (s SQL) RecordTurnModel(ctx context.Context, m TurnModel) error {
 }
 
 // RecordTurnWork implements Store.
-func (s SQL) RecordTurnWork(ctx context.Context, rows ...TurnWork) error {
-	if len(rows) == 0 {
-		return nil
-	}
+func (s SQL) RecordTurnWork(ctx context.Context, sessionID string, rows ...TurnWork) error {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(ctx, `DELETE FROM metering_open_work WHERE session_id = ?`, sessionID); err != nil {
+		return err
+	}
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO metering_turn_work (id, session_id, project_id, parent_session_id,
 		seq, idx, turn, at, model, parent_tool, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
 		cache_write_1h_tokens, unseen_ms, ended_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -141,6 +141,42 @@ func (s SQL) RecordTurnWork(ctx context.Context, rows ...TurnWork) error {
 		}
 	}
 	return tx.Commit()
+}
+
+// RecordOpenWork implements Store. The table references sessions, and a chat's events come through the same recorder:
+// without the EXISTS its insert would fail and hold the chat's follower up.
+func (s SQL) RecordOpenWork(ctx context.Context, rows ...OpenWork) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO metering_open_work (id, session_id, project_id, parent_session_id,
+		seq, idx, turn, at, model, parent_tool, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens,
+		cache_write_1h_tokens) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+		WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ?2) ON CONFLICT DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = stmt.Close() }()
+	for _, w := range rows {
+		if _, err := stmt.ExecContext(ctx, w.ID, w.SessionID, w.ProjectID, w.ParentSessionID, w.Seq, w.Idx, w.Turn,
+			store.Format(w.At), w.Model, w.ParentTool, w.InputTokens, w.OutputTokens, w.CacheReadTokens,
+			w.CacheWriteTokens, w.CacheWrite1hTokens); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// TurnEnded implements Store.
+func (s SQL) TurnEnded(ctx context.Context, sessionID, turn string) (ended bool, err error) {
+	err = s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM metering_turns WHERE session_id = ? AND turn = ?)`,
+		sessionID, turn).Scan(&ended)
+	return ended, err
 }
 
 // RecordStatusChange implements Store.

@@ -15,7 +15,8 @@
 // Rows from the stream are unique by session and seq, so the follower handing an event on again after a Flow
 // restart (it resumes from the last seq it recorded, and hands on before recording) adds nothing. A closing row
 // reads its opening row from the ledger, bounded by its own seq; memory only carries a settings change to the
-// next turn start and a task end's tokens to its subagent call's tool finish.
+// next turn start and a task end's tokens to its subagent call's tool finish. The exception is a running turn's open
+// work (metering_open_work): the session's next turn end deletes it, and so does the session's deletion.
 //
 // Turn counters from turn.ended: turn_error for every outcome error, class = errorCode ("unknown" when absent);
 // provider_error for the provider-side ones among them, i.e. all classes except the limits the owner set
@@ -201,6 +202,8 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 			Mode: string(p.Mode), RequestedAt: e.TS})
 	case *event.PermissionResolved:
 		return r.decision(ctx, se, e, p)
+	case *event.TurnWorkAdded:
+		return r.openWork(ctx, se, e, p)
 	case *event.TurnEnded:
 		return r.turn(ctx, se, e, p)
 	case *event.ToolStarted:
@@ -627,8 +630,33 @@ func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t 
 	return nil
 }
 
+// openWork records what a running turn's turn.work adds, keyed as turnWork's rows are. One outside a turn, or of a
+// turn already ended (a late report), is dropped: no turn end would replace it.
+func (r *Recorder) openWork(ctx context.Context, se Session, e event.Event, p *event.TurnWorkAdded) error {
+	if e.Turn == "" {
+		return nil
+	}
+	ended, err := r.Store.TurnEnded(ctx, se.ID, e.Turn)
+	if err != nil || ended {
+		return err
+	}
+	rows := make([]OpenWork, 0, len(p.Work))
+	for i, w := range p.Work {
+		if w.Model == "" {
+			continue
+		}
+		rows = append(rows, OpenWork{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+			ParentSessionID: se.ParentID, Seq: e.Seq, Idx: int64(i), Turn: e.Turn, At: w.At, Model: w.Model,
+			ParentTool: w.ParentTool, InputTokens: w.InputTokens, OutputTokens: w.OutputTokens,
+			CacheReadTokens: w.CacheReadTokens, CacheWriteTokens: w.CacheWriteTokens,
+			CacheWrite1hTokens: w.CacheWrite1hTokens})
+	}
+	return r.Store.RecordOpenWork(ctx, rows...)
+}
+
 // turnWork records one row per entry of the turn's work, keyed by its place there: a skipped entry (no model) leaves
-// a gap, so a re-read gives every other entry the same key. A failing write leaves none of them.
+// a gap, so a re-read gives every other entry the same key. A failing write leaves none of them. It runs for a turn
+// without work too: the same write drops the session's open work.
 func (r *Recorder) turnWork(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
 	rows := make([]TurnWork, 0, len(p.Work))
 	for i, w := range p.Work {
@@ -641,7 +669,7 @@ func (r *Recorder) turnWork(ctx context.Context, se Session, e event.Event, p *e
 			CacheReadTokens: w.CacheReadTokens, CacheWriteTokens: w.CacheWriteTokens,
 			CacheWrite1hTokens: w.CacheWrite1hTokens, UnseenMs: w.UnseenMs, EndedAt: e.TS})
 	}
-	return r.Store.RecordTurnWork(ctx, rows...)
+	return r.Store.RecordTurnWork(ctx, se.ID, rows...)
 }
 
 func firstOf(vals ...string) string {

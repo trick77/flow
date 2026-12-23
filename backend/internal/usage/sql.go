@@ -160,6 +160,38 @@ func (s SQL) TurnWork(ctx context.Context, sessionID string) ([]metering.TurnWor
 	return out, rows.Err()
 }
 
+// OpenWork implements Ledger.
+func (s SQL) OpenWork(ctx context.Context, sessionID string) ([]metering.OpenWork, error) {
+	return s.openWork(ctx, `session_id = ? ORDER BY seq, idx`, sessionID)
+}
+
+// StartedOpenWork implements Ledger.
+func (s SQL) StartedOpenWork(ctx context.Context, parentID string) ([]metering.OpenWork, error) {
+	return s.openWork(ctx, `parent_session_id = ? ORDER BY session_id, seq, idx`, parentID)
+}
+
+func (s SQL) openWork(ctx context.Context, where, id string) ([]metering.OpenWork, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, seq, idx, turn, at, model, parent_tool, input_tokens,
+		output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens
+		FROM metering_open_work WHERE `+where, id) //nolint:gosec // constant fragments
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []metering.OpenWork
+	for rows.Next() {
+		var w metering.OpenWork
+		var at string
+		if err := rows.Scan(&w.SessionID, &w.Seq, &w.Idx, &w.Turn, &at, &w.Model, &w.ParentTool, &w.InputTokens,
+			&w.OutputTokens, &w.CacheReadTokens, &w.CacheWriteTokens, &w.CacheWrite1hTokens); err != nil {
+			return nil, err
+		}
+		w.At = store.Parse(at)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
 // Subagents implements Ledger.
 func (s SQL) Subagents(ctx context.Context, sessionID string) ([]metering.Subagent, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, seq, turn, tool_id, agent_type, background, started_at,

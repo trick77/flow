@@ -20,9 +20,13 @@ func baselineRate(rows []metering.TurnModel) (string, *llmwire.CostBlock) {
 	for _, m := range rows {
 		ran = append(ran, m.Model)
 	}
-	for _, id := range []string{
-		apitypes.NewestRelease(baselineFamily, ran), apitypes.NewestRelease(baselineFamily, llmwire.Default().Models()),
-	} {
+	return firstRate(apitypes.NewestRelease(baselineFamily, ran),
+		apitypes.NewestRelease(baselineFamily, llmwire.Default().Models()))
+}
+
+// firstRate is the first of ids llmwire prices in every lane and its list rate; "" and nil when there is none.
+func firstRate(ids ...string) (string, *llmwire.CostBlock) {
+	for _, id := range ids {
 		if id == "" {
 			continue
 		}

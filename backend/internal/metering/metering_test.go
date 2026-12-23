@@ -104,7 +104,8 @@ func (r *rig) count(t *testing.T, table string) int {
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_turn_models", "metering_status_changes",
 	"metering_waits", "metering_helper_calls", "metering_permission_requests",
 	"metering_permission_decisions", "metering_pull_requests", "metering_file_changes", "metering_subagent_starts",
-	"metering_subagents", "metering_commits", "metering_counters", "metering_limits", "metering_turn_work"}
+	"metering_subagents", "metering_commits", "metering_counters", "metering_limits", "metering_turn_work",
+	"metering_open_work"}
 
 func (r *rig) counts(t *testing.T) map[string]int {
 	t.Helper()

@@ -2,7 +2,7 @@
 
 # Database schema
 
-56 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+57 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -473,6 +473,40 @@ Indexes:
 
 - `metering_limits_time` (`provider`, `limit_type`, `at`)
 - `sqlite_autoindex_metering_limits_2` (`session_id`, `seq`, `limit_type`) unique
+
+## metering_open_work
+
+Go types:
+
+- `metering.OpenWork` (internal/metering): OpenWork is one entry of a running turn's turn.work events, for an estimate of what the turn cost so far. The session's next turn end deletes it: the turn's own rows replace it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `parent_session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | no |  |  |
+| `idx` | INTEGER | no |  |  |
+| `turn` | TEXT | no |  |  |
+| `at` | TEXT | no |  |  |
+| `model` | TEXT | no |  |  |
+| `parent_tool` | TEXT | no | `''` |  |
+| `input_tokens` | INTEGER | no | `0` |  |
+| `output_tokens` | INTEGER | no | `0` |  |
+| `cache_read_tokens` | INTEGER | no | `0` |  |
+| `cache_write_tokens` | INTEGER | no | `0` |  |
+| `cache_write_1h_tokens` | INTEGER | no | `0` |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete CASCADE
+
+Indexes:
+
+- `metering_open_work_parent` (`parent_session_id`)
+- `sqlite_autoindex_metering_open_work_2` (`session_id`, `seq`, `idx`) unique
 
 ## metering_permission_decisions
 
@@ -1768,6 +1802,24 @@ erDiagram
         TEXT at
         TEXT recorded_at
     }
+    metering_open_work {
+        TEXT id PK
+        TEXT session_id FK
+        TEXT project_id
+        TEXT parent_session_id
+        INTEGER seq
+        INTEGER idx
+        TEXT turn
+        TEXT at
+        TEXT model
+        TEXT parent_tool
+        INTEGER input_tokens
+        INTEGER output_tokens
+        INTEGER cache_read_tokens
+        INTEGER cache_write_tokens
+        INTEGER cache_write_1h_tokens
+        TEXT recorded_at
+    }
     metering_permission_decisions {
         TEXT id PK
         TEXT session_id
@@ -2278,6 +2330,7 @@ erDiagram
     egress_log }o--o| projects : "project_id"
     egress_rules }o--o| projects : "project_id"
     mcp_server_headers }o--|| mcp_servers : "server_id"
+    metering_open_work }o--|| sessions : "session_id"
     project_ideas }o--|| projects : "project_id"
     project_mcp_servers }o--|| mcp_servers : "server_id"
     project_mcp_servers }o--|| projects : "project_id"

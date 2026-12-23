@@ -31,6 +31,11 @@ type Ledger interface {
 	TurnStartModels(ctx context.Context, sessionID string) (map[string]string, error)
 	// TurnWork are the measured model calls of the session's turns, by seq and idx.
 	TurnWork(ctx context.Context, sessionID string) ([]metering.TurnWork, error)
+	// OpenWork are the measured model calls of the session's running turn, by seq and idx. Read it after the turns: a
+	// turn that ends in between is then missing from one answer instead of counted twice.
+	OpenWork(ctx context.Context, sessionID string) ([]metering.OpenWork, error)
+	// StartedOpenWork is OpenWork of the sessions parentID started, by session, seq and idx.
+	StartedOpenWork(ctx context.Context, parentID string) ([]metering.OpenWork, error)
 	// Subagents are the session's finished subagent calls, in seq order.
 	Subagents(ctx context.Context, sessionID string) ([]metering.Subagent, error)
 	// Helpers adds up the backend's own model calls for the session: in is the prompts with their cache, cost is nil
@@ -147,7 +152,15 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 	if err != nil {
 		return none, err
 	}
-	started, err := a.started(ctx, startedTurns, startedModels)
+	open, err := a.Ledger.OpenWork(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	startedOpen, err := a.Ledger.StartedOpenWork(ctx, se.ID)
+	if err != nil {
+		return none, err
+	}
+	started, err := a.started(ctx, startedTurns, startedModels, startedOpen)
 	if err != nil {
 		return none, err
 	}
@@ -161,6 +174,7 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		AsOf:        latestEnd(turns, startedTurns),
 		Totals:      totals(turns, tokensByTurn(models), partial),
 		Models:      byModel(models),
+		Open:        openOf(open, se.Provider),
 		Helpers:     apitypes.UsageHelpers{Calls: calls, InputTokens: in, OutputTokens: out, CostUSD: cost},
 		Started:     started,
 		Linked:      linked,
@@ -232,6 +246,7 @@ func (a *API) linked(ctx context.Context, se sessions.Session) ([]apitypes.Usage
 	link := map[string]apitypes.UsageLink{}
 	var turns, startedTurns []metering.Turn
 	var models, startedModels []metering.TurnModel
+	var open, startedOpen []metering.OpenWork
 	for _, m := range members {
 		if m.ID == se.ID {
 			continue
@@ -240,11 +255,14 @@ func (a *API) linked(ctx context.Context, se sessions.Session) ([]apitypes.Usage
 		for _, read := range []struct {
 			turns  func(context.Context, string) ([]metering.Turn, error)
 			models func(context.Context, string) ([]metering.TurnModel, error)
+			open   func(context.Context, string) ([]metering.OpenWork, error)
 			t      *[]metering.Turn
 			m      *[]metering.TurnModel
+			o      *[]metering.OpenWork
 		}{
-			{a.Ledger.Turns, a.Ledger.TurnModels, &turns, &models},
-			{a.Ledger.StartedTurns, a.Ledger.StartedTurnModels, &startedTurns, &startedModels},
+			{a.Ledger.Turns, a.Ledger.TurnModels, a.Ledger.OpenWork, &turns, &models, &open},
+			{a.Ledger.StartedTurns, a.Ledger.StartedTurnModels, a.Ledger.StartedOpenWork, &startedTurns, &startedModels,
+				&startedOpen},
 		} {
 			t, err := read.turns(ctx, m.ID)
 			if err != nil {
@@ -254,17 +272,21 @@ func (a *API) linked(ctx context.Context, se sessions.Session) ([]apitypes.Usage
 			if err != nil {
 				return nil, err
 			}
-			*read.t, *read.m = append(*read.t, t...), append(*read.m, ms...)
+			o, err := read.open(ctx, m.ID)
+			if err != nil {
+				return nil, err
+			}
+			*read.t, *read.m, *read.o = append(*read.t, t...), append(*read.m, ms...), append(*read.o, o...)
 		}
 	}
-	own, err := a.started(ctx, turns, models)
+	own, err := a.started(ctx, turns, models, open)
 	if err != nil {
 		return nil, err
 	}
 	for i := range own {
 		own[i].Link = link[own[i].SessionID]
 	}
-	theirs, err := a.started(ctx, startedTurns, startedModels)
+	theirs, err := a.started(ctx, startedTurns, startedModels, startedOpen)
 	if err != nil {
 		return nil, err
 	}
@@ -306,10 +328,10 @@ func dropUnpriced(turns []metering.Turn, models []metering.TurnModel) (partial m
 	return partial
 }
 
-// started lists the sessions a session started as the ledger knows them (StartedTurns, StartedTurnModels): one whose
-// row is gone still counts.
-func (a *API) started(ctx context.Context, turns []metering.Turn, models []metering.TurnModel) (
-	[]apitypes.UsageStarted, error) {
+// started lists the sessions a session started as the ledger knows them (StartedTurns, StartedTurnModels,
+// StartedOpenWork): one whose row is gone still counts, one in its first turn is listed by its open work.
+func (a *API) started(ctx context.Context, turns []metering.Turn, models []metering.TurnModel,
+	open []metering.OpenWork) ([]apitypes.UsageStarted, error) {
 	partial := dropUnpriced(turns, models)
 	tokens := tokensByTurn(models)
 	turnsOf, modelsOf := map[string][]metering.Turn{}, map[string][]metering.TurnModel{}
@@ -319,15 +341,28 @@ func (a *API) started(ctx context.Context, turns []metering.Turn, models []meter
 	for _, m := range models {
 		modelsOf[m.SessionID] = append(modelsOf[m.SessionID], m)
 	}
+	openOn := map[string][]metering.OpenWork{}
+	for _, w := range open {
+		openOn[w.SessionID] = append(openOn[w.SessionID], w)
+		if _, ok := turnsOf[w.SessionID]; !ok {
+			turnsOf[w.SessionID] = nil // no ended turn yet
+		}
+	}
 	out := []apitypes.UsageStarted{}
 	first := map[string]time.Time{}
 	for id, own := range turnsOf {
-		newest := own[len(own)-1]
-		u := apitypes.UsageStarted{SessionID: id, Provider: newest.Provider,
-			Totals: totals(own, tokens, partial), Models: byModel(modelsOf[id])}
+		u := apitypes.UsageStarted{SessionID: id, Totals: totals(own, tokens, partial), Models: byModel(modelsOf[id])}
+		if len(own) > 0 {
+			u.Provider, first[id] = own[len(own)-1].Provider, own[0].StartedAt
+		} else {
+			first[id] = openOn[id][0].At
+		}
 		se, err := a.Sessions.Store.Get(ctx, id)
 		switch {
 		case err == nil:
+			if u.Provider == "" {
+				u.Provider = se.Provider
+			}
 			u.Title, u.Model, u.Archived = se.Title, se.Model, se.ArchivedAt != nil
 			u.ReviewRole = apitypes.ReviewRole(se.ReviewRole)
 			if se.WorksIn != nil {
@@ -335,8 +370,10 @@ func (a *API) started(ctx context.Context, turns []metering.Turn, models []meter
 			}
 		case !errors.Is(err, sessions.ErrNotFound):
 			return nil, err
+		case len(own) == 0:
+			continue // deleted since the read, and its open work with it
 		}
-		first[id] = own[0].StartedAt
+		u.Open = openOf(openOn[id], u.Provider)
 		out = append(out, u)
 	}
 	slices.SortFunc(out, func(x, y apitypes.UsageStarted) int {

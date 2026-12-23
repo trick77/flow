@@ -102,6 +102,7 @@ the sessions service (one per server):
 | `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
 | `metering_turn_work` (one row per entry of `turn.ended.work`) | the follower | a `turn.ended` with `work` |
+| `metering_open_work` (one row per entry of `turn.work`; sessions only, not the Flow chat) | the follower | a `turn.work` of a running turn; the session's next `turn.ended` deletes its rows |
 | `RecordLimit` (`metering_limits`) | the follower (`Observe`), from Claude's `rate_limit_event` passthrough and its `rate_limit_warning` / `rate_limited` notices | a limit window changed |
 | `RecordCounter` `flow_restart` | `cmd/flow` | every server start |
 
