@@ -167,8 +167,13 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 			continue
 		}
 		idle := s.now().Sub(s.idleClock(se.ID))
+		if idle >= upgradeStopAfter && (se.BackgroundTasks > 0 || s.scheduleKeeps(se.ID)) {
+			if err := s.clearDeadHost(ctx, api, se.ID); err != nil {
+				s.Log.Warn("looking after a session host's own work", "session", se.ID, "err", err)
+			}
+		}
 		if se.BackgroundTasks > 0 && idle < backgroundKeep {
-			continue // kept without asking flowd; idleStopOne asks again under the lock
+			continue // idleStopOne asks again under the lock
 		}
 		var stopped bool
 		failure := "stopping an idle session host"
@@ -194,6 +199,31 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// clearDeadHost forgets the scheduled work and the background tasks of a session whose host does not run (killed, or
+// gone with a rebuild whose stop its follower did not see): they died with it, nothing in the log says so, and they
+// would hold the sandbox's auto-update (hostWork) for up to scheduleExpiry.
+func (s *Service) clearDeadHost(ctx context.Context, api flowdproto.API, id string) error {
+	defer s.Lock(id)()
+	st, err := api.Session(ctx, id)
+	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	if err == nil && st.Unit == flowdproto.UnitActive {
+		return nil
+	}
+	s.clearScheduled(ctx, id)
+	se, err := s.Store.Get(ctx, id)
+	if err != nil || se.BackgroundTasks == 0 {
+		return err
+	}
+	zero := 0
+	if err := s.Store.ApplyMirror(ctx, id, Mirror{Background: &zero, At: se.LastActivityAt}); err != nil {
+		return err
+	}
+	s.Publish(ctx, id)
+	return nil
 }
 
 // upgradeStopAfter is how long a host an older flowd release started (its host code and sidecar are the old
@@ -287,19 +317,22 @@ func busy(se Session) bool {
 	return true
 }
 
-// Quiet reports whether nothing works: no session has an open turn or waits in the queue, and no host start and no send
+// Quiet reports whether nothing works: no session has an open turn or waits in the queue, none has background tasks or
+// scheduled work that dies with its host (hostWork), and no host start and no send
 // is under way (markSend: a message may start its host for minutes, its row idle until the host logs turn.started; so
-// may a create, a held command or an image). Waiting on the owner,
-// a schedule's keep, background tasks and the owner's own runs are not work and are never looked at; a turn a
-// sandbox stop cut off (status failed, turn_started_at kept) runs nowhere and is not work either, as the summary
-// says. It reads the rows and the service's own state only, never the sandboxes area (an auto-update asks it under
-// the sandbox's lock).
+// may a create, a held command or an image). Waiting on the owner is no work, and the owner's own runs are not looked
+// at: only flowd knows them. A turn a sandbox stop cut off (status failed, turn_started_at kept) runs nowhere and is
+// not work either, as the summary says. It reads the rows and the service's own state only, never the sandboxes area
+// (an auto-update asks it under the sandbox's lock).
 func (s *Service) Quiet(ctx context.Context) (bool, error) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
 		return false, err
 	}
 	for _, se := range list {
+		if s.hostWork(se) {
+			return false, nil
+		}
 		if event.SessionStatus(se.Status) == event.SessionStatusFailed {
 			continue // a turn cut off by a sandbox stop: running nowhere (turnCutOff), as the summary says
 		}
@@ -310,6 +343,26 @@ func (s *Service) Quiet(ctx context.Context) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.sends == 0 && len(s.sending) == 0, nil
+}
+
+// hostWork reports whether the session's host carries work that dies with it, turn or no turn: background tasks, for
+// up to backgroundKeep, or scheduled work (scheduleKeeps). Told from the row's last activity, not the idle clock: that
+// one starts anew with Flow, and a stale count would hold a rebuild for another day at each restart.
+//
+// Scheduled work not read back yet after Flow's start (recoverScheduled) counts as some. A log that cannot be read
+// counts for backgroundKeep only, so it does not hold the image for ever.
+func (s *Service) hostWork(se Session) bool {
+	if over(se) {
+		return false // its host never runs again
+	}
+	recent := s.now().Sub(se.LastActivityAt) < backgroundKeep
+	if se.BackgroundTasks > 0 && recent || s.scheduleKeeps(se.ID) {
+		return true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, known := s.scheduled[se.ID]
+	return !known && (recent || s.recoverRetry[se.ID] == nil)
 }
 
 // idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a

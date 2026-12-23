@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -10,7 +11,7 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
-// quietRow is a plain idle session row of the rig's demo project.
+// quietRow is a plain idle session row of the rig's demo project, known to have nothing scheduled.
 func quietRow(t *testing.T, r *rig) string {
 	t.Helper()
 	id := store.NewID()
@@ -18,16 +19,21 @@ func quietRow(t *testing.T, r *rig) string {
 		Provider: "claude", Model: "m", Mode: "auto", Branch: "flow/q" + id, Status: "idle"}, nil); err != nil {
 		t.Fatal(err)
 	}
+	r.svc.knownNew(id)
 	return id
 }
 
-// Quiet is the sandbox auto-update's "nothing works": an open turn or a queued session says no, everything else
-// yes. Waiting on the owner, a schedule's keep, background tasks and archived sessions are no work; the look is at
-// the rows only, never the sandboxes area.
+// Quiet is the sandbox auto-update's "nothing works": an open turn, a queued session, background tasks and scheduled
+// work say no, everything else yes. Waiting on the owner and archived or ended sessions are no work; the look is at
+// the rows and the service's own state only, never the sandboxes area.
 func TestQuiet(t *testing.T) {
 	idle := string(event.SessionStatusIdle)
 	working := string(event.SessionStatusWorking)
 	two := 2
+	later := func(r *rig, d time.Duration) {
+		at := r.svc.now().Add(d)
+		r.svc.Now = func() time.Time { return at }
+	}
 	mirror := func(t *testing.T, r *rig, id string, m Mirror) {
 		t.Helper()
 		if err := r.svc.Store.ApplyMirror(t.Context(), id, m); err != nil {
@@ -61,11 +67,50 @@ func TestQuiet(t *testing.T) {
 		{"idle", true, func(t *testing.T, r *rig, id string) {
 			mirror(t, r, id, Mirror{Status: idle})
 		}},
-		{"background task only", true, func(t *testing.T, r *rig, id string) {
-			mirror(t, r, id, Mirror{Status: idle, Background: &two})
+		{"background task only", false, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: idle, Background: &two, At: r.svc.now()})
 		}},
-		{"schedule keep", true, func(t *testing.T, r *rig, id string) {
+		{"background task of a failed turn", false, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: string(event.SessionStatusFailed), Background: &two, At: r.svc.now()})
+		}},
+		{"stale background count", true, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: idle, Background: &two, At: r.svc.now()})
+			later(r, backgroundKeep)
+			r.svc.Touch(id) // the idle clock, which starts anew with Flow, does not count
+		}},
+		{"schedule keep", false, func(t *testing.T, r *rig, id string) {
 			r.svc.applySchedule(t.Context(), id, schedState{pending: true, at: r.svc.now()}, 0)
+		}},
+		{"schedule older than any it holds", true, func(t *testing.T, r *rig, id string) {
+			r.svc.applySchedule(t.Context(), id, schedState{pending: true, at: r.svc.now()}, 0)
+			later(r, scheduleExpiry)
+		}},
+		{"schedule not read back yet", false, func(_ *testing.T, r *rig, id string) {
+			r.svc.forgetSession(id)
+			later(r, 2*backgroundKeep)
+		}},
+		{"no running host after a restart", true, func(t *testing.T, r *rig, id string) {
+			r.svc.forgetSession(id)
+			r.svc.recoverScheduled(t.Context(), r.sb.api, id)
+		}},
+		{"unreadable log", false, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: idle, At: r.svc.now()})
+			r.svc.forgetSession(id)
+			r.svc.recoverRetry = map[string]*recoverBackoff{id: {wait: recoverRetryFirst}}
+		}},
+		{"unreadable log, quiet for a day", true, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: idle, At: r.svc.now()})
+			r.svc.forgetSession(id)
+			r.svc.recoverRetry = map[string]*recoverBackoff{id: {wait: recoverRetryFirst}}
+			later(r, backgroundKeep)
+		}},
+		{"ended session", true, func(t *testing.T, r *rig, id string) {
+			mirror(t, r, id, Mirror{Status: idle, Background: &two, At: r.svc.now()})
+			r.svc.forgetSession(id)
+			childOf(t, r, quietRow(t, r), id) // only a started session ends
+			if err := r.svc.Store.End(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
 		}},
 		{"archived working session", true, func(t *testing.T, r *rig, id string) {
 			mirror(t, r, id, Mirror{Status: working, TurnStarted: true})
@@ -89,6 +134,42 @@ func TestQuiet(t *testing.T) {
 				t.Errorf("Quiet = %t, %v; want %t", got, err, c.quiet)
 			}
 		})
+	}
+}
+
+// The work of a host that died without a word holds nothing: the idle pass finds the host gone, with the idle stop
+// off too. A running host's stays.
+func TestQuiet_deadHost(t *testing.T) {
+	r, now := idleRig(t)
+	r.svc.IdleStopAfter = 0
+	ctx := t.Context()
+	id := newSession(t, r)
+	two := 2
+	if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{Status: string(event.SessionStatusIdle), Background: &two,
+		At: *now}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.applySchedule(ctx, id, schedState{pending: true, at: *now}, 0)
+	quiet := func() bool {
+		t.Helper()
+		idlePass(t, r)
+		ok, err := r.svc.Quiet(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	quiet() // first sight: the clock starts
+	*now = now.Add(upgradeStopAfter)
+	if quiet() {
+		t.Error("quiet with the host running")
+	}
+	r.sb.api.KillUnit(id)
+	if !quiet() {
+		t.Error("not quiet with the host dead")
+	}
+	if se, err := r.svc.Store.Get(ctx, id); err != nil || se.BackgroundTasks != 0 {
+		t.Errorf("row %d background tasks, %v", se.BackgroundTasks, err)
 	}
 }
 
