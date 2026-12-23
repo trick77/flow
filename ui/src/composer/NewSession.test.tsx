@@ -1292,11 +1292,8 @@ describe("NewSession", () => {
         screen.queryByRole("button", { name: /^Permission mode/ }),
       ).toBeNull();
       expect(screen.getByText(c.specTools)).toBeInTheDocument();
-      // Every model that reads the plan, joined in a sentence.
-      expect(
-        screen.getByText("checked by DeepSeek Flash and MiMo-V2.6-Pro"),
-      ).toBeInTheDocument();
-      expect(who()).toHaveTextContent(/^Opus 5.5 writes the plan · checked by/);
+      // One model: no line says who does what.
+      expect(who()).toBeNull();
 
       fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
       const items = within(screen.getByRole("menu"))
@@ -1308,7 +1305,6 @@ describe("NewSession", () => {
       fireEvent.click(
         screen.getByRole("menuitemradio", { name: /Sonnet 5.5/ }),
       );
-      expect(screen.getByText("checked by DeepSeek Flash")).toBeInTheDocument();
 
       fireEvent.change(await specBox(), { target: { value: "Rate limits" } });
       const send = screen.getByRole("button", { name: specIn("riptide") });
@@ -1833,7 +1829,26 @@ describe("NewSession", () => {
     });
 
     it("starts the way the Build step picked, and says who does what", async () => {
-      serve(compCatalog);
+      const claude = compCatalog.providers[0];
+      serve({
+        ...compCatalog,
+        providers: [
+          {
+            ...claude,
+            compositions: [
+              {
+                ...claude.compositions![0],
+                subagents: [
+                  { name: "explorer", model: "claude-haiku-5-5" },
+                  { name: "implementer", model: "claude-haiku-5-5" },
+                  { name: "code-reviewer", model: "claude-opus-5-5" },
+                ],
+              },
+            ],
+          },
+          compCatalog.providers[1],
+        ],
+      });
       const props = view({
         sessions,
         specPick: { id: "limits", seq: 1, as: "orchestrated" },
@@ -1843,7 +1858,10 @@ describe("NewSession", () => {
           `Model: ${orchestrated}, Claude Code`,
         ),
       );
-      expect(who()).toHaveTextContent(/^Opus 5.5 orchestrates/);
+      // The explorer is left out: only a help.
+      expect(who()).toHaveTextContent(
+        "Opus 5.5 orchestrates · Haiku 5.5 builds · Opus 5.5 reviews the code",
+      );
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
@@ -1941,9 +1959,7 @@ describe("NewSession", () => {
           "Model: Opus 5.5, Claude Code",
         ),
       );
-      expect(who()).toHaveTextContent(
-        "Opus 5.5 builds · review, merge and release when you ask",
-      );
+      expect(who()).toBeNull();
       fireEvent.click(modelButton());
       fireEvent.click(screen.getByRole("menuitemradio", { name: /Fable 5.2/ }));
       expect(modelButton()).toHaveAccessibleName(

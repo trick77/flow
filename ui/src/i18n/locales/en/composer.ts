@@ -469,14 +469,11 @@ export const composer = {
   // An orchestrated build was asked for, and no composition can run.
   compositionNone:
     "No composition is available. Connect its agents in Settings, or pick one model and ask for the review yourself.",
-  // Under the pickers: which model does what in the session chosen.
+  // Under the pickers: which model does what in the orchestrated build chosen.
   whoOrchestrates: "{{model}} orchestrates",
   whoBuilds: "{{model}} builds",
   whoReviews: "{{model}} reviews the code",
   whoAccepts: "{{model}} checks acceptance",
-  whoOnRequest: "review, merge and release when you ask",
-  whoPlans: "{{model}} writes the plan",
-  whoChecksPlan: "checked by {{models}}",
   specQuestion: "What needs a spec in <name>{{project}}</name>?",
   specPlaceholder: "Describe what the spec should cover",
   specIn: "Write a spec in {{project}}",

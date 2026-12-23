@@ -228,7 +228,7 @@ What the owner changes on projects and the profile, and what tells the owner tha
   form shows; no report counts as room), whatever the stored defaults; a pick by hand stands over it. On an API key,
   which has no such limit, or without that model in the catalog the order above holds. A simple build from a Fable spec
   begins on Opus, any other on the spec's model; an orchestrated one on a composition by the order above, else the
-  first available. A line under the pickers names which model does what (`WhoDoes`).
+  first available. Under the pickers of an orchestrated build a line names which model does what (`WhoDoes`).
 
 ## Notifications
 

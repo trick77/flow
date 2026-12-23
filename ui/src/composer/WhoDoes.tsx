@@ -1,7 +1,6 @@
 import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, Provider } from "../api/types.gen";
-import { formatList } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { anyModelLabel, type Choice, modelLabel } from "./catalog";
 
@@ -13,37 +12,28 @@ const DOES = {
   "acceptance-reviewer": "whoAccepts",
 } as const;
 
-// WhoDoes says which model does what in the session the form would start.
+// WhoDoes says which model does what in the orchestrated build the form
+// would start; a session on one model gets no line.
 export function WhoDoes({
   catalog,
   choice,
-  spec,
 }: {
   catalog: AgentCatalog;
   choice: Choice;
-  spec: boolean;
 }) {
   const { t } = useTranslation("composer");
-  const { composition, model } = choice;
+  const { composition } = choice;
+  if (!composition) return null;
   const name = (r: { provider?: Provider; model: string }) =>
     r.provider
       ? modelLabel(catalog, r.provider, r.model)
       : anyModelLabel(catalog, r.model);
-  const parts: string[] = [];
-  if (composition) {
-    parts.push(t("whoOrchestrates", { model: name(composition.orchestrator) }));
-    for (const s of composition.subagents) {
-      if (s.name in DOES)
-        parts.push(t(DOES[s.name as keyof typeof DOES], { model: name(s) }));
-    }
-  } else if (spec) {
-    parts.push(t("whoPlans", { model: model.label }));
-    if (model.specReviewers?.length)
-      parts.push(
-        t("whoChecksPlan", { models: formatList(model.specReviewers) }),
-      );
-  } else {
-    parts.push(t("whoBuilds", { model: model.label }), t("whoOnRequest"));
+  const parts: string[] = [
+    t("whoOrchestrates", { model: name(composition.orchestrator) }),
+  ];
+  for (const s of composition.subagents) {
+    if (s.name in DOES)
+      parts.push(t(DOES[s.name as keyof typeof DOES], { model: name(s) }));
   }
   return (
     <p className="comp-note who-does">
