@@ -25,6 +25,28 @@ const ProbeHost = "probe.flow.invalid"
 // after 10 s, so a question holds it shorter. Only a shorter wait: a client sending it gains nothing.
 const InterceptHeader = "Flow-Intercepted"
 
+// Target is one connection's target as the proxy read it from the request: host normalized (NormalizeHost) and valid.
+type Target struct {
+	Host string
+	Port int
+	// Session is the id in Proxy-Authorization, "" for none; nobody checked it yet.
+	Session string
+	// Intercepted: flowd's interceptor sent it (InterceptHeader).
+	Intercepted bool
+}
+
+// Grant lets one connection go ahead: the checked addresses to dial, Own for a preview host (Proxy.Preview).
+type Grant struct {
+	Addrs []netip.Addr
+	Own   bool
+}
+
+// Decider answers whether a connection goes ahead and where to; a refusal is the error (refuse knows the texts). It
+// may hold the call while the owner is asked.
+type Decider interface {
+	Answer(ctx context.Context, t Target) (Grant, error)
+}
+
 // Proxy is the sandbox's way out: an explicit HTTP proxy (CONNECT and plain http) that takes connections only from
 // the sandbox's address, decides each target (Decide), checks where it resolves (Targets), dials exactly the checked
 // address and records the outcome. A client names its session in Proxy-Authorization's user, s-<session id> with an
@@ -32,6 +54,9 @@ const InterceptHeader = "Flow-Intercepted"
 type Proxy struct {
 	// Sandbox is the only source address served; any other connection is closed unanswered.
 	Sandbox netip.Addr
+	// Decider answers for each target; nil: the Proxy itself (Answer), with the fields below up to HoldIntercepted.
+	Decider Decider
+	// Targets checks each address once more right before it is dialed, whoever decided.
 	Targets Targets
 	// Policy is read per connection; nil: no rules, ModeOff.
 	Policy func() Policy
@@ -197,21 +222,35 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, ErrBadRequest)
 		return
 	}
-	origin := p.origin(r)
-	intercepted := r.Header.Get(InterceptHeader) != "" && origin.SessionID == ""
+	t := Target{Host: host, Port: n, Session: sessionOf(r.Header.Get("Proxy-Authorization")),
+		Intercepted: r.Header.Get(InterceptHeader) != ""}
 	r.Header.Del(InterceptHeader)
-	own := OwnPreview(p.Preview, host, n)
-	addrs, err := p.check(r.Context(), host, n, origin, intercepted, own)
+	var d Decider = p
+	if p.Decider != nil {
+		d = p.Decider
+	}
+	g, err := d.Answer(r.Context(), t)
 	if err != nil {
-		p.Log.Info("egress refused", "host", host, "port", n, "project", origin.ProjectID, "reason", err.Error())
 		refuse(w, err)
 		return
 	}
 	if r.Method == http.MethodConnect {
-		p.tunnel(w, r, addrs, port, own)
+		p.tunnel(w, r, g.Addrs, port, g.Own)
 		return
 	}
-	p.forward(w, r, addrs, port, own)
+	p.forward(w, r, g.Addrs, port, g.Own)
+}
+
+// Answer implements Decider with the Proxy's own rules, questions and target check.
+func (p *Proxy) Answer(ctx context.Context, t Target) (Grant, error) {
+	origin := p.origin(ctx, t.Session)
+	own := OwnPreview(p.Preview, t.Host, t.Port)
+	addrs, err := p.check(ctx, t.Host, t.Port, origin, t.Intercepted && origin.SessionID == "", own)
+	if err != nil {
+		p.Log.Info("egress refused", "host", t.Host, "port", t.Port, "project", origin.ProjectID, "reason", err.Error())
+		return Grant{}, err
+	}
+	return Grant{Addrs: addrs, Own: own}, nil
 }
 
 // OwnPreview reports a preview host the proxy lets through as Flow's own (Proxy.Preview, nil: none). Only the front
@@ -355,9 +394,8 @@ func (p *Proxy) dialAny(ctx context.Context, addrs []netip.Addr, port string, ow
 	return nil, last
 }
 
-// origin reads the session from Proxy-Authorization (Basic, user s-<id>) and looks its project up, cached.
-func (p *Proxy) origin(r *http.Request) Origin {
-	id := sessionOf(r.Header.Get("Proxy-Authorization"))
+// origin looks a session's project up, cached.
+func (p *Proxy) origin(ctx context.Context, id string) Origin {
 	if id == "" || p.Project == nil {
 		return Origin{}
 	}
@@ -367,7 +405,7 @@ func (p *Proxy) origin(r *http.Request) Origin {
 	if ok {
 		return Origin{SessionID: id, ProjectID: project}
 	}
-	project, known := p.Project(r.Context(), id)
+	project, known := p.Project(ctx, id)
 	if !known {
 		return Origin{}
 	}
