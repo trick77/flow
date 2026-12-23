@@ -2,8 +2,10 @@ package system
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -128,4 +130,39 @@ func TestSampler_prune(t *testing.T) {
 			t.Fatalf("rows after start = %v, want only the one not yet too old", ats(got))
 		}
 	})
+}
+
+// A Warm that runs out of time once is a bring-up still running and logs nothing; a second in a row is logged, once.
+// Any other failure is logged at once.
+func TestSampler_warmTimeout(t *testing.T) {
+	for name, tc := range map[string]struct {
+		errs []error // Warm's answer per sample
+		want []int   // warnings logged after each
+	}{
+		"in a row": {[]error{context.DeadlineExceeded, context.DeadlineExceeded, context.DeadlineExceeded},
+			[]int{0, 1, 1}},
+		"apart":   {[]error{context.DeadlineExceeded, sandboxes.ErrNotWarm, context.DeadlineExceeded}, []int{0, 0, 0}},
+		"another": {[]error{errors.New("no such instance")}, []int{1}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			db := openDB(t)
+			synctest.Test(t, func(t *testing.T) {
+				var logs strings.Builder
+				sb := &fakeSandbox{err: tc.errs[0]}
+				stop := start(&Sampler{Sandbox: sb, States: &fakeStates{}, Store: SQL{DB: db},
+					Log: slog.New(slog.NewTextHandler(&logs, nil))})
+				defer stop()
+				for i, want := range tc.want {
+					if got := strings.Count(logs.String(), "system sample failed"); got != want {
+						t.Errorf("after sample %d: %d warnings, want %d:\n%s", i+1, got, want, &logs)
+					}
+					if i+1 < len(tc.errs) {
+						sb.set(nil, tc.errs[i+1])
+						time.Sleep(DefaultEvery)
+						synctest.Wait()
+					}
+				}
+			})
+		})
+	}
 }

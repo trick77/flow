@@ -225,7 +225,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   or flowd's DNS and interception not running, or Flow's own public address not resolved yet: looked up before the
   proxy listens, retried every 30 s), `unknown` (sandbox not warm, no answer, timeout), `off` (switch off).
   Turning `proxy_down` or `not_locked` sends a system push note, once per bad state: a sandbox stop and start in
-  between (unknown) is no change, only a good state is. The lock itself is the host's
+  between (unknown) is no change, only a good state is. Flow's own stop (a deploy) is neither: the listener's end
+  with the server is not reported. The lock itself is the host's
   (`EGRESS_LOCK=1`, docs/deploy.md): the sandbox's address reaches nothing outside its subnet, DNS included.
 - **Missing bridge.** `docker network rm` deletes `flowbr0` even with the sandbox attached; it runs on, cut off,
   and Incus never re-attaches it. Flow checks the bridge's ports before every bring-up: bridge missing → the
