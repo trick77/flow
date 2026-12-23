@@ -179,6 +179,38 @@ describe("the spec view", () => {
     expect(side("Spec")).toBeChecked();
   });
 
+  it("is answered above the composer where the page is one column, the objections with it", async () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 1079px)",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    vi.mocked(api.replyPlan).mockResolvedValue(undefined);
+    const course: Course = {
+      ...waiting(1),
+      objections: [{ claim: "No limit is named" }],
+    };
+    const s = spec({ course });
+    mount(s, [...opened, proposed(3, "p1", PLAN)]);
+    await waitFor(() => expect(side("Spec")).toBeChecked());
+    const bar = await screen.findByRole("region", { name: "Next" });
+    expect(document.querySelector(".factory-dock")).toContainElement(bar);
+    expect(document.querySelectorAll(".factory-next-slot")).toHaveLength(1);
+    const claim = within(bar).getByText("No limit is named");
+    expect(claim).not.toBeVisible();
+    fireEvent.click(within(bar).getByRole("button", { name: "1 objection" }));
+    expect(claim).toBeVisible();
+    fireEvent.click(
+      await within(bar).findByRole("button", { name: "Approve" }),
+    );
+    expect(api.replyPlan).toHaveBeenCalledWith(s.id, "p1", {
+      decision: "approved",
+    });
+    // In the conversation the ask stands in the thread.
+    fireEvent.click(side("Conversation")!);
+    expect(screen.queryByRole("region", { name: "Next" })).toBeNull();
+  });
+
   it("stays in the conversation when a plan comes, and says on the switch that it waits", async () => {
     const s = spec({ status: "working", course: undefined });
     const { feed, now } = mount(s, opened);
