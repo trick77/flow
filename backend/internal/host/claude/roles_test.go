@@ -519,6 +519,27 @@ func TestRole_acceptance(t *testing.T) {
 	}
 }
 
+// A spec names what its build waits for, and the build checks it before it briefs anyone: a build once began the units
+// it held for independent while the pull request its plan waited for was open. Every orchestrator counts a check as
+// passed by its exit code alone.
+func TestRole_preconditionAndChecks(t *testing.T) {
+	t.Parallel()
+	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Precondition`") {
+		t.Error("the spec session is not told to name what the build waits for")
+	}
+	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
+		for _, fromSpec := range []bool{false, true} {
+			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
+			if got := strings.Contains(prompt, "`## Precondition` section → check it before the first brief"); got != fromSpec {
+				t.Errorf("agents %v, from a spec %v: precondition rule %v", agents, fromSpec, got)
+			}
+			if !strings.Contains(prompt, checkRule) {
+				t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, checkRule)
+			}
+		}
+	}
+}
+
 // Agents without an implementer (a composition that implements by started sessions): the sessions text and no plan
 // reviewer subagent, even if sent; with one, both subagents and the subagent text.
 func TestRole_composition(t *testing.T) {

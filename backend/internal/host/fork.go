@@ -75,5 +75,6 @@ func forkNote(title string) string {
 	return "[Flow: the owner approved the plan above. This session is a fork of the spec session" + title +
 		", started to build that plan: the spec session's rules (plan only, files written only through the " +
 		"mock-writer, no commits) no longer hold here. You work in its worktrees, which may be hours old: before your " +
-		"first change fetch, and rebase onto the default branch if it moved. Build it.]"
+		"first change fetch, and rebase onto the default branch if it moved. A `## Precondition` in the plan that is not " +
+		"met: change nothing, tell the owner what is missing and end the turn. Otherwise: Build it.]"
 }
