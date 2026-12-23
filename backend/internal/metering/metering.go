@@ -567,6 +567,9 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 	if err := r.turnModels(ctx, se, e, t, p); err != nil {
 		return err
 	}
+	if err := r.turnWork(ctx, se, e, p); err != nil {
+		return err
+	}
 	switch p.Outcome {
 	case event.TurnOutcomeError:
 		cls := firstOf(p.ErrorCode, "unknown")
@@ -616,6 +619,24 @@ func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t 
 	}
 	for i := range rows {
 		if err := r.Store.RecordTurnModel(ctx, rows[i]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// turnWork records one row per entry of the turn's work, keyed by its place there: a skipped entry (no model) leaves
+// a gap, so a re-read gives every other entry the same key. A failing insert is returned, as in turnModels.
+func (r *Recorder) turnWork(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
+	for i, w := range p.Work {
+		if w.Model == "" {
+			continue
+		}
+		if err := r.Store.RecordTurnWork(ctx, TurnWork{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+			ParentSessionID: se.ParentID, Seq: e.Seq, Idx: int64(i), Turn: e.Turn, At: w.At, Model: w.Model,
+			ParentTool: w.ParentTool, InputTokens: w.InputTokens, OutputTokens: w.OutputTokens,
+			CacheReadTokens: w.CacheReadTokens, CacheWriteTokens: w.CacheWriteTokens,
+			CacheWrite1hTokens: w.CacheWrite1hTokens, UnseenMs: w.UnseenMs, EndedAt: e.TS}); err != nil {
 			return err
 		}
 	}

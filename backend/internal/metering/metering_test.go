@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -103,7 +104,7 @@ func (r *rig) count(t *testing.T, table string) int {
 var ledgerTables = []string{"metering_turn_starts", "metering_turns", "metering_turn_models", "metering_status_changes",
 	"metering_waits", "metering_helper_calls", "metering_permission_requests",
 	"metering_permission_decisions", "metering_pull_requests", "metering_file_changes", "metering_subagent_starts",
-	"metering_subagents", "metering_commits", "metering_counters", "metering_limits"}
+	"metering_subagents", "metering_commits", "metering_counters", "metering_limits", "metering_turn_work"}
 
 func (r *rig) counts(t *testing.T) map[string]int {
 	t.Helper()
@@ -187,6 +188,81 @@ func mustTurnEvent(t *testing.T, seq int64, kind event.EventKind, payload any) e
 	e := mustEvent(t, demoSession, seq, kind, payload)
 	e.Turn = "t-1"
 	return e
+}
+
+// workRows are the ledger's work rows in order, the generated id and recorded_at left out.
+func (r *rig) workRows(t *testing.T) []TurnWork {
+	t.Helper()
+	rows, err := r.db.QueryContext(t.Context(), `SELECT session_id, project_id, parent_session_id, seq, idx, turn, at,
+		model, parent_tool, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens,
+		unseen_ms, ended_at FROM metering_turn_work ORDER BY seq, idx`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []TurnWork
+	for rows.Next() {
+		var w TurnWork
+		var at, ended string
+		if err := rows.Scan(&w.SessionID, &w.ProjectID, &w.ParentSessionID, &w.Seq, &w.Idx, &w.Turn, &at, &w.Model,
+			&w.ParentTool, &w.InputTokens, &w.OutputTokens, &w.CacheReadTokens, &w.CacheWriteTokens,
+			&w.CacheWrite1hTokens, &w.UnseenMs, &ended); err != nil {
+			t.Fatal(err)
+		}
+		w.At, w.EndedAt = store.Parse(at), store.Parse(ended)
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// Every entry of a turn's work is one row at its place in the list, once however often the event is handed on; an
+// entry without a model is skipped and the others keep their place.
+func TestObserve_turnWork(t *testing.T) {
+	at := ts("2026-12-01T10:00:00Z")
+	main := event.TurnWork{At: at, Model: "claude-opus-5-5", InputTokens: 1, OutputTokens: 2, CacheReadTokens: 3,
+		CacheWriteTokens: 5, CacheWrite1hTokens: 4}
+	sub := event.TurnWork{At: at.Add(time.Second), Model: "claude-haiku-4-5", ParentTool: "toolu_s1", InputTokens: 10,
+		OutputTokens: 20, CacheReadTokens: 30, CacheWriteTokens: 40}
+	unseen := event.TurnWork{At: at.Add(2 * time.Second), Model: "claude-opus-5-5", ParentTool: "toolu_s2",
+		UnseenMs: 61_000}
+	cases := []struct {
+		name string
+		work []event.TurnWork
+		idx  []int64 // the entries that become rows
+	}{
+		{"main thread, subagent, unseen", []event.TurnWork{main, sub, unseen}, []int64{0, 1, 2}},
+		{"entry without a model", []event.TurnWork{main, {At: at, InputTokens: 7}, unseen}, []int64{0, 2}},
+		{"no work", nil, nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, demoSession, "claude", "subscription_token")
+			parent := "parent-session"
+			r.se.ParentID = &parent
+			end := mustTurnEvent(t, 30, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+				DurationMs: 1000, Work: c.work})
+			var want []TurnWork
+			for _, i := range c.idx {
+				w := c.work[i]
+				want = append(want, TurnWork{SessionID: demoSession, ProjectID: "p1", ParentSessionID: &parent, Seq: 30,
+					Idx: i, Turn: "t-1", At: w.At, Model: w.Model, ParentTool: w.ParentTool, InputTokens: w.InputTokens,
+					OutputTokens: w.OutputTokens, CacheReadTokens: w.CacheReadTokens, CacheWriteTokens: w.CacheWriteTokens,
+					CacheWrite1hTokens: w.CacheWrite1hTokens, UnseenMs: w.UnseenMs, EndedAt: end.TS})
+			}
+			for _, pass := range []string{"first", "second"} {
+				r.feed(t, r.rec(), []event.Event{end})
+				if n := r.count(t, "metering_turns"); n != 1 {
+					t.Fatalf("%s pass: %d turns, want 1", pass, n)
+				}
+				if got := r.workRows(t); !reflect.DeepEqual(got, want) {
+					t.Errorf("%s pass: rows\n%+v\nwant\n%+v", pass, got, want)
+				}
+			}
+		})
+	}
 }
 
 // A subagent call is two rows, its start and its finish; the finish finds the open start by tool id, and handing
