@@ -23,7 +23,13 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 
 import { byteLength, MAX_LINE } from "./limits.js";
-import { commandParts, joinLines, shellWords } from "./shell.js";
+import {
+  commandParts,
+  commandTexts,
+  joinLines,
+  type Part,
+  shellWords,
+} from "./shell.js";
 import { obj, setTimer, str } from "./util.js";
 
 // GUARD_DEADLINE_MS: the host reads git in every worktree (bounded at 5 s)
@@ -233,14 +239,68 @@ export interface SimpleCommand {
   subst: boolean;
 }
 
-// simpleCommands reads the command's simple commands (commandParts), with
-// leading VAR=value words, shell keywords and wrappers with their options
-// skipped: name is the command word's basename (git by path is git), args the
-// words after it, quotes taken off. A part with no command word is left out.
-// A quoted separator may make a quoted command count, never hide a plain one.
+// QUOTING are the commands that take quoted text and stdin as data, never as
+// a command line to run, with the shell words that stand like one. A list of
+// those that do run it (a shell, eval, ssh, flock, tmux, …) has no end, so
+// every command not named here counts as one.
+const QUOTING: ReadonlySet<string> = new Set([
+  ..."grep egrep fgrep rg cat head tail wc sort uniq cut tr sed jq diff".split(
+    " ",
+  ),
+  ..."echo printf tee ls cd pwd test [ [[ true false : sleep mkdir".split(" "),
+  ..."export for case in esac fi done } python python3".split(" "),
+]);
+
+// QUOTING_GIT likewise for git's subcommands, QUOTING_GH for gh's groups:
+// `git rebase -x`, `git submodule foreach`, `git bisect run` and `gh alias`
+// run text.
+const QUOTING_GIT: ReadonlySet<string> = new Set(
+  "add blame branch checkout commit diff fetch grep log ls-files merge-base restore rev-list rev-parse show stash status switch tag".split(
+    " ",
+  ),
+);
+const QUOTING_GH: ReadonlySet<string> = new Set(
+  "api issue pr release repo run search workflow".split(" "),
+);
+
+// SEPARATORS is what commandParts splits at.
+const SEPARATORS = /[;&|\n()`]/;
+
+// quotes reports whether the simple command takes its text as data only.
+function quotes({ name, args }: SimpleCommand): boolean {
+  if (name === "gh") return QUOTING_GH.has(ghGroup(args) ?? "");
+  if (name !== "git") return QUOTING.has(name);
+  const g = gitSub(args);
+  if (g === undefined || !QUOTING_GIT.has(g.sub)) return false;
+  // `git -c alias.x='!…'` runs its value.
+  const own = args.slice(0, args.length - g.rest.length - 1);
+  return !own.some((w) => SEPARATORS.test(w));
+}
+
+// simpleCommands reads the command's simple commands as the shell does
+// (commandTexts), so a pattern or a message that only names a command is
+// none. That holds for a line of commands that take text as data (quotes);
+// one with any other command, or that does not read so, is split at every
+// separator too, quoted ones included (commandParts): a quoted command may
+// then count, a plain one never hides.
 export function simpleCommands(command: string): SimpleCommand[] {
+  const texts = commandTexts(command);
+  if (texts === undefined) return commandsOf(commandParts(command));
+  const out = commandsOf(texts.map((text) => ({ text, subst: false })));
+  // `env -S "…"` runs its value, which commandsOf skips as an option's.
+  const splits = texts.some((t) => /\benv\s[^]*-(\w*S|-split-string)/.test(t));
+  return !splits && out.every(quotes)
+    ? out
+    : [...out, ...commandsOf(commandParts(command))];
+}
+
+// commandsOf are the parts' commands, with leading VAR=value words, shell
+// keywords and wrappers with their options skipped: name is the command
+// word's basename (git by path is git), args the words after it, quotes taken
+// off. A part with no command word is left out.
+function commandsOf(parts: Part[]): SimpleCommand[] {
   const out: SimpleCommand[] = [];
-  for (const { text, subst } of commandParts(command)) {
+  for (const { text, subst } of parts) {
     const words = shellWords(text);
     let i = 0;
     for (;;) {
@@ -332,9 +392,7 @@ export function specGuardMatcher(): HookCallbackMatcher {
 // session's entry. A hook, not a permissions.deny rule: Claude Code's prefix
 // rules do not catch `git -C x reset --hard` or a wrapper. It stops a slip,
 // it is not a boundary: the same commands pass as past the spec guard (a
-// variable, `sh -c`, `eval`, an alias, a wrapper not in SPEC_WRAPPERS). A
-// quoted separator splits too (commandParts), so a quoted
-// `; git reset --hard` inside a commit message is refused as well.
+// variable, `sh -c`, `eval`, an alias, a wrapper not in SPEC_WRAPPERS).
 
 export const IRREVERSIBLE_REFUSED =
   "This git command cannot be undone (it wipes uncommitted work or stash entries other sessions may own): it is refused. Do it narrower (name the files, or the stash entry as stash@{n}), or ask the owner to run it in a terminal.";
