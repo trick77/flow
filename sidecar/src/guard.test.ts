@@ -263,6 +263,7 @@ describe("specGuardHook", () => {
     "git -c alias.x='!true; git push' log",
     "git rebase -x 'true; git push' main",
     "git submodule foreach 'true; git push'",
+    "cd x && /opt/flow/bin/flowd land 5",
     'echo "$(for f in a; do case $f in a) git push;; esac; done)"',
   ])("denies %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(true);

@@ -12,6 +12,9 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 )
 
+// LandNotMerged is the last line of a flowd land that merged nothing: behind a pipe its exit status is lost.
+const LandNotMerged = "flowd land: not merged"
+
 // Merge is what a command line does that the merge guard stops.
 type Merge struct {
 	// PRMerge: a gh pr merge; PR the pull request it names (0: none named, gh takes the branch's).
@@ -27,6 +30,9 @@ type Merge struct {
 	Bare bool
 	// NoVerify: a git push that skips the pre-push gate: --no-verify, or the hooks path moved for the call.
 	NoVerify bool
+	// Land: every merge in it is a flowd land (PRMerge too): the gate runs in the command itself, and HEAD may be
+	// another once it ended.
+	Land bool
 	// Method: how the gh pr merge merges, by its flag (merge, squash, rebase; "": none named).
 	Method string
 }
@@ -62,6 +68,7 @@ func shortMethod(w string) string {
 // matches.
 func Merging(command string, defaults []string) (Merge, bool) {
 	var m Merge
+	lands, others := false, false
 	for _, seg := range slices.Concat(adapterkit.Segments(command), hidden(command)) {
 		words := commandWords(seg)
 		if len(words) < 2 {
@@ -74,7 +81,7 @@ func Merging(command string, defaults []string) (Merge, bool) {
 			if c.group != "pr" || c.verb != "merge" || slices.Contains(c.flags, "--disable-auto") {
 				continue
 			}
-			m.PRMerge = true
+			m.PRMerge, others = true, true
 			for _, w := range c.flags {
 				if w == "--auto" {
 					m.Auto = true
@@ -97,8 +104,22 @@ func Merging(command string, defaults []string) (Merge, bool) {
 			m.NoVerify = m.NoVerify || slices.Contains(args, "--no-verify") || movesHooks(words)
 			m.DefaultPush = m.DefaultPush || pushesTo(args, defaults)
 			m.Bare = m.Bare || pushesHead(args)
+		case "flowd":
+			if words[1] != "land" {
+				continue
+			}
+			m.PRMerge, lands = true, true
+			m.Method = cmp.Or(m.Method, "rebase")
+			for _, w := range words[2:] {
+				if method := mergeMethods[w]; method != "" {
+					m.Method = method
+				} else if n, err := strconv.Atoi(strings.TrimPrefix(w, "#")); err == nil && n > 0 && m.PR == 0 {
+					m.PR = n
+				}
+			}
 		}
 	}
+	m.Land = lands && !others && !m.DefaultPush && !m.NoVerify
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
@@ -606,7 +627,8 @@ func flagValue(command string, names ...string) (string, bool) {
 // MovesGit reports whether a command line may have moved HEAD or a remote-tracking ref: a git command that does
 // (commit, rebase, reset, push), or a push or merge through a wrapper (make push, a script).
 func MovesGit(command string) bool {
-	return runsGit(command) || strings.Contains(command, "push") || strings.Contains(command, "merge")
+	return runsGit(command) || strings.Contains(command, "push") || strings.Contains(command, "merge") ||
+		strings.Contains(command, "flowd land")
 }
 
 // taskRunners run a named target: make push, npm run push.

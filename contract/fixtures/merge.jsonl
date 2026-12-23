@@ -68,4 +68,9 @@
 {"case":"gh of another repository viewed","command":"gh -R o/r pr view 5","defaults":["master"],"out":null}
 {"case":"tags only","command":"git push --tags","defaults":["master"],"out":null}
 {"case":"auto-merge turned off","command":"gh pr merge 12 --disable-auto","defaults":["master"],"out":null}
+{"case":"landed","command":"/opt/flow/bin/flowd land 41","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":41,"land":true}}
+{"case":"landed after a cd, squashed","command":"cd /w/s/ship && flowd land --squash '#7' 2>&1 | tail -5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"prMerge":true,"pr":7,"land":true}}
+{"case":"landed beside a plain merge","command":"gh pr merge 5; flowd land 6","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"landing only mentioned in quotes","command":"echo \"flowd land 5\"","defaults":["master"],"out":null}
+{"case":"another flowd command","command":"flowd mcp","defaults":["master"],"out":null}
 {"case":"a quoted flag value with a number","command":"gh pr merge --subject \"release 2 fixes\" 41","defaults":["master"],"out":{"prMerge":true,"pr":41}}

@@ -45,7 +45,7 @@ const TOO_LONG =
   "Flow's merge guard cannot check a command this long. Run the merge or push as a command of its own.";
 
 // mayMerge is the cheap prefilter: false only for a command that can name
-// neither `gh … merge` nor `git … push`. It must never be false for a command
+// none of `gh … merge`, `git … push` and `flowd land`. It must never be false for a command
 // the host's Merging reads as a merge (contract/fixtures/merge.jsonl), so the
 // words are looked for with quotes, backslashes and joined lines taken out too
 // (`git pu\⏎sh`, `git "push"`).
@@ -53,7 +53,8 @@ export function mayMerge(command: string): boolean {
   return [command, joinLines(command).replace(/["'\\]/g, "")].some(
     (c) =>
       (/\bgh\b/.test(c) && /\bmerge\b/.test(c)) ||
-      (/\bgit\b/.test(c) && /\bpush\b/.test(c)),
+      (/\bgit\b/.test(c) && /\bpush\b/.test(c)) ||
+      (/\bflowd\b/.test(c) && /\bland\b/.test(c)),
   );
 }
 
@@ -357,6 +358,7 @@ export function specRefuses(command: string): boolean {
       if (SPEC_GH.has(ghGroup(args) ?? "")) return true;
       continue;
     }
+    if (name === "flowd" && args[0] === "land") return true;
     if (name !== "git") continue;
     if (SPEC_GIT.has(gitSub(args)?.sub ?? "")) return true;
   }

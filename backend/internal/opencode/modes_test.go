@@ -133,7 +133,8 @@ func WantImplementerDenies() []Rule {
 			rules = append(rules, Rule{Action: "shell", Resource: pattern, Effect: "deny"})
 		}
 	}
-	return rules
+	return append(rules, Rule{Action: "shell", Resource: "flowd land *", Effect: "deny"},
+		Rule{Action: "shell", Resource: "*/flowd land *", Effect: "deny"})
 }
 
 // What cannot be taken back is denied in every list, after every shell rule that allows or asks: a later one would

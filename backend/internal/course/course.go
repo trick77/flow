@@ -343,6 +343,8 @@ type Fold struct {
 	others      []*other
 	self        map[string]bool
 	mergedHeads map[string]string
+	landed      map[string]*landing // merges by flowd land whose HEAD is still to be learnt, per repository
+	landFailed  map[string]bool     // calls whose flowd land said that it merged nothing
 	checked     map[string]string
 	lastCwd     string
 	cwdLost     bool              // the last call moved the shell where the log cannot tell
@@ -453,7 +455,8 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 	}
 	f.git = slices.Clone(git)
 	f.shellsSawGit(began)
-	f.bindKept(git)
+	f.bindKept(git, began)
+	f.bindLanded(git, began)
 	if f.headsMoved(git) {
 		f.cycleHeads = nil // a later reset back to the old commit is this cycle's own doing
 	}
@@ -465,7 +468,8 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 	}
 	git = f.gitOf(git, "") // the first repository's gate
 	for _, id := range []event.CourseStepId{event.CourseStepIdCodeReview, event.CourseStepIdMerge} {
-		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" {
+		if s := f.steps[id]; s.state == event.CourseStateDone && s.commit == "" &&
+			(id != event.CourseStepIdMerge || !began.Before(s.at)) { // a landing rebases before its merge
 			s.commit = headOf(git, f.head())
 		}
 	}
@@ -562,7 +566,7 @@ func New() *Fold {
 		ownRuns: map[string]bool{}, images: map[string]string{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{},
-		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
+		mergedHeads: map[string]string{}, landed: map[string]*landing{}, landFailed: map[string]bool{}, checked: map[string]string{}, pushRepos: map[string]string{},
 		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}, gates: map[string]gateRun{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -894,6 +898,7 @@ func (f *Fold) apply(e event.Event) {
 		f.turnModel, f.turnOpen = Model{p.Provider, p.Model}, true
 	case *event.TurnEnded:
 		f.turnOpen = false
+		clear(f.landed)
 		f.deploysGone()
 		f.acceptanceGone() // a check still open ended with its turn, unanswered
 		clear(f.reviewers)
@@ -968,7 +973,18 @@ func (f *Fold) apply(e event.Event) {
 			f.sessionEnded(p.Session, p.Outcome == event.ReportOutcomeFailed, at)
 			f.unitEnded(at)
 		}
+	case *event.GateStarted:
+		if p.Landing && p.Failed {
+			f.landFailed[p.ToolID] = true
+		}
 	case *event.CommitsAdded:
+		if l := f.landed[p.Repo]; l != nil {
+			// Without a git read: a rebase makes every commit of the branch new. Fewer, and they came after the merge.
+			if !l.bound && p.Count >= p.Ahead {
+				f.mergedHeads[p.Repo] = p.Head
+			}
+			delete(f.landed, p.Repo)
+		}
 		// A ship course's next cycle is new commits after the merge (an orchestrator's is a unit after it).
 		if f.ship && f.nextShip(p.Repo, p.Head, e.Turn) {
 			f.openCycle(mark{f.seq, at}, false, e.Turn)
@@ -1958,6 +1974,8 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	if ok && MovesGit(cmd) {
 		f.gitMoved = true
 	}
+	notMerged := f.landFailed[p.ToolID] || strings.Contains(p.Output, LandNotMerged)
+	delete(f.landFailed, p.ToolID)
 	if !ok || p.Status != event.ToolStatusOk {
 		return
 	}
@@ -1968,6 +1986,9 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 		f.pushFailed = false // a push through a wrapper (make push, a script) passed
 	}
 	m, found := f.mergingIn(git, cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output, false)
+	if m.Land && notMerged {
+		found, m = false, Merge{} // ok is a pipe's
+	}
 	// --auto only turns auto-merge on: the merge has not happened.
 	merges := (m.PRMerge && !m.Auto) || m.DefaultPush
 	// The HEAD a merge took is the one the command found, unless it committed that itself.
@@ -2012,12 +2033,15 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	if found && merges {
 		s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
 		s.pr, s.commit = m.PR, "" // from git (SawGit)
-		if launch != nil && !changesWork(cmd) {
+		if launch != nil && !changesWork(cmd) && !m.Land {
 			s.commit = headOf(f.gitOf(took, ""), "") // the next read may find a later one
 		}
 		f.keepGate(m, cmd, took, period{f.startOf(p.ToolID, at).at, at})
 		f.pullMerged(m, at)
 		f.mergedHeadOf("", took)
+		if m.Land {
+			f.landed[f.mainRepo()] = &landing{at: at}
+		}
 		own = s
 	}
 	// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
@@ -2319,7 +2343,9 @@ type keptGate struct {
 	// guessed is the push call the gate ran in when no git read named its commit (a replay): the log's last head may be
 	// older than the commit pushed, as a turn's commits are logged at its end. The run's record names it (ran).
 	guessed period
-	named   bool // a run's record named the commit
+	// after: only a git read begun then or later names the commit (a landing rebases while it runs).
+	after time.Time
+	named bool // a run's record named the commit
 }
 
 // period is a tool call's, from its start to its end.
@@ -2376,7 +2402,7 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, all []Git, pushed, 
 		head = f.head()
 	}
 	git := f.gitOf(all, repo)
-	if mg.DefaultPush && pushes(cmd) && !mg.NoVerify {
+	if mg.Land || mg.DefaultPush && pushes(cmd) && !mg.NoVerify {
 		// The push that is the merge ran the gate in its own call: done at that push's end. One that skipped it
 		// (--no-verify, a dry run) keeps no pass of its own: what git said decides, as for a gh pr merge.
 		switch g := gateStep(event.CourseStep{}, git); g.State {
@@ -2386,7 +2412,10 @@ func (f *Fold) keptGateOf(repo string, mg Merge, cmd string, all []Git, pushed, 
 			return &keptGate{state: event.CourseStateMissing}
 		}
 		k := &keptGate{state: event.CourseStateDone, commit: headOf(git, head), at: call.to}
-		if all == nil {
+		if mg.Land {
+			k.commit, k.after = "", call.to // it may have rebased: the next read tells the HEAD it merged (bindKept)
+		}
+		if all == nil || mg.Land {
 			k.guessed = call
 		}
 		return k
@@ -2425,12 +2454,12 @@ func (f *Fold) keepGate(mg Merge, cmd string, git []Git, call period) {
 
 // bindKept gives a kept gate that still has no commit one: the HEAD the first git read after its merge found, per
 // repository. From then on it holds for that HEAD alone.
-func (f *Fold) bindKept(git []Git) {
-	if k := f.gateKept; k != nil && k.commit == "" {
+func (f *Fold) bindKept(git []Git, began time.Time) {
+	if k := f.gateKept; k != nil && k.commit == "" && !began.Before(k.after) {
 		k.commit = headOf(f.gitOf(git, ""), "")
 	}
 	for _, o := range f.others {
-		if k := o.gateKept; k != nil && k.commit == "" {
+		if k := o.gateKept; k != nil && k.commit == "" && !began.Before(k.after) {
 			k.commit = headOf(f.gitOf(git, o.repo), "")
 		}
 	}
@@ -2486,10 +2515,22 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 		v.Missing = append(v.Missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, mine)
-	if m.NoVerify || (len(ahead(mine)) > 0 && gate.State != event.CourseStateDone && gate.State != event.CourseStateOff) {
+	if gateLacks(m, mine, gate.State) {
 		v.Missing = append(v.Missing, event.CourseStepIdGate)
 	}
 	return v
+}
+
+// gateLacks: the merge m lacks the gate, which stands at state for git. A flowd land runs it itself; without a hook to
+// run it (missing) it lacks it all the same.
+func gateLacks(m Merge, git []Git, state event.CourseState) bool {
+	if m.NoVerify {
+		return true
+	}
+	if len(ahead(git)) == 0 || state == event.CourseStateDone || state == event.CourseStateOff {
+		return false
+	}
+	return !m.Land || state == event.CourseStateMissing
 }
 
 // multi: the session knows another repository than its first (a worktree or clone of another, or one in the cycle).
