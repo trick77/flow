@@ -4116,7 +4116,7 @@ func shellResult(f *fakeServe, inbox, job, state string, exit *int) string {
 }
 
 // jobShellRig runs the recorded owner's turn of the background shell with its shell listed as a running job, and
-// checks the job is reported started once, at the call's success frame behind the call's own drafts, under that call,
+// checks the job is reported started once, at the call's success frame between the call's start and end, under that call,
 // and that the list read at the turn's end adds the title, before the turn's end.
 func jobShellRig(t *testing.T, f *fakeServe) *rig {
 	t.Helper()
@@ -4133,14 +4133,15 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 		t.Errorf("task.started %+v parent %q", s.raw, s.ev.ParentTool)
 	}
 	_, turns := turnStarts(t, evs)
-	var endSeq, callSeq, titleSeq int64
+	var endSeq, callSeq, callEnd, titleSeq int64
 	for _, e := range evs {
 		switch {
 		case e.Kind == event.KindTurnEnded:
 			endSeq = e.Seq
-		case (e.Kind == event.KindToolStarted || e.Kind == event.KindToolFinished) && e.Seq < s.ev.Seq &&
-			strings.Contains(string(e.Data), backgroundCall):
+		case e.Kind == event.KindToolStarted && strings.Contains(string(e.Data), backgroundCall):
 			callSeq = e.Seq
+		case e.Kind == event.KindToolFinished && strings.Contains(string(e.Data), backgroundCall):
+			callEnd = e.Seq
 		case e.Kind == event.KindTaskUpdated:
 			var u event.TaskUpdated
 			if err := json.Unmarshal(e.Data, &u); err != nil {
@@ -4153,8 +4154,8 @@ func jobShellRig(t *testing.T, f *fakeServe) *rig {
 			titleSeq = e.Seq
 		}
 	}
-	if callSeq == 0 {
-		t.Errorf("task.started at %d before its call's drafts: %v", s.ev.Seq, kinds(evs))
+	if callSeq == 0 || callSeq > s.ev.Seq || callEnd < s.ev.Seq {
+		t.Errorf("task.started at %d, want between its call's start and end: %v", s.ev.Seq, kinds(evs))
 	}
 	if s.ev.Turn != turns[0] || s.ev.Seq > endSeq {
 		t.Errorf("task.started in turn %q at %d, want in %q before its end at %d", s.ev.Turn, s.ev.Seq, turns[0], endSeq)
