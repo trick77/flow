@@ -18,11 +18,13 @@ import { usePlanReply } from "../timeline/usePlanReply";
 import { AcceptanceLine } from "./AcceptanceLine";
 import { Mark } from "./Dot";
 import {
+  deployOpen,
   firstRepo,
-  offState,
+  ownersStep,
   planVersion,
   pullOf,
   refused,
+  releasesOut,
   repoName,
   shownCurrent,
   staleCheck,
@@ -55,9 +57,7 @@ export interface Wait {
 // (the refusal card carries its buttons) and no message goes out. The plan
 // (plan: the newest, while open) waits whether the turn that proposed it
 // still runs or has ended; the other steps wait for the owner's next message
-// once no turn runs. A repo
-// without a pre-push hook has no gate to pass (off): the merge waits on
-// nothing else. A stale plan check (staleCheck) offers its further pass
+// once no turn runs (ownersStep). A stale plan check (staleCheck) offers its further pass
 // whatever the course waits on: its button stays off while the session works
 // (WaitLine's busy).
 export function waitOf(
@@ -78,48 +78,9 @@ export function waitOf(
   const at = asks.step;
   if (at.id === "mock_review" && at.state === "running")
     return { kind: "mockReview" };
-  // With several repositories: the gate and merge of the step's own.
-  const gate = stepOf(course, "gate", at.repo)?.state;
-  if (
-    at.id === "merge" &&
-    at.state === "pending" &&
-    (gate === "done" || gate === "off")
-  )
-    return { kind: "merge", repo: at.repo };
-  // A release the repository's CI cuts (ci, selfRelease) is never the owner's.
-  // One whose dispatched run failed is the owner's to ask again.
-  if (
-    at.id === "release" &&
-    (at.state === "pending" || at.state === "failed") &&
-    at.selfRelease !== true &&
-    stepOf(course, "merge", at.repo)?.state === "done"
-  )
-    return { kind: "release", repo: at.repo };
-  // The deploy once every release is out (one in CI keeps now() on the
-  // machine) and none runs; only while the server takes its word.
-  if (
-    at.id === "deploy" &&
-    at.state === "pending" &&
-    deployOpen(course) &&
-    course.deploy?.state !== "running" &&
-    releasesOut(course)
-  )
-    return { kind: "deploy" };
-  return undefined;
-}
-
-// deployOpen: the session is offered the deploy tool. A listed deploy step
-// alone is not enough: the server refuses a word through deploy (the whole
-// message) unless the session is deployable.
-function deployOpen(c: Course): boolean {
-  return c.deployable === true;
-}
-
-// releasesOut: every release of the cycle is out (one in CI is not yet).
-function releasesOut(c: Course): boolean {
-  return c.steps.every(
-    (s) => s.id !== "release" || s.state === "done" || offState(s.state),
-  );
+  const kind = ownersStep(course, at);
+  if (kind === undefined) return undefined;
+  return kind === "deploy" ? { kind } : { kind, repo: at.repo };
 }
 
 // deployOffered: the deploy the owner may ask for though nothing waits on
