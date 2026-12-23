@@ -317,9 +317,12 @@ owner turns notifications on for a device. It needs egress to those hosts on 443
 
 ## Decision model
 
-Optional. `LLMWIRE_OPENAI_API_KEY` lets OpenAI's Decisions API (`gpt-6-luna`) read the final reply of each turn (up to
-6000 characters, redacted), so a session whose reply leaves a decision to you shows "asks you"; without the key no
-session does, and the start-up log says `decision model off`.
+Optional. `LLMWIRE_OPENAI_API_KEY` lets OpenAI's Decisions API (`gpt-6-luna`) read two texts, redacted:
+- the final reply of a turn that ends with a question (up to 6000 characters): a session whose reply leaves a decision
+  to you shows "asks you", and its push says that it has a question;
+- the sentence a scheduled run reports: a run that left something undone says "Left open".
+
+Without the key neither happens, and the start-up log says `decision model off`.
 
 ## Previews
 

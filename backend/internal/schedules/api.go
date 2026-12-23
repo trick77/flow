@@ -78,6 +78,7 @@ func (a *API) fail(w http.ResponseWriter, err error) {
 func targetAPI(t TargetView) apitypes.ScheduleRunTarget {
 	out := apitypes.ScheduleRunTarget{ID: t.ID, ProjectName: t.ProjectName, SessionArchived: t.SessionArchived,
 		Status: apitypes.ScheduleTargetStatus(t.Status), Waiting: t.Waiting, Summary: t.Summary, Error: t.Error,
+		LeftOpen:  t.LeftOpen,
 		StartedAt: t.StartedAt, FinishedAt: t.FinishedAt, CostUSD: t.CostUSD}
 	if t.ProjectID != nil {
 		out.ProjectID = *t.ProjectID

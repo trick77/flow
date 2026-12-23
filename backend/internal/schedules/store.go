@@ -127,7 +127,7 @@ func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 
 const targetCols = `t.id, t.run_id, t.schedule_id, t.project_id, t.project_name, t.session_id, t.status,
 	t.reported_outcome, t.summary, t.error, t.started_at, t.waited_at, t.finished_at, t.duration_ms, t.cost_usd,
-	t.archive_pending, t.archive_tries, t.replacement, t.set_aside, t.acknowledged_at`
+	t.archive_pending, t.archive_tries, t.replacement, t.set_aside, t.left_open, t.acknowledged_at`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
@@ -136,7 +136,7 @@ func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var cost sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.RunID, &t.ScheduleID, &project, &t.ProjectName, &session, &t.Status, &t.ReportedOutcome,
 		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries,
-		&t.Replacement, &t.SetAside, &acked)
+		&t.Replacement, &t.SetAside, &t.LeftOpen, &acked)
 	t.WaitedAt = store.ParseNull(waited)
 	if project.Valid {
 		t.ProjectID = &project.String
@@ -527,15 +527,23 @@ func (s SQL) FailTarget(ctx context.Context, id, code string, at time.Time) (boo
 }
 
 // Report stores what the agent of the target's session reports of its run (an Outcome* constant and one sentence) on
-// the open target; a later report replaces it. A pending one is taken too: its session runs before StartTarget has
+// the open target; a later report replaces it, and with another sentence what was read in it (LeftOpen). A pending one is taken too: its session runs before StartTarget has
 // written it, and StartTarget leaves the report as it is. ErrNotFound for no such target and for one that ended.
 func (s SQL) Report(ctx context.Context, id, outcome, summary string) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET reported_outcome = ?, summary = ?
-		WHERE id = ? AND status IN ('pending', 'running')`, outcome, summary, id))
+	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET reported_outcome = ?, summary = ?,
+		left_open = left_open AND summary = ? WHERE id = ? AND status IN ('pending', 'running')`,
+		outcome, summary, summary, id))
 	if err == nil && !ok {
 		return fmt.Errorf("%w: open target %s", ErrNotFound, id)
 	}
 	return err
+}
+
+// LeftOpen records that something of the run stayed undone by summary, on the target while it is open and that is
+// still its sentence; it reports whether it did.
+func (s SQL) LeftOpen(ctx context.Context, id, summary string) (bool, error) {
+	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET left_open = 1
+		WHERE id = ? AND summary = ? AND status IN ('pending', 'running')`, id, summary))
 }
 
 // Final is how an open target ended.
@@ -554,6 +562,9 @@ type Final struct {
 	// Replaces: the target ends with a session the owner is shown, which takes the place of the ones before it
 	// (replaceEarlier). Never with StatusNothing.
 	Replaces bool
+	// Removed: the owner archived or deleted the session while the target was open; what it left undone (LeftOpen) is
+	// no news then.
+	Removed bool
 }
 
 // Finalize ends an open target, once: it reports whether it did, false for a target that already ended. A nothing
@@ -582,14 +593,16 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 	var ok bool
 	if f.SessionID == "" {
 		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
-			duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
-			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
+			duration_ms = ?, cost_usd = ?, archive_pending = ?, left_open = left_open AND ?
+			WHERE id = ? AND status = 'running'`,
+			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, !f.Removed, id))
 	} else {
 		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
-			duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
+			duration_ms = ?, cost_usd = ?, archive_pending = ?, left_open = left_open AND ?,
+			session_id = coalesce(session_id, ?),
 			started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending', 'running')`,
-			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
-			store.Format(f.At), id))
+			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, !f.Removed,
+			f.SessionID, store.Format(f.At), id))
 	}
 	if err != nil || !ok {
 		return false, err
@@ -659,15 +672,15 @@ func (s SQL) IncArchiveTries(ctx context.Context, id string) (int, error) {
 
 // FlipChanged makes a nothing target changed (its session held work after all, or could not be archived) and ends
 // the archiving; it reports whether it did. Its session stays, so it replaces the ones before it as a target that
-// ended changed does (replaceEarlier).
+// ended changed does (replaceEarlier). The owner may have seen it as nothing (LeftOpen); the session that stays is news.
 func (s SQL) FlipChanged(ctx context.Context, id string) (bool, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err := changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0
-		WHERE id = ? AND status = 'nothing'`, id))
+	ok, err := changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0,
+		acknowledged_at = NULL WHERE id = ? AND status = 'nothing'`, id))
 	if err != nil || !ok {
 		return false, err
 	}
@@ -684,9 +697,10 @@ func (s SQL) MarkSetAside(ctx context.Context, targetID string) error {
 }
 
 // needsAcknowledge selects what the owner cannot see anywhere else or has not seen on the schedule: a target that
-// failed before it had a session, and a changed one whose session Flow set aside. started_at tells, not session_id:
-// that one is NULL again once a session is deleted.
-const needsAcknowledge = `acknowledged_at IS NULL AND ((status = 'failed' AND started_at IS NULL) OR set_aside = 1)`
+// failed before it had a session, a changed one whose session Flow set aside, and a nothing one that left something
+// undone. started_at tells, not session_id: that one is NULL again once a session is deleted.
+const needsAcknowledge = `acknowledged_at IS NULL AND ((status = 'failed' AND started_at IS NULL) OR set_aside = 1
+	OR (status = 'nothing' AND left_open = 1))`
 
 // Acknowledge marks the schedule's targets that need the owner as seen by the owner.
 func (s SQL) Acknowledge(ctx context.Context, scheduleID string, at time.Time) error {

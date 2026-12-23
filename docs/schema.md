@@ -1095,6 +1095,7 @@ Go types:
 | `waited_at` | TEXT | yes |  |  |
 | `replacement` | TEXT | no | `''` |  |
 | `set_aside` | INTEGER | no | `0` |  |
+| `left_open` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1121,6 +1122,7 @@ Checks:
 - `CHECK (archive_pending IN (0, 1))`
 - `CHECK (replacement IN ('', 'pending', 'done'))`
 - `CHECK (set_aside IN (0, 1))`
+- `CHECK (left_open IN (0, 1))`
 
 ## schedule_runs
 
@@ -2112,6 +2114,7 @@ erDiagram
         TEXT waited_at
         TEXT replacement
         INTEGER set_aside
+        INTEGER left_open
     }
     schedule_runs {
         TEXT id PK

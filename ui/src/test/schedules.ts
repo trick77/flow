@@ -36,6 +36,7 @@ export const target = (
     status,
     waiting: false,
     summary: "",
+    leftOpen: false,
     error: "",
     startedAt: status === "pending" ? undefined : "2026-11-25T05:12:05Z",
     finishedAt:

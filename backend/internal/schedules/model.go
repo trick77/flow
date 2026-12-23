@@ -86,6 +86,9 @@ type Target struct {
 	Replacement string
 	// SetAside: Flow set the changed run's session aside; counted in unacknowledged until the owner acknowledges it.
 	SetAside bool
-	// AcknowledgedAt is when the owner saw a target that needs it (failed before it had a session, or set aside).
+	// LeftOpen: the decision model read in Summary that something of the run stayed undone.
+	LeftOpen bool
+	// AcknowledgedAt is when the owner saw a target that needs it (failed before it had a session, set aside, or
+	// nothing with LeftOpen).
 	AcknowledgedAt *time.Time
 }

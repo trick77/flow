@@ -85,7 +85,11 @@ type Service struct {
 	// Namer writes a schedule's name from its prompt (helper.Service.ScheduleName), ok false for none; nil: no helper
 	// model, a name the owner did not type stays the prompt's first line.
 	Namer func(ctx context.Context, scheduleID, prompt string) (name string, ok bool)
-	// Base ends at shutdown, before the database closes: the Namer's calls run on it. nil: context.Background.
+	// LeftOpen reads in the sentence an agent reported whether something of its run stayed undone
+	// (decisions.RunLeftOpen), with the probability of that; nil: no decision model, nobody reads it.
+	LeftOpen func(ctx context.Context, sessionID, projectID, summary string) (open bool, probability float64, err error)
+	// Base ends at shutdown, before the database closes: the Namer's and LeftOpen's calls run on it. nil:
+	// context.Background.
 	Base context.Context
 	// Cost is what a session cost so far (usage.SQL.SessionCost), nil when not known; nil: no cost is stored.
 	Cost func(ctx context.Context, sessionID string) (*float64, error)
@@ -109,9 +113,9 @@ type Service struct {
 	// counts as failed (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
 	RunMax time.Duration
 
-	// working holds RunSchedules started by GoSchedules and the Namer's calls (WaitSchedules waits for them).
+	// working holds RunSchedules started by GoSchedules and the background calls (WaitSchedules waits for them).
 	working sync.WaitGroup
-	// closing: WaitSchedules began, no Namer call is started any more. Under mu.
+	// closing: WaitSchedules began, no background call is started any more. Under mu.
 	closing bool
 	// loop is when RunSchedules looks, woken before its tick by a run the owner asked for.
 	loop runs.Loop
@@ -333,18 +337,7 @@ func (s *Service) askName(id, prompt string) {
 	if s.Namer == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.closing {
-		return
-	}
-	base := s.Base
-	if base == nil {
-		base = context.Background()
-	}
-	s.working.Go(func() {
-		ctx, cancel := context.WithTimeout(base, nameTimeout)
-		defer cancel()
+	s.background(nameTimeout, func(ctx context.Context) {
 		name, ok := s.Namer(ctx, id, prompt)
 		if ctx.Err() != nil || !ok {
 			return
@@ -362,6 +355,60 @@ func (s *Service) askName(id, prompt string) {
 		if applied {
 			s.publish(id)
 			s.syncTitles(ctx, id)
+		}
+	})
+}
+
+// background runs f beside the caller on a context that ends with Base and after timeout; WaitSchedules waits for it,
+// and once that began nothing is started.
+func (s *Service) background(timeout time.Duration, f func(ctx context.Context)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return
+	}
+	base := s.Base
+	if base == nil {
+		base = context.Background()
+	}
+	s.working.Go(func() {
+		ctx, cancel := context.WithTimeout(base, timeout)
+		defer cancel()
+		f(ctx)
+	})
+}
+
+// readTimeout bounds the reading of one report.
+const readTimeout = time.Minute
+
+// readReport has the decision model read in the background whether the sentence reported for t leaves something of the
+// run undone. A yes lands only while the target is open and that is still its sentence: neither the report nor the
+// run's end waits for it, and one that comes later is dropped, as is a failed call's. The probability is logged, to
+// check the model against the sentences.
+func (s *Service) readReport(sessionID string, t Target) {
+	if s.LeftOpen == nil || t.Summary == "" || t.LeftOpen { // the same sentence again, read already
+		return
+	}
+	project := ""
+	if t.ProjectID != nil {
+		project = *t.ProjectID
+	}
+	s.background(readTimeout, func(ctx context.Context) {
+		open, p, err := s.LeftOpen(ctx, sessionID, project, t.Summary)
+		stored := false
+		if err == nil && open {
+			stored, err = s.Store.LeftOpen(ctx, t.ID, t.Summary)
+		}
+		if err != nil {
+			if ctx.Err() == nil {
+				s.log().Warn("schedules: reading a run's report", "target", t.ID, "err", err)
+			}
+			return
+		}
+		s.log().Info("schedule report read", "target", t.ID, "session", sessionID, "left_open", open, "probability", p,
+			"stored", stored)
+		if stored {
+			s.publish(t.ScheduleID)
 		}
 	})
 }
@@ -710,6 +757,7 @@ func (s *Service) Report(ctx context.Context, sessionID, outcome, summary string
 	}
 	if t, err := s.Store.Target(ctx, *st.ScheduleTargetID); err == nil {
 		s.publish(t.ScheduleID)
+		s.readReport(sessionID, t)
 	}
 	return nil
 }
