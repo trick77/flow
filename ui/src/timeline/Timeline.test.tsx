@@ -1294,20 +1294,18 @@ describe("Timeline in time", () => {
     ].map((el) =>
       el.classList.contains("mk")
         ? "marker"
-        : el.classList.contains("res-old")
-          ? "result-line"
-          : el.classList.contains("res")
-            ? "result"
-            : el.classList.contains("trace")
-              ? "trace"
-              : el.classList.contains("after")
-                ? "after"
-                : el.classList.contains("u-msg")
-                  ? "user"
-                  : (el.getAttribute("data-testid") ?? ""),
+        : el.classList.contains("res")
+          ? "result"
+          : el.classList.contains("trace")
+            ? "trace"
+            : el.classList.contains("after")
+              ? "after"
+              : el.classList.contains("u-msg")
+                ? "user"
+                : (el.getAttribute("data-testid") ?? ""),
     );
 
-  it("lays the course out in time: a marker, the newest result in full, an older one as one line", () => {
+  it("lays the course out in time: a marker, the newest result, no older one", () => {
     const folded = foldEvents(
       stateOf([
         mk("message.user", go, { seq: 1 }),
@@ -1317,12 +1315,7 @@ describe("Timeline in time", () => {
       ]),
     );
     const { container } = show(folded);
-    expect(order(container)).toEqual([
-      "marker",
-      "user",
-      "result-line",
-      "result",
-    ]);
+    expect(order(container)).toEqual(["marker", "user", "result"]);
     expect(screen.getByText("Bern runs.")).toBeInTheDocument();
   });
 

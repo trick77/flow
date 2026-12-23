@@ -176,10 +176,11 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.
 - The session page is one timeline in time. In a spec session each pass of a step (`course.spans`) sets a marker where
-  it began: a divider with the step, its model, its fact and, once done, its stamp. A marker folds its section, the items
+  it began: a divider with its start, the step, its fact, what it took and its model, in the factory view's look: done is
+  grey, a colour says where to look (blue works, gold waits, red failed). A marker folds its section, the items
   up to the next marker; open by default are the newest one and those holding something from the owner's last word on.
-  A step's result stands where its pass made it, in full only as the step's newest. What waits on the owner leaves a
-  trace where it came and shows last. A course without spans (none begun, an older host) sets no markers.
+  Only a step's newest result shows, where its pass made it. What waits on the owner leaves a trace where it came and
+  shows last. A course without spans (none begun, an older host) sets no markers.
   Every other conversation has neither markers nor results: the talk, the tool groups and what waits on the owner. An
   orchestrator's steps show in its factory view; a session on one model gets no steps at all (owner's rule: guidance
   is the orchestrated mode's), though its ship course logs spans too.

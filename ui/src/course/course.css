@@ -1,8 +1,7 @@
 /* An orchestrator session's course: its markers and results in the stream
-   (Marks.tsx), a finished marker's stamp (StampMark.tsx), the line that waits on the
-   owner (WaitLine.tsx),
-   the composer's word on whom it waits and the refusal card (RefusalCard.tsx). Colours: done green, stale and
-   overridden sun, missing and refused red, running rain. */
+   (Marks.tsx), the line that waits on the owner (WaitLine.tsx), the composer's
+   word on whom it waits and the refusal card (RefusalCard.tsx). In the stream
+   done is grey: rain works, sun waits, red failed. */
 
 .cs-dot {
   display: grid;
@@ -75,98 +74,107 @@
   }
 }
 
-/* The course in the stream: a step's marker is a divider where its pass
-   began, folding its section; dot done green, running clay, waiting sun. */
+/* The course in the stream: a step's marker opens its section, in the columns
+   of the factory's run. Done is quiet, a colour says where to look. */
 .mk {
-  display: flex;
-  align-items: center;
-  gap: 10px;
+  --dot: 17px;
+  display: grid;
+  grid-template-columns: 8px 46px 116px minmax(0, 1fr) 46px 96px 12px;
+  gap: 0 12px;
+  align-items: baseline;
   width: 100%;
-  margin-top: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--color-border);
   color: var(--color-muted);
-  font-size: 0.75rem;
-  letter-spacing: 0.02em;
+  font-size: 0.8125rem;
+  line-height: 20px;
   text-align: left;
 }
+/* Folded sections close up to a list. */
+.mk[aria-expanded="false"] + .mk {
+  margin-top: -14px;
+}
 .mk-d {
-  flex: 0 0 auto;
+  align-self: start;
   width: 8px;
   height: 8px;
+  margin-top: calc(var(--dot) - 11px);
   border-radius: 50%;
-  background: var(--color-success);
+  background: #7a776f;
+}
+.mk-t {
+  font-size: 0.75rem;
+  color: var(--color-muted-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mk-t span {
+  display: block;
+}
+.mk b {
+  color: var(--color-ink-dim);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+.mk-f {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mk-took {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mk-m {
+  overflow: hidden;
+  max-width: 120px;
+  color: var(--color-muted-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mk:is(.run, .wait, .fail) {
+  --dot: 21px;
+  grid-template-columns: 8px 46px auto minmax(0, 1fr) 46px 96px 12px;
+  padding: 12px 0 8px;
+}
+.mk:is(.run, .wait, .fail) b {
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  line-height: 26px;
 }
 .mk.run .mk-d {
-  background: var(--color-accent-strong);
-  animation: cs-breathe 1.6s infinite;
+  background: var(--color-rain);
+  animation: cs-breathe 1.4s ease-in-out infinite;
+}
+.mk.run .mk-f {
+  color: var(--color-rain);
 }
 .mk.wait .mk-d {
   background: var(--color-sun);
 }
-/* A pass that never ended in a session that runs no more: an empty ring,
-   as a step still to come. */
+.mk.wait .mk-f {
+  color: var(--color-sun);
+}
+.mk.fail .mk-d {
+  background: var(--color-danger);
+}
+.mk.fail :is(b, .mk-f) {
+  color: var(--color-danger);
+}
 .mk.rest .mk-d {
   box-sizing: border-box;
   border: 1.25px solid var(--color-faint);
   background: none;
 }
-.mk b {
-  flex: 0 0 auto;
-  color: var(--color-ink-dim);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.mk.wait b {
-  color: var(--color-sun);
-}
-/* The model the pass ran on: right after the name, its separator the gap;
-   short of room the fact gives way, a long model id is cut at its cap. */
-.mk-m {
-  flex: none;
-  max-width: 40%;
-  margin-left: -10px;
-  overflow: hidden;
-  color: var(--color-muted-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mk-f {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-muted-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.mk::after {
-  content: "";
-  flex: 1 1 24px;
-  order: 5;
-  height: 1px;
-  background: var(--color-border);
-}
-/* When: a finished pass's stamp at its end and what it took, else its
-   start. */
-.mk-t {
-  display: inline-flex;
-  flex: 0 0 auto;
-  order: 6;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-muted-2);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-/* The marker's letter-spacing must not reach the stamp. */
-.mk-t .mk-stamp {
-  letter-spacing: normal;
+.mk:hover b {
+  color: var(--color-ink);
 }
 .mk-chev {
-  flex: 0 0 auto;
-  order: 7;
+  align-self: center;
   width: 7px;
   height: 7px;
-  margin: 0 4px 3px;
+  margin: 0 2px 3px;
   border: solid var(--color-faint);
   border-width: 0 1.5px 1.5px 0;
   transform: rotate(45deg);
@@ -176,46 +184,34 @@
   margin-bottom: 0;
   transform: rotate(-45deg);
 }
+/* A narrow stream, a phone's or beside the side panel: the fact below the
+   name, the model gives way. */
+@container tl (max-width: 580px) {
+  .mk,
+  .mk:is(.run, .wait, .fail) {
+    grid-template-columns: 8px 46px minmax(0, 1fr) auto 12px;
+    column-gap: 8px;
+  }
+  .mk-t {
+    grid-row: 1 / span 2;
+    grid-column: 2;
+  }
+  .mk-m {
+    display: none;
+  }
+  .mk-f {
+    grid-row: 2;
+    grid-column: 3 / -1;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .mk.run .mk-d {
     animation: none;
   }
 }
-
-/* ---- the stamp ------------------------------------------------------- */
-.mk-stamp {
-  display: inline-grid;
-  flex: 0 0 auto;
-  place-items: center;
-  min-width: 38px;
-  height: 15px;
-  padding: 0 4px;
-  border: 1px solid color-mix(in srgb, var(--color-success) 60%, transparent);
-  border-radius: 3px;
-  color: var(--color-success);
-  font: 400 0.625rem/13px var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  transform: rotate(-3deg);
-}
-.mk-stamp svg {
-  width: 10px;
-  height: 10px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* A step's result: the newest in full as a card, an earlier one a line. */
-.res {
-  padding: 16px 20px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-card);
-}
-.res-old {
-  padding: 10px 16px;
+/* A step's result, plain in the stream; what is done in it is quiet too. */
+.res .st-ok {
+  fill: #7a776f;
 }
 .res-h {
   display: flex;
@@ -227,26 +223,6 @@
   font-size: 0.9375rem;
   font-weight: 600;
 }
-/* A title with the model after it stays whole: the model gives way. */
-.res-h b:has(+ .res-m) {
-  flex: none;
-}
-.res-old .res-h b {
-  color: var(--color-muted);
-  font-weight: 500;
-}
-/* The step's model: right after the title, its separator the gap;
-   short of room it gives way first. */
-.res-m {
-  flex: 0 10 auto;
-  min-width: 0;
-  margin-left: -12px;
-  overflow: hidden;
-  color: var(--color-muted-2);
-  font-size: 0.8125rem;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .res-f {
   min-width: 0;
   margin-left: auto;
@@ -255,12 +231,6 @@
   font-size: 0.8125rem;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.res-t {
-  flex: 0 0 auto;
-  color: var(--color-muted-2);
-  font-size: 0.8125rem;
-  font-variant-numeric: tabular-nums;
 }
 .res-b {
   margin-top: 10px;

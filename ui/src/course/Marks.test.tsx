@@ -2,27 +2,11 @@ import { render, screen } from "@testing-library/react";
 
 import type { Course, CourseSpan, CourseStep } from "../api/types.gen";
 import { formatDayShort, formatTime } from "../i18n/format";
-import { course as en } from "../i18n/locales/en/course";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { ListedSession } from "../timeline/SessionLink";
 import { markState, ResultRow, StepMarker } from "./Marks";
 
-const item = (check: Partial<CourseStep>): ResultItem => {
-  const course: Course = {
-    steps: [{ id: "plan_check", state: "done", round: 1, ...check }],
-    objections: [{ claim: "a", pass: 1 }],
-  };
-  return {
-    type: "result",
-    key: "r1",
-    seq: 1,
-    step: "plan_check",
-    at: "2026-12-16T10:00:00Z",
-    course,
-  };
-};
-
-describe("StepMarker", () => {
+describe("a marker's state", () => {
   const looking: MarkerItem = {
     type: "marker",
     key: "m1",
@@ -51,7 +35,7 @@ describe("StepMarker", () => {
   };
 
   it("rests a pass that never ended in a frozen spec: no pulse, no running fact", () => {
-    expect(marker({})).toEqual({ cls: "mk run", fact: "awaiting your look" });
+    expect(marker({})).toEqual({ cls: "mk run", fact: "Awaiting your look" });
     expect(marker({ wait: true }).cls).toBe("mk wait");
     expect(marker({ rest: true })).toEqual({ cls: "mk rest", fact: "" });
   });
@@ -66,75 +50,139 @@ describe("StepMarker", () => {
 });
 
 describe("ResultRow", () => {
-  it("names the plan check's model after its title", () => {
-    render(
-      <ResultRow
-        item={item({ provider: "opencode", model: "deepseek/deepseek-v4" })}
-        full
-        sessionId="s1"
-      />,
+  const item = (objections: Course["objections"]): ResultItem => ({
+    type: "result",
+    key: "r1",
+    seq: 1,
+    step: "plan_check",
+    at: "2026-12-16T10:00:00Z",
+    course: {
+      steps: [{ id: "plan_check", state: "done", round: 1 }],
+      objections,
+    },
+  });
+
+  it("shows what the step produced, nothing where the marker says it all", () => {
+    const { rerender } = render(
+      <ResultRow item={item([{ claim: "No limit", pass: 1 }])} sessionId="s" />,
     );
-    const head = screen.getByRole("region", { name: "Plan check" });
-    expect(head.querySelector(".res-m")?.textContent).toBe(
-      " · deepseek/deepseek-v4",
+    expect(
+      screen.getByRole("region", { name: "Plan check" }),
+    ).toHaveTextContent("No limit");
+    const gone = item(undefined);
+    gone.course.steps = [];
+    rerender(<ResultRow item={gone} sessionId="s" />);
+    expect(screen.queryByRole("region")).toBeNull();
+  });
+});
+
+// A local time on today's date.
+const now = new Date();
+const todayAt = (h: number, m: number, s = 0) =>
+  new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, s);
+
+const marker = (
+  span: Partial<CourseSpan>,
+  step: Partial<CourseStep> = {},
+): MarkerItem => ({
+  type: "marker",
+  key: "m1",
+  seq: 1,
+  span: {
+    step: "plan_check",
+    seq: 1,
+    at: todayAt(7, 31).toISOString(),
+    ...span,
+  },
+  course: {
+    steps: [
+      { id: span.step ?? "plan_check", state: "running", round: 1, ...step },
+    ],
+  },
+});
+
+const show = (m: MarkerItem, o: { wait?: boolean; newest?: boolean } = {}) => {
+  const { container, unmount } = render(
+    <StepMarker
+      item={m}
+      open
+      wait={o.wait ?? false}
+      newest={o.newest ?? false}
+      onToggle={() => {}}
+    />,
+  );
+  const text = (cls: string) => container.querySelector(cls)?.textContent;
+  const out = {
+    cls: container.querySelector("button")?.className,
+    time: text(".mk-t"),
+    fact: text(".mk-f"),
+    took: text(".mk-took"),
+    model: text(".mk-m"),
+  };
+  unmount();
+  return out;
+};
+
+describe("StepMarker", () => {
+  const end = todayAt(7, 45).toISOString();
+
+  it("says when a pass began and, once ended, what it took", () => {
+    const start = formatTime(todayAt(7, 31));
+    expect(show(marker({}))).toMatchObject({ time: start, took: "" });
+    expect(show(marker({ end }))).toMatchObject({
+      cls: "mk done",
+      time: start,
+      took: "14m",
+    });
+    expect(
+      show(marker({ end: todayAt(7, 31, 38).toISOString() })).took,
+    ).toMatch(/38/);
+  });
+
+  it("puts the day over the time of a pass from another day", () => {
+    const at = new Date(2020, 2, 4, 9, 0);
+    expect(show(marker({ at: at.toISOString() })).time).toBe(
+      formatDayShort("2020-03-04") + formatTime(at),
     );
   });
 
-  it("names none for a check its host told no model of", () => {
-    render(<ResultRow item={item({})} full sessionId="s1" />);
-    expect(
-      screen
-        .getByRole("region", { name: "Plan check" })
-        .querySelector(".res-m"),
-    ).toBeNull();
+  it("names an ended plan by its version, no longer as a draft", () => {
+    const plan = { state: "running", version: 2 } as const;
+    expect(show(marker({ step: "plan" }, plan)).fact).toBe("Being drafted");
+    expect(show(marker({ step: "plan", end }, plan)).fact).toBe("v2");
+    // Approved: the marker is the one place in the stream that says so.
+    const done = { ...plan, state: "done", at: end } as const;
+    expect(show(marker({ step: "plan", end }, done)).fact).toBe(
+      `Approved ${formatTime(todayAt(7, 45))}`,
+    );
   });
 
-  it("names every step's model the same way", () => {
-    const fixes: ResultItem = {
-      type: "result",
-      key: "r2",
-      seq: 2,
-      step: "fixes",
-      at: "2026-12-16T10:00:00Z",
-      course: {
-        steps: [
-          {
-            id: "fixes",
-            state: "done",
-            round: 1,
-            count: 1,
-            provider: "claude",
-            model: "claude-sonnet-5-5",
-          },
-        ],
-      },
-    };
-    render(<ResultRow item={fixes} full={false} sessionId="s1" />);
+  it("is red only as the newest pass of a step that failed", () => {
+    for (const state of ["refused", "failed", "missing"] as const) {
+      const m = marker({ end }, { state });
+      expect(show(m, { newest: true }).cls).toBe("mk fail");
+      expect(show(m).cls).toBe("mk done");
+      expect(show(m, { newest: true, wait: true }).cls).toBe("mk wait");
+    }
+    expect(show(marker({ end }, { state: "done" }), { newest: true }).cls).toBe(
+      "mk done",
+    );
+  });
+
+  it("names the pass's model, none for a step no model runs", () => {
+    const model = "deepseek/deepseek-v4";
     expect(
-      screen.getByRole("region", { name: "Fix" }).querySelector(".res-m")
-        ?.textContent,
-    ).toBe(`${en.sm.sep}Sonnet 5.5`);
+      show(marker({ step: "fixes" }, { provider: "opencode", model })).model,
+    ).toBe(model);
+    expect(show(marker({ step: "gate" })).model).toBe("");
   });
 
   it("names a spec step's model from its listed spec session", () => {
-    const spec: ResultItem = {
-      type: "result",
-      key: "r3",
-      seq: 3,
-      step: "spec",
-      at: "2026-12-16T10:00:00Z",
-      course: {
-        steps: [
-          {
-            id: "spec",
-            state: "done",
-            round: 1,
-            spec: { sessionId: "sp1", title: "Plan" },
-          },
-        ],
-      },
-    };
-    render(
+    const m = marker(
+      { step: "spec", end },
+      { state: "done", spec: { sessionId: "sp1", title: "Plan" } },
+    );
+    const { container } = render(
       <ListedSession.Provider
         value={(id) =>
           id === "sp1"
@@ -147,126 +195,9 @@ describe("ResultRow", () => {
             : undefined
         }
       >
-        <ResultRow item={spec} full={false} sessionId="s1" />
+        <StepMarker item={m} open wait={false} newest onToggle={() => {}} />
       </ListedSession.Provider>,
     );
-    expect(
-      screen.getByRole("region", { name: "Spec" }).querySelector(".res-m")
-        ?.textContent,
-    ).toBe(`${en.sm.sep}Opus 5.5`);
-  });
-});
-
-// A local time on today's date.
-const now = new Date();
-const todayAt = (h: number, m: number) =>
-  new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
-
-const marker = (
-  span: Partial<CourseSpan>,
-  state: CourseStep["state"] = "running",
-): MarkerItem => ({
-  type: "marker",
-  key: "m1",
-  seq: 1,
-  span: {
-    step: "plan_check",
-    seq: 1,
-    at: todayAt(7, 31).toISOString(),
-    ...span,
-  },
-  course: { steps: [{ id: span.step ?? "plan_check", state, round: 1 }] },
-});
-
-const timeOfMarker = (m: MarkerItem, wait = false, newest = false) => {
-  const { container } = render(
-    <StepMarker
-      item={m}
-      open
-      wait={wait}
-      newest={newest}
-      onToggle={() => {}}
-    />,
-  );
-  return container.querySelector(".mk-t") as HTMLElement;
-};
-
-describe("StepMarker", () => {
-  it("stamps a finished pass with its end, then what it took", () => {
-    const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }));
-    const stamp = t.querySelector(".mk-stamp");
-    expect(stamp).toHaveTextContent(formatTime(todayAt(7, 45)));
-    expect(stamp?.nextElementSibling).toHaveTextContent("14m 00s");
-    expect(t).not.toHaveTextContent(formatTime(todayAt(7, 31)));
-  });
-
-  it("stamps a pass that ended on another day with that day", () => {
-    const end = new Date(2020, 2, 4, 9, 15);
-    const t = timeOfMarker(
-      marker({
-        at: new Date(2020, 2, 4, 9, 0).toISOString(),
-        end: end.toISOString(),
-      }),
-    );
-    const stamp = t.querySelector(".mk-stamp");
-    expect(stamp).toHaveTextContent(formatDayShort("2020-03-04"));
-    expect(stamp).not.toHaveTextContent(formatTime(end));
-  });
-
-  it("shows a running pass's bare start time", () => {
-    const t = timeOfMarker(marker({}));
-    expect(t.querySelector(".mk-stamp")).toBeNull();
-    expect(t.textContent).toBe(formatTime(todayAt(7, 31)));
-  });
-
-  it("names the pass's model after the step, none for a step no model runs", () => {
-    const at = (m: MarkerItem) => {
-      const { container, unmount } = render(
-        <StepMarker item={m} open wait={false} newest onToggle={() => {}} />,
-      );
-      const text = container.querySelector(".mk-m")?.textContent;
-      unmount();
-      return text;
-    };
-    const fixes = marker({ step: "fixes" });
-    fixes.course.steps[0] = {
-      ...fixes.course.steps[0],
-      provider: "opencode",
-      model: "deepseek/deepseek-v4",
-    };
-    expect(at(fixes)).toBe(`${en.sm.sep}deepseek/deepseek-v4`);
-    expect(at(marker({ step: "gate" }))).toBeUndefined();
-  });
-
-  it("stamps no done on the newest pass of a step that is not done", () => {
-    const end = todayAt(7, 45).toISOString();
-    for (const state of ["refused", "failed", "missing"] as const) {
-      const t = timeOfMarker(
-        marker({ step: "merge", end }, state),
-        false,
-        true,
-      );
-      expect(t.querySelector(".mk-stamp")).toBeNull();
-      expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
-    }
-  });
-
-  it("stamps the newest pass of a done step, an earlier one of any", () => {
-    const end = todayAt(7, 45).toISOString();
-    const done = timeOfMarker(marker({ end }, "done"), false, true);
-    expect(done.querySelector(".mk-stamp")).toHaveTextContent(
-      formatTime(todayAt(7, 45)),
-    );
-    const earlier = timeOfMarker(marker({ step: "gate", end }, "failed"));
-    expect(earlier.querySelector(".mk-stamp")).toHaveTextContent(
-      formatTime(todayAt(7, 45)),
-    );
-  });
-
-  it("shows no stamp while the pass waits on the owner", () => {
-    const t = timeOfMarker(marker({ end: todayAt(7, 45).toISOString() }), true);
-    expect(t.querySelector(".mk-stamp")).toBeNull();
-    // toHaveTextContent: the duration's spaces may be non-breaking.
-    expect(t).toHaveTextContent(`${formatTime(todayAt(7, 31))} · 14m 00s`);
+    expect(container.querySelector(".mk-m")).toHaveTextContent("Opus 5.5");
   });
 });

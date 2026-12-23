@@ -1,7 +1,7 @@
 import type { CourseStep } from "../api/types.gen";
 import "./course.css";
 
-// Dot is a step's mark: a check when stamped, a sign for what wants a look.
+// Dot is a step's mark: a check when done, a sign for what wants a look.
 export function Dot({ state }: { state: CourseStep["state"] }) {
   const glyph =
     state === "stale" || state === "overridden"
@@ -58,7 +58,7 @@ export function Mark({
     >
       {kind === "done" && (
         <>
-          <circle cx="8" cy="8" r="7" fill="#5fa97a" />
+          <circle className="st-ok" cx="8" cy="8" r="7" fill="#5fa97a" />
           <path
             d="M4.9 8.3l2.1 2.1 4.2-4.5"
             fill="none"
