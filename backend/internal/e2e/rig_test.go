@@ -1,8 +1,8 @@
 // Package e2e plays an orchestrated task through the real parts: the flowd host process, the sidecar, Claude Code and
 // git. Every other test replaces the part next to the one it checks, and what broke most often sat between two of them.
 //
-// BACKEND_E2E=fixed answers Claude Code from a script (no model, no cost). Unset: skipped, the push gate only compiles
-// it.
+// BACKEND_E2E=fixed answers Claude Code from a script (no model, no cost); BACKEND_E2E=real runs a small task on Opus
+// and costs money. Unset: skipped, the push gate only compiles it. docs/processes.md says when to run which.
 package e2e
 
 import (
@@ -23,6 +23,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/host"
+	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/hostproto"
 )
 
@@ -52,6 +53,8 @@ type rig struct {
 	node    string
 	log     string
 	spec    host.Spec
+	// credential is the variable a real run signs in with ("": the scripted model, which takes any).
+	credential string
 
 	cmd    *exec.Cmd
 	exited chan error
@@ -100,7 +103,7 @@ func bundledClaude(t *testing.T, sidecar string) string {
 	return bin
 }
 
-// init prepares a session on the scripted model at url; nothing runs yet. set changes its spec.
+// init prepares a session on the scripted model at url ("": real ones); nothing runs yet. set changes its spec.
 func (r *rig) init(t *testing.T, url string, set func(*rig)) {
 	t.Helper()
 	// Not t.TempDir: its path is too long for a unix socket on macOS.
@@ -129,14 +132,20 @@ func (r *rig) init(t *testing.T, url string, set func(*rig)) {
 	run(t, filepath.Join(root, "backend"), os.Environ(), "go", "build", "-o", r.flowd, "./cmd/flowd")
 	// The host drops ANTHROPIC_BASE_URL on purpose (claude.Env) and names the sandbox's own directories: the wrapper
 	// sets both behind it, so nothing in Flow opens for the test.
+	base, rules := "", "{}"
+	if url != "" {
+		base = "export ANTHROPIC_BASE_URL='" + url + "'\n"
+		// Auto mode's safety check runs on Anthropic's servers and never for another address: Claude Code then refuses
+		// what needs it. The scripts' own commands are allowed by rule instead, so a fixed run says nothing about the
+		// check.
+		rules = `{"permissions": {"allow": ["Bash(git add:*)", "Bash(git commit:*)", "Bash(git push:*)",` +
+			`"Bash(git tag:*)", "Bash(git fetch:*)", "Bash(git rebase:*)", "Bash(git -C:*)", "Skill(code-review)"]}}`
+	}
 	r.write("claude", "#!/bin/sh\n"+
-		"export ANTHROPIC_BASE_URL='"+url+"' CLAUDE_CONFIG_DIR='"+filepath.Join(dir, "config")+"'\n"+
+		base+"export CLAUDE_CONFIG_DIR='"+filepath.Join(dir, "config")+"'\n"+
 		"export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n"+
 		"exec '"+bundledClaude(t, r.sidecar)+"' \"$@\"\n", 0o700)
-	// Auto mode's safety check runs on Anthropic's servers and never for another address: Claude Code then refuses
-	// what needs it. The scripts' own commands are allowed by rule instead, so a fixed run says nothing about the check.
-	r.write("config/settings.json", `{"permissions": {"allow": ["Bash(git add:*)", "Bash(git commit:*)",`+
-		`"Bash(git push:*)", "Bash(git tag:*)", "Bash(git fetch:*)", "Bash(git rebase:*)", "Bash(git -C:*)", "Skill(code-review)"]}}`, 0o600)
+	r.write("config/settings.json", rules, 0o600)
 	r.write("settings.json", "{}", 0o600)
 	r.spec = host.Spec{Session: flowdproto.SessionSpec{ID: sessionID, Name: "e2e", Provider: event.ProviderClaude,
 		ClaudeAuth: event.ClaudeAuthAPIKey, Model: "opus", Mode: event.PermissionModeAuto},
@@ -153,11 +162,20 @@ func (r *rig) write(name, content string, perm os.FileMode) {
 	}
 }
 
-// env is the whole environment of the host and of the test's git: nothing of the developer's leaks in.
+// env is the whole environment of the host and of the test's git: nothing of the developer's leaks in but a real run's
+// credential and the proxy it goes through.
 func (r *rig) env() []string {
-	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(r.dir, "home"),
-		"TMPDIR=" + filepath.Join(r.dir, "tmp"), "LANG=C.UTF-8", "SHELL=/bin/sh", "ANTHROPIC_API_KEY=" + apiKey,
-		"NO_PROXY=127.0.0.1"}
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(r.dir, "home"),
+		"TMPDIR=" + filepath.Join(r.dir, "tmp"), "LANG=C.UTF-8", "SHELL=/bin/sh"}
+	if r.credential == "" {
+		return append(env, claude.APIKeyVar+"="+apiKey, "NO_PROXY=127.0.0.1")
+	}
+	for _, k := range []string{r.credential, "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "GIT_HTTP_PROXY_AUTHMETHOD", "NODE_USE_ENV_PROXY"} {
+		if v := os.Getenv(k); v != "" {
+			env = append(env, k+"="+v)
+		}
+	}
+	return env
 }
 
 // start starts the host on the session's log and connects to it.
