@@ -261,6 +261,8 @@ export const timeline = {
   rawTruncated: "Shortened: the start of the content only.",
   // A shell call the sandbox's load admission holds until there is room.
   toolHeld: "Waiting for free capacity (place {{n}})",
+  // A merge (flowd land) that waits behind other sessions' on the same files.
+  toolLanding: "Waiting to land (place {{n}})",
   // Permission card. The agent's own name comes from the common namespace.
   agentUnknown: "The agent",
   permissionTitle: {

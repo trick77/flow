@@ -493,6 +493,42 @@ func TestGate_heldCalls(t *testing.T) {
 	status(event.SessionStatusDone, "with a call outside any turn held")
 }
 
+// A landing's place is told for a call long finished too, since it waits in the background, and never changes the
+// status: the command runs.
+func TestGate_landing(t *testing.T) {
+	f := newFake()
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
+	_, _ = r.h.Command(send(t, "m1", "hi"))
+	<-f.got
+	f.out <- event.EventDraft{Kind: event.KindToolFinished, Data: []byte(`{"toolId":"t1","status":"ok"}`)}
+	r.waitKind(event.KindToolFinished, 1)
+	for id, u := range map[string]event.GateUpdate{
+		"l1": {State: event.GateStateQueued, Position: 2, ToolID: "t1", Landing: true},
+		"l2": {State: event.GateStateStarted, WaitedMs: 1500, ToolID: "t1", Landing: true, Failed: true},
+	} {
+		if _, err := r.h.Command(cmd(t, id, event.CmdGateUpdate, u)); err != nil {
+			t.Fatal(err)
+		}
+		if st := r.h.Hello(0).Status; st != event.SessionStatusWorking {
+			t.Errorf("status %s after %s", st, id)
+		}
+	}
+	var queued event.GateQueued
+	var started event.GateStarted
+	for _, e := range r.events() {
+		switch e.Kind {
+		case event.KindGateQueued:
+			_ = json.Unmarshal(e.Data, &queued)
+		case event.KindGateStarted:
+			_ = json.Unmarshal(e.Data, &started)
+		}
+	}
+	if queued != (event.GateQueued{ToolID: "t1", Position: 2, Landing: true}) ||
+		started != (event.GateStarted{ToolID: "t1", WaitedMs: 1500, Landing: true, Failed: true}) {
+		t.Errorf("logged %+v, %+v", queued, started)
+	}
+}
+
 // Request ids never repeat in a log, also across host restarts: Flow's reply command id is "reply-<requestId>", so a
 // repeated request id would make the new request's reply a duplicate of the old one, never answered.
 func TestReplay_idsStayUniqueAcrossRestarts(t *testing.T) {

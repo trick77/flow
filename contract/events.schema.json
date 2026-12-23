@@ -820,7 +820,8 @@
       "required": ["toolId", "position"],
       "properties": {
         "toolId": { "type": "string" },
-        "position": { "type": "integer", "description": "Its place in the queue; 1 runs next." }
+        "position": { "type": "integer", "description": "Its place in the queue; 1 runs next." },
+        "landing": { "type": "boolean", "description": "The call runs and waits to land its pull request behind other sessions' (flowd land), not for load." }
       }
     },
     "GateStarted": {
@@ -829,7 +830,9 @@
       "required": ["toolId", "waitedMs"],
       "properties": {
         "toolId": { "type": "string" },
-        "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." }
+        "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." },
+        "landing": { "type": "boolean", "description": "The wait was for its turn to land." },
+        "failed": { "type": "boolean", "description": "With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it)." }
       }
     },
     "NoticeLevel": { "type": "string", "enum": ["info", "warning", "error"] },
@@ -952,7 +955,9 @@
         "state": { "$ref": "#/$defs/GateState" },
         "toolId": { "type": "string" },
         "position": { "type": "integer" },
-        "waitedMs": { "type": "integer", "format": "int64" }
+        "waitedMs": { "type": "integer", "format": "int64" },
+        "landing": { "type": "boolean" },
+        "failed": { "type": "boolean" }
       }
     },
     "ChildStart": {

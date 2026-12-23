@@ -99,6 +99,11 @@ export interface ToolRow extends Placed {
   // in the queue, 1 runs next (gate.queued with its toolId, until its
   // gate.started or its end).
   held?: number;
+  // The call merges a pull request (flowd land) and waits behind other
+  // sessions' landings: its place, 1 lands next. It runs, often in the
+  // background with its call finished, so it says something only while the
+  // call or its task runs (landingPlace).
+  landing?: number;
   // Claude Code itself refused the call, and why.
   refused?: string;
   finished?: {
@@ -196,6 +201,13 @@ export function taskRuns(t: ToolTask | TaskRow | undefined): boolean {
   return t?.background === true && !t.ambient && t.status === undefined;
 }
 
+// landingPlace is the place of a call that still waits to land.
+export function landingPlace(row: ToolRow): number | undefined {
+  return row.finished === undefined || taskRuns(row.task)
+    ? row.landing
+    : undefined;
+}
+
 // isWorkflow: the task runs a workflow script.
 export function isWorkflow(t: ToolTask | TaskRow | undefined): boolean {
   return t?.taskType === WORKFLOW_TASK;
@@ -220,6 +232,8 @@ export interface BackgroundTask {
   startedAt?: string;
   // The newest task_progress: its last tool and summary.
   activity?: { tool?: string; text?: string };
+  // Its place while it waits to land (landingPlace).
+  landing?: number;
   toolUses?: number;
   // Its output can be read: task.started's output, else a shell or a Monitor
   // watch.
@@ -1013,6 +1027,8 @@ function backgroundTask(
   if (row.type === "tool" && row.agentType !== undefined) {
     t.agentType = row.agentType;
   }
+  const landing = row.type === "tool" ? landingPlace(row) : undefined;
+  if (landing !== undefined) t.landing = landing;
   return t;
 }
 
@@ -1104,7 +1120,7 @@ function createFolder(): Folder {
   const tools = new Map<string, ToolRow>();
   // Places of held calls whose tool.started is not logged yet: flowd and the
   // adapter write to the log apart, so a hold may come first.
-  const heldEarly = new Map<string, number>();
+  const heldEarly = new Map<string, Pick<ToolRow, "held" | "landing">>();
   // Subagents' texts on their subagent's row, by block id.
   const notes = new Map<string, NoteRow>();
   // Thinking rows by block id.
@@ -2054,7 +2070,7 @@ function createFolder(): Folder {
         stamp(row);
         const early = heldEarly.get(d.toolId);
         if (early !== undefined) {
-          row.held = early;
+          Object.assign(row, early);
           heldEarly.delete(d.toolId);
         }
         // The owner's command: a group of its own where it arrives, never
@@ -2419,10 +2435,18 @@ function createFolder(): Folder {
         break;
       case "gate.queued": {
         // A shell call the load admission holds: its own row says so, once
-        // it is there.
+        // it is there; one that waits to land runs already.
         const row = tools.get(e.data.toolId);
         if (!row) {
-          heldEarly.set(e.data.toolId, e.data.position);
+          heldEarly.set(
+            e.data.toolId,
+            e.data.landing
+              ? { landing: e.data.position }
+              : { held: e.data.position },
+          );
+        } else if (e.data.landing) {
+          row.landing = e.data.position;
+          touchRow(row);
         } else if (!row.finished) {
           row.held = e.data.position;
           touchRow(row);
@@ -2432,8 +2456,9 @@ function createFolder(): Folder {
       case "gate.started": {
         heldEarly.delete(e.data.toolId);
         const row = tools.get(e.data.toolId);
-        if (row?.held !== undefined) {
-          delete row.held;
+        const wait = e.data.landing ? "landing" : "held";
+        if (row?.[wait] !== undefined) {
+          delete row[wait];
           touchRow(row);
         }
         break;

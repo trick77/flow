@@ -906,6 +906,8 @@ export interface GateQueued {
   toolId: string;
   /** Its place in the queue; 1 runs next. */
   position: number;
+  /** The call runs and waits to land its pull request behind other sessions' (flowd land), not for load. */
+  landing?: boolean;
 }
 
 /** The held call was admitted. */
@@ -913,6 +915,10 @@ export interface GateStarted {
   toolId: string;
   /** How long the call was held. */
   waitedMs: number;
+  /** The wait was for its turn to land. */
+  landing?: boolean;
+  /** With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it). */
+  failed?: boolean;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -1058,6 +1064,8 @@ export interface GateUpdate {
   toolId: string;
   position?: number;
   waitedMs?: number;
+  landing?: boolean;
+  failed?: boolean;
 }
 
 export interface ChildStart {

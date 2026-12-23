@@ -112,6 +112,69 @@ function show(events: TypedEvent[]) {
   return view;
 }
 
+// A merge waits behind other sessions' (flowd land) in the background, its
+// call finished: its place shows until it is its turn or the task ends.
+describe("a landing's place", () => {
+  const place = (position: number, seq: number) =>
+    mk("gate.queued", { toolId: "call_1", position, landing: true }, { seq });
+  const waits = (n: number) => `Waiting to land (place ${n})`;
+
+  it("follows the queue on the call's row and on the live line", () => {
+    show([...jobTurn, place(2, 6), place(1, 7)]);
+    // The row and, since no turn runs, the line below the timeline.
+    expect(screen.getAllByText(waits(1))).toHaveLength(2);
+    expect(screen.queryByText(waits(2))).toBeNull();
+  });
+
+  it("is gone once it lands", () => {
+    show([
+      ...jobTurn,
+      place(1, 6),
+      mk(
+        "gate.started",
+        { toolId: "call_1", waitedMs: 1000, landing: true },
+        { seq: 7 },
+      ),
+    ]);
+    expect(screen.queryByText(waits(1))).toBeNull();
+    expect(screen.getByText("running in background")).toBeVisible();
+  });
+
+  it("is gone with a call that ended while it waited", () => {
+    const folded = foldEvents(
+      [
+        jobTurn[0],
+        jobTurn[1],
+        place(1, 3),
+        mk(
+          "tool.finished",
+          { toolId: "call_1", status: "interrupted" },
+          { seq: 4, turn: "t1" },
+        ),
+      ].reduce<StreamState>(
+        (acc, event) => reduceStream(acc, { type: "event", event }),
+        emptyStream,
+      ),
+    );
+    render(
+      <Timeline
+        sessionId="s1"
+        folded={folded}
+        working={true}
+        provider="opencode"
+      />,
+    );
+    expect(screen.queryByText(waits(1))).toBeNull();
+  });
+
+  it("shows in the open turn as what the call does", () => {
+    show([jobTurn[0], jobTurn[1], place(1, 3)]);
+    expect(screen.getAllByText(new RegExp("Waiting to land"))).not.toHaveLength(
+      0,
+    );
+  });
+});
+
 const stopButton = () => screen.queryByRole("button", { name: /^Stop / });
 
 describe("a background task's stop in the timeline", () => {

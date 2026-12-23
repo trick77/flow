@@ -548,6 +548,7 @@ export const composer = {
   // A started session's row opens its view.
   bgOpenSession: "Open {{name}}",
   // A shell or Monitor row opens its output in the popover.
+  bgLanding: "Waiting to land (place {{n}})",
   bgShowOutput: "Show output of {{name}}",
   bgBack: "Back to running tasks",
   bgOutputLabel: "Output of {{name}}",

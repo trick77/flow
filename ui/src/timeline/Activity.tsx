@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import {
   memo,
   useContext,
@@ -29,6 +30,7 @@ import {
   type ActivityRow,
   type FoldItem,
   isWorkflow,
+  landingPlace,
   type NoteRow,
   type RawRow,
   type TaskRow,
@@ -139,9 +141,14 @@ function ToolSummary({ row }: { row: ToolRow }) {
     const runs = taskRuns(task);
     // An ambient task without an end shows nothing.
     if (!task.status && !runs) return null;
+    const place = landingPlace(row);
     return (
       <Summary tone={tone}>
-        {runs ? t("taskRunning") : t("taskStatus.completed")}
+        {place !== undefined
+          ? t("toolLanding", { n: formatNumber(place) })
+          : runs
+            ? t("taskRunning")
+            : t("taskStatus.completed")}
       </Summary>
     );
   }
@@ -444,6 +451,21 @@ function Verb({ text, followed }: { text: string; followed: boolean }) {
   );
 }
 
+// waitText is what a running call waits for and its place there: room for its
+// load, or its turn to land. Undefined when it waits for nothing.
+export function waitText(
+  t: TFunction<"timeline">,
+  row: ToolRow,
+): string | undefined {
+  if (row.held !== undefined) {
+    return t("toolHeld", { n: formatNumber(row.held) });
+  }
+  if (row.landing !== undefined) {
+    return t("toolLanding", { n: formatNumber(row.landing) });
+  }
+  return undefined;
+}
+
 // ToolHead is a call's verb, running or done, and its target. A workflow
 // and the schedule tools say what they are in their own words.
 function ToolHead({
@@ -457,13 +479,11 @@ function ToolHead({
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
-  if (running && row.held !== undefined) {
+  const waits = running ? waitText(t, row) : undefined;
+  if (waits !== undefined) {
     return (
       <>
-        <Verb
-          text={t("toolHeld", { n: formatNumber(row.held) })}
-          followed={toolHasTarget(row, running)}
-        />
+        <Verb text={waits} followed={toolHasTarget(row, running)} />
         <ToolTarget row={row} running={running} plain={plain} />
       </>
     );
@@ -901,8 +921,10 @@ function CallRowView({
   // The verb says whether the call returned; the spinner whether its work,
   // a background task's included, goes on.
   const running = live && !row.finished;
-  // Held by the load admission: it waits, nothing runs yet.
-  const held = running && row.held !== undefined;
+  // Held by the load admission, or behind other landings: it waits.
+  const held =
+    live &&
+    ((running && row.held !== undefined) || landingPlace(row) !== undefined);
   const spin = live && rowRunning(row) && !held;
   const kind = knownKind(row.kind);
   const fin = row.finished;
@@ -968,7 +990,7 @@ function CallRowView({
       ) : (
         <span className="ttext">{head}</span>
       )}
-      {held ? null : running && row.startedAt !== undefined ? (
+      {held && running ? null : running && row.startedAt !== undefined ? (
         <ToolElapsed startedAt={row.startedAt} />
       ) : (
         <ToolSummary row={row} />

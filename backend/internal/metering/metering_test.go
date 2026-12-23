@@ -431,6 +431,7 @@ func TestObserve_rowsPerEvent(t *testing.T) {
 			Head: "3f9c2a1b7d4e5f60718293a4b5c6d7e8f9012345"}),
 		mustTurnEvent(t, 13, event.KindGateStarted, event.GateStarted{ToolID: "t1", WaitedMs: 90_000}),
 		mustTurnEvent(t, 14, event.KindGateStarted, event.GateStarted{ToolID: "t2"}), // no wait, no row
+		mustTurnEvent(t, 15, event.KindGateStarted, event.GateStarted{ToolID: "t3", WaitedMs: 90_000, Landing: true}),
 		mustTurnEvent(t, 30, event.KindToolFinished, event.ToolFinished{ToolID: "toolu_pr", Status: event.ToolStatusOk,
 			Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "dev/scener", Number: 212}}}),
 		mustEvent(t, demoSession, 40, event.KindFilesChanged, event.FilesChanged{Repo: "dev/scener",
