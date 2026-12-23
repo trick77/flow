@@ -33,7 +33,25 @@ export const factory = {
   // A mock's cost is in the plan's amount.
   costIn: "cost in {{step}}",
   total: "Total",
-  specStarts: "Approved, this build starts here",
+  // A plan's row: its approval has a row of its own.
+  proposed: "Proposed",
+  // The owner's fixed decisions, a row each between the steps: as given, and
+  // as still to give (…Word).
+  mockAccepted: "You accepted the mock",
+  mockWord: "Your word on the mock",
+  planApproved: "You approved the plan",
+  planApprovedIn: "You approved Plan v{{n}}",
+  planWord: "Your approval",
+  buildStarted: "Build started {{at}}",
+  goThrough: {
+    merge: "You said go through merge",
+    release: "You said go through release",
+    deploy: "You said go through deploy",
+  },
+  goWord: "Your go",
+  // A merge the owner let past the guard, the steps it lacked.
+  letThrough: "You let the merge through",
+  letThroughWithout: "You let the merge through without {{steps}}",
   models_one: "{{count}} model",
   models_other: "{{count}} models",
   pages_one: "{{count}} page",

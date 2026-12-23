@@ -25,11 +25,25 @@ import {
 import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
 import { MainSession, OpenSession, SessionLink } from "../timeline/SessionLink";
-import type { Money, PassLine, RunLine, RunModel, StepLine } from "./model";
+import {
+  waitRow,
+  type Decision,
+  type Money,
+  type PassLine,
+  type RunLine,
+  type RunModel,
+  type StepLine,
+} from "./model";
 
 export function moneyText(money: Money | undefined): string {
   if (!money) return "–";
-  const mark = money.atLeast ? "≥" : money.atMost ? "≤" : "";
+  const mark = money.atLeast
+    ? "≥"
+    : money.atMost
+      ? "≤"
+      : money.estimate
+        ? "≈"
+        : "";
   return `${mark}${formatUsd(money.usd)}`;
 }
 
@@ -228,10 +242,11 @@ function RunRow({
   const model = modelName(catalog, run.model);
 
   // A follow-up's cost is in its session's row. An unknown one shows nothing.
-  let amount: string | undefined;
-  if (run.cost && !run.followUp) amount = moneyText(run.cost);
-  else if (run.tokens !== undefined && !run.followUp)
-    amount = t("tokens", { n: formatCompact(run.tokens) });
+  const amount = run.cost && !run.followUp ? moneyText(run.cost) : undefined;
+  const tokens =
+    run.tokens !== undefined && !run.followUp
+      ? t("tokens", { n: formatCompact(run.tokens) })
+      : undefined;
 
   const startMs = Date.parse(run.at);
   const endAt =
@@ -283,7 +298,7 @@ function RunRow({
           </div>
         </div>
         <span className="tl-plain">
-          {[model, amount].filter(Boolean).join(SEP)}
+          {[model, amount, tokens].filter(Boolean).join(SEP)}
         </span>
       </div>
     </li>
@@ -306,26 +321,23 @@ function OwnRow({ own, model }: { own: Money; model: string | undefined }) {
   );
 }
 
-// useFact is what a step's row says under its name.
+// useFact is what a step's row says under its name. asked: the decision row
+// after it waits on the owner.
 function useFact(
   st: StepLine,
   course: Course | undefined,
   waits: boolean,
+  asked: boolean,
 ): string {
   const { t } = useTranslation("course");
   const { t: tf } = useTranslation("factory");
-  if (st.step.id === "spec") return tf("specStarts");
   if (st.breakdown)
     return st.step.state === "done" ? tf("done") : t("state.pending");
   if (st.unchecked !== undefined)
     return t("sm.checkNone", { v: formatNumber(st.unchecked) });
-  if (st.approvedUnchecked)
-    return t(
-      st.approvedUnchecked === "plan"
-        ? "sm.planNoCheck"
-        : "sm.planNoFurtherCheck",
-      { at: timeOf(st.step.at) },
-    );
+  // Its approval has a row of its own.
+  if (st.step.id === "plan" && (st.step.state === "done" || asked))
+    return tf("proposed");
   // Two names fit the line.
   if (st.files?.length)
     return st.files.length > 2
@@ -425,10 +437,91 @@ function newestRun(steps: readonly StepLine[]) {
   return newest;
 }
 
+// useDecided words a decision of the owner's: as given, or as still to give.
+function useDecided() {
+  const { t } = useTranslation("factory");
+  const name = useStepName();
+  return (d: Decision): string => {
+    switch (d.kind) {
+      case "mock":
+        return t(d.given ? "mockAccepted" : "mockWord");
+      case "plan":
+        if (!d.given) return t("planWord");
+        return d.version === undefined
+          ? t("planApproved")
+          : t("planApprovedIn", { n: formatNumber(d.version) });
+      case "go":
+        return d.given ? t(`goThrough.${d.through ?? "merge"}`) : t("goWord");
+      case "override": {
+        const steps = (d.missing ?? []).map((id) => name(id)).join(", ");
+        return steps ? t("letThroughWithout", { steps }) : t("letThrough");
+      }
+    }
+  };
+}
+
+// DecisionRow is a fixed decision of the owner's between the steps: a person
+// in place of the dot, no model and no cost.
+function DecisionRow({
+  st,
+  decision,
+  waits,
+  word,
+}: {
+  st: StepLine;
+  decision: Decision;
+  // The run waits on the owner for it.
+  waits: boolean;
+  word: ReactNode;
+}) {
+  const { t } = useTranslation("factory");
+  const { t: tc } = useTranslation("course");
+  const said = useDecided()(decision);
+  const listed = useListed();
+  const under = waits
+    ? t("waitingOnYou")
+    : decision.buildAt !== undefined
+      ? t("buildStarted", { at: timeOf(decision.buildAt) })
+      : undefined;
+  const state = decision.given ? "given" : waits ? "wait" : "coming";
+  return (
+    <li className={`tl-row dec ${state}`}>
+      <span className="tl-dot">
+        <Icon name="person" />
+      </span>
+      {st.at !== undefined ? (
+        <StepTime at={st.at} />
+      ) : (
+        <span className="tl-time" />
+      )}
+      <div className="tl-body">
+        <div className="tl-line">
+          <div className="tl-step">
+            {/* The spec session's link, only while it is there to open. */}
+            {listed(decision.specId) ? (
+              <SessionLink id={decision.specId} className="row-open">
+                {said}
+              </SessionLink>
+            ) : (
+              said
+            )}
+            {state === "coming" && (
+              <span className="sr-only">{tc("state.pending")}</span>
+            )}
+            {under !== undefined && <div className="s">{under}</div>}
+          </div>
+        </div>
+        {word}
+      </div>
+    </li>
+  );
+}
+
 function StepRow({
   course,
   st,
   waitKey,
+  asked,
   live,
   newest,
   word,
@@ -438,6 +531,8 @@ function StepRow({
   course: Course | undefined;
   st: StepLine;
   waitKey: string | undefined;
+  // The run waits on the owner's decision about this step, at its own row.
+  asked: boolean;
   // The run stands here and works, whatever the step's own state: a step is
   // pending until its first pass begins, well after the work on it.
   live: boolean;
@@ -454,9 +549,13 @@ function StepRow({
   const span = useSpan();
   const tag = useTag(st);
   const preparing = live && st.step.state === "pending";
-  const tone = preparing ? "run" : stepClass(st);
+  // A proposed plan runs on until it is approved: its own work is done.
+  const rests = asked && st.step.state === "running";
+  const tone = preparing ? "run" : rests ? "ok" : stepClass(st);
   const running =
-    preparing || st.step.state === "running" || st.step.state === "ci";
+    preparing ||
+    (st.step.state === "running" && !rests) ||
+    st.step.state === "ci";
   // A step stands open while it or a run of it works and until a later one has
   // runs of its own; with a failure in it for good (owner decision). The
   // owner's own fold holds, a closed one until the step starts again.
@@ -473,7 +572,7 @@ function StepRow({
     if (running && folded) setFolded(undefined);
   }
 
-  const stated = useFact(st, course, st.key === waitKey);
+  const stated = useFact(st, course, st.key === waitKey, asked);
   const fact =
     preparing && stated === t("state.pending")
       ? tf(st.breakdown ? "splitting" : "preparing")
@@ -487,7 +586,7 @@ function StepRow({
   ].filter((x) => x !== undefined);
   // Nor the state's word when the tag beside the name says it.
   const said =
-    notYet || (tag && fact === t(`state.${st.step.state}`))
+    notYet || st.costOnly || (tag && fact === t(`state.${st.step.state}`))
       ? undefined
       : sentence(fact);
   const meta = said !== undefined || rest.length > 0;
@@ -518,26 +617,11 @@ function StepRow({
           ),
       )
       .join(", ");
-  // The spec session's link, only while the session is there to open.
-  const mainOf = useContext(MainSession);
-  const spec =
-    st.step.spec &&
-    (mainOf === null || mainOf(st.step.spec.sessionId) !== undefined)
-      ? st.step.spec
-      : undefined;
 
   const line = (
     <>
       <div className="tl-step">
-        {spec ? (
-          <SessionLink id={spec.sessionId} className="row-open">
-            {name(st.step.id)}
-          </SessionLink>
-        ) : st.breakdown ? (
-          tf("breakdown")
-        ) : (
-          name(st.step.id, st.step.repo)
-        )}
+        {st.breakdown ? tf("breakdown") : name(st.step.id, st.step.repo)}
         {st.version !== undefined && (
           <span className="x">
             {t("st.version", { n: formatNumber(st.version) })}
@@ -625,17 +709,28 @@ function StepRow({
   );
 }
 
-// wordKey is the station that shows the orchestrator's latest word: where the
-// run stands (here), else the last one it came to. Undefined without one: the
-// word then stands under the stations.
+// wordKey is the station that shows the orchestrator's latest word: the row
+// the run waits on the owner at (waitRow), else where it stands (here; a mock's
+// review has the owner's row alone), else the last step it came to. Undefined
+// without one: the word then stands under the stations.
 export function wordKey(
   steps: readonly StepLine[],
   here: string | undefined,
+  waitAt?: string,
 ): string | undefined {
-  if (here !== undefined && steps.some((s) => s.key === here)) return here;
+  const row = (key: string | undefined) =>
+    key === undefined ? undefined : steps.find((s) => s.key === key);
+  const at =
+    row(waitAt) ??
+    row(here) ??
+    (here !== undefined
+      ? steps.find((s) => s.decision?.waits.includes(here))
+      : undefined);
+  if (at) return at.key;
   return steps
     .filter(
-      ({ step: { state } }) => !["pending", "off", "none"].includes(state),
+      ({ decision, step: { state } }) =>
+        !decision && !["pending", "off", "none"].includes(state),
     )
     .pop()?.key;
 }
@@ -667,7 +762,8 @@ export function Run({
   const { t } = useTranslation("factory");
   const { t: tc } = useTranslation("course");
   const orchestrationModel = modelName(catalog, run.orchestrating.model);
-  const wordNow = wordKey(run.steps, here);
+  const waitAt = waitRow(run.steps, waitKey);
+  const wordNow = wordKey(run.steps, here, waitAt);
   const [heldAt, setHeldAt] = useState(wordNow);
   const stay =
     hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
@@ -713,22 +809,33 @@ export function Run({
         <span>{t("run")}</span>
       </div>
       <ol className="tline">
-        {run.steps.map((st) => (
-          <StepRow
-            key={st.key}
-            course={course}
-            st={st}
-            waitKey={waitKey}
-            live={st.key === liveKey}
-            newest={
-              st.key === lastRun.key ||
-              (lastIn(st) > -Infinity && lastIn(st) >= lastRun.at)
-            }
-            word={st.key === wordAt ? word : undefined}
-            orchestrator={orchestrationModel}
-            catalog={catalog}
-          />
-        ))}
+        {run.steps.map((st) =>
+          st.decision ? (
+            <DecisionRow
+              key={st.key}
+              st={st}
+              decision={st.decision}
+              waits={st.key === waitAt}
+              word={st.key === wordAt ? word : undefined}
+            />
+          ) : (
+            <StepRow
+              key={st.key}
+              course={course}
+              st={st}
+              waitKey={waitAt}
+              asked={st.key === waitKey && st.key !== waitAt}
+              live={st.key === liveKey}
+              newest={
+                st.key === lastRun.key ||
+                (lastIn(st) > -Infinity && lastIn(st) >= lastRun.at)
+              }
+              word={st.key === wordAt ? word : undefined}
+              orchestrator={orchestrationModel}
+              catalog={catalog}
+            />
+          ),
+        )}
       </ol>
       {wordAt === undefined && word && <div className="word-off">{word}</div>}
       <div className="run-foot">

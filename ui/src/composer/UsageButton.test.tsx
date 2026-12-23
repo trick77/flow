@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   screen,
@@ -324,6 +325,42 @@ describe("UsageButton", () => {
     ).toBeInTheDocument();
     expect(within(dialog).getByText(en.usageRunningTurn)).toBeInTheDocument();
     expect(within(dialog).queryByText(en.usageEmpty)).toBeNull();
+  });
+
+  it("marks what a running turn cost so far as an estimate, the first turn's too", async () => {
+    const so = (costUsd: number) => ({
+      own: [],
+      subagents: [],
+      models: [{ provider: "claude", model: opus.model, costUsd }],
+      costUsd,
+    });
+    const work = { tools: 1 };
+    show(json(200, { ...none, open: so(0.4) }), true, work);
+    const dialog = open();
+    const hero = () => dialog.querySelector(".usage-hero-n");
+    await waitFor(() => expect(hero()).toHaveTextContent(/^≈\$0\.40$/));
+    cleanup();
+
+    const child = {
+      sessionId: "s2",
+      provider: "claude",
+      archived: false,
+      totals: none.totals,
+      models: [],
+      open: so(0.3),
+    };
+    const beside = { ...standard, open: so(0.5), started: [child] };
+    show(json(200, beside), true, work);
+    open();
+    await screen.findByText("≈$13.30");
+    // Opus 11 ended, 0.5 and 0.3 running; Haiku as reported.
+    const rows = document.querySelectorAll("button.usage-mrow .c");
+    expect([...rows].map((r) => r.textContent)).toEqual(["≈$11.80", "$1.00"]);
+    const sessions = document.querySelectorAll(".usage-xrow .c");
+    expect([...sessions].map((r) => r.textContent)).toEqual([
+      "≈$13.00",
+      "≈$0.30",
+    ]);
   });
 
   it("leaves the tokens out when no subagent reported any", async () => {

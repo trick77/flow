@@ -195,6 +195,55 @@
   border-color: var(--color-sun);
 }
 
+/* A decision of the owner's: a person on the rail in place of the dot, and no
+   right column. */
+.factory .tl-row.dec .tl-dot::after {
+  content: none;
+}
+
+.factory .tl-row.dec .tl-dot svg.i {
+  display: block;
+  width: 14px;
+  height: 14px;
+  stroke-width: 2.4;
+}
+
+.factory .tl-row.dec.given .tl-dot {
+  color: var(--color-success);
+}
+
+.factory .tl-row.dec.given .tl-step {
+  color: var(--color-ink-dim);
+}
+
+.factory .tl-row.dec.wait .tl-dot {
+  color: var(--color-sun);
+}
+
+.factory .tl-row.dec.wait .tl-dot svg.i {
+  fill: var(--color-sun-tint);
+}
+
+.factory .tl-row.dec.wait .tl-step {
+  color: var(--color-ink-bright);
+}
+
+.factory .tl-row.dec.wait .tl-step .s {
+  color: var(--color-sun);
+}
+
+.factory .tl-row.dec.coming .tl-dot {
+  color: var(--color-faint);
+}
+
+.factory .tl-row.dec.coming .tl-dot svg.i {
+  stroke-dasharray: 3 3.3;
+}
+
+.factory .tl-row.dec.coming .tl-step {
+  color: var(--color-muted);
+}
+
 .factory .ftag {
   margin-left: 6px;
   font-size: 0.75rem;

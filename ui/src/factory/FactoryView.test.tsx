@@ -6,11 +6,20 @@ import type {
   CourseStep,
   CourseStepId,
   SessionSummary,
+  SessionUsage,
 } from "../api/types.gen";
 import { formatDateTime, formatTime } from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { MainSession, OpenSession } from "../timeline/SessionLink";
 import { FactoryView, type FactoryViewProps } from "./FactoryView";
-import type { PassLine, RunModel, StepLine } from "./model";
+import {
+  decisionLine,
+  runModel,
+  type PassLine,
+  type RunModel,
+  type StepLine,
+} from "./model";
+import { planningOf, withPlanning } from "./planning";
 
 const now = new Date();
 const at = (h: number, m: number) =>
@@ -370,7 +379,7 @@ describe("FactoryView", () => {
     expect(
       within(plan).getByText(formatTime(new Date(at(13, 14)))),
     ).toBeInTheDocument();
-    expect(within(plan).getByText(/^Approved/)).toBeInTheDocument();
+    expect(within(plan).getByText(/^Proposed/)).toBeInTheDocument();
     expect(within(plan).getByText(/took 11m$/)).toBeInTheDocument();
     expect(within(plan).getByText("Fable 5.2")).toBeInTheDocument();
     expect(
@@ -799,7 +808,7 @@ describe("FactoryView", () => {
     expect(word().closest("li")).toBe(stepRow("Gate"));
   });
 
-  it("prints tokens, or the model alone, for a running placed subagent row", () => {
+  it("prints cost and tokens, or the model alone, for a running placed subagent row", () => {
     const run = builtRun();
     run.steps[1].runs = [
       {
@@ -810,6 +819,7 @@ describe("FactoryView", () => {
         state: "running",
         at: at(13, 25),
         tokens: 500,
+        cost: { usd: 0.3, atLeast: false, estimate: true },
       },
       {
         kind: "unit",
@@ -825,7 +835,10 @@ describe("FactoryView", () => {
     const withTokens = within(check)
       .getByText("plan-review")
       .closest("li.kid") as HTMLElement;
-    expect(within(withTokens).getByText(/500 tokens/)).toBeInTheDocument();
+    // The amount so far first.
+    expect(withTokens.querySelector(".tl-plain")?.textContent).toBe(
+      ["gpt-5.2-codex", "≈$0.30", "500 tokens"].join(SEP),
+    );
     const noTokens = within(check)
       .getByText("plan-review-2")
       .closest("li.kid") as HTMLElement;
@@ -1019,21 +1032,25 @@ describe("FactoryView", () => {
     });
   });
 
-  it("opens the spec session from the Spec station", () => {
+  it("opens the spec session from the plan's approval", () => {
     const run = builtRun();
     run.steps.unshift(
-      stepLine(
-        step("spec", "done", {
-          spec: { sessionId: "the-spec", title: "Target", version: 1 },
-        }),
-        { version: 1 },
+      decisionLine(
+        "spec",
+        {
+          kind: "plan",
+          given: true,
+          waits: [],
+          version: 1,
+          specId: "the-spec",
+        },
+        at(13, 0),
       ),
     );
     const onOpen = vi.fn();
     const { rerender } = render(view({ run }, onOpen));
-    const spec = stepRow("Spec");
-    expect(within(spec).getByText("v1")).toBeInTheDocument();
-    fireEvent.click(within(spec).getByRole("link", { name: "Spec" }));
+    const word = () => stepRow("You approved Plan v1");
+    fireEvent.click(within(word()).getByRole("link"));
     expect(onOpen).toHaveBeenCalledWith("the-spec");
     expect(within(stepRow("Gate")).queryByRole("link")).toBeNull();
 
@@ -1043,7 +1060,341 @@ describe("FactoryView", () => {
         {view({ run }, onOpen)}
       </MainSession.Provider>,
     );
-    expect(within(stepRow("Spec")).queryByRole("link")).toBeNull();
+    expect(within(word()).queryByRole("link")).toBeNull();
+  });
+
+  // The approved mock's scenarios, from the course and the ledger on.
+  describe("the owner's decisions and a running turn's cost", () => {
+    const totals = (costUsd?: number) => ({
+      turns: 1,
+      unreportedTurns: 0,
+      durationMs: 1,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+      costUsd,
+    });
+    const linked = [
+      {
+        sessionId: "the-spec",
+        provider: "claude" as const,
+        model: "claude-opus",
+        archived: false,
+        totals: totals(1.4),
+        models: [],
+      },
+    ];
+    const own = [
+      { at: at(10, 27), model: "claude-fable", costUsd: 0.42 },
+      { at: at(10, 35), model: "claude-fable", costUsd: 0.35 },
+    ];
+    const usage = (more: Partial<SessionUsage>): SessionUsage => ({
+      sessionId: "orch",
+      provider: "claude",
+      totals: totals(),
+      models: [],
+      helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
+      started: [],
+      linked,
+      turns: [],
+      ...more,
+    });
+    const open = usage({
+      open: {
+        own,
+        subagents: [{ toolId: "u1", costUsd: 2.1 }],
+        models: [],
+        costUsd: 3.05,
+      },
+    });
+    const ended = usage({
+      totals: totals(3.05),
+      turns: [
+        {
+          seq: 1,
+          turn: "t1",
+          startedAt: at(10, 26),
+          endedAt: at(10, 50),
+          durationMs: 1,
+          outcome: "ok",
+          provider: "claude",
+          model: "claude-fable",
+          effort: "high",
+          usage: totals().usage,
+          costUsd: 3.05,
+          models: [],
+          own,
+          subagents: [
+            {
+              toolId: "u1",
+              agentType: "implementer",
+              background: false,
+              startedAt: at(10, 28),
+              durationMs: 300_000,
+              status: "ok",
+              costUsd: 2.1,
+            },
+          ],
+        },
+      ],
+    });
+    const specSession = (mocked: boolean) =>
+      session({
+        id: "the-spec",
+        kind: "spec",
+        role: undefined,
+        builtBy: "orch",
+        course: {
+          steps: [
+            ...(mocked
+              ? [
+                  step("mock", "done", { at: at(10, 2) }),
+                  step("mock_review", "done", { at: at(10, 9) }),
+                ]
+              : []),
+            step("plan", "done", { at: at(10, 26), version: 1 }),
+            step("plan_check", "done", { at: at(10, 16), read: 1 }),
+          ],
+          spans: [
+            {
+              step: "plan",
+              seq: 3,
+              at: at(10, 17),
+              end: at(10, 26),
+            },
+          ],
+          ...(mocked && { mocks: [{ round: 1, file: "docs/a.html" }] }),
+        },
+      });
+    const build = (
+      ship: CourseStep["state"],
+      more: Partial<Course> = {},
+      gate: CourseStep = step("gate", "done", { at: at(10, 47) }),
+    ): SessionSummary =>
+      session({
+        course: {
+          steps: [
+            step("spec", "done", {
+              at: at(10, 27),
+              spec: { sessionId: "the-spec", title: "Target", version: 1 },
+            }),
+            step("units", "done"),
+            step("code_review", "done"),
+            gate,
+            step("merge", ship, ship === "done" ? { at: at(10, 53) } : {}),
+            step("deploy", ship, ship === "done" ? { at: at(10, 58) } : {}),
+          ],
+          spans: [
+            { step: "units", seq: 1, at: at(10, 28), end: at(10, 33) },
+            { step: "code_review", seq: 2, at: at(10, 34), end: at(10, 38) },
+          ],
+          units: [{ id: "u1", step: "units", state: "done", at: at(10, 28) }],
+          ...more,
+        },
+      });
+    const shown = (
+      s: SessionSummary,
+      u: SessionUsage,
+      now?: FactoryViewProps["now"],
+      mocked = false,
+    ) => {
+      const sessions = [s, specSession(mocked)];
+      const run = withPlanning(
+        runModel(s, [], u, new Map(), Date.parse(at(10, 40))),
+        planningOf(s, sessions),
+        sessions,
+        u,
+        Date.parse(at(10, 40)),
+      );
+      return view({ session: s, run, now });
+    };
+    const decisions = () => [
+      ...document.querySelectorAll<HTMLElement>(".tl-row.dec"),
+    ];
+    const names = () =>
+      [...document.querySelectorAll(".tline .tl-step")].map(
+        (el) => el.firstChild?.textContent,
+      );
+    const amounts = () =>
+      [...document.querySelectorAll(".tl-plain")]
+        .map((el) => el.textContent)
+        .filter((text) => text.includes("$"));
+
+    afterEach(() => {
+      const rows = decisions();
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        expect(row.querySelector(".tl-dot svg")).not.toBeNull();
+        expect(row.querySelector(".tl-plain")).toBeNull();
+      }
+      expect(names()).not.toContain("Spec");
+      expect(names()).not.toContain("Mock review");
+      expect(stepRow("Plan")).not.toHaveTextContent(/approved/i);
+    });
+
+    it("A: under way, the running turn's amounts are estimates", () => {
+      const now = {
+        mode: "work",
+        why: "working",
+        step: step("units", "running"),
+      } as const;
+      const { rerender } = render(shown(build("pending"), open, now));
+      expect(names()).toEqual([
+        "Plan check",
+        "Plan",
+        "You approved Plan v1",
+        "Breakdown",
+        "Build",
+        "run",
+        "Code review",
+        "Gate",
+        "Your go",
+        "Merge",
+        "Deploy",
+      ]);
+      const [plan, go] = decisions();
+      expect(plan).toHaveClass("given");
+      expect(plan).toHaveTextContent(
+        `Build started ${formatTime(new Date(at(10, 27)))}`,
+      );
+      expect(go).toHaveClass("coming");
+      expect(within(go).getByText("not yet")).toHaveClass("sr-only");
+      expect(go.querySelector(".tl-time")).toBeEmptyDOMElement();
+      expect(stepRow("Breakdown")).toHaveTextContent("≈$0.42");
+      expect(stepRow("Build")).toHaveTextContent("≈$2.10");
+      expect(stepRow("Code review")).toHaveTextContent("≈$0.35");
+      expect(stepRow("Plan").querySelector(".tl-plain")).toHaveTextContent(
+        /^\$1\.40$/,
+      );
+      const total = () =>
+        screen.getByText("Total").closest(".sumrow") as HTMLElement;
+      expect(total()).toHaveTextContent("≈$4.45");
+      expect(document.querySelector(".box-h")).toHaveTextContent(/^Run$/);
+
+      // The same rows, once the turn has ended.
+      const before = amounts();
+      rerender(shown(build("pending"), ended, now));
+      expect(amounts()).toEqual(before.map((text) => text.replace("≈", "")));
+      expect(total()).toHaveTextContent("$4.45");
+      expect(document.body).not.toHaveTextContent("≈");
+    });
+
+    it("B: waiting on the go, at its row with the word, not at the merge", () => {
+      const now = {
+        mode: "you",
+        why: "stopped",
+        step: step("merge", "pending"),
+      } as const;
+      const { rerender } = render(shown(build("pending"), ended, now));
+      const go = stepRow("Your go");
+      expect(go).toHaveClass("dec", "wait");
+      expect(go.querySelector(".s")).toHaveTextContent(/^Waiting on you$/);
+      expect(word().closest("li")).toBe(go);
+      expect(stepRow("Merge")).toHaveClass("skip");
+      expect(stepRow("Merge")).not.toHaveClass("you");
+
+      const said = build("pending", {
+        go: { through: "deploy" },
+        decisions: [{ kind: "go", at: at(10, 52), through: "deploy" }],
+      });
+      rerender(shown(said, ended, { ...now, mode: "work", why: "working" }));
+      expect(screen.queryByText("Your go")).toBeNull();
+      expect(stepRow("You said go through deploy")).toHaveClass("given");
+      expect(stepRow("Merge")).toHaveClass("run", "live");
+      expect(word().closest("li")).toBe(stepRow("Merge"));
+    });
+
+    it("C: shipped, the go stays before the merge", () => {
+      const s = build("done", {
+        decisions: [{ kind: "go", at: at(10, 52), through: "deploy" }],
+      });
+      render(shown(s, ended));
+      expect(names().slice(-4)).toEqual([
+        "Gate",
+        "You said go through deploy",
+        "Merge",
+        "Deploy",
+      ]);
+      const go = stepRow("You said go through deploy");
+      expect(go.querySelector(".tl-time")).toHaveTextContent(
+        formatTime(new Date(at(10, 52))),
+      );
+      expect(word().closest("li")).toBe(stepRow("Deploy"));
+    });
+
+    it("D: with a mock, and a merge let through", () => {
+      const s = build(
+        "done",
+        {
+          decisions: [{ kind: "override", at: at(10, 52), missing: ["gate"] }],
+        },
+        step("gate", "missing"),
+      );
+      render(shown(s, ended, undefined, true));
+      expect(names().slice(0, 5)).toEqual([
+        "Mock",
+        "You accepted the mock",
+        "Plan check",
+        "Plan",
+        "You approved Plan v1",
+      ]);
+      expect(names().slice(-4)).toEqual([
+        "Gate",
+        "You let the merge through without Gate",
+        "Merge",
+        "Deploy",
+      ]);
+      expect(stepRow("Mock")).toHaveTextContent("cost in Plan");
+    });
+  });
+
+  it("waits for the plan's approval at its own row, the plan proposed", () => {
+    const s = session({
+      course: {
+        steps: [step("plan", "running", { at: at(13, 0), version: 1 })],
+      },
+    });
+    const run = runModel(s, [], undefined, new Map(), Date.parse(at(13, 5)));
+    const now = {
+      mode: "you",
+      why: "plan",
+      step: step("plan", "running"),
+    } as const;
+    render(view({ session: s, run, now }));
+    expect(stepRow("Your approval")).toHaveClass("dec", "wait");
+    expect(word().closest("li")).toBe(stepRow("Your approval"));
+    expect(stepRow("Plan")).toHaveClass("ok");
+    expect(stepRow("Plan").querySelector(".s")).toHaveTextContent(/^Proposed/);
+  });
+
+  it("holds the word at the mock while the owner looks", () => {
+    const s = session({
+      course: {
+        steps: [
+          step("mock", "done", { at: at(13, 0) }),
+          step("mock_review", "running", { at: at(13, 1) }),
+          step("plan", "pending"),
+        ],
+      },
+    });
+    const run = runModel(s, [], undefined, new Map(), Date.parse(at(13, 5)));
+    const now = {
+      mode: "you",
+      why: "stopped",
+      step: step("mock_review", "running"),
+    } as const;
+    const { rerender } = render(view({ session: s, run, now }));
+    const look = () => stepRow("Your word on the mock");
+    expect(look()).toHaveClass("wait");
+    expect(word().closest("li")).toBe(look());
+
+    // The reply is on its way.
+    rerender(view({ session: s, run, now, sending: true }));
+    expect(look()).toHaveClass("coming");
+    expect(word().closest("li")).toBe(look());
   });
 
   it("renders the composer slot", () => {

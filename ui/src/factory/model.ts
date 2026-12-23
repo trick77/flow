@@ -1,6 +1,8 @@
 import type {
   Course,
   CourseEarlier,
+  CourseGoThrough,
+  CourseOwnerDecision,
   CoursePass,
   CourseSpan,
   CourseStep,
@@ -9,14 +11,15 @@ import type {
   Provider,
   SessionSummary,
   SessionUsage,
+  UsageOwnCall,
   UsageStarted,
   UsageSubagent,
-  UsageTotals,
   UsageTurn,
 } from "../api/types.gen";
-import { modelRows, money, others } from "../composer/usage";
+import { costOf, modelRows, money, others } from "../composer/usage";
 import {
   checkPass,
+  offState,
   planVersion,
   releaseOf,
   shownSteps,
@@ -32,11 +35,13 @@ import type { Folded, TimelineItem, ToolRow } from "../timeline/fold";
 // unpriced turn is in it (a lower bound, marked ≥). That a subagent's share
 // of a turn is an estimate is not marked: only clutter (owner decision).
 // atMost: another's share that is not known is in it (an upper bound, marked
-// ≤); never with atLeast.
+// ≤); never with atLeast. estimate: a running turn's work is in it, at list
+// rate (marked ≈ where neither bound is).
 export interface Money {
   usd: number;
   atLeast: boolean;
   atMost?: boolean;
+  estimate?: boolean;
 }
 
 // RunLine is a child session or a subagent unit under a step.
@@ -56,7 +61,7 @@ export interface RunLine {
   added?: number;
   removed?: number;
   cost?: Money;
-  // Live tokens of a running subagent, never with a cost.
+  // Live tokens of a running subagent.
   tokens?: number;
   // More work a message handed to a unit's session (followUps).
   followUp?: true;
@@ -96,6 +101,25 @@ export interface PassLine {
   files?: string[];
 }
 
+// Decision is a fixed decision of the owner's: the word on a mock, a plan's
+// approval, a go, a merge let through. One not given is waited on while the
+// run waits at one of its steps (waitRow), else still to come.
+export interface Decision {
+  kind: "mock" | "plan" | "go" | "override";
+  given: boolean;
+  // The keys of the steps that wait on the owner for it.
+  waits: string[];
+  // go: how far it goes.
+  through?: CourseGoThrough;
+  // override: what the merge lacked.
+  missing?: CourseStepId[];
+  // plan: the version approved, when the build of it began, and its spec
+  // session.
+  version?: number;
+  buildAt?: string;
+  specId?: string;
+}
+
 // StepLine is one step row of the run.
 export interface StepLine {
   step: CourseStep;
@@ -126,8 +150,10 @@ export interface StepLine {
   unchecked?: number;
   // A stale plan check's objections, of its last pass.
   objections?: number;
-  // A plan approved with no check at all, or in a version none read.
-  approvedUnchecked?: "plan" | "version";
+  // The planning's cost alone, its session not listed: no time, no fact.
+  costOnly?: boolean;
+  // A row of the owner's, no step: no model, no cost, no passes, no runs.
+  decision?: Decision;
   // No step of the course (breakdownLine): pending while it lasts, then done.
   breakdown?: boolean;
 }
@@ -376,6 +402,7 @@ function earlierCost(
 
   let sum: number | undefined;
   let atLeast = false;
+  let estimate = false as boolean;
   for (const turn of turns) {
     if (turn.costUsd !== undefined) sum = (sum ?? 0) + turn.costUsd;
     else atLeast = true;
@@ -384,8 +411,10 @@ function earlierCost(
   const addSession = (u: UsageStarted | undefined) => {
     if (!u) return;
     counted.add(u.sessionId);
-    if (u.totals.costUsd !== undefined) sum = (sum ?? 0) + u.totals.costUsd;
-    if (u.totals.unreportedTurns > 0) atLeast = true;
+    const { total, lowerBound, estimate: open } = costOf(u);
+    if (total !== undefined) sum = (sum ?? 0) + total;
+    if (lowerBound) atLeast = true;
+    if (open) estimate = true;
   };
   for (const s of started) {
     if (sessionIds.has(s.id) && usageStarted.has(s.id))
@@ -396,7 +425,9 @@ function earlierCost(
     addSession(u);
   }
   const cost: Money | undefined =
-    sum !== undefined ? { usd: sum, atLeast } : undefined;
+    sum !== undefined
+      ? { usd: sum, atLeast, ...(estimate && { estimate }) }
+      : undefined;
   return {
     ...(cost !== undefined && { cost }),
     sessionIds,
@@ -404,13 +435,27 @@ function earlierCost(
   };
 }
 
-function sessionCost(u: UsageStarted | undefined): Money | undefined {
-  if (!u || u.totals.costUsd === undefined) return undefined;
-  return {
-    usd: u.totals.costUsd,
-    atLeast: u.totals.unreportedTurns > 0,
-  };
+// asMoney is a cost popover's figure as the factory view's.
+function asMoney({
+  total,
+  lowerBound,
+  estimate,
+}: ReturnType<typeof money>): Money | undefined {
+  return total === undefined
+    ? undefined
+    : { usd: total, atLeast: lowerBound, ...(estimate && { estimate }) };
 }
+
+function sessionCost(u: Spent | undefined): Money | undefined {
+  return u && asMoney(costOf(u));
+}
+
+// openCost is a call's estimated share of the running turn.
+const openCost = (usd: number): Money => ({
+  usd,
+  atLeast: false,
+  estimate: true,
+});
 
 function sessionState(status: SessionSummary["status"]): RunLine["state"] {
   if (
@@ -526,19 +571,22 @@ function unitSessionRun(
 }
 
 // unitSubagentRun is a unit run as a subagent call: its cost is the estimated
-// share of its finished call; while it runs, its live tokens instead.
+// share of its finished call, or what it cost so far in the running turn
+// (open); while it runs, its live tokens too.
 function unitSubagentRun(
   unit: CourseUnit,
   step: CourseStep,
   subagent: UsageSubagent | undefined,
   live: ReadonlyMap<string, LiveAgent>,
+  open: number | undefined,
 ): RunLine {
   const running = unit.state === "running";
   const tokens = running ? live.get(unit.id)?.tokens : undefined;
-  const cost =
-    !running && subagent?.costUsd !== undefined
-      ? { usd: subagent.costUsd, atLeast: false }
-      : undefined;
+  const ended = running ? undefined : subagent?.costUsd;
+  const cost = sumCosts([
+    ...(ended !== undefined ? [{ usd: ended, atLeast: false }] : []),
+    ...(open !== undefined ? [openCost(open)] : []),
+  ]);
   const title = unit.title ?? (subagent?.agentType || undefined);
   const model = step.model || undefined;
   return {
@@ -722,27 +770,29 @@ function breakdownLine(
   };
 }
 
-export function sumTotals(all: readonly UsageTotals[]): Money | undefined {
-  let sum: number | undefined;
-  let atLeast = false;
-  for (const t of all) {
-    if (t.unreportedTurns > 0) atLeast = true;
-    if (t.costUsd !== undefined) sum = (sum ?? 0) + t.costUsd;
-  }
-  return sum !== undefined ? { usd: sum, atLeast } : undefined;
+// Spent is a session's ended turns and its running one.
+export type Spent = Pick<UsageStarted, "totals" | "open">;
+
+// sumSpent is what these sessions cost so far.
+export function sumSpent(all: readonly Spent[]): Money | undefined {
+  const cost = sumCosts(all.map(sessionCost).filter((m) => m !== undefined));
+  // A session of unpriced turns alone has no cost to say so.
+  if (cost === undefined) return undefined;
+  return {
+    ...cost,
+    atLeast: all.some((s) => s.totals.unreportedTurns > 0),
+  };
 }
 
 function totalMoney(usage: SessionUsage | undefined): Money | undefined {
-  if (!usage) return undefined;
-  const { total, lowerBound } = money(usage);
-  return total === undefined ? undefined : { usd: total, atLeast: lowerBound };
+  return usage && asMoney(money(usage));
 }
 
 // buildMoney is the total without the planning: what the steps and the
 // orchestrating share.
 function buildMoney(usage: SessionUsage | undefined): Money | undefined {
   if (!usage) return undefined;
-  return sumTotals([usage.totals, ...usage.started.map((s) => s.totals)]);
+  return sumSpent([usage, ...usage.started]);
 }
 
 export function sumCosts(costs: readonly Money[]): Money | undefined {
@@ -750,6 +800,7 @@ export function sumCosts(costs: readonly Money[]): Money | undefined {
   return {
     usd: costs.reduce((n, c) => n + c.usd, 0),
     atLeast: costs.some((c) => c.atLeast),
+    ...(costs.some((c) => c.estimate) && { estimate: true }),
   };
 }
 
@@ -789,10 +840,13 @@ export interface RoleCosts {
 // background one) leaves its cost in the orchestrator's, then an upper
 // bound. A foreground one in a measured turn (own) counts nowhere: it is a
 // nested agent, whose calls are in the top-level call's share. Undefined where
-// the ledger knows nothing of a role.
+// the ledger knows nothing of a role. The running turn counts as far as it is
+// priced; kinds are its subagent calls' (agentKinds), one without falls under
+// other.
 export function roleCosts(
   usage: SessionUsage | undefined,
   roles: readonly CostRole[],
+  kinds?: ReadonlyMap<string, string>,
 ): RoleCosts {
   if (!usage) return { roles: roles.map(() => undefined) };
   const calls = (usage.turns ?? []).flatMap((t) =>
@@ -814,19 +868,37 @@ export function roleCosts(
   };
   const isSpec = (s: UsageStarted) =>
     s.link === "spec" || s.link === "revision";
-  const parts = [
+  const running = (usage.open?.subagents ?? []).filter(
+    (sa) => sa.costUsd !== undefined,
+  );
+  const parts: {
+    at: number;
+    usd?: number;
+    atLeast: boolean;
+    estimate?: boolean;
+  }[] = [
     ...calls.map((sa) => ({
       at: indexOf(sa.agentType),
       usd: sa.costUsd,
       atLeast: sa.costUsd === undefined,
     })),
+    ...running.map((sa) => ({
+      at: indexOf(kinds?.get(sa.toolId)),
+      usd: sa.costUsd,
+      atLeast: false,
+      estimate: true,
+    })),
     ...others(usage)
       .filter((s) => !isSpec(s))
-      .map((s) => ({
-        at: indexOf(roleOf(s), s.model),
-        usd: s.totals.costUsd,
-        atLeast: s.totals.unreportedTurns > 0,
-      })),
+      .map((s) => {
+        const { total, lowerBound, estimate } = costOf(s);
+        return {
+          at: indexOf(roleOf(s), s.model),
+          usd: total,
+          atLeast: lowerBound,
+          estimate,
+        };
+      }),
   ];
   const sumOf = (at: number): Money | undefined => {
     const mine = parts.filter((p) => p.at === at);
@@ -834,25 +906,26 @@ export function roleCosts(
     return {
       usd: mine.reduce((n, p) => n + (p.usd ?? 0), 0),
       atLeast: mine.some((p) => p.atLeast),
+      ...(mine.some((p) => p.estimate) && { estimate: true }),
     };
   };
   const orchestrator = (): Money | undefined => {
-    if (usage.totals.costUsd === undefined) return undefined;
-    const atLeast = usage.totals.unreportedTurns > 0;
+    const all = sessionCost(usage);
+    if (all === undefined) return undefined;
     const atMost = calls.some((sa) => sa.costUsd === undefined);
     // Bounded on neither side: no figure at all.
-    if (atLeast && atMost) return undefined;
+    if (all.atLeast && atMost) return undefined;
     return {
+      ...all,
       usd:
-        usage.totals.costUsd -
-        calls.reduce((n, sa) => n + (sa.costUsd ?? 0), 0),
-      atLeast,
+        all.usd -
+        [...calls, ...running].reduce((n, sa) => n + (sa.costUsd ?? 0), 0),
       ...(atMost && { atMost }),
     };
   };
   const other = sumOf(-1);
   const specs = others(usage).filter(isSpec);
-  const written = sumTotals(specs.map((s) => s.totals));
+  const written = sumSpent(specs);
   return {
     roles: roles.map((r, i) =>
       r.name === "orchestrator" ? orchestrator() : sumOf(i),
@@ -870,9 +943,29 @@ function byModel(usage: SessionUsage | undefined): RunModel["byModel"] {
     provider: r.provider as Provider,
     model: r.model,
     ...(r.costUsd !== undefined && {
-      cost: { usd: r.costUsd, atLeast: false },
+      cost: {
+        usd: r.costUsd,
+        atLeast: false,
+        ...(r.estimate && { estimate: true }),
+      },
     }),
   }));
+}
+
+function* subagentTools(folded: Pick<Folded, "items">): Generator<ToolRow> {
+  for (const item of folded.items) {
+    if (item.type !== "fold") continue;
+    for (const row of item.rows)
+      if (row.type === "tool" && row.kind === "subagent") yield row;
+  }
+}
+
+// agentKinds are the log's subagent calls' kinds, ended ones too.
+export function agentKinds(folded: Pick<Folded, "items">): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const { toolId, agentType } of subagentTools(folded))
+    if (agentType) out.set(toolId, agentType);
+  return out;
 }
 
 // liveAgents maps each running subagent tool call to what the stream knows
@@ -883,34 +976,34 @@ export function liveAgents(
   folded: Pick<Folded, "items">,
 ): Map<string, LiveAgent> {
   const out = new Map<string, LiveAgent>();
-  for (const item of folded.items) {
-    if (item.type !== "fold") continue;
-    for (const row of item.rows) {
-      if (row.type !== "tool") continue;
-      const tool = row as ToolRow;
-      if (tool.kind !== "subagent") continue;
-      const task = tool.task;
-      const ended =
-        task !== undefined
-          ? task.status !== undefined
-          : tool.finished !== undefined;
-      if (ended) continue;
-      const startedAt = tool.startedAt ?? task?.startedAt;
-      const tokens = task?.usage?.tokens;
-      out.set(tool.toolId, {
-        toolId: tool.toolId,
-        ...(tool.agentType !== undefined &&
-          tool.agentType !== "" && { agentType: tool.agentType }),
-        ...(startedAt !== undefined && { startedAt }),
-        ...(tokens !== undefined && { tokens }),
-      });
-    }
+  for (const tool of subagentTools(folded)) {
+    const task = tool.task;
+    const ended =
+      task !== undefined
+        ? task.status !== undefined
+        : tool.finished !== undefined;
+    if (ended) continue;
+    const startedAt = tool.startedAt ?? task?.startedAt;
+    const tokens = task?.usage?.tokens;
+    out.set(tool.toolId, {
+      toolId: tool.toolId,
+      ...(tool.agentType !== undefined &&
+        tool.agentType !== "" && { agentType: tool.agentType }),
+      ...(startedAt !== undefined && { startedAt }),
+      ...(tokens !== undefined && { tokens }),
+    });
   }
   return out;
 }
 
-// liveAgentRun is a running subagent call placed under a step by its span.
-function liveAgentRun(agent: LiveAgent, step: CourseStep, at: string): RunLine {
+// liveAgentRun is a running subagent call placed under a step by its span,
+// with what it cost so far (open).
+function liveAgentRun(
+  agent: LiveAgent,
+  step: CourseStep,
+  at: string,
+  open: number | undefined,
+): RunLine {
   const model = step.model || undefined;
   return {
     kind: "unit",
@@ -922,6 +1015,7 @@ function liveAgentRun(agent: LiveAgent, step: CourseStep, at: string): RunLine {
     ...(model !== undefined && { model }),
     state: "running",
     at,
+    ...(open !== undefined && { cost: openCost(open) }),
     ...(agent.tokens !== undefined && { tokens: agent.tokens }),
   };
 }
@@ -1047,6 +1141,159 @@ function checkFirst(steps: readonly CourseStep[]): CourseStep[] {
   );
 }
 
+// isOwners: the step is a decision of the owner's (a mock's review, the spec
+// approved), shown as one: no work is booked at it.
+const isOwners = (id: CourseStepId) => id === "mock_review" || id === "spec";
+
+const DECIDES: Record<Decision["kind"], CourseStepId> = {
+  mock: "mock_review",
+  plan: "plan",
+  go: "merge",
+  override: "merge",
+};
+
+// decisionLine is a decision's row; at: when it was given.
+export function decisionLine(
+  key: string,
+  decision: Decision,
+  at: string | undefined,
+): StepLine {
+  return {
+    step: {
+      id: DECIDES[decision.kind],
+      state: decision.given ? "done" : "pending",
+      round: 1,
+    },
+    key: `decision:${decision.kind}:${key}`,
+    ...(decision.given && at !== undefined && { at }),
+    passes: [],
+    runs: [],
+    decision,
+  };
+}
+
+// mockDecision is the row in place of a mock's review.
+export const mockDecision = (
+  key: string,
+  s: CourseStep,
+  waits: string[],
+): StepLine =>
+  decisionLine(key, { kind: "mock", given: s.state === "done", waits }, s.at);
+
+const GO: readonly CourseStepId[] = ["merge", "release", "deploy"];
+
+// goCovers: the go reaches the step. One without a repository is for each.
+const goCovers = (d: CourseOwnerDecision, s: CourseStep) =>
+  GO.indexOf(s.id) <= GO.indexOf(d.through ?? "merge") &&
+  (d.repo === undefined || s.repo === undefined || s.repo === d.repo);
+
+// withDecisions puts the owner's decisions between the steps: the word on a
+// mock in place of its review, a plan's approval after it (a build from a
+// spec has it in its planning, withPlanning), each go before the first step
+// it carried, each merge let through before that merge, and the go still to
+// give before the merge that wants one.
+function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
+  const fromSpec = c.steps.some((s) => s.id === "spec");
+  const out = lines.flatMap((l) => {
+    const s = l.step;
+    if (s.id === "mock_review") return [mockDecision(l.key, s, [l.key])];
+    if (s.id !== "plan" || fromSpec || offState(s.state)) return [l];
+    return [
+      l,
+      decisionLine(
+        l.key,
+        {
+          kind: "plan",
+          given: s.state === "done",
+          // Before a proposal there is nothing to approve.
+          waits: s.state === "pending" ? [] : [l.key],
+          ...(l.version !== undefined && { version: l.version }),
+        },
+        s.at,
+      ),
+    ];
+  });
+
+  const ship = out.filter((l) => GO.includes(l.step.id));
+  if (ship.length === 0) return out;
+  const before = new Map<StepLine, StepLine[]>();
+  const put = (at: StepLine | undefined, row: StepLine) => {
+    const to = at ?? ship[0];
+    before.set(to, [...(before.get(to) ?? []), row]);
+  };
+  const given = c.decisions ?? [];
+  const goes = given.filter((d) => d.kind === "go");
+  for (const d of given) {
+    const n = given.filter((x) => x.kind === d.kind).indexOf(d);
+    if (d.kind === "go") {
+      const at = ship.find(
+        ({ step: s }) =>
+          goCovers(d, s) &&
+          !(s.state === "done" && Date.parse(s.at ?? "") < Date.parse(d.at)),
+      );
+      const through = d.through ?? "merge";
+      put(
+        at,
+        decisionLine(
+          String(n),
+          { kind: "go", given: true, waits: [], through },
+          d.at,
+        ),
+      );
+    } else {
+      const at = ship.find(
+        ({ step: s }) =>
+          s.id === "merge" &&
+          (d.repo === undefined || s.repo === undefined || s.repo === d.repo),
+      );
+      const missing = d.missing ?? [];
+      put(
+        at,
+        decisionLine(
+          String(n),
+          { kind: "override", given: true, waits: [], missing },
+          d.at,
+        ),
+      );
+    }
+  }
+  const open = ship.find(
+    ({ step: s }) =>
+      s.id === "merge" &&
+      s.state !== "done" &&
+      !offState(s.state) &&
+      !goes.some((d) => goCovers(d, s)),
+  );
+  if (open)
+    put(
+      open,
+      // Its key is the next go's: once given, the row is the same one.
+      decisionLine(
+        String(goes.length),
+        {
+          kind: "go",
+          given: false,
+          waits: ship.filter((l) => l.step.state !== "done").map((l) => l.key),
+        },
+        undefined,
+      ),
+    );
+  return out.flatMap((l) => [...(before.get(l) ?? []), l]);
+}
+
+// waitRow is the row the run waits on the owner at: the decision still to
+// give that the step waits for, else the step's own.
+export function waitRow(
+  steps: readonly StepLine[],
+  waitKey: string | undefined,
+): string | undefined {
+  if (waitKey === undefined) return undefined;
+  const asked = steps.find(
+    ({ decision: d }) => d && !d.given && d.waits.includes(waitKey),
+  );
+  return asked?.key ?? waitKey;
+}
+
 // runModel builds the factory view's rows from the session's course, the
 // sessions of the run, the usage ledger and the live subagent tokens. now is
 // the clock for open spans, in ms.
@@ -1080,6 +1327,11 @@ export function runModel(
         subagents.set(sa.toolId, sa);
     }
   }
+  // The running turn's subagent shares; one without a run line stays in the
+  // orchestrating.
+  const open = new Map(
+    (usage?.open?.subagents ?? []).map((sa) => [sa.toolId, sa.costUsd]),
+  );
 
   const earlierEntries = c.earlier ?? [];
   const hasEarlier = earlierEntries.length > 0;
@@ -1156,7 +1408,13 @@ export function runModel(
       } else {
         if (earlierInfo?.turnSubagentIds.has(unit.id)) continue;
         line.runs.push(
-          unitSubagentRun(unit, line.step, subagents.get(unit.id), live),
+          unitSubagentRun(
+            unit,
+            line.step,
+            subagents.get(unit.id),
+            live,
+            open.get(unit.id),
+          ),
         );
         placedSubagents.add(unit.id);
       }
@@ -1225,7 +1483,9 @@ export function runModel(
         ? reviewLine(c, stepLines, Date.parse(agent.startedAt), Infinity)
         : undefined) ?? lineAt(agent.startedAt);
     if (!line) continue;
-    line.runs.push(liveAgentRun(agent, line.step, agent.startedAt));
+    line.runs.push(
+      liveAgentRun(agent, line.step, agent.startedAt, open.get(agent.toolId)),
+    );
     placedSubagents.add(agent.toolId);
   }
 
@@ -1241,21 +1501,34 @@ export function runModel(
   // The orchestrator's own calls, each at the step it worked for; one that
   // fits none stays in the orchestrating. An earlier cycle's turn is in
   // earlierCost whole, a call before the boundary is no step's of this cycle.
-  for (const turn of usage?.turns ?? []) {
-    const ended = Date.parse(turn.endedAt);
-    if (boundary !== undefined && ended <= boundary) continue;
-    for (const call of turn.own ?? []) {
+  // The running turn's stand where they will once it has ended.
+  const worked = stepLines.filter((l) => !isOwners(l.step.id));
+  const book = (
+    calls: readonly UsageOwnCall[],
+    ended: number,
+    est: boolean,
+  ) => {
+    for (const call of calls) {
       const t = Date.parse(call.at);
       if (call.costUsd === undefined || Number.isNaN(t)) continue;
       if (boundary !== undefined && t <= boundary) continue;
       const line =
-        stepOfCall(c, stepLines, t) ??
+        stepOfCall(c, worked, t) ??
         breakdownAt(call.at) ??
-        stepAfter(c, stepLines, t, ended);
+        stepAfter(c, worked, t, ended);
       if (!line) continue;
-      line.own = { usd: (line.own?.usd ?? 0) + call.costUsd, atLeast: false };
+      line.own = sumCosts([
+        ...(line.own ? [line.own] : []),
+        est ? openCost(call.costUsd) : { usd: call.costUsd, atLeast: false },
+      ]);
     }
+  };
+  for (const turn of usage?.turns ?? []) {
+    const ended = Date.parse(turn.endedAt);
+    if (boundary !== undefined && ended <= boundary) continue;
+    book(turn.own ?? [], ended, false);
   }
+  book(usage?.open?.own ?? [], now, true);
 
   if (breakdown) {
     const spec = stepLines.findIndex((l) => l.step.id === "spec");
@@ -1289,11 +1562,14 @@ export function runModel(
       // Every call at a step leaves the sums' rounding error, shown as $-0.00.
       usd: Math.abs(rest) < 1e-9 ? 0 : rest,
       atLeast: buildCost.atLeast || subtracted.some((c) => c.atLeast),
+      ...((buildCost.estimate || subtracted.some((c) => c.estimate)) && {
+        estimate: true,
+      }),
     };
   }
 
   return {
-    steps: stepLines,
+    steps: withDecisions(c, stepLines),
     orchestrating: {
       model: session.model,
       ...(orchestratingCost !== undefined && { cost: orchestratingCost }),

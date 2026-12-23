@@ -26,6 +26,7 @@ import { anyModelLabel, modelLabel } from "./catalog";
 import {
   allTokens,
   cacheShare,
+  costOf,
   modelRows,
   money,
   others,
@@ -63,13 +64,18 @@ const KINDS = [
 }[];
 
 // useCost writes an amount: a mark for one no provider reported, and as a
-// lower bound one some cost is missing in.
-function useCost(): (value: number | undefined, atLeast?: boolean) => string {
+// lower bound one some cost is missing in, else as an estimate one with a
+// running turn's work in it.
+function useCost(): (
+  value: number | undefined,
+  mark?: { atLeast?: boolean; estimate?: boolean },
+) => string {
   const { t } = useTranslation("composer");
-  return (value, atLeast = false) => {
+  return (value, { atLeast, estimate } = {}) => {
     if (value === undefined) return t("usageNone");
     const amount = formatUsd(value);
-    return atLeast ? t("usageAtLeastFigure", { amount }) : amount;
+    if (atLeast) return t("usageAtLeastFigure", { amount });
+    return estimate ? `≈${amount}` : amount;
   };
 }
 
@@ -243,7 +249,9 @@ function UsageView({
   // The log's open turn, its work known: none while the host is gone.
   const work = turn.open ? turn.work : undefined;
   const counted = others(usage);
-  if (usage.totals.turns === 0 && counted.length === 0) {
+  // The first turn, running: its estimate is a figure already.
+  const nothing = usage.totals.turns === 0 && money(usage).total === undefined;
+  if (nothing && counted.length === 0) {
     return (
       <>
         {work ? (
@@ -411,7 +419,8 @@ function Head({
 }) {
   const { t } = useTranslation("composer");
   const now = useNow();
-  const { total } = money(usage);
+  const cost = useCost();
+  const { total, lowerBound, estimate } = money(usage);
   const { turns } = usage.totals;
   const durationMs =
     usage.totals.durationMs + useUnledgered(openSince, turns, now);
@@ -425,7 +434,10 @@ function Head({
       {total === undefined ? (
         <div className="usage-hero-n none">{t("usageNotReported")}</div>
       ) : (
-        <div className="usage-hero-n">{formatUsd(total)}</div>
+        // A lower bound says so in the hint below.
+        <div className="usage-hero-n">
+          {cost(total, { estimate: estimate && !lowerBound })}
+        </div>
       )}
       <div className="usage-facts">
         <span>{t("usageTurns", { count: turns, n: formatNumber(turns) })}</span>
@@ -530,7 +542,7 @@ function Models({
               <span className="x">{noteOf(r)}</span>
             </span>
             <span className="tk">{formatCompact(tokenTotal(r.usage))}</span>
-            <span className="c">{cost(r.costUsd)}</span>
+            <span className="c">{cost(r.costUsd, r)}</span>
             <span className="bar">
               {r.costUsd !== undefined && r.costUsd > 0 && (
                 <span style={{ width: `${(r.costUsd / max) * 100}%` }} />
@@ -659,8 +671,10 @@ function Sessions({
   const { t } = useTranslation("composer");
   const agentName = useAgentName();
   const cost = useCost();
-  const sessionCost = (totals: UsageTotals) =>
-    cost(totals.costUsd, totals.unreportedTurns > 0);
+  const sessionCost = (s: SessionUsage | UsageStarted) => {
+    const { total, lowerBound, estimate } = costOf(s);
+    return cost(total, { atLeast: lowerBound, estimate });
+  };
   const turnsOf = ({ turns }: UsageTotals) =>
     t("usageTurns", { count: turns, n: formatNumber(turns) });
   const own: string[] = [
@@ -696,7 +710,7 @@ function Sessions({
           <span className="t">{t("usageThisSession")}</span>
         </span>
         <span className="d">{own.join(t("usageSep"))}</span>
-        <span className="c">{sessionCost(usage.totals)}</span>
+        <span className="c">{sessionCost(usage)}</span>
       </div>
       {[
         ...usage.linked.filter((s) => s.link),
@@ -714,7 +728,7 @@ function Sessions({
             <span className="d" title={noteOf(s)}>
               {noteOf(s)}
             </span>
-            <span className="c">{sessionCost(s.totals)}</span>
+            <span className="c">{sessionCost(s)}</span>
           </div>
         );
       })}

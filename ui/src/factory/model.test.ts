@@ -1,5 +1,6 @@
 import type {
   Course,
+  CourseOwnerDecision,
   CourseSpan,
   CourseStep,
   CourseStepId,
@@ -30,7 +31,9 @@ import {
   passRows,
   roleCosts,
   runModel,
+  waitRow,
   type LiveAgent,
+  type RunModel,
 } from "./model";
 
 const T = (hhmm: string) => `2026-12-19T${hhmm}:00Z`;
@@ -156,6 +159,15 @@ const unit = (
   at: T("13:36"),
   ...more,
 });
+
+// stepsOf are the rows of the steps, without the owner's decisions.
+const stepsOf = (m: RunModel) => m.steps.filter((l) => !l.decision);
+
+// sumOf is what the rows add up to.
+const sumOf = (m: RunModel) =>
+  m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0) +
+  (m.orchestrating.cost?.usd ?? 0) +
+  (m.earlier?.cost?.usd ?? 0);
 
 describe("roleCosts", () => {
   const roles = [
@@ -399,9 +411,10 @@ describe("runModel steps and passes", () => {
     };
     const session = ses({ id: "orch", role: "orchestrator", course });
     const m = runModel(session, [], undefined, new Map(), NOW);
-    expect(m.steps.map((s) => s.step.id)).toEqual(["plan", "gate", "merge"]);
+    const steps = stepsOf(m);
+    expect(steps.map((s) => s.step.id)).toEqual(["plan", "gate", "merge"]);
 
-    const plan = m.steps[0];
+    const plan = steps[0];
     expect(plan.at).toBe(T("13:14"));
     expect(plan.ms).toBe(11 * 60_000);
     expect(plan.model).toBe("fable");
@@ -424,7 +437,7 @@ describe("runModel steps and passes", () => {
     });
     expect(plan.cost).toBeUndefined();
 
-    const gate = m.steps[1];
+    const gate = steps[1];
     expect(gate.at).toBe(T("13:40"));
     expect(gate.ms).toBe(2 * 60_000);
     expect(gate.model).toBe("gate-model");
@@ -433,7 +446,7 @@ describe("runModel steps and passes", () => {
     expect(gate.passes).toEqual([]);
     expect(gate.cost).toBeUndefined();
 
-    const merge = m.steps[2];
+    const merge = steps[2];
     expect(merge.at).toBeUndefined();
     expect(merge.ms).toBeUndefined();
     expect(merge.times).toBe(0);
@@ -536,13 +549,15 @@ describe("runModel steps and passes", () => {
 
   describe("what tells that a step runs", () => {
     const only = (course: Course) =>
-      runModel(
-        ses({ id: "orch", role: "orchestrator", course }),
-        [],
-        undefined,
-        new Map(),
-        NOW,
-      ).steps[0];
+      stepsOf(
+        runModel(
+          ses({ id: "orch", role: "orchestrator", course }),
+          [],
+          undefined,
+          new Map(),
+          NOW,
+        ),
+      )[0];
 
     it("is its open span, not a state a background push leaves", () => {
       const gate = only({
@@ -590,13 +605,15 @@ describe("runModel steps and passes", () => {
 
   it("lists the plan check before the plan, the other steps as the course does", () => {
     const ids = (...steps: CourseStep[]) =>
-      runModel(
-        ses({ id: "orch", role: "orchestrator", course: { steps } }),
-        [],
-        undefined,
-        new Map(),
-        NOW,
-      ).steps.map((l) => l.step.id);
+      stepsOf(
+        runModel(
+          ses({ id: "orch", role: "orchestrator", course: { steps } }),
+          [],
+          undefined,
+          new Map(),
+          NOW,
+        ),
+      ).map((l) => l.step.id);
     const plan = step("plan", "done");
     const units = step("units", "running");
     expect(ids(plan, step("plan_check", "done"), units)).toEqual([
@@ -652,7 +669,7 @@ describe("runModel steps and passes", () => {
       new Map(),
       NOW,
     );
-    const [check, plan, review, gate] = m.steps;
+    const [check, plan, review, gate] = stepsOf(m);
 
     expect(plan.passes).toHaveLength(2);
     expect(plan.passes[0]).toMatchObject({ n: 1, version: 1, objections: 3 });
@@ -1309,13 +1326,13 @@ describe("runModel costs", () => {
       turns: [currentTurn()],
     });
     const m = runModel(session, [u1Summary()], usage, new Map(), NOW);
-    const units = m.steps[1];
+    const [plan, units, gate] = stepsOf(m);
 
     expect(units.runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
     expect(units.cost?.usd).toBeCloseTo(1.79, 10);
     expect(units.cost?.atLeast).toBe(false);
-    expect(m.steps[0].cost).toBeUndefined();
-    expect(m.steps[2].cost).toBeUndefined();
+    expect(plan.cost).toBeUndefined();
+    expect(gate.cost).toBeUndefined();
 
     expect(m.total).toEqual({ usd: 11.21, atLeast: false });
     expect(m.total?.usd).toBeCloseTo(
@@ -1415,8 +1432,9 @@ describe("runModel costs", () => {
       cost: { usd: expect.closeTo(3.15, 10), atLeast: false },
     });
     expect(m.total?.usd).toBeCloseTo(12.36, 10);
-    expect(m.steps[1].cost?.usd).toBeCloseTo(1.79, 10);
-    expect(m.steps[1].runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
+    const units = stepsOf(m)[1];
+    expect(units.cost?.usd).toBeCloseTo(1.79, 10);
+    expect(units.runs.map((r) => r.id)).toEqual(["u1", "toolu_1"]);
     const placedIds = m.steps.flatMap((s) => s.runs.map((r) => r.id));
     expect(placedIds).not.toContain("old-sub");
     expect(placedIds).not.toContain("old");
@@ -1445,7 +1463,7 @@ describe("runModel costs", () => {
       NOW,
     );
     expect(m.total).toEqual({ usd: 6, atLeast: true });
-    expect(m.steps[1].cost).toEqual({
+    expect(stepsOf(m)[1].cost).toEqual({
       usd: 1,
       atLeast: false,
     });
@@ -1778,6 +1796,398 @@ describe("runModel own calls", () => {
       ]);
       expect(at(m, "units").runs).toEqual([]);
     });
+  });
+});
+
+describe("runModel the running turn", () => {
+  const own = (at: string, costUsd?: number): UsageOwnCall => ({
+    at,
+    model: "orch-model",
+    ...(costUsd !== undefined && { costUsd }),
+  });
+  // Spec 13:00, units 13:10-13:20, a review since 13:22.
+  const course: Course = {
+    steps: [
+      step("spec", "done", { at: T("13:00") }),
+      step("units", "done", { model: "impl-model" }),
+      step("code_review", "running", { model: "review-model" }),
+      step("gate", "pending"),
+    ],
+    spans: [
+      span("units", 1, T("13:10"), T("13:20")),
+      span("code_review", 2, T("13:22")),
+    ],
+    units: [unit({ id: "impl", step: "units", at: T("13:10"), ms: 600_000 })],
+  };
+  const calls = [
+    own(T("13:02"), 0.5),
+    own(T("13:12"), 0.25),
+    // Between two steps: it began the review.
+    own(T("13:21"), 0.75),
+    own(T("13:23"), 0.1),
+  ];
+  const build = (
+    usage: SessionUsage,
+    live: LiveAgent[] = [],
+    started: SessionSummary[] = [],
+    c = course,
+  ) =>
+    runModel(
+      ses({ id: "orch", role: "orchestrator", status: "working", course: c }),
+      started,
+      usage,
+      new Map(live.map((a) => [a.toolId, a])),
+      NOW,
+    );
+  const costs = (m: RunModel) =>
+    m.steps.flatMap((s) => (s.cost ? [[s.key, s.cost.usd]] : []));
+  const at = (m: RunModel, key: string) => m.steps.find((s) => s.key === key)!;
+
+  const running = usageOf({
+    totals: totals({ turns: 0 }),
+    open: {
+      own: [...calls, own(T("13:24"))],
+      subagents: [{ toolId: "impl", costUsd: 3 }, { toolId: "unpriced" }],
+      models: [
+        { provider: "claude", model: "orch-model", costUsd: 2 },
+        { provider: "claude", model: "impl-model", costUsd: 3 },
+      ],
+      costUsd: 5,
+    },
+  });
+  const ended = usageOf({
+    totals: totals({ costUsd: 5 }),
+    models: [umodel("impl-model", 3), umodel("orch-model", 2)],
+    turns: [
+      turn({
+        seq: 1,
+        startedAt: T("13:00"),
+        endedAt: T("13:26"),
+        costUsd: 5,
+        own: calls,
+        subagents: [
+          subagent({ toolId: "impl", startedAt: T("13:10"), costUsd: 3 }),
+        ],
+      }),
+    ],
+  });
+
+  it("books its work where the ended turn's lands, as an estimate until then", () => {
+    const m = build(running);
+    const after = build(ended);
+    expect(costs(m)).toEqual([
+      ["breakdown", 0.5],
+      ["units", 3.25],
+      ["code_review", expect.closeTo(0.85, 10)],
+    ]);
+    expect(costs(after)).toEqual(costs(m));
+
+    const all = (x: RunModel) => [
+      ...x.steps.flatMap((s) => (s.cost ? [s.cost] : [])),
+      ...x.byModel.map((r) => r.cost),
+      x.orchestrating.cost,
+      x.total,
+    ];
+    expect(all(m)).toHaveLength(7);
+    for (const cost of all(m)) expect(cost).toHaveProperty("estimate", true);
+    for (const cost of all(after)) expect(cost).not.toHaveProperty("estimate");
+  });
+
+  it("adds up to the popover's total, an ended turn beside it", () => {
+    const usage = {
+      ...ended,
+      open: {
+        own: [own(T("13:27"), 0.2)],
+        subagents: [{ toolId: "nowhere", costUsd: 0.3 }],
+        models: [],
+        costUsd: 0.6,
+      },
+    };
+    const m = build(usage);
+    expect(m.total?.usd).toBeCloseTo(5.6, 10);
+    expect(m.total?.usd).toBe(money(usage).total);
+    expect(sumOf(m)).toBeCloseTo(5.6, 10);
+    // No part of it is of the running turn.
+    expect(at(m, "units").cost).toEqual({ usd: 3.25, atLeast: false });
+    expect(at(m, "code_review").cost?.estimate).toBe(true);
+  });
+
+  it("shows a running subagent's share beside its tokens", () => {
+    const c: Course = {
+      ...course,
+      steps: course.steps.map((s) =>
+        s.id === "units" ? { ...s, state: "running" } : s,
+      ),
+      units: [
+        unit({ id: "impl", step: "units", state: "running", at: T("13:10") }),
+      ],
+    };
+    const usage = usageOf({
+      open: {
+        own: [],
+        subagents: [
+          { toolId: "impl", costUsd: 0.4 },
+          { toolId: "rev", costUsd: 0.6 },
+        ],
+        models: [],
+        costUsd: 1,
+      },
+    });
+    const m = build(
+      usage,
+      [
+        { toolId: "impl", tokens: 100 },
+        { toolId: "rev", startedAt: T("13:23"), tokens: 200 },
+      ],
+      [],
+      c,
+    );
+    const estimate = (usd: number) => ({ usd, atLeast: false, estimate: true });
+    expect(at(m, "units").runs).toMatchObject([
+      { id: "impl", state: "running", tokens: 100, cost: estimate(0.4) },
+    ]);
+    expect(at(m, "code_review").runs).toMatchObject([
+      { id: "rev", state: "running", tokens: 200, cost: estimate(0.6) },
+    ]);
+    expect(m.orchestrating.cost).toEqual(estimate(0));
+  });
+
+  it("knows what a started session spent before its first turn ended", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 1 }),
+      started: [
+        startedUsage("u1", {
+          totals: totals({ turns: 0 }),
+          open: { own: [], subagents: [], models: [], costUsd: 0.4 },
+        }),
+      ],
+    });
+    const u1 = ses({
+      id: "u1",
+      parentId: "orch",
+      status: "working",
+      createdAt: T("13:12"),
+    });
+    const m = build(usage, [], [u1]);
+    expect(at(m, "units").runs.find((r) => r.id === "u1")?.cost).toEqual({
+      usd: 0.4,
+      atLeast: false,
+      estimate: true,
+    });
+    expect(m.total).toEqual({ usd: 1.4, atLeast: false, estimate: true });
+    expect(sumOf(m)).toBeCloseTo(1.4, 10);
+  });
+
+  it("splits it over the roles, a call of an unknown kind under other", () => {
+    const usage = usageOf({
+      totals: totals({ costUsd: 1 }),
+      open: {
+        own: [],
+        subagents: [
+          { toolId: "a", costUsd: 0.5 },
+          { toolId: "b", costUsd: 0.25 },
+        ],
+        models: [],
+        costUsd: 1,
+      },
+    });
+    const roles = [
+      { name: "orchestrator", model: "orch-model" },
+      { name: "implementer", model: "impl-model" },
+    ];
+    const estimate = (usd: number) => ({ usd, atLeast: false, estimate: true });
+    expect(roleCosts(usage, roles, new Map([["a", "implementer"]]))).toEqual({
+      roles: [estimate(1.25), estimate(0.5)],
+      other: estimate(0.25),
+    });
+  });
+});
+
+describe("runModel the owner's decisions", () => {
+  const rows = (course: Course) =>
+    runModel(
+      ses({ id: "orch", role: "orchestrator", course }),
+      [],
+      undefined,
+      new Map(),
+      NOW,
+    ).steps;
+  const keys = (course: Course) => rows(course).map((l) => l.key);
+  const ship = (
+    merge: CourseStep["state"],
+    release: CourseStep["state"] = merge,
+    more: Partial<Course> = {},
+  ): Course => ({
+    steps: [
+      step("gate", "done"),
+      step("merge", merge, merge === "done" ? { at: T("13:10") } : {}),
+      step("release", release, release === "done" ? { at: T("13:20") } : {}),
+    ],
+    ...more,
+  });
+  const go = (at: string, more: Partial<CourseOwnerDecision> = {}) => ({
+    kind: "go" as const,
+    at,
+    through: "release" as const,
+    ...more,
+  });
+
+  it("keeps a go before the merge it carried, once all is done too", () => {
+    const decisions = [go(T("13:05"))];
+    const at = ["gate", "decision:go:0", "merge", "release"];
+    expect(keys(ship("pending", "pending", { decisions }))).toEqual(at);
+    const done = rows(ship("done", "done", { decisions }));
+    expect(done.map((l) => l.key)).toEqual(at);
+    expect(done[1]).toMatchObject({
+      at: T("13:05"),
+      decision: { kind: "go", given: true, through: "release" },
+    });
+    expect(done[1].model).toBeUndefined();
+    expect(done[1].cost).toBeUndefined();
+  });
+
+  it("puts a second go before the step still to come then", () => {
+    const decisions = [
+      go(T("13:05"), { through: "merge" }),
+      go(T("13:15"), { through: "release" }),
+    ];
+    expect(keys(ship("done", "done", { decisions }))).toEqual([
+      "gate",
+      "decision:go:0",
+      "merge",
+      "decision:go:1",
+      "release",
+    ]);
+  });
+
+  it("puts a go for one repository before that one's merge", () => {
+    const steps = ["o/a", "o/b"].map((repo) =>
+      step("merge", "pending", { repo }),
+    );
+    const course: Course = {
+      steps,
+      decisions: [go(T("13:05"), { repo: "o/b" })],
+    };
+    expect(keys(course)).toEqual([
+      // The other one still wants its own.
+      "decision:go:1",
+      "merge@o/a",
+      "decision:go:0",
+      "merge@o/b",
+    ]);
+  });
+
+  it("puts a merge let through before it, with what it lacked", () => {
+    const missing: CourseStepId[] = ["code_review", "gate"];
+    const course = ship("done", "pending", {
+      decisions: [{ kind: "override", at: T("13:09"), missing }],
+    });
+    const lines = rows(course);
+    expect(lines.map((l) => l.key)).toEqual([
+      "gate",
+      "decision:override:0",
+      "merge",
+      "release",
+    ]);
+    expect(lines[1]).toMatchObject({
+      at: T("13:09"),
+      decision: { kind: "override", missing },
+    });
+  });
+
+  it("wants a go before a merge to come, waited on once the run waits there", () => {
+    const lines = rows(ship("pending"));
+    expect(lines.map((l) => l.key)).toEqual([
+      "gate",
+      "decision:go:0",
+      "merge",
+      "release",
+    ]);
+    expect(lines[1].decision?.given).toBe(false);
+    expect(lines[1].at).toBeUndefined();
+    expect(waitRow(lines, "merge")).toBe("decision:go:0");
+    // It waits for something else there.
+    expect(waitRow(lines, "gate")).toBe("gate");
+    expect(waitRow(lines, undefined)).toBeUndefined();
+  });
+
+  it("says nothing of a merge done without a word", () => {
+    expect(keys(ship("done"))).toEqual(["gate", "merge", "release"]);
+  });
+
+  it("puts the word on a mock in its review's place and the plan's after it", () => {
+    const course = (
+      look: CourseStep["state"],
+      plan: CourseStep["state"],
+    ): Course => ({
+      steps: [
+        step("mock", "done", { at: T("13:00") }),
+        step("mock_review", look, { at: T("13:05") }),
+        step("plan", plan, { at: T("13:10"), version: 2 }),
+      ],
+      spans: [span("mock_review", 1, T("13:01"))],
+    });
+    const given = rows(course("done", "done"));
+    expect(given.map((l) => l.key)).toEqual([
+      "mock",
+      "decision:mock:mock_review",
+      "plan",
+      "decision:plan:plan",
+    ]);
+    expect(given[1]).toMatchObject({
+      at: T("13:05"),
+      decision: { given: true },
+    });
+    expect(given[3]).toMatchObject({
+      at: T("13:10"),
+      decision: { given: true, version: 2 },
+    });
+
+    const open = rows(course("running", "running"));
+    expect(open.map((l) => l.decision?.given)).toEqual([
+      undefined,
+      false,
+      undefined,
+      false,
+    ]);
+    expect(waitRow(open, "mock_review")).toBe("decision:mock:mock_review");
+    expect(waitRow(open, "plan")).toBe("decision:plan:plan");
+    // None was proposed: nothing to approve.
+    expect(waitRow(rows(course("done", "pending")), "plan")).toBe("plan");
+    // A round without a plan.
+    expect(keys({ steps: [step("plan", "none")] })).toEqual(["plan"]);
+  });
+
+  it("books no work at a mock's review: its row shows none", () => {
+    const m = runModel(
+      ses({
+        id: "orch",
+        role: "orchestrator",
+        course: {
+          steps: [
+            step("mock", "done"),
+            step("mock_review", "running"),
+            step("plan", "pending"),
+          ],
+          spans: [span("mock_review", 1, T("13:01"))],
+        },
+      }),
+      [],
+      usageOf({
+        totals: totals({ costUsd: 1 }),
+        turns: [
+          turn({
+            seq: 1,
+            costUsd: 1,
+            own: [{ at: T("13:35"), model: "orch-model", costUsd: 1 }],
+          }),
+        ],
+      }),
+      new Map(),
+      NOW,
+    );
+    expect(m.steps.every((l) => l.cost === undefined)).toBe(true);
+    expect(m.orchestrating.cost?.usd).toBe(1);
   });
 });
 
