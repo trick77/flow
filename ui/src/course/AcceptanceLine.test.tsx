@@ -69,7 +69,7 @@ describe("acceptance", () => {
           idle: true,
           sending: false,
         }),
-      ).toEqual({ kind: "merge", repo: undefined });
+      ).toEqual({ kind: "merge", repo: undefined, offer: true });
     }
   });
 

@@ -40,7 +40,7 @@ describe("now", () => {
     ).toMatchObject({ mode: "you", why: "child" });
   });
 
-  it("waits for the owner's look at a built mock, though sessions work", () => {
+  it("rests at a built mock, though sessions work, and waits once its reply asks", () => {
     const looking = course(
       step("mock", "done"),
       step("mock_review", "running"),
@@ -49,11 +49,47 @@ describe("now", () => {
     expect(
       now(session("idle", looking), [{ status: "working" }]),
     ).toMatchObject({
-      mode: "you",
+      mode: "rest",
       why: "stopped",
       step: { id: "mock_review" },
       since: IDLE,
     });
+    expect(
+      now({ ...session("done", looking), asksOwner: true }, [
+        { status: "working" },
+      ]),
+    ).toMatchObject({ mode: "you", why: "asked", step: { id: "mock_review" } });
+  });
+
+  it("waits on an open pull request and a failed release, not while tasks run", () => {
+    const shipping = course(
+      step("code_review", "missing"),
+      step("gate", "done"),
+      step("merge", "pending"),
+    );
+    const openPulls = [{ repo: "o/a", number: 7 }];
+    const open = { ...session("done", shipping), openPulls };
+    const n = now(open, []);
+    // At the merge, though the review before it is still missing; its button
+    // is not offered past that.
+    expect(n).toMatchObject({
+      mode: "you",
+      why: "pull",
+      pull: 7,
+      step: { id: "merge" },
+    });
+    const o = { idle: true, sending: false };
+    expect(waitOf(shipping, n, undefined, o)).toBeUndefined();
+    const ready = course(step("gate", "done"), step("merge", "pending"));
+    const at = now({ ...open, course: ready }, []);
+    expect(waitOf(ready, at, undefined, o)).toEqual({ kind: "merge" });
+    expect(now({ ...open, backgroundTasks: 1 }, [])?.mode).not.toBe("you");
+    expect(now(open, [{ status: "working" }])).toMatchObject({ mode: "work" });
+
+    const failed = course(step("merge", "done"), step("release", "failed"));
+    const f = now(session("done", failed), []);
+    expect(f).toMatchObject({ mode: "you", why: "failed" });
+    expect(waitOf(failed, f, undefined, o)).toEqual({ kind: "release" });
   });
 
   it("waits on nobody for a built spec or a sent revision, whatever its course says", () => {
@@ -64,7 +100,7 @@ describe("now", () => {
       step("plan_check", "pending"),
     );
     const spec = { ...session("idle", looking), kind: "spec" as const };
-    expect(now(spec, [])).toMatchObject({ mode: "you" });
+    expect(now(spec, [])).toMatchObject({ mode: "rest" });
     expect(now({ ...spec, builtBy: "bld" }, [])).toBeUndefined();
     expect(now({ ...spec, revisionSentAt: IDLE }, [])).toBeUndefined();
     expect(
@@ -75,7 +111,7 @@ describe("now", () => {
     // builtBy alone marks nothing on a session that is no spec.
     expect(
       now({ ...session("idle", looking), builtBy: "bld" }, []),
-    ).toMatchObject({ mode: "you" });
+    ).toMatchObject({ mode: "rest" });
   });
 
   it("waits on nobody in a spec session that proposed no plan yet", () => {
@@ -96,9 +132,9 @@ describe("now", () => {
       since: IDLE,
     });
     expect(now(spec("question", talked), [])).toMatchObject({ mode: "you" });
-    // A failed turn goes on with the owner's reply only.
+    // A failed turn stops at its step; its status says failed.
     expect(now(spec("failed", talked), [])).toMatchObject({
-      mode: "you",
+      mode: "rest",
       why: "stopped",
     });
     expect(now(spec("working", talked), [])).toMatchObject({ mode: "work" });
@@ -111,7 +147,7 @@ describe("now", () => {
       why: "plan",
       step: { id: "plan" },
     });
-    // Stopped after its mock, or an order to build: the owner's reply is due.
+    // Stopped after its mock, or an order to build.
     const mocked = course(
       step("mock", "done"),
       step("mock_review", "done"),
@@ -119,7 +155,7 @@ describe("now", () => {
     );
     for (const s of [spec("idle", mocked), session("idle", talked)])
       expect(now(s, [])).toMatchObject({
-        mode: "you",
+        mode: "rest",
         why: "stopped",
         step: { id: "plan" },
       });
@@ -143,10 +179,10 @@ describe("now", () => {
         step: { id: "code_review" },
       });
     expect(now(session("done", pushing), [])).toMatchObject({
-      mode: "you",
+      mode: "rest",
       why: "stopped",
     });
-    expect(now(bg("failed", pushing), [])).toMatchObject({ mode: "you" });
+    expect(now(bg("failed", pushing), [])).toMatchObject({ mode: "rest" });
     // The gate inside the push, once the course says it runs.
     const gating = course(step("units", "done"), step("gate", "running"));
     expect(now(bg("done", gating), [])).toMatchObject({
@@ -154,12 +190,12 @@ describe("now", () => {
       why: "gate",
       step: { id: "gate" },
     });
-    // What only the owner can settle still waits on them.
+    // What only the owner can settle keeps its buttons.
     const looking = course(
       step("mock", "done"),
       step("mock_review", "running"),
     );
-    expect(now(bg("done", looking), [])).toMatchObject({ mode: "you" });
+    expect(now(bg("done", looking), [])).toMatchObject({ mode: "rest" });
     const refused = course(step("gate", "missing"), step("merge", "refused"));
     expect(now(bg("done", refused), [])).toMatchObject({
       mode: "you",
@@ -183,7 +219,7 @@ describe("now", () => {
     };
     for (const [kind, c] of Object.entries(asks)) {
       const at = now(bg("done", c), []);
-      expect(waitOf(c, at, undefined, o)).toMatchObject({ kind });
+      expect(waitOf(c, at, undefined, o)).toMatchObject({ kind, offer: true });
       const told: Course = { ...c, go: { through: "deploy" } };
       expect(now(bg("done", told), [])).toMatchObject({ mode: "work" });
     }
@@ -228,9 +264,10 @@ describe("now", () => {
       pull: { number: 21 },
     };
     const n = now(session("idle", c), []);
-    expect(n).toMatchObject({ mode: "you", step: { id: "merge" } });
+    expect(n).toMatchObject({ mode: "rest", step: { id: "merge" } });
     expect(waitOf(c, n, undefined, { idle: true, sending: false })).toEqual({
       kind: "merge",
+      offer: true,
     });
   });
 
@@ -257,9 +294,11 @@ describe("now", () => {
     expect(now({ ...asks, kind: "spec" }, [])).toBeUndefined();
     const inCI = course(step("merge", "done"), step("release", "ci"));
     expect(now({ ...asks, course: inCI }, [])).toBeUndefined();
-    // A step still to come keeps its own word.
+    // At a step still open too.
     expect(now({ ...asks, course: building }, [])).toMatchObject({
-      why: "stopped",
+      mode: "you",
+      why: "asked",
+      step: { id: "units" },
     });
     // The deploy is offered all the same.
     const offered: Course = { ...through, deployable: true };

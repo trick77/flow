@@ -969,7 +969,13 @@ describe("Sidebar", () => {
           course: units,
         }),
         s({ id: "rest", title: "Rest", course: units }),
-        s({ id: "merge", title: "Merge", course: ship("pending") }),
+        s({
+          id: "merge",
+          title: "Merge",
+          status: "done",
+          course: ship("pending"),
+          openPulls: [{ repo: "o/a", number: 372 }],
+        }),
         s({ id: "refused", title: "Refused", course: ship("refused") }),
         s({ id: "stale", title: "Stale", course: ship("pending", "stale") }),
         s({
@@ -990,7 +996,10 @@ describe("Sidebar", () => {
     expect(last("run")).toHaveTextContent(/^Workshop · Build 1 of 2$/);
     expect(last("run").querySelector(".s-lead.work")).not.toBeNull();
     expect(stat("run")).toHaveTextContent(en.statusWorking);
-    expect(last("rest")).toHaveTextContent(/^Workshop · Build waits on you$/);
+    // At rest at an open step: where it stands, no wait.
+    expect(last("rest")).toHaveTextContent(/^Workshop · Build 1 of 2$/);
+    expect(last("rest").querySelector(".s-lead.waiting")).toBeNull();
+    expect(stat("rest")?.querySelector(".st-approval") ?? null).toBeNull();
     expect(last("merge")).toHaveTextContent(
       /^Shipping · Merge #372 waits on you$/,
     );

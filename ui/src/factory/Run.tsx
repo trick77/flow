@@ -834,7 +834,9 @@ export function Run({
               course={course}
               st={st}
               waitKey={waitAt}
-              asked={st.key === waitKey && st.key !== waitAt}
+              asked={
+                waitAt !== undefined && st.key === waitKey && st.key !== waitAt
+              }
               live={st.key === liveKey}
               newest={
                 st.key === lastRun.key ||

@@ -319,6 +319,12 @@
   font-size: 0.875rem;
   font-weight: 560;
 }
+/* Offered, nothing waits on it: not in the colour of a wait. */
+.wl.offer {
+  border-color: transparent;
+  background: var(--color-raised);
+  color: var(--color-ink-dim);
+}
 /* The words keep to the mark's line, wrapping within it. */
 .wl-txt {
   flex: 1 1 0;

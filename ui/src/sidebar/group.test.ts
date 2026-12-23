@@ -390,11 +390,25 @@ describe("a steered course's wait", () => {
     ),
   });
 
-  it("shows on a row that runs no turn, a refused merge too", () => {
-    expect(rowStatus(row("idle", merge("pending")))).toBe("waits");
+  // open: the row's pull request is open on GitHub.
+  const open = (r: Row): Row => ({
+    ...r,
+    session: { ...r.session, openPulls: [{ repo: "o/a", number: 7 }] },
+  });
+
+  it("shows on a row that runs no turn: a refused merge, an open pull request, a failed release", () => {
+    expect(rowStatus(open(row("done", merge("pending"))))).toBe("waits");
     expect(rowStatus(row("done", merge("refused")))).toBe("waits");
+    const failed = merge("done");
+    failed.steps.push({ id: "release", state: "failed", round: 1 });
+    expect(rowStatus(row("done", failed))).toBe("waits");
+    expect(rowStatus(row("done", { ...failed, ship: true }))).toBe("waits");
     // A refused merge waits on the owner while a unit still works.
     expect(rowStatus(row("idle", merge("refused"), ["working"]))).toBe("waits");
+    // An open pull request does not: the unit may still push to it.
+    expect(rowStatus(open(row("done", merge("pending"), ["working"])))).toBe(
+      "working",
+    );
   });
 
   it("leaves a running turn, a status's own wait, a failed turn and a course that is through", () => {
@@ -410,7 +424,7 @@ describe("a steered course's wait", () => {
     );
   });
 
-  it("shows a mock to look at while a child works", () => {
+  it("shows a mock to look at while a child works once the reply asks", () => {
     const mock: Course = {
       steps: [
         { id: "mock", state: "done", round: 1 },
@@ -418,7 +432,10 @@ describe("a steered course's wait", () => {
         { id: "plan", state: "pending", round: 1 },
       ],
     };
-    expect(rowStatus(row("idle", mock, ["working"]))).toBe("waits");
+    const r = row("done", mock, ["working"]);
+    expect(rowStatus(r)).toBe("working");
+    r.session.asksOwner = true;
+    expect(rowStatus(r)).toBe("waits");
   });
 
   it("leaves an approved spec to its own word, a check still to come aside", () => {
@@ -428,13 +445,14 @@ describe("a steered course's wait", () => {
         { id: "plan_check", state: "pending", round: 1 },
       ],
     };
-    const r = row("idle", spec);
+    const r = row("done", spec);
+    r.session.asksOwner = true;
     expect(rowStatus(r)).toBe("waits");
     const approved = {
       ...r,
       session: { ...r.session, kind: "spec" as const, specApprovedAt: "x" },
     };
-    expect(rowStatus(approved)).toBe("idle");
+    expect(rowStatus(approved)).toBe("done");
   });
 
   it("leaves a spec that proposed no plan to its own word", () => {
@@ -447,14 +465,15 @@ describe("a steered course's wait", () => {
     const spec = { ...r, session: { ...r.session, kind: "spec" as const } };
     expect(rowStatus(spec)).toBe("done");
     expect(rowSection(spec)).not.toBe("needs");
-    expect(rowSection(r)).toBe("needs");
+    expect(rowSection(r)).not.toBe("needs");
   });
 
   it("puts a row that waits under Needs you, never behind the quiet limit", () => {
     const waits = row("idle", merge("refused"));
     expect(rowSection(waits)).toBe("needs");
-    expect(rowSection(row("idle", merge("pending")))).toBe("needs");
-    // A running turn or a course that is through asks nothing.
+    expect(rowSection(open(row("done", merge("pending"))))).toBe("needs");
+    // A step still open, a running turn or a course that is through asks nothing.
+    expect(rowSection(row("idle", merge("pending")))).toBe("idle");
     expect(rowSection(row("working", merge("pending")))).toBe("working");
     expect(rowSection(row("idle", merge("done")))).toBe("idle");
     const quiet = (id: string): Row => ({
@@ -465,7 +484,7 @@ describe("a steered course's wait", () => {
     expect(got.shown.map((r) => r.session.id)).toEqual(["q1", "p"]);
     expect(got.hidden).toBe(1);
     const sessions = [
-      { ...s("w", "idle", "2026-11-26T08:00:00Z"), course: merge("pending") },
+      { ...s("w", "idle", "2026-11-26T08:00:00Z"), course: merge("refused") },
     ];
     expect(ids(layoutByStatus(sessions).sections.needs)).toEqual([["w", []]]);
   });

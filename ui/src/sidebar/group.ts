@@ -4,7 +4,7 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { now, type Now } from "../course/model";
+import { now, refused, type Now } from "../course/model";
 import { buildOf, isSpec, specFrozen, specLinks } from "../shell/specs";
 import { shownStatus, type RowState, type Shown } from "./status";
 
@@ -191,11 +191,10 @@ export function endedSpec(row: Row): SessionSummary | undefined {
 
 // rowSection is the main session's section, raised by a child that waits for
 // the owner or works; how a child ended counts for nothing, but an open
-// revision's unseen end. A steered course that waits on the owner (the row
-// says waits) asks as a status's wait does, and so does a reply that asks
-// (replyAsks): no status carries them, and a quiet limit must never hide them.
+// revision's unseen end. What waits on the owner (waitOn) stands in Needs
+// you, whether a status carries it or not: a quiet limit must never hide it.
 export function rowSection(row: Row): SectionId {
-  if (courseWaits(row) || replyAsks(row)) return "needs";
+  if (waitOn(row) !== undefined) return "needs";
   let best = SECTION_ORDER.indexOf(ownSection(row.session));
   for (const c of row.children) {
     if (!childBusy(c)) continue;
@@ -235,19 +234,10 @@ export function steeredNow(row: Row): Now | undefined {
       builtBy: s.builtBy,
       revisionSentAt: s.revisionSentAt,
       asksOwner: s.asksOwner,
+      openPulls: s.openPulls,
     },
     row.children.filter(isChild),
   );
-}
-
-// courseWaits: the row's steered course waits on the owner for a reason no
-// status carries (a refused merge, a stop at a step: now's mode you), while
-// the session runs no turn. A failed turn keeps its word.
-function courseWaits(row: Row): boolean {
-  const own = shownStatus(row.session);
-  if (own !== "idle" && own !== "done") return false;
-  const n = steeredNow(row);
-  return n?.mode === "you" && (n.why === "refused" || n.why === "stopped");
 }
 
 // restsOnAsk: the session rests on a reply that asks the owner in plain text
@@ -263,28 +253,56 @@ const restsOnAsk = (s: SessionSummary): boolean =>
 const revisionAsks = (row: Row) =>
   row.children.some((c) => isSpec(c) && restsOnAsk(c));
 
-// replyAsks: the row waits on the owner for a reply that asks, a revision's or
-// the main session's own. A status's own wait keeps its word; for the main
-// session's reply work that still runs goes first (a child, a steered
-// course's release in CI).
-function replyAsks(row: Row): boolean {
+// Evidence is what shows that a row waits on the owner: a request on a card
+// (approval, question, plan; its own or a child's), a reply that ends with a
+// question, a merge Flow refused, a pull request open on GitHub, a release
+// whose run failed.
+export type Evidence = "card" | "reply" | "refused" | "pull" | "release";
+
+const COURSE_EVIDENCE: Partial<Record<Now["why"], Evidence>> = {
+  refused: "refused",
+  pull: "pull",
+  failed: "release",
+  asked: "reply",
+};
+
+// waitOn is the evidence that the row waits on the owner; undefined: it does
+// not, and a step still open or an unknown is no evidence. The one place that
+// decides it: section, status, counters read it. A card keeps its word over
+// all else. For the rest work that still runs goes first (a turn, background
+// tasks, a child, a release in CI) but for a refused merge, and a failed turn
+// says failed.
+export function waitOn(row: Row): Evidence | undefined {
   const s = row.session;
   const busy = row.children.filter(childBusy);
-  if (revisionAsks(row))
-    return ![s, ...busy].some((x) => sectionOf(x) === "needs");
-  if (!restsOnAsk(s) || busy.length > 0) return false;
-  return !s.course || s.course.ship === true || steeredNow(row)?.mode === "you";
+  if (ownSection(s) === "needs" || busy.some((c) => sectionOf(c) === "needs"))
+    return "card";
+  if (revisionAsks(row)) return "reply";
+  const own = shownStatus(s);
+  if (own !== "idle" && own !== "done") return undefined;
+  const c = s.course;
+  if (c && !c.ship) {
+    const n = steeredNow(row);
+    return n?.mode === "you" ? COURSE_EVIDENCE[n.why] : undefined;
+  }
+  // No course, or one that only ships: nothing steers it, now() reads none.
+  if (c && refused(c)) return "refused";
+  if (busy.length > 0) return undefined;
+  if (c?.steps.some((x) => x.id === "release" && x.state === "failed"))
+    return "release";
+  if (s.openPulls?.length) return "pull";
+  return restsOnAsk(s) ? "reply" : undefined;
 }
 
 // rowStatus is the status a main row shows: its own, unless a child's is more
 // urgent. Open, a working child says so on its own line; one that waits for
 // the owner shows on the main row all the same: the main session asks. A
 // folded row with nothing more to say (shownEnded) shows how an open revision
-// ended. A steered course that waits on the owner (courseWaits) and a reply
-// that asks (replyAsks) say so above all of it but a status's own wait, which
-// now() reports too.
+// ended. A wait no status carries (waitOn) says so above all of it but a
+// card's own status.
 export function rowStatus(row: Row, open = false): RowState {
-  if (courseWaits(row) || replyAsks(row)) return "waits";
+  const on = waitOn(row);
+  if (on !== undefined && on !== "card") return "waits";
   const own = shownStatus(row.session);
   const busy = busyChild(row)?.child;
   if (busy === undefined) {

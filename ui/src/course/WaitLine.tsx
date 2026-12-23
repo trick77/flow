@@ -46,14 +46,15 @@ type WaitKind =
 export interface Wait {
   kind: WaitKind;
   repo?: string;
-  // An offer, not a wait: the deploy of a session that never deployed, once
-  // its releases are out (deployOffered). now() knows nothing of it, so the
-  // sidebar and the composer's bar do not say the owner is waited on.
+  // An offer, not a wait: a step the course rests at that comes on the
+  // owner's word, or the deploy of a session that never deployed, once its
+  // releases are out (deployOffered). The sidebar and the composer's bar do
+  // not say the owner is waited on.
   offer?: boolean;
 }
 
-// waitOf is what the course asks the owner now; undefined when it asks
-// nothing. Only while the course waits on the owner, no merge is refused
+// waitOf is what the course asks the owner now, or offers them (offer);
+// undefined when neither. Only while no agent and no machine is at it, no merge is refused
 // (the refusal card carries its buttons) and no message goes out. The plan
 // (plan: the newest, while open) waits whether the turn that proposed it
 // still runs or has ended; the other steps wait for the owner's next message
@@ -66,21 +67,31 @@ export function waitOf(
   plan: PlanItem | undefined,
   o: { idle: boolean; sending: boolean },
 ): Wait | undefined {
-  const asks =
-    now?.mode === "you" && !refused(course) && !o.sending ? now : undefined;
+  const rests =
+    (now?.mode === "you" || now?.mode === "rest") &&
+    !refused(course) &&
+    !o.sending
+      ? now
+      : undefined;
   const planned = stepOf(course, "plan") !== undefined;
-  if (asks?.why === "plan" && planned && plan?.open) return { kind: "plan" };
+  if (rests?.why === "plan" && planned && plan?.open) return { kind: "plan" };
   if (planned && staleCheck(course)) return { kind: "recheck" };
-  const through = now === undefined || now.why === "asked";
+  // The step the course stands at, not the one now() waits at: an open pull
+  // request waits at the merge while a check before it is still missing.
+  const at = rests?.step && shownCurrent(course);
+  const through = now === undefined || (now.why === "asked" && !at);
   if (through && o.idle && !o.sending && deployOffered(course))
     return { kind: "deploy", offer: true };
-  if (!asks || !o.idle || !asks.step) return undefined;
-  const at = asks.step;
+  if (!rests || !o.idle || !at) return undefined;
+  const offer =
+    rests.mode === "rest" || rests.why === "asked" ? { offer: true } : {};
   if (at.id === "mock_review" && at.state === "running")
-    return { kind: "mockReview" };
+    return { kind: "mockReview", ...offer };
   const kind = ownersStep(course, at);
   if (kind === undefined) return undefined;
-  return kind === "deploy" ? { kind } : { kind, repo: at.repo };
+  return kind === "deploy"
+    ? { kind, ...offer }
+    : { kind, repo: at.repo, ...offer };
 }
 
 // deployOffered: the deploy the owner may ask for though nothing waits on
@@ -247,7 +258,7 @@ export function WaitLine({
   // owner (the factory's Next card).
   bare?: boolean;
   kind: WaitKind;
-  // The deploy is offered, nothing waits on it (Wait's offer): worded so.
+  // The step is offered, nothing waits on it (Wait's offer): worded so.
   offer?: boolean;
   sessionId: string;
   course: Course;
@@ -357,7 +368,7 @@ export function WaitLine({
         ? releaseLabel
         : t("act.deploy");
   // subOf says in words what Go through a step does, and the step the chain
-  // holds past it: a release waits on the owner again, a deploy is offered.
+  // holds past it, offered then.
   // A release the CI cuts follows the merge whatever is picked.
   const target = course.deploy?.target;
   const subOf = (chain: readonly CourseGoThrough[], to: CourseGoThrough) => {
@@ -393,7 +404,7 @@ export function WaitLine({
     const rest = chain[n + 1];
     const tail =
       rest === "release"
-        ? t("go.waitsRelease")
+        ? t("go.offersRelease")
         : rest === "deploy"
           ? t("go.offersDeploy")
           : undefined;
@@ -486,12 +497,12 @@ export function WaitLine({
       ? recheck
       : kind === "deploy" && offer
         ? offered
-        : t(bare ? `waitBare.${kind}` : `wait.${kind}`);
+        : t(bare || offer ? `waitBare.${kind}` : `wait.${kind}`);
 
   return (
     <div className="wl-wrap">
-      <div className="wl">
-        <Mark kind="wait" />
+      <div className={offer ? "wl offer" : "wl"}>
+        <Mark kind={offer ? "pending" : "wait"} />
         <span className="wl-txt">{text}</span>
         <span className="wl-acts">{acts}</span>
         {sub && <span className="wl-sub">{sub}</span>}

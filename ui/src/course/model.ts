@@ -272,8 +272,11 @@ export function current(c: Course): CourseStep | undefined {
 }
 
 // Mode is on whom the course waits: the owner, a machine (the gate inside a
-// push, a repository's CI cutting its release), or nobody while agents work.
-export type Mode = "you" | "machine" | "work";
+// push, a repository's CI cutting its release), or nobody: while agents work,
+// or at rest at a step still open. An open step is no wait: agents end short
+// of the last one all the time (a deploy done elsewhere, a check nobody
+// needs), and calling that a wait had finished sessions ask for the owner.
+export type Mode = "you" | "machine" | "work" | "rest";
 
 // NowWhy is what makes it so.
 type NowWhy =
@@ -282,8 +285,10 @@ type NowWhy =
   | "question"
   | "child"
   | "refused"
-  | "stopped"
+  | "pull"
+  | "failed"
   | "asked"
+  | "stopped"
   | "gate"
   | "ci"
   | "working"
@@ -298,7 +303,13 @@ export interface Now {
   why: NowWhy;
   step?: CourseStep;
   since?: string;
+  // The open pull request it waits on (why pull).
+  pull?: number;
 }
+
+// waitsAtStep: its step is what waits on the owner. A reply that asks may ask
+// about anything: the step it stands at waits for nothing.
+export const waitsAtStep = (n: Now) => n.mode === "you" && n.why !== "asked";
 
 const needs = (status: SessionSummary["status"]) =>
   status === "approval" || status === "plan" || status === "question";
@@ -364,8 +375,10 @@ export function ownersStep(
 // frozen spec (specFrozen): the server takes no message there, its build
 // carries on, so its course waits on nobody whatever step it last stood at.
 // So does a spec session at rest in which nothing began yet: it was only
-// talked with, there is no plan to decide, unless its last reply asks. A
-// failed one goes on with the owner's reply only.
+// talked with, there is no plan to decide, unless its last reply asks.
+// It waits on the owner on evidence only (waitOn in the sidebar's group.ts):
+// a request, a refused merge, a release whose run failed, a pull request open
+// on GitHub, a reply that ends with a question. Any other stop is a rest.
 export function now(
   session: Pick<
     SessionSummary,
@@ -378,7 +391,7 @@ export function now(
     | "revisionSentAt"
     | "asksOwner"
   > &
-    Partial<Pick<SessionSummary, "backgroundTasks">>,
+    Partial<Pick<SessionSummary, "backgroundTasks" | "openPulls">>,
   started: readonly Pick<SessionSummary, "status" | "turnStartedAt">[],
 ): Now | undefined {
   const c = session.course;
@@ -408,10 +421,14 @@ export function now(
       step,
       since: c.steps.find((s) => s.id === "merge" && s.state === "refused")?.at,
     };
-  // The mock is built and waits for the owner's look, whatever else runs.
-  if (step?.id === "mock_review" && step.state === "running")
-    return { mode: "you", why: "stopped", step, since: idle };
+  // The mock is built and is the owner's to look at, whatever else runs.
+  const looking = step?.id === "mock_review" && step.state === "running";
+  const tasks = (session.backgroundTasks ?? 0) > 0;
   const busy = started.filter((s) => works(s.status));
+  if (looking && busy.length > 0)
+    return session.asksOwner && !tasks
+      ? { mode: "you", why: "asked", step, since: idle }
+      : { mode: "rest", why: "stopped", step, since: idle };
   if (busy.length > 0)
     return {
       mode: "work",
@@ -437,27 +454,49 @@ export function now(
     session.status !== "failed" &&
     step?.id === "plan" &&
     !c.steps.some(begins);
-  if (step && !talked) {
-    // The turn ended over a background task (a push through its gate): its end
-    // wakes the agent, which goes on by itself. A failed turn does not, nor
-    // does a step that is the owner's to ask (ownersStep) without their go:
-    // a dev server left running must not take its buttons away.
-    const asked = ownersStep(c, step) !== undefined && c.go === undefined;
-    if (
-      session.status !== "failed" &&
-      !asked &&
-      (session.backgroundTasks ?? 0) > 0
-    )
-      return gate
-        ? { mode: "machine", why: "gate", step: gate, since: gate.at }
-        : { mode: "work", why: "background", step };
-    return { mode: "you", why: "stopped", step, since: idle };
+  if (session.status !== "failed" && !tasks) {
+    const failed = c.steps.find(
+      (s) => s.id === "release" && s.state === "failed",
+    );
+    if (failed)
+      return { mode: "you", why: "failed", step: failed, since: idle };
+    const pull = session.openPulls?.[0];
+    if (pull)
+      return {
+        mode: "you",
+        why: "pull",
+        step:
+          c.steps.find(
+            (s) =>
+              s.id === "merge" &&
+              (s.repo === undefined || s.repo === pull.repo),
+          ) ?? step,
+        since: idle,
+        pull: pull.number,
+      };
+    // The last reply asks the owner. A spec at its end waits on the choice of
+    // its build alone.
+    if (session.asksOwner && !ci && (step || !spec))
+      return {
+        mode: "you",
+        why: "asked",
+        step: talked ? undefined : step,
+        since: idle,
+      };
   }
-  // No step waits, but the last reply asks the owner. A spec at its end waits
-  // on the choice of its build alone.
-  return session.asksOwner && !ci && (talked || !spec)
-    ? { mode: "you", why: "asked", since: idle }
-    : undefined;
+  if (!step || talked) return undefined;
+  // The turn ended over a background task (a push through its gate): its end
+  // wakes the agent, which goes on by itself. A failed turn does not, nor
+  // does a step that is the owner's to ask (ownersStep) without their go, or
+  // a mock to look at: a dev server left running must not take its buttons
+  // away.
+  const owners =
+    looking || (ownersStep(c, step) !== undefined && c.go === undefined);
+  if (session.status !== "failed" && !owners && tasks)
+    return gate
+      ? { mode: "machine", why: "gate", step: gate, since: gate.at }
+      : { mode: "work", why: "background", step };
+  return { mode: "rest", why: "stopped", step, since: idle };
 }
 
 type T = TFunction<"course">;

@@ -633,21 +633,27 @@ describe("FactoryView", () => {
 
   it("says where the run stopped, with the word at that station", () => {
     const stopped = {
-      mode: "you",
+      mode: "rest",
       why: "stopped",
       step: course.steps[3],
     } as const;
-    const { rerender } = render(view({ now: stopped }));
+    const s = session({ status: "idle" });
+    const { rerender } = render(view({ session: s, now: stopped }));
     const next = () =>
       screen.getByText("Next").closest(".box-card") as HTMLElement;
     expect(next()).toHaveTextContent(/Stopped at Gate\s·\sreply to go on/);
-    expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+    // A stop is no wait: nothing says the owner is waited on.
+    expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
+      "stopped at Gate",
+    );
+    expect(screen.queryByText(/waiting on/i)).toBeNull();
+    expect(next()).not.toHaveClass("card-you");
     expect(word().closest("li")).toBe(stepRow("Gate"));
-    expect(stepRow("Gate")).toHaveClass("you");
-    expect(word()).toHaveClass("you");
+    expect(stepRow("Gate")).not.toHaveClass("you");
+    expect(word()).not.toHaveClass("you");
 
-    // The reply is on its way: it waits on the owner no more.
-    rerender(view({ now: stopped, sending: true }));
+    // The reply is on its way.
+    rerender(view({ session: s, now: stopped, sending: true }));
     expect(within(next()).getByText("Nothing for you to do")).toBeVisible();
     expect(screen.queryByText(/waiting on/i)).toBeNull();
     expect(word()).not.toHaveClass("you");
@@ -1019,8 +1025,8 @@ describe("FactoryView", () => {
         "working, through Breakdown",
       );
 
-      rerender(view({ run, now: { ...work, mode: "you", why: "stopped" } }));
-      expect(stepRow("Breakdown")).toHaveClass("you");
+      rerender(view({ run, now: { ...work, mode: "rest", why: "stopped" } }));
+      expect(stepRow("Breakdown")).not.toHaveClass("you");
       expect(screen.getByText(/^Stopped at Breakdown/)).toBeVisible();
 
       const running = step("units", "running");
@@ -1285,7 +1291,7 @@ describe("FactoryView", () => {
     it("B: waiting on the go, at its row with the word, not at the merge", () => {
       const now = {
         mode: "you",
-        why: "stopped",
+        why: "pull",
         step: step("merge", "pending"),
       } as const;
       const { rerender } = render(shown(build("pending"), ended, now));
@@ -1399,12 +1405,18 @@ describe("FactoryView", () => {
     const run = runModel(s, [], undefined, new Map(), Date.parse(at(13, 5)));
     const now = {
       mode: "you",
-      why: "stopped",
+      why: "asked",
       step: step("mock_review", "running"),
     } as const;
     const { rerender } = render(view({ session: s, run, now }));
     const look = () => stepRow("Your word on the mock");
     expect(look()).toHaveClass("wait");
+    expect(word().closest("li")).toBe(look());
+
+    // Its reply asks nothing: the look is offered, nothing waits.
+    const rest = { ...now, mode: "rest", why: "stopped" } as const;
+    rerender(view({ session: s, run, now: rest }));
+    expect(look()).toHaveClass("coming");
     expect(word().closest("li")).toBe(look());
 
     // The reply is on its way.

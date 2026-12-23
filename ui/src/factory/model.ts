@@ -1370,14 +1370,15 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
 // ASKED are the reasons of a wait (now) that ask for the decision. A question
 // while the owner looks at a mock is about the mock.
 const ASKED: Record<Decision["kind"], readonly Now["why"][]> = {
-  mock: ["stopped", "question"],
+  mock: ["question", "asked"],
   plan: ["plan"],
-  go: ["stopped"],
+  go: ["pull", "failed", "asked"],
   override: [],
 };
 
 // waitRow is the row the run waits on the owner at: the decision still to
-// give when that is what the step waits for (why), else the step's own.
+// give when that is what the step waits for (why), else the step's own; none
+// for a reply that asks where no decision is due (waitsAtStep).
 export function waitRow(
   steps: readonly StepLine[],
   waitKey: string | undefined,
@@ -1392,7 +1393,7 @@ export function waitRow(
       why !== undefined &&
       ASKED[d.kind].includes(why),
   );
-  return asked?.key ?? waitKey;
+  return asked?.key ?? (why === "asked" ? undefined : waitKey);
 }
 
 // runModel builds the factory view's rows from the session's course, the

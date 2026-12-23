@@ -13,6 +13,7 @@ import {
   releaseOf,
   stationOf,
   unitCount,
+  waitsAtStep,
   type Now,
   type Station,
 } from "../course/model";
@@ -150,24 +151,23 @@ const LOOKS = ["refused", "failed", "missing", "stale"] as const;
 // stationLine words now()'s step: a step that wants a
 // look by its stamp (a refused merge waits on the owner too, the line says
 // refused), else the wait on the owner, else the step with its units, or
-// with how far the owner's word goes while it stands (go). A session stopped
-// before it proposed a plan names the step alone: no plan waits.
+// with how far the owner's word goes while the session works (go). At rest,
+// or with a reply that asks, it names the step alone: nothing waits there.
 function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
   const st = n.step;
   const at = { station: stationOf(st.id), step: st.id };
   const look = LOOKS.find((l) => l === st.state);
   if (look) return { ...at, say: look };
-  if (n.why === "stopped" && st.id === "plan" && st.state === "pending")
-    return { ...at, say: "step" };
-  if (n.mode === "you") {
-    const pull = st.id === "merge" ? pullOf(c, st.repo)?.number : undefined;
+  if (waitsAtStep(n)) {
+    const pull =
+      n.pull ?? (st.id === "merge" ? pullOf(c, st.repo)?.number : undefined);
     return pull ? { ...at, say: "waits", pull } : { ...at, say: "waits" };
   }
   if (st.id === "units" || st.id === "fixes") {
     const units = unitCount(c, st.id);
     if (units) return { ...at, say: "step", units };
   }
-  return c.go
+  return c.go && n.mode !== "rest" && n.mode !== "you"
     ? { ...at, say: "step", through: c.go.through }
     : { ...at, say: "step" };
 }
@@ -204,7 +204,7 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   // Once all is through its work lines follow.
   if (s.course && atStep) {
     const line = stationLine(s.course, atStep);
-    return atStep.mode === "you"
+    return waitsAtStep(atStep)
       ? { kind: "waiting", status: "course", line }
       : { kind: "station", line };
   }

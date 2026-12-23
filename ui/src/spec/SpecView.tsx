@@ -94,10 +94,11 @@ export function SpecView(props: SpecViewProps) {
 
 // yoursOf: the session waits on the owner. reply: only with a reply to go on;
 // answer: for what only the conversation holds, or no line says.
-function yoursOf({ next, waits, asks, stopped, works }: SpecViewProps) {
-  const yours = (waits || asks || stopped) && !works;
+function yoursOf(props: SpecViewProps) {
+  const { next, waits, asks, stopped, works, session } = props;
+  const yours = (waits || asks || session.status === "failed") && !works;
   // What the owner can do that the timeline fills no line for.
-  const reply = !next && yours && stopped && !asks;
+  const reply = !next && stopped && !works && !asks;
   return { yours, reply, answer: asks || (!next && yours && !reply) };
 }
 
@@ -105,7 +106,7 @@ function yoursOf({ next, waits, asks, stopped, works }: SpecViewProps) {
 function NextBody(props: SpecViewProps) {
   const { next, onTalk } = props;
   const { t } = useTranslation("spec");
-  const { reply, answer } = yoursOf(props);
+  const { yours, reply, answer } = yoursOf(props);
   return (
     <>
       {next && <div className="factory-next-slot">{next}</div>}
@@ -119,7 +120,9 @@ function NextBody(props: SpecViewProps) {
           </div>
         </>
       )}
-      {reply && <p className="next-line you">{t("stopped")}</p>}
+      {reply && (
+        <p className={yours ? "next-line you" : "next-line"}>{t("stopped")}</p>
+      )}
       {!next && !answer && !reply && (
         <p className="next-line">{t("nothingToDo")}</p>
       )}
