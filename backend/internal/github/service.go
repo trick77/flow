@@ -989,3 +989,18 @@ func (s *Service) LatestRelease(ctx context.Context, fullName string) (string, t
 	}
 	return s.Client.LatestRelease(ctx, token, fullName)
 }
+
+// PullOpen reports whether a pull request is open and no draft; read with the owner's token, so an error while GitHub
+// is not connected.
+func (s *Service) PullOpen(ctx context.Context, fullName string, number int) (bool, error) {
+	if s.Client == nil {
+		return false, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
+	}
+	token, err := s.connected(ctx)
+	if err != nil {
+		return false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	return s.Client.PullOpen(ctx, token, fullName, number)
+}

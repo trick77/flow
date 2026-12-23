@@ -1213,6 +1213,13 @@ export interface AgentCatalog {
   modes: PermissionMode[];
 }
 
+/** A pull request open on GitHub. */
+export interface OpenPull {
+  /** owner/name. */
+  repo: string;
+  number: number;
+}
+
 /** What the sidebar shows of a session. */
 export interface SessionSummary {
   id: string;
@@ -1294,6 +1301,12 @@ export interface SessionSummary {
    * one started, nor on a new turn without the decision model's key.
    */
   asksOwner?: boolean;
+  /**
+   * The session's pull requests that wait for their merge: not merged by the session, and open and no
+   * draft on GitHub when it was last asked (every minute and at each turn's end). Only while the status
+   * is done and the session is not set aside. Absent: none, or GitHub gave no answer for ten minutes.
+   */
+  openPulls?: OpenPull[];
   turnStartedAt?: string;
   /**
    * While a turn runs: what the agent does, in a few words the helper model made of its latest text (at

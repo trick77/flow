@@ -248,6 +248,17 @@ func (c *Client) LatestRelease(ctx context.Context, token, fullName string) (str
 	return r.TagName, r.PublishedAt, err
 }
 
+// PullOpen reads whether a pull request waits for its merge (GET /repos/{owner}/{name}/pulls/{number}): open and no
+// draft.
+func (c *Client) PullOpen(ctx context.Context, token, fullName string, number int) (bool, error) {
+	var p struct {
+		State string `json:"state"`
+		Draft bool   `json:"draft"`
+	}
+	err := c.get(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d", fullName, number), &p)
+	return err == nil && p.State == "open" && !p.Draft, err
+}
+
 // pageSize is GitHub's largest page for the installation listings.
 const pageSize = 100
 

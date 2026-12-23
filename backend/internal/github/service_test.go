@@ -195,6 +195,12 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v1.2.3", "published_at": "2026-12-05T10:20:00Z"})
 	case r.URL.Path == "/repos/octo/broken/releases/latest":
 		w.WriteHeader(http.StatusBadGateway)
+	case r.URL.Path == "/repos/octo/Alpha/pulls/1":
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "open"})
+	case r.URL.Path == "/repos/octo/Alpha/pulls/2":
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "open", "draft": true})
+	case r.URL.Path == "/repos/octo/Alpha/pulls/3":
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged": true})
 	case strings.HasPrefix(r.URL.Path, "/repos/"):
 		name := strings.TrimPrefix(r.URL.Path, "/repos/")
 		for _, list := range f.installations {
@@ -771,6 +777,23 @@ func TestLatestRelease(t *testing.T) {
 	}
 	if _, _, err := h.s.LatestRelease(t.Context(), "octo/broken"); err == nil {
 		t.Error("a failing GitHub reads as no release")
+	}
+}
+
+// Only an open pull request that is no draft waits for its merge; one GitHub does not show is an error, not a no.
+func TestPullOpen(t *testing.T) {
+	h := newHarness(t)
+	if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", 1); open || err == nil {
+		t.Errorf("not connected: %t %v", open, err)
+	}
+	h.connect(t)
+	for number, want := range map[int]bool{1: true, 2: false, 3: false} {
+		if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", number); open != want || err != nil {
+			t.Errorf("pull %d: %t %v, want %t", number, open, err, want)
+		}
+	}
+	if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", 4); open || err == nil {
+		t.Errorf("unknown pull: %t %v", open, err)
 	}
 }
 

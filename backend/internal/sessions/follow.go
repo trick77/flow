@@ -542,6 +542,9 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 			mode = m.Mode
 			inPlan() // every change of the mode (the owner's, the agent's own) passes here
 		}
+		if m.TurnEnded || m.Status == string(event.SessionStatusDone) { // its status comes after its end
+			s.pullsAgain(se.ID)
+		}
 		if m.TurnEnded {
 			s.armRename(se.ID, ns)
 			if se.RevisionOf != nil {
