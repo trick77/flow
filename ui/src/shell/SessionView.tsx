@@ -1559,6 +1559,7 @@ function MainView({
       ? waitOf(course, courseSays, plan, {
           idle: !running && !sending,
           sending,
+          overtaken: session.overtaken,
         })
       : undefined;
   const targets = deploys.listed?.targets ?? [];
@@ -1696,7 +1697,7 @@ function MainView({
       EventSource={EventSource}
     />
   ) : undefined;
-  const refusal = steered && refused(steered) && (
+  const refusal = steered && refused(steered, session.overtaken) && (
     <RefusalCard
       key="refusal"
       sessionId={session.id}
@@ -1878,7 +1879,7 @@ function MainView({
   );
   const dockSlot = (
     <>
-      {steered && (
+      {steered && !session.overtaken?.merge && (
         <div className="dock-in">
           <RefusalCard sessionId={session.id} course={steered} say={say} />
         </div>

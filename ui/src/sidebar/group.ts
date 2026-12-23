@@ -284,10 +284,12 @@ export function waitOn(row: Row): Evidence | undefined {
   const c = s.course;
   if (c && !c.ship) {
     const n = steeredNow(row);
-    return n?.mode === "you" ? COURSE_EVIDENCE[n.why] : undefined;
+    const on = n?.mode === "you" ? COURSE_EVIDENCE[n.why] : undefined;
+    // now() knows the sessions it started, not a revision of its spec at work.
+    return on !== "refused" && busy.some(isSpec) ? undefined : on;
   }
   // No course, or one that only ships: nothing steers it, now() reads none.
-  if (c && refused(c) && !s.overtaken?.merge) return "refused";
+  if (c && refused(c, s.overtaken)) return "refused";
   if (busy.length > 0) return undefined;
   if (
     !s.overtaken?.release &&

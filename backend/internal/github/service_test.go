@@ -203,6 +203,11 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged": true})
 	case r.URL.Path == "/repos/octo/Alpha/pulls/5":
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": "open", "auto_merge": map[string]any{"merge_method": "rebase"}})
+	case r.URL.Path == "/repos/octo/Alpha/releases":
+		_ = json.NewEncoder(w).Encode([]map[string]any{
+			{"tag_name": "v1.4.0", "draft": true, "published_at": nil},
+			{"tag_name": "v1.3.0-rc1", "prerelease": true, "published_at": "2026-12-05T10:20:00Z"},
+			{"tag_name": "v1.2.3", "published_at": "2026-12-01T10:20:00Z"}})
 	case r.URL.Path == "/repos/octo/Alpha/actions/runs/1":
 		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "conclusion": "failure"})
 	case r.URL.Path == "/repos/octo/Alpha/actions/runs/2":
@@ -811,7 +816,7 @@ func TestPullState(t *testing.T) {
 // is gone.
 func TestRunPast(t *testing.T) {
 	h := newHarness(t)
-	released := time.Date(2026, 12, 5, 10, 20, 0, 0, time.UTC) // the fake's latest release
+	released := time.Date(2026, 12, 5, 10, 20, 0, 0, time.UTC) // the fake's newest release, a pre-release
 	const page = "https://github.com/octo/Alpha/actions/runs/"
 	if _, _, err := h.s.RunPast(t.Context(), page+"2", released); err == nil {
 		t.Error("not connected: no error")

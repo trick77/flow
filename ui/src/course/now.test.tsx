@@ -92,6 +92,37 @@ describe("now", () => {
     expect(waitOf(failed, f, undefined, o)).toEqual({ kind: "release" });
   });
 
+  it("offers the cycle's next step while another pull request is open", () => {
+    const o = { idle: true, sending: false };
+    const openPulls = [{ repo: "o/a", number: 7 }];
+    const releasing = course(step("merge", "done"), step("release", "pending"));
+    const n = now({ ...session("done", releasing), openPulls }, []);
+    expect(n).toMatchObject({ mode: "you", why: "pull", pull: 7 });
+    expect(waitOf(releasing, n, undefined, o)).toEqual({
+      kind: "release",
+      offer: true,
+    });
+    const released = {
+      ...course(step("merge", "done"), step("release", "done")),
+      deployable: true,
+    };
+    const m = now({ ...session("done", released), openPulls }, []);
+    expect(m).toMatchObject({ mode: "you", why: "pull" });
+    expect(waitOf(released, m, undefined, o)).toEqual({
+      kind: "deploy",
+      offer: true,
+    });
+  });
+
+  it("rests at a refused merge GitHub went past", () => {
+    const c = course(step("merge", "refused"), step("release", "pending"));
+    const s = session("done", c);
+    expect(now(s, [])).toMatchObject({ mode: "you", why: "refused" });
+    expect(now({ ...s, overtaken: { merge: true } }, [])).toMatchObject({
+      mode: "rest",
+    });
+  });
+
   it("waits on nobody for a built spec or a sent revision, whatever its course says", () => {
     const looking = course(
       step("mock", "done"),

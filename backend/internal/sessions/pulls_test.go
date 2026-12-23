@@ -275,6 +275,41 @@ func TestOvertaken(t *testing.T) {
 	check("GitHub away")
 }
 
+// What GitHub went past stays so over the session's next turn, however long, and without GitHub: the turn's end does not
+// call the owner again. A merge refused in that turn does.
+func TestOvertaken_nextTurn(t *testing.T) {
+	r, f, now := pullRig(t)
+	refused := func(at string) string {
+		return `{"steps":[{"id":"merge","state":"refused","round":1,"at":"` + at + `"}],"pull":{"number":8}}`
+	}
+	past := func(when string, want bool) {
+		t.Helper()
+		if o := summaryOf(t, r, "one").Overtaken; (o != nil && o.Merge) != want {
+			t.Errorf("%s: overtaken %+v, want %t", when, o, want)
+		}
+	}
+	turn := func(seq int64, status, course string) {
+		t.Helper()
+		if err := r.svc.Store.ApplyMirror(t.Context(), "one", Mirror{LastSeq: seq, Status: status, Course: course}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pullRow(t, r, "one", refused("2026-12-23T10:00:00Z"), "r1")
+	readPulls(t, r)
+	past("closed", true)
+	turn(2, "working", "")
+	*now = now.Add(pullEvery)
+	readPulls(t, r)
+	f.set(apitypes.OpenPull{}, false, true)
+	turn(3, "done", "")
+	r.svc.pullsAgain("one")
+	past("at the turn's end", true)
+	readPulls(t, r)
+	past("GitHub away", true)
+	turn(4, "done", refused("2026-12-23T11:00:00Z"))
+	past("refused again", false)
+}
+
 // A turn's end forgets the answers before it: the turn may have merged. No turn at rest, no open ones.
 func TestOpenPulls_turn(t *testing.T) {
 	r, _, _ := pullRig(t)
@@ -309,6 +344,24 @@ func TestSettleIdle_openPull(t *testing.T) {
 	*now = now.Add(pullEvery)
 	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 {
 		t.Errorf("merged: settled %d, %v", n, err)
+	}
+}
+
+// GitHub away when Flow starts sets no session with a pull request aside, but not for good.
+func TestSettleIdle_noAnswer(t *testing.T) {
+	r, f, now := pullRig(t)
+	r.svc.SettleAfter = 7 * day
+	pullRow(t, r, "one", onePull, "r1")
+	f.set(apitypes.OpenPull{}, false, true)
+	*now = now.Add(30 * day)
+	for _, c := range []struct {
+		after time.Duration
+		want  int
+	}{{0, 0}, {pullDoubt, 0}, {time.Minute, 1}} {
+		*now = now.Add(c.after)
+		if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != c.want {
+			t.Errorf("%s later: settled %d, %v, want %d", c.after, n, err, c.want)
+		}
 	}
 }
 

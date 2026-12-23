@@ -1030,8 +1030,8 @@ func (s *Service) RunPast(ctx context.Context, run string, failed time.Time) (pa
 		return true, conclusion != "", nil
 	}
 	// Asked although the run could not be read: an old run is deleted, the release stands.
-	_, at, err := s.Client.LatestRelease(ctx, token, m[1])
-	if err == nil && at.After(failed) {
+	released, err := s.Client.ReleasedSince(ctx, token, m[1], failed)
+	if released {
 		return true, true, nil
 	}
 	return false, false, errors.Join(runErr, err)

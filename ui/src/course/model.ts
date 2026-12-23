@@ -101,9 +101,16 @@ export function deviations(a: CourseAcceptance): CourseCriterion[] {
   return a.criteria.filter((c) => c.result !== "met");
 }
 
-// refused: the agent's merge waits for a stamp or the owner's pass.
-export function refused(c: Course): boolean {
-  return c.steps.some((s) => s.id === "merge" && s.state === "refused");
+// refused: the agent's merge waits for a stamp or the owner's pass; not once
+// GitHub merged or closed the pull request without the session (overtaken).
+export function refused(
+  c: Course,
+  overtaken?: SessionSummary["overtaken"],
+): boolean {
+  return (
+    !overtaken?.merge &&
+    c.steps.some((s) => s.id === "merge" && s.state === "refused")
+  );
 }
 
 // stepOf is the step id, of repo when given: with more than one repository
@@ -416,7 +423,7 @@ export function now(
       ? { mode: "machine", why: "gate", step: gate, since: gate.at }
       : { mode: "work", why: "working", step, since: session.turnStartedAt };
   }
-  if (refused(c) && !session.overtaken?.merge)
+  if (refused(c, session.overtaken))
     return {
       mode: "you",
       why: "refused",

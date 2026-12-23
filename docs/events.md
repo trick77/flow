@@ -352,7 +352,8 @@ Beside a status, a row stands in Needs you as "Waiting", seen or not, on evidenc
 - a pull request the session created (the course's `opened`, every one, a stack's lower ones too) is open on GitHub, no
   draft and without auto-merge (`openPulls`): asked every minute and at each turn's end, in memory; a closed one not
   again before the next turn, a failed question after five minutes (GitHub's hourly limit is the owner's). No answer
-  for ten minutes: not waiting. The idle rule does not set such a session aside; the owner can;
+  for ten minutes: not waiting. The idle rule does not set such a session aside, nor for a day one GitHub gives no
+  answer about; the owner can;
 - Flow refused its merge, and that pull request is not closed on GitHub since;
 - its release run failed, and on GitHub it neither succeeded nor runs again since, nor did its repository publish a
   release (`overtaken` for both: the course sees only what the session does).

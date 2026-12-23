@@ -70,6 +70,8 @@ export const factory = {
   // The Next card and the conversation.
   next: "Next",
   asks: "Answer the orchestrator",
+  pullOpen: "Pull request #{{number}} is open on GitHub",
+  releaseFailed: "The release run failed",
   // An en space each side of a middot.
   stoppedAt: "Stopped at {{step}}\u2002·\u2002reply to go on",
   stopped: "Stopped\u2002·\u2002reply to go on",

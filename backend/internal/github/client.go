@@ -262,6 +262,22 @@ func (c *Client) PullState(ctx context.Context, token, fullName string, number i
 	return p.State == "open" && !p.Draft && p.AutoMerge == nil, p.State == "closed", nil
 }
 
+// ReleasedSince reports whether a repository published a release after a time (GET /repos/{owner}/{name}/releases, its
+// newest ones), a pre-release or one not marked as the latest too.
+func (c *Client) ReleasedSince(ctx context.Context, token, fullName string, since time.Time) (bool, error) {
+	var rs []struct {
+		Draft       bool      `json:"draft"`
+		PublishedAt time.Time `json:"published_at"`
+	}
+	err := c.get(ctx, token, "/repos/"+fullName+"/releases?per_page=20", &rs)
+	for _, r := range rs {
+		if err == nil && !r.Draft && r.PublishedAt.After(since) {
+			return true, nil
+		}
+	}
+	return false, err
+}
+
 // RunConclusion reads how a workflow run ended (GET /repos/{owner}/{name}/actions/runs/{id}); "" while it runs, a
 // rerun included.
 func (c *Client) RunConclusion(ctx context.Context, token, fullName, id string) (string, error) {
