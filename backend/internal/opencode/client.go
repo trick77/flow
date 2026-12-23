@@ -653,17 +653,26 @@ func (c *Client) Inbox(ctx context.Context, sessionID string) ([]InboxItem, erro
 	return items, nil
 }
 
-// Running reports whether the session executes now: the active list holds every session that runs, and a session
-// the server left after a restart holds none.
-func (c *Client) Running(ctx context.Context, sessionID string) (bool, error) {
+// Active returns the ids of every session that executes now, subagent sessions included. A session the server left
+// after a restart is not among them.
+func (c *Client) Active(ctx context.Context) (map[string]bool, error) {
 	var out struct {
 		Data map[string]json.RawMessage `json:"data"`
 	}
 	if err := c.call(ctx, http.MethodGet, "/api/session/active", nil, &out); err != nil {
-		return false, err
+		return nil, err
 	}
-	_, ok := out.Data[sessionID]
-	return ok, nil
+	ids := make(map[string]bool, len(out.Data))
+	for id := range out.Data {
+		ids[id] = true
+	}
+	return ids, nil
+}
+
+// Running reports whether the session executes now (Active).
+func (c *Client) Running(ctx context.Context, sessionID string) (bool, error) {
+	active, err := c.Active(ctx)
+	return active[sessionID], err
 }
 
 // Job is one background job of a session as the job list serves it: a shell command that outlived its timeout

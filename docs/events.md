@@ -1216,7 +1216,8 @@ background shell), whose result would wake the stopped child and through it the 
 background stop while any turn is open, a turn opened for a child included, but the composer sends it only with no
 turn running: there the stop button sends a plain stop, which stops the children and ends the turn; the session's own
 background shell survives it, and a second press, with no turn open, stops it. A task's own stop (`taskId`) works in
-a turn opened for a child while the parent does not run.
+a turn opened for a child while the parent does not run; on a running child's row it interrupts the child's session
+whatever the job list holds.
 When the host goes away, the running children are interrupted on their own sessions, turn or not, and then the
 parent, again every 400 ms over a bound of 2 s: the run the server starts for a stopped child's result does not exist
 yet when the first interrupt arrives, and an `interrupted: true` may be the answer for the parent's own run. Only an
@@ -1225,15 +1226,18 @@ interrupt that answers `interrupted: false` after the job list no longer holds a
 Stream break: a running child is caught up from its own message list, from the inbox item its round was last
 delivered with, or, with no such item seen, from the prompt of its last subagent call (its whole list in its first
 call); its steps already shown or counted are not again. A break may hide several rounds, each woken by a shell's
-result: all of them are read, and the last one says how the child stands. A record whose last round ended while the job
-list still holds the child running ends an earlier round only (the child was woken again in the break): its newest
-execution is read on, and the child goes on running. When the job list cannot be read and a child's
-record shows no end, that child is read again after the reconnect wait until the list or its record answers, or its
-own end frame comes. A subagent the result of its own shell woke is caught up from that result's entry, the
-oldest of several ("Background jobs" below); its row starts again when the job list holds it running. A subagent call whose
+result: all of them are read, and the last one says how the child stands. Whether a child still works is what the
+active list says (`GET /api/session/active`), not the job list. A child it does not hold ended: with its record's
+outcome, or `stopped` when the record shows no end. A record whose last round ended while the active list holds the
+child ends an earlier round only (the child was woken again in the break): its newest execution is read on, and the
+child goes on running. When the active list cannot be read and a child's record shows no end, that child is read again
+after the reconnect wait until the list or its record answers, or its own end frame comes. A subagent the result of its
+own shell woke is caught up from that result's entry, the oldest of several ("Background jobs" below), also without a
+break, when a turn's end finds the result; its row starts again when the active list holds it. The pending lists of an
+idle child are read only when the active list holds it, or cannot be read. A subagent call whose
 frames the break took is found in the record: when exactly one such call and exactly one running subagent job no call
 maps exist, the job (its id is the child's session id) is mapped to the call and caught up like any child. A running
-child no call maps that the job list no longer holds ended in the break. The report wait stops at a break; the
+child no call maps that the active list does not hold ended in the break. The report wait stops at a break; the
 reconnect decides. A turn opened for a child and broken before its report run was seen delivered asks on reconnect
 whether the parent runs, also while a child still runs: a report run going on is taken up from its record, one
 that began and ended in the break ends the turn from its record (while another child still runs, its rows and steps go
@@ -1242,6 +1246,15 @@ and no report it ends `completed` (`interrupted` when stopped). Adapter restart:
 child that still runs is listed as a job (`task.started` with no parent call) and ends as any listed job; its steps are
 neither shown nor counted. It is a child from there: its prompts are routed (shown in a turn, refused outside one), and
 a prompt it raised before the restart is read from its pending list at the life's start and refused.
+
+Measured against opencode serve 2.6.7 (`subagent-woken.sse`): both lists hold a subagent in its first round. One woken
+by its own shell's result is in the active list only, a permission prompt open or not. One idle while its shell runs is
+in neither; with the server's `subagent_join` flag on (default off) the job list holds it. After a server restart in the
+first round the job list goes on holding it running though nothing executes; after one in a woken round neither list
+does. A wake starts the execution before the result is in the child's record, so a result found there means the active
+list read afterwards holds a child still at work. Known limit: a host that crashed while a woken subagent works does not
+know that subagent in its next life, as the job list does not name it: its rows are missing and a prompt of it is not
+answered.
 
 Runs the server starts by itself: a shell command that outlived its timeout comes back as a synthetic inbox item
 (`metadata.source: shell`, `jobID`, `state`, `exit`), and the server starts an execution of the session for it. Its
