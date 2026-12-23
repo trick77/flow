@@ -136,6 +136,7 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 	known := func(name string) bool { return f.knownBranch(git, name) }
 	heads := f.headsOf(git, hid, known)
 	heads.output, heads.guard = output, guard
+	others := false // a merge that is no flowd land
 	take := func(seg string, t Target, dirs []string) {
 		defs := f.Defaults
 		if r, ok := f.repoOfTarget(t); ok && f.defs[r] != "" {
@@ -147,6 +148,7 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 		}
 		m.PRMerge, m.Auto = m.PRMerge || sm.PRMerge, m.Auto || sm.Auto
 		m.DefaultPush, m.NoVerify = m.DefaultPush || sm.DefaultPush, m.NoVerify || sm.NoVerify
+		m.Land, others = m.Land || sm.Land, others || !sm.Land && (sm.PRMerge || sm.DefaultPush || sm.NoVerify)
 		if m.PR == 0 {
 			m.PR = sm.PR
 		}
@@ -161,7 +163,8 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 		}
 		take(st.seg, st.t, append([]string{st.t.Dir}, inner...))
 	}
-	if !m.PRMerge && !m.DefaultPush && !m.NoVerify {
+	// Beside a flowd land they count too: a merge among them does not run the gate itself.
+	if m.Land || !m.PRMerge && !m.DefaultPush && !m.NoVerify {
 		for _, seg := range hid {
 			dirs := slices.Clone(places)
 			if words := shellWords(seg); len(words) > 0 {
@@ -174,6 +177,7 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 			take(seg, Target{}, dirs)
 		}
 	}
+	m.Land = m.Land && !others
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
@@ -430,7 +434,7 @@ func (f *Fold) checkEvery(m Merge, git []Git) Verdict {
 			review = false
 		}
 		gate := gateStep(event.CourseStep{}, mine)
-		if m.NoVerify || (len(ahead(mine)) > 0 && gate.State != event.CourseStateDone && gate.State != event.CourseStateOff) {
+		if gateLacks(m, mine, gate.State) {
 			v.Missing = append(v.Missing, event.CourseStepIdGate)
 		}
 		if len(v.Missing) > 0 {
@@ -837,6 +841,9 @@ func (f *Fold) mergedIn(o *other, mg Merge, cmd string, git []Git, m mark, at ti
 		o.merge.rounds = max(o.merge.rounds, 1)
 		f.addRepoSpan(event.CourseStepIdMerge, o.repo, m, at)
 		f.mergedHeadOf(o.repo, git)
+		if mg.Land {
+			f.landed[o.repo] = &landing{at: at}
+		}
 		pushed := period{}
 		if o.pushedOk {
 			pushed = period{o.pushStart, o.pushEnd}
@@ -1028,6 +1035,27 @@ func (f *Fold) mergedHeadOf(repo string, git []Git) {
 	}
 	if h != "" {
 		f.mergedHeads[key] = h
+	}
+}
+
+// landing is a merge by flowd land that ended then (at). It may have rebased, so what it merged is neither the HEAD the
+// guard let through nor the one git said at its start: a git read begun after it tells (bound), and so does the
+// commits.added of the turn it ended in, or of the next one when it ended between two. Without it those commits would
+// count as new ones after the merge.
+type landing struct {
+	at    time.Time
+	bound bool
+}
+
+// bindLanded gives the landings that still lack it the HEAD they merged, from a git read begun at began.
+func (f *Fold) bindLanded(git []Git, began time.Time) {
+	for repo, l := range f.landed {
+		if l.bound || began.Before(l.at) {
+			continue
+		}
+		if g := ahead(f.gitOf(git, repo)); len(g) > 0 {
+			f.mergedHeads[repo], l.bound = g[0].Head, true
+		}
 	}
 }
 

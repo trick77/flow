@@ -134,6 +134,9 @@ func implementerDenies() []Rule {
 			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
 		}
 	}
+	for _, form := range []string{"flowd land *", "*/flowd land *"} {
+		rules = append(rules, Rule{Action: "shell", Resource: form, Effect: "deny"})
+	}
 	return rules
 }
 

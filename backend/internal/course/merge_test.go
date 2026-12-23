@@ -19,6 +19,7 @@ type mergeCase struct {
 		DefaultPush bool `json:"defaultPush"`
 		NoVerify    bool `json:"noVerify"`
 		Auto        bool `json:"auto"`
+		Land        bool `json:"land"`
 	} `json:"out"`
 }
 
@@ -69,7 +70,7 @@ func TestMergingFixture(t *testing.T) {
 			continue
 		}
 		want := Merge{PRMerge: c.Out.PRMerge, PR: c.Out.PR, DefaultPush: c.Out.DefaultPush, NoVerify: c.Out.NoVerify,
-			Auto: c.Out.Auto}
+			Auto: c.Out.Auto, Land: c.Out.Land}
 		if !ok || m != want {
 			t.Errorf("%s: got %+v %v, want %+v", c.Case, m, ok, want)
 		}
@@ -96,6 +97,8 @@ func TestMergingMethod(t *testing.T) {
 		"gh pr merge 12 -dRo/r":                  "",
 		"gh pr merge 12 -d":                      "",
 		"git push origin top:master":             "",
+		"flowd land 5":                           "rebase",
+		"flowd land 5 --squash":                  "squash",
 	} {
 		m, _ := Merging(cmd, []string{"master"})
 		if m.Method != want {
