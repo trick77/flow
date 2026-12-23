@@ -2,7 +2,9 @@ package usage
 
 import (
 	"math"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/metering"
 )
@@ -251,6 +253,215 @@ func TestTurnShares_knownModels(t *testing.T) {
 			[]metering.Subagent{sub("Plan", intp(500), 1), sub("Explore", intp(5), 1)}, ranOn),
 			[]*float64{usd(0.9), usd(0.2)})
 	})
+}
+
+// A measured turn: each model's cost is split over the entries on it alone. Every case also holds per pot: with the
+// other rows' costs taken away the shares never exceed the row's, and add up to it unless the case says otherwise.
+func TestWorkShares(t *testing.T) {
+	const fable, opus, haiku = "claude-fable-5-2", "claude-opus-5-5", "claude-haiku-5-5"
+	row := func(model string, input int64, cost *float64) metering.TurnModel {
+		return metering.TurnModel{Model: model, InputTokens: input, CostUSD: cost}
+	}
+	call := func(model, tool string, input int64) metering.TurnWork {
+		return metering.TurnWork{Model: model, ParentTool: tool, InputTokens: input}
+	}
+	read := func(model string, tokens int64) metering.TurnWork {
+		return metering.TurnWork{Model: model, CacheReadTokens: tokens}
+	}
+	unseen := func(model, tool string, ms int64) metering.TurnWork {
+		return metering.TurnWork{Model: model, ParentTool: tool, UnseenMs: ms}
+	}
+	sub := metering.Subagent{ToolID: "a"}
+	background := metering.Subagent{ToolID: "bg", Background: true}
+	one := metering.Turn{CostUSD: usd(1)}
+	for _, c := range []struct {
+		name   string
+		turn   metering.Turn
+		models []metering.TurnModel
+		work   []metering.TurnWork
+		subs   []metering.Subagent
+		// earlier is the tool id of a subagent another turn launched.
+		earlier string
+		own     []*float64
+		want    []*float64
+		// unallocated: a pot is not given out in full.
+		unallocated bool
+	}{
+		{
+			name: "own calls by weight", turn: one,
+			models: []metering.TurnModel{row(opus, 1, usd(1))},
+			// 100, 200 and 40 x 1.25 + 25 x 2 = 100.
+			work: []metering.TurnWork{call(opus, "", 100), {Model: opus, OutputTokens: 40},
+				{Model: opus, CacheWriteTokens: 65, CacheWrite1hTokens: 25}},
+			own: []*float64{usd(0.25), usd(0.5), usd(0.25)},
+		},
+		{
+			name: "cache reads weigh by family, within its own pot", turn: metering.Turn{CostUSD: usd(3)},
+			models: []metering.TurnModel{row(fable, 1, usd(1)), row(opus, 1, usd(0.6)), row(haiku, 1, usd(0.5))},
+			work: []metering.TurnWork{call(fable, "", 100), read(fable, 4000), call(opus, "", 100), read(opus, 4000),
+				call(haiku, "", 100), read(haiku, 4000)},
+			own: []*float64{usd(0.5), usd(0.5), usd(0.2), usd(0.4), usd(0.1), usd(0.4)},
+		},
+		{
+			name: "a cheap model's tokens take nothing of the dear one's cost", turn: one,
+			models: []metering.TurnModel{row(opus, 1, usd(0.9)), row(haiku, 1, usd(0.1))},
+			work:   []metering.TurnWork{call(opus, "", 10), call(haiku, "", 1_000_000)},
+			own:    []*float64{usd(0.9), usd(0.1)},
+		},
+		{
+			name: "an alias finds its release's row, the same id first", turn: one,
+			models: []metering.TurnModel{row("claude-opus-5-4", 1, usd(0.3)), row(opus, 1, usd(0.7))},
+			work:   []metering.TurnWork{call("opus", "", 10), call(opus, "", 10)},
+			own:    []*float64{usd(0.3), usd(0.7)},
+		},
+		{
+			name: "a subagent's entries add up on its row", turn: one,
+			models: []metering.TurnModel{row(opus, 1, usd(0.8)), row(haiku, 1, usd(0.2))},
+			work: []metering.TurnWork{call(opus, "", 100), call(opus, "a", 100), call(opus, "a", 200),
+				call(haiku, "a", 7)},
+			subs: []metering.Subagent{sub, {ToolID: "idle"}},
+			own:  []*float64{usd(0.2)},
+			want: []*float64{usd(0.8), nil},
+		},
+		{
+			name: "an unseen entry takes the rest", turn: one,
+			models: []metering.TurnModel{row(opus, 1000, usd(1))},
+			work:   []metering.TurnWork{call(opus, "", 300), call(opus, "a", 100), unseen(opus, "a", 10)},
+			subs:   []metering.Subagent{sub},
+			own:    []*float64{usd(0.3)},
+			want:   []*float64{usd(0.7)},
+		},
+		{
+			name: "two unseen by duration, the forked skill an own call", turn: one,
+			models: []metering.TurnModel{row(opus, 1000, usd(1))},
+			work:   []metering.TurnWork{call(opus, "", 400), unseen(opus, "a", 10), unseen(opus, "skill", 30)},
+			subs:   []metering.Subagent{sub},
+			own:    []*float64{usd(0.4), usd(0.45)},
+			want:   []*float64{usd(0.15)},
+		},
+		{
+			name: "the row's cache writes take the seen 1-hour share", turn: one,
+			models: []metering.TurnModel{{Model: opus, CacheWriteTokens: 100, CostUSD: usd(1)}},
+			work: []metering.TurnWork{{Model: opus, CacheWriteTokens: 50, CacheWrite1hTokens: 50},
+				unseen(opus, "skill", 5)},
+			own: []*float64{usd(0.5), usd(0.5)},
+		},
+		{
+			name: "no cache write seen: the row's are 5-minute ones", turn: one,
+			models: []metering.TurnModel{{Model: opus, InputTokens: 125, CacheWriteTokens: 100, CostUSD: usd(1)}},
+			work:   []metering.TurnWork{call(opus, "", 125), unseen(opus, "skill", 5)},
+			own:    []*float64{usd(0.5), usd(0.5)},
+		},
+		{
+			name: "seen entries above the row leave no rest", turn: one,
+			models: []metering.TurnModel{row(opus, 100, usd(1))},
+			work:   []metering.TurnWork{call(opus, "", 400), unseen(opus, "a", 10)},
+			subs:   []metering.Subagent{sub},
+			own:    []*float64{usd(1)},
+			want:   []*float64{usd(0)},
+		},
+		{
+			name: "a background subagent's part stays unallocated", turn: one,
+			models:      []metering.TurnModel{row(opus, 1, usd(1))},
+			work:        []metering.TurnWork{call(opus, "", 100), call(opus, "bg", 300)},
+			subs:        []metering.Subagent{background},
+			own:         []*float64{usd(0.25)},
+			want:        []*float64{nil},
+			unallocated: true,
+		},
+		{
+			name: "a subagent of an earlier turn that ran on: its part stays unallocated", turn: one,
+			models:      []metering.TurnModel{row(opus, 1, usd(1))},
+			work:        []metering.TurnWork{call(opus, "", 100), call(opus, "before", 300)},
+			earlier:     "before",
+			own:         []*float64{usd(0.25)},
+			unallocated: true,
+		},
+		{
+			name: "an entry whose model has no row gets nothing", turn: one,
+			models: []metering.TurnModel{row(opus, 1, usd(0.6))},
+			work:   []metering.TurnWork{call(opus, "", 100), call(haiku, "", 100)},
+			own:    []*float64{usd(0.6), nil},
+		},
+		{
+			name: "a row without a cost gives nothing", turn: one,
+			models: []metering.TurnModel{row(opus, 1, usd(0.6)), row(haiku, 1, nil)},
+			work:   []metering.TurnWork{call(opus, "", 100), call(haiku, "a", 100)},
+			subs:   []metering.Subagent{sub},
+			own:    []*float64{usd(0.6)},
+			want:   []*float64{nil},
+		},
+		{
+			name: "no model rows: the turn's cost over all entries", turn: one,
+			work: []metering.TurnWork{call(opus, "", 100), call(haiku, "a", 300)},
+			subs: []metering.Subagent{sub},
+			own:  []*float64{usd(0.25)},
+			want: []*float64{usd(0.75)},
+		},
+		{
+			name: "pots clamped to the turn's cost", turn: metering.Turn{CostUSD: usd(0.5)},
+			models: []metering.TurnModel{row(opus, 1, usd(0.4)), row(haiku, 1, usd(0.4))},
+			work:   []metering.TurnWork{call(opus, "", 100), call(haiku, "", 100)},
+			own:    []*float64{usd(0.4), usd(0.1)},
+		},
+		{
+			name:   "a turn without a cost gives none",
+			models: []metering.TurnModel{row(opus, 1, usd(0.4))},
+			work:   []metering.TurnWork{call(opus, "", 100)},
+			own:    []*float64{nil},
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			// Listed last to first: the own calls come back by time.
+			work := make([]metering.TurnWork, len(c.work))
+			for i, w := range c.work {
+				w.At = t0.Add(time.Duration(i) * time.Second)
+				work[len(work)-1-i] = w
+			}
+			launched := map[string]bool{c.earlier: true}
+			for _, s := range c.subs {
+				launched[s.ToolID] = true
+			}
+			own, shares := workShares(c.turn, c.models, work, c.subs, launched)
+			var costs []*float64
+			for i, o := range own {
+				costs = append(costs, o.CostUSD)
+				if i > 0 && !own[i-1].At.Before(o.At) {
+					t.Errorf("own calls not by time: %+v", own)
+				}
+			}
+			sameShares(t, "own", costs, c.own)
+			sameShares(t, "subagents", shares, c.want)
+
+			if c.turn.CostUSD == nil {
+				return
+			}
+			for i, m := range c.models {
+				if m.CostUSD == nil {
+					continue
+				}
+				alone := slices.Clone(c.models)
+				for j := range alone {
+					if j != i {
+						alone[j].CostUSD = nil
+					}
+				}
+				own, shares := workShares(c.turn, alone, work, c.subs, launched)
+				for _, o := range own {
+					shares = append(shares, o.CostUSD)
+				}
+				sum, pot := 0.0, min(*m.CostUSD, *c.turn.CostUSD)
+				for _, s := range shares {
+					if s != nil {
+						sum += *s
+					}
+				}
+				if sum > pot+1e-9 || !c.unallocated && sum < pot-1e-9 || c.unallocated && sum > pot-1e-9 {
+					t.Errorf("%s: shares sum %v of the pot %v", m.Model, sum, pot)
+				}
+			}
+		})
+	}
 }
 
 func TestTurnSharesClampAndSum(t *testing.T) {
