@@ -50,7 +50,8 @@ func Prompt(in PromptInput) string {
 	b.WriteString("5. Code review of the PR with the `code-review` skill at level high; fix what holds. 10 or more " +
 		"findings: fix them, then exactly one more review of the whole PR at level medium and fix what it finds; no " +
 		"third round.\n")
-	b.WriteString("6. Merge with `gh pr merge --rebase`.\n")
+	b.WriteString("6. Merge with `/opt/flow/bin/flowd land <number>`: it waits its turn, rebases, runs the gate again " +
+		"only when needed, and merges.\n")
 	if in.Ship {
 		b.WriteString("7. The owner's standing word for this project: merge, release and deploy this fix without " +
 			"asking. Then: release by the repository's conventions, `gh run watch` on the release run (a failed run " +

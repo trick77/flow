@@ -15,7 +15,9 @@ func TestFlowNote(t *testing.T) {
 		"its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' parent directory: an " +
 		"untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past work; " +
 		"`.checks/flaky-tests.md`, the gate's flaky tests. " +
-		"A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow."
+		"A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow. " +
+		"Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
+		"sessions on the same files land one after another."
 	if adapterkit.FlowNote != want {
 		t.Errorf("FlowNote %q, want %q", adapterkit.FlowNote, want)
 	}
@@ -25,7 +27,7 @@ func TestFlowNote(t *testing.T) {
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestFlowNoteBudget(t *testing.T) {
 	t.Parallel()
-	const approved = 604
+	const approved = 763
 	switch n := len(adapterkit.FlowNote); {
 	case n > approved:
 		t.Errorf("FlowNote %d chars, approved %d: a longer note needs the owner's word", n, approved)
