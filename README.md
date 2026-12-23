@@ -31,7 +31,7 @@ Flow stamps each step from what it saw, not from what the agent says. A merge gu
 
 Not every task needs the factory. With one model a build is one plain conversation, started from a spec or straight from a message.
 
-![A spec session: the checked plan waits for the owner's approval, the reviewer's objections beside it](docs/images/spec.png)
+![A spec session: another model reads version 1 and objects, one objection opens with its reason, version 2 marks what changed, the owner approves it and picks how it is built](docs/images/spec.webp)
 
 ## What else it does
 

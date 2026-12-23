@@ -1,4 +1,4 @@
-// Records docs/images/run.webp, the README's animation: the real UI in a
+// Records the README's animations (docs/images/*.webp): the real UI in a
 // headless Chromium over a stubbed API, one still per scene (scenes.ts), put
 // together by img2webp (brew install webp). From ui/:
 //
@@ -14,10 +14,10 @@ import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import { createServer } from "vite";
 
-import { scenes } from "./scenes.ts";
+import { recordings } from "./scenes.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const out = resolve(root, "../docs/images/run.webp");
+const images = resolve(root, "../docs/images");
 const stills = process.argv[2]
   ? resolve(process.argv[2])
   : mkdtempSync(join(tmpdir(), "flow-readme-"));
@@ -25,7 +25,7 @@ mkdirSync(stills, { recursive: true });
 
 // The page column alone: the rail is left of the clip, the composer hidden.
 const RAIL = 60;
-const SIZE = { width: 1040, height: 900 };
+const WIDTH = 1040;
 // Pages open at the same time.
 const WORKERS = 4;
 
@@ -40,7 +40,6 @@ const host = new URL(base).host;
 
 const browser = await chromium.launch();
 const options = {
-  viewport: { width: SIZE.width + RAIL, height: SIZE.height },
   deviceScaleFactor: 1.6,
   colorScheme: "dark",
   reducedMotion: "reduce",
@@ -48,9 +47,12 @@ const options = {
   timezoneId: "Europe/Zurich",
 };
 
-async function still(scene, file) {
+async function still({ scene, height, file }) {
   // A context each: the clock is the context's, not the page's.
-  const context = await browser.newContext(options);
+  const context = await browser.newContext({
+    ...options,
+    viewport: { width: WIDTH + RAIL, height },
+  });
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
@@ -102,16 +104,17 @@ async function still(scene, file) {
   await page.evaluate(() => {
     for (const el of document.querySelectorAll(".page")) el.scrollTop = 0;
   });
-  if (scene.point) {
-    const button = page
-      .getByRole("button", { name: scene.point, exact: true })
-      .first();
-    const box = await button.boundingBox();
+  const target = scene.point
+    ? page.getByRole("button", { name: scene.point, exact: true }).first()
+    : scene.click && page.getByText(scene.click).first();
+  if (target) {
+    const box = await target.boundingBox();
     const at = {
       x: box.x + box.width * 0.62,
       y: box.y + box.height * 0.5,
     };
     await page.mouse.move(at.x, at.y);
+    if (scene.click) await page.mouse.click(at.x, at.y);
     await page.evaluate(({ x, y }) => {
       const el = document.createElement("div");
       el.style.cssText = `position:fixed;left:${x}px;top:${y}px;z-index:9999;pointer-events:none`;
@@ -122,21 +125,29 @@ async function still(scene, file) {
   }
   await page.screenshot({
     path: file,
-    clip: { x: RAIL, y: 0, ...SIZE },
+    clip: { x: RAIL, y: 0, width: WIDTH, height },
     animations: "disabled",
   });
   await context.close();
   if (errors.length > 0) throw new Error(`${scene.name}: ${errors.join("; ")}`);
 }
 
-const files = scenes.map((s, i) =>
-  join(stills, `${String(i + 1).padStart(2, "0")}-${s.name}.png`),
-);
+const stillsOf = recordings.map(({ name, height, scenes }) => ({
+  name,
+  list: scenes.map((scene, i) => ({
+    scene,
+    height,
+    file: join(
+      stills,
+      `${name}-${String(i + 1).padStart(2, "0")}-${scene.name}.png`,
+    ),
+  })),
+}));
 try {
-  const queue = [...scenes.entries()];
+  const queue = stillsOf.flatMap((r) => r.list);
   const work = async () => {
     for (let next = queue.shift(); next; next = queue.shift())
-      await still(next[1], files[next[0]]);
+      await still(next);
   };
   await Promise.all(Array.from({ length: WORKERS }, work));
 } finally {
@@ -144,11 +155,15 @@ try {
   await server.close();
 }
 
-const frames = scenes.flatMap((s, i) => [
-  ...["-d", String(s.hold), "-lossy", "-q", "80", "-m", "4"],
-  files[i],
-]);
-execFileSync("img2webp", ["-loop", "0", "-sharp_yuv", ...frames, "-o", out]);
-console.log(
-  `${out}: ${scenes.length} stills, ${Math.round(statSync(out).size / 1024)} KiB; stills in ${stills}`,
-);
+for (const { name, list } of stillsOf) {
+  const out = join(images, `${name}.webp`);
+  const frames = list.flatMap(({ scene, file }) => [
+    ...["-d", String(scene.hold), "-lossy", "-q", "80", "-m", "4"],
+    file,
+  ]);
+  execFileSync("img2webp", ["-loop", "0", "-sharp_yuv", ...frames, "-o", out]);
+  console.log(
+    `${out}: ${list.length} stills, ${Math.round(statSync(out).size / 1024)} KiB`,
+  );
+}
+console.log(`stills in ${stills}`);
