@@ -1477,6 +1477,15 @@ type OpenPull struct {
 	Number int    `json:"number"`
 }
 
+// Overtaken: Steps of a course that stand as refused or failed although GitHub has gone past them: done there by
+// the owner or another session, which the course does not see.
+type Overtaken struct {
+	// The pull request of every refused merge is merged or closed.
+	Merge bool `json:"merge,omitempty"`
+	// Every failed release run succeeded or runs again, or its repository published a release since.
+	Release bool `json:"release,omitempty"`
+}
+
 // SessionSummary: What the sidebar shows of a session.
 type SessionSummary struct {
 	ID        string `json:"id"`
@@ -1538,10 +1547,12 @@ type SessionSummary struct {
 	// one, as the decision model read it. Gone with the next turn; never set on a session another one started, nor
 	// on a new turn without the decision model's key.
 	AsksOwner bool `json:"asksOwner,omitempty"`
-	// The session's pull requests that wait for their merge: not merged by the session, and open and no draft on
-	// GitHub when it was last asked (every minute and at each turn's end). Only while the status is done and the
-	// session is not set aside. Absent: none, or GitHub gave no answer for ten minutes.
-	OpenPulls     []OpenPull `json:"openPulls,omitempty"`
+	// The pull requests the session created that wait for their merge: not merged by the session, and open, no draft
+	// and without auto-merge on GitHub when it was last asked (every minute and at each turn's end). Only while the
+	// status is done and the session is not set aside. Absent: none, or GitHub gave no answer for ten minutes.
+	OpenPulls []OpenPull `json:"openPulls,omitempty"`
+	// What GitHub says the course's refused merge or failed release run is past; asked and absent as openPulls.
+	Overtaken     *Overtaken `json:"overtaken,omitempty"`
 	TurnStartedAt *time.Time `json:"turnStartedAt,omitempty"`
 	// While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once
 	// a minute). Absent before the first, after the turn, and without a helper model.
@@ -1878,6 +1889,7 @@ type Course struct {
 	Release    *CourseRelease      `json:"release,omitempty"`
 	Pulls      []CoursePull        `json:"pulls,omitempty"`
 	Releases   []CourseRelease     `json:"releases,omitempty"`
+	Opened     []OpenPull          `json:"opened,omitempty"`
 	Earlier    []CourseEarlier     `json:"earlier,omitempty"`
 	Ship       bool                `json:"ship,omitempty"`
 	Work       []CourseWork        `json:"work,omitempty"`

@@ -349,11 +349,13 @@ Beside a status, a row stands in Needs you as "Waiting", seen or not, on evidenc
 
 - the last reply ends with a question the decision model reads as one to the owner (`asksOwner`, never set without the
   model's key: course.md, "Course decisions");
-- a pull request of the session is open on GitHub and no draft (`openPulls`): not merged by the session, asked every
-  minute and at each turn's end, in memory. No answer for ten minutes: not waiting. The idle rule does not set such a
-  session aside; the owner can;
-- Flow refused its merge;
-- its release run failed.
+- a pull request the session created (the course's `opened`, every one, a stack's lower ones too) is open on GitHub, no
+  draft and without auto-merge (`openPulls`): asked every minute and at each turn's end, in memory; a closed one not
+  again before the next turn, a failed question after five minutes (GitHub's hourly limit is the owner's). No answer
+  for ten minutes: not waiting. The idle rule does not set such a session aside; the owner can;
+- Flow refused its merge, and that pull request is not closed on GitHub since;
+- its release run failed, and on GitHub it neither succeeded nor runs again since, nor did its repository publish a
+  release (`overtaken` for both: the course sees only what the session does).
 
 Work that still runs goes first (background tasks, a busy child, a release in CI), but for a refused merge. An approved
 spec waits on the choice of its build alone. An open revision's reply that asks raises the build's row as its question
@@ -400,7 +402,7 @@ opens. It is for the UI only: the agent's note and the merge guard never read it
 
 | Event | Written | Carries |
 |---|---|---|
-| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `answers` (which review session answered which pass), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `decisions` (the cycle's goes and overrides, above), `deployable` (the agent is offered the deploy tool and the session's project has a target on a registered deploy server, as Flow read them when it built the host's spec: a target added or gone later counts from the host's next start; a server that could not be asked counts as none; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
+| `course.updated` | by the host whenever the folded steps change (after an event it applied or a git read) | the whole step list, `backs` (the ways back taken), `spans` (where each step's pass began), `units` (the cycle's implementer runs), `mocks` (the mock rounds' pages), `objections` (the cycle's plan check passes', by `pass`), `answers` (which review session answered which pass), `passes` (the code review passes and their findings), `gateLine` (the passing push hook's last line), `pull` (the cycle's pull request), `release` (the cycle's release), `pulls`/`releases` (per repository, with `repo`, only while more than one is in the cycle), `opened` (every pull request the session created, past its cycle), `earlier` (the finished cycles before it), `head`, `ship` (an owner's own session, below), `work`/`deploy` (every course, below), `go` (the owner's go in force, below), `decisions` (the cycle's goes and overrides, above), `deployable` (the agent is offered the deploy tool and the session's project has a target on a registered deploy server, as Flow read them when it built the host's spec: a target added or gone later counts from the host's next start; a server that could not be asked counts as none; not in a spec session's course); Flow keeps the last one on the session row (`sessions.course`), the summary carries it, archived rows keep it |
 | `course.refused` | by the host when its guard denies a merge command | `command`, `missing` (step ids), `head`, `repo` (the repository it merges in, when known); a recap item |
 | `course.overridden` | by the host for the owner's `course.override` | `head`; holds for that commit, never used up; a recap item |
 | `course.repo` | by the host when a shell command names a directory below the session directory whose git toplevel no worktree holds | `path` (the toplevel), `repo` (owner/name from origin's URL), `default` (origin/HEAD, else master, else main); from here on commands there count for it, a push to its default merges |

@@ -14,7 +14,8 @@ import (
 const (
 	maxGateLine  = 200 // bytes of the gate's closing line
 	maxPullTitle = 200 // bytes of a pull request's title
-	maxShipRepos = 16  // repositories whose latest worktree is kept: beyond it the one seen longest ago goes
+	maxOpened    = 32  // pull requests kept in opened
+	maxShipRepos = 16  //repositories whose latest worktree is kept: beyond it the one seen longest ago goes
 )
 
 // ship is what the fold keeps for GateLine, Pull and Release: what the push, the pull request and the release printed
@@ -25,6 +26,8 @@ type ship struct {
 	pull     *event.CoursePull    // the cycle's pull request
 	pullRepo string               // its repository (owner/name; "": not known)
 	release  *event.CourseRelease // the cycle's release
+	// opened is every pull request the session created, kept past its cycle: pull holds one per repository.
+	opened []event.PullRequestRef
 }
 
 // shipRepo is a repository's latest worktree: its branch, the branch it was cut from, and its commits ahead of that
@@ -189,6 +192,10 @@ func (f *Fold) pullCreated(p *event.ToolFinished) {
 		return
 	}
 	ref := p.Result.PullRequest
+	if ref.Repo != "" && !slices.Contains(f.sh.opened, *ref) {
+		f.sh.opened = append(f.sh.opened, *ref)
+		f.sh.opened = f.sh.opened[max(0, len(f.sh.opened)-maxOpened):]
+	}
 	pl := &event.CoursePull{Number: ref.Number}
 	if r := f.shipRepoOf(ref.Repo); r != nil {
 		pl.Branch, pl.Base, pl.Commits = r.branch, r.base, r.ahead
@@ -287,6 +294,9 @@ func stepOfID(steps []event.CourseStep, id event.CourseStepId) (event.CourseStep
 	}
 	return event.CourseStep{}, false
 }
+
+// Opened is every pull request the session created, oldest first, merged or not (nil: none).
+func (f *Fold) Opened() []event.PullRequestRef { return slices.Clone(f.sh.opened) }
 
 // Pull is the cycle's pull request (nil: none).
 func (f *Fold) Pull() *event.CoursePull {

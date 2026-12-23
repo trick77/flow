@@ -132,6 +132,34 @@ describe("waitOn", () => {
     expect(waitOn(row({ course: release }))).toBe("release");
   });
 
+  // Done on GitHub by hand or by another session: the course cannot see it.
+  it("does not wait on a refused merge or failed release GitHub went past", () => {
+    const at = (
+      id: "merge" | "release",
+      state: CourseState,
+      ship: boolean,
+    ) => ({
+      steps: [{ id, state, round: 1 }],
+      ...(ship && { ship: true }),
+    });
+    for (const ship of [false, true]) {
+      const merge = at("merge", "refused", ship);
+      const release = at("release", "failed", ship);
+      expect(
+        waitOn(row({ course: merge, overtaken: { merge: true } })),
+      ).toBeUndefined();
+      expect(
+        waitOn(row({ course: release, overtaken: { release: true } })),
+      ).toBeUndefined();
+      expect(waitOn(row({ course: merge, overtaken: { release: true } }))).toBe(
+        "refused",
+      );
+      expect(waitOn(row({ course: release, overtaken: { merge: true } }))).toBe(
+        "release",
+      );
+    }
+  });
+
   // What finished sessions left behind that Needs you showed for good: a step
   // no agent closed. Each is through by its own report.
   it("leaves finished sessions with a step still open alone", () => {

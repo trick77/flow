@@ -201,6 +201,14 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": "open", "draft": true})
 	case r.URL.Path == "/repos/octo/Alpha/pulls/3":
 		_ = json.NewEncoder(w).Encode(map[string]any{"state": "closed", "merged": true})
+	case r.URL.Path == "/repos/octo/Alpha/pulls/5":
+		_ = json.NewEncoder(w).Encode(map[string]any{"state": "open", "auto_merge": map[string]any{"merge_method": "rebase"}})
+	case r.URL.Path == "/repos/octo/Alpha/actions/runs/1":
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "conclusion": "failure"})
+	case r.URL.Path == "/repos/octo/Alpha/actions/runs/2":
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "completed", "conclusion": "success"})
+	case r.URL.Path == "/repos/octo/Alpha/actions/runs/3":
+		_ = json.NewEncoder(w).Encode(map[string]any{"status": "in_progress", "conclusion": nil})
 	case strings.HasPrefix(r.URL.Path, "/repos/"):
 		name := strings.TrimPrefix(r.URL.Path, "/repos/")
 		for _, list := range f.installations {
@@ -780,20 +788,53 @@ func TestLatestRelease(t *testing.T) {
 	}
 }
 
-// Only an open pull request that is no draft waits for its merge; one GitHub does not show is an error, not a no.
-func TestPullOpen(t *testing.T) {
+// Only an open pull request that is no draft and that GitHub does not merge by itself waits for its merge; one GitHub
+// does not show is an error, not a no.
+func TestPullState(t *testing.T) {
 	h := newHarness(t)
-	if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", 1); open || err == nil {
-		t.Errorf("not connected: %t %v", open, err)
+	if waits, _, err := h.s.PullState(t.Context(), "octo/Alpha", 1); waits || err == nil {
+		t.Errorf("not connected: %t %v", waits, err)
 	}
 	h.connect(t)
-	for number, want := range map[int]bool{1: true, 2: false, 3: false} {
-		if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", number); open != want || err != nil {
-			t.Errorf("pull %d: %t %v, want %t", number, open, err, want)
+	for number, want := range map[int][2]bool{1: {true, false}, 2: {}, 3: {false, true}, 5: {}} {
+		waits, closed, err := h.s.PullState(t.Context(), "octo/Alpha", number)
+		if [2]bool{waits, closed} != want || err != nil {
+			t.Errorf("pull %d: waits %t, closed %t, %v; want %v", number, waits, closed, err, want)
 		}
 	}
-	if open, err := h.s.PullOpen(t.Context(), "octo/Alpha", 4); open || err == nil {
-		t.Errorf("unknown pull: %t %v", open, err)
+	if waits, closed, err := h.s.PullState(t.Context(), "octo/Alpha", 4); waits || closed || err == nil {
+		t.Errorf("unknown pull: %t %t %v", waits, closed, err)
+	}
+}
+
+// A failed release run is past once it succeeded, while it runs again, or by a later release, even when the run itself
+// is gone.
+func TestRunPast(t *testing.T) {
+	h := newHarness(t)
+	released := time.Date(2026, 12, 5, 10, 20, 0, 0, time.UTC) // the fake's latest release
+	const page = "https://github.com/octo/Alpha/actions/runs/"
+	if _, _, err := h.s.RunPast(t.Context(), page+"2", released); err == nil {
+		t.Error("not connected: no error")
+	}
+	h.connect(t)
+	before, after := released.Add(-time.Hour), released.Add(time.Hour)
+	for name, c := range map[string]struct {
+		run              string
+		failed           time.Time
+		past, done, fail bool
+	}{
+		"succeeded":              {run: page + "2", failed: after, past: true, done: true},
+		"runs again":             {run: page + "3", failed: after, past: true},
+		"failed":                 {run: page + "1", failed: after},
+		"failed, released since": {run: page + "1", failed: before, past: true, done: true},
+		"gone":                   {run: page + "9", failed: after, fail: true},
+		"gone, released since":   {run: page + "9", failed: before, past: true, done: true},
+		"no run's page":          {run: "https://example.com/octo/Alpha/actions/runs/2", failed: after, fail: true},
+	} {
+		past, done, err := h.s.RunPast(t.Context(), c.run, c.failed)
+		if past != c.past || done != c.done || (err != nil) != c.fail {
+			t.Errorf("%s: past %t, done %t, %v; want %+v", name, past, done, err, c)
+		}
 	}
 }
 

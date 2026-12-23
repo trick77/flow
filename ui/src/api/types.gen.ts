@@ -1220,6 +1220,17 @@ export interface OpenPull {
   number: number;
 }
 
+/**
+ * Steps of a course that stand as refused or failed although GitHub has gone past them: done there by
+ * the owner or another session, which the course does not see.
+ */
+export interface Overtaken {
+  /** The pull request of every refused merge is merged or closed. */
+  merge?: boolean;
+  /** Every failed release run succeeded or runs again, or its repository published a release since. */
+  release?: boolean;
+}
+
 /** What the sidebar shows of a session. */
 export interface SessionSummary {
   id: string;
@@ -1302,11 +1313,17 @@ export interface SessionSummary {
    */
   asksOwner?: boolean;
   /**
-   * The session's pull requests that wait for their merge: not merged by the session, and open and no
-   * draft on GitHub when it was last asked (every minute and at each turn's end). Only while the status
-   * is done and the session is not set aside. Absent: none, or GitHub gave no answer for ten minutes.
+   * The pull requests the session created that wait for their merge: not merged by the session, and
+   * open, no draft and without auto-merge on GitHub when it was last asked (every minute and at each
+   * turn's end). Only while the status is done and the session is not set aside. Absent: none, or GitHub
+   * gave no answer for ten minutes.
    */
   openPulls?: OpenPull[];
+  /**
+   * What GitHub says the course's refused merge or failed release run is past; asked and absent as
+   * openPulls.
+   */
+  overtaken?: Overtaken;
   turnStartedAt?: string;
   /**
    * While a turn runs: what the agent does, in a few words the helper model made of its latest text (at
@@ -1601,6 +1618,7 @@ export interface Course {
   release?: CourseRelease;
   pulls?: CoursePull[];
   releases?: CourseRelease[];
+  opened?: OpenPull[];
   earlier?: CourseEarlier[];
   ship?: boolean;
   work?: CourseWork[];
