@@ -1,5 +1,5 @@
-// Package decisions asks the decision model (internal/decide) one question at the end of a turn: does the agent's
-// final reply leave a decision to the owner (docs/course.md, "Course decisions"). A sure yes marks the session
+// Package decisions reads the agent's final reply at the end of a turn with the decision model (internal/decide):
+// does it call for the owner (questions; docs/course.md, "Course decisions"). A sure yes marks the session
 // as asking the owner (AsksOwner); every answer is kept, to check the model against the texts it read.
 package decisions
 
@@ -38,7 +38,7 @@ const workers = 2
 // forgetEvery is how often the observer blanks inputs older than TextDays; also once at start.
 const forgetEvery = 24 * time.Hour
 
-// askTimeout bounds one question.
+// askTimeout bounds the reading of one reply, all its questions together.
 const askTimeout = 60 * time.Second
 
 // Observer is a sessions.Meter: it reads each event of a session's log and asks at the end of a turn. Observe never
@@ -171,7 +171,7 @@ func (o *Observer) forget(ctx context.Context) {
 func (o *Observer) ask(ctx context.Context, j job) {
 	actx, cancel := context.WithTimeout(ctx, askTimeout)
 	defer cancel()
-	a, err := o.Asker.Ask(actx, openDecision.Name, j.sessionID, j.projectID, openDecision, j.input)
+	a, err := read(actx, o.Asker, j.sessionID, j.projectID, j.input)
 	if ctx.Err() != nil {
 		return
 	}

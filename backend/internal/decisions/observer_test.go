@@ -273,8 +273,8 @@ func TestAsksOwner(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"yes":       {a: decide.Answer{Probability: 0.8}, want: true},
-		"undecided": {a: decide.Answer{Probability: 0.79}},
+		"yes":       {a: decide.Answer{Probability: threshold}, want: true},
+		"undecided": {a: decide.Answer{Probability: threshold - 0.01}},
 		"no":        {a: decide.Answer{Probability: 0.1}},
 		"refused":   {a: decide.Answer{Probability: 0.9, Refused: true}},
 		"failed":    {a: decide.Answer{Probability: 0.9}, err: errors.New("503")},
