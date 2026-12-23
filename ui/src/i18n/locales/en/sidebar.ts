@@ -95,22 +95,25 @@ export const sidebar = {
   // running (what its turn does, else its title), and how many others run.
   busyChild: "↳ {{title}}",
   busyMore: "+{{n}}",
-  // A row's second line (lineTwo): what the session waits for, or a word
-  // per status when the text is not known.
-  waitsQuestion: "Asks: {{text}}",
+  // A row's second line (lineTwo): what the session waits for (a question is
+  // its own text), or a word per status when the text is not known.
   waitsPlan: "Plan: {{text}}",
   waitsApproval: "Allow: {{text}}",
   waitsQuestionBare: "Asks a question",
   waitsPlanBare: "Plan ready",
   waitsApprovalBare: "Needs approval",
+  waitsReply: "Asks in its reply",
+  // The merge that waits, then the steps one word of the owner can take on.
+  waitsMerge: "Merge #{{pr}}",
+  waitsMergeRelease: "Merge #{{pr}}, release",
+  waitsMergeDeploy: "Merge #{{pr}}, deploy",
+  waitsMergeReleaseDeploy: "Merge #{{pr}}, release, deploy",
   // A steered course's step: its station and
-  // step (course namespace), the units done, the wait on the owner (with the
-  // pull request a merge waits on), the stamp for a step that wants a
-  // look. Plain spaces round the middot: rail text.
+  // step (course namespace), the units done, the wait on the owner, the stamp
+  // for a step that wants a look. Plain spaces round the middot: rail text.
   station: "{{station}} · {{step}}",
   stationUnits: "{{station}} · {{step}} {{done}} of {{total}}",
   stationWaits: "{{station}} · {{step}} waits on you",
-  stationWaitsPr: "{{station}} · {{step}} #{{pr}} waits on you",
   stationStamp: "{{station}} · {{step}} {{stamp}}",
   // While the owner's word stands and the session works: how far it goes.
   stationThrough: "{{station}} · {{step}}, through {{through}}",

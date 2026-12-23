@@ -8,7 +8,9 @@ import type {
   SessionSummary,
 } from "../api/types.gen";
 import {
+  chainOf,
   firstRepo,
+  ownersStep,
   pullOf,
   releaseOf,
   stationOf,
@@ -18,20 +20,19 @@ import {
   type Station,
 } from "../course/model";
 import { isSpec } from "../shell/specs";
-import { busyChild, endedSpec, steeredNow, type Row } from "./group";
+import { busyChild, endedSpec, steeredNow, waitOn, type Row } from "./group";
 import { shownStatus } from "./status";
 
 type Waiting = "approval" | "question" | "plan";
 
 // StationLine is the step a steered course stands at: its station,
-// the step, and how it stands there: the units done so far, the wait on the owner (a merge's pull request), or the
-// stamp of a step that wants a look.
+// the step, and how it stands there: the units done so far, the wait on the
+// owner, or the stamp of a step that wants a look.
 export interface StationLine {
   station: Station;
   step: CourseStepId;
   say: "step" | "waits" | "refused" | "failed" | "missing" | "stale";
   units?: { done: number; total: number };
-  pull?: number;
   // How far the owner's word goes while it stands and the session works.
   through?: CourseGoThrough;
 }
@@ -43,6 +44,9 @@ export interface StationLine {
 export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
   | { kind: "waiting"; status: "course"; line: StationLine }
+  | { kind: "waiting"; status: "reply" }
+  // The merge of pull, and the steps the owner's word can take on after it.
+  | { kind: "waiting"; status: "pull"; pull: number; then: CourseGoThrough[] }
   | { kind: "station"; line: StationLine }
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "ended"; child: SessionSummary }
@@ -151,18 +155,14 @@ const LOOKS = ["refused", "failed", "missing", "stale"] as const;
 // stationLine words now()'s step: a step that wants a
 // look by its stamp (a refused merge waits on the owner too, the line says
 // refused), else the wait on the owner, else the step with its units, or
-// with how far the owner's word goes while the session works (go). At rest,
-// or with a reply that asks, it names the step alone: nothing waits there.
+// with how far the owner's word goes while the session works (go). At rest it
+// names the step alone: nothing waits there.
 function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
   const st = n.step;
   const at = { station: stationOf(st.id), step: st.id };
   const look = LOOKS.find((l) => l === st.state);
   if (look) return { ...at, say: look };
-  if (waitsAtStep(n)) {
-    const pull =
-      n.pull ?? (st.id === "merge" ? pullOf(c, st.repo)?.number : undefined);
-    return pull ? { ...at, say: "waits", pull } : { ...at, say: "waits" };
-  }
+  if (waitsAtStep(n)) return { ...at, say: "waits" };
   if (st.id === "units" || st.id === "fixes") {
     const units = unitCount(c, st.id);
     if (units) return { ...at, say: "step", units };
@@ -182,15 +182,15 @@ function stationLine(c: Course, n: Now & { step: CourseStep }): StationLine {
 // a repository says so, one whose course has not read git yet leads with
 // nothing. Never the recap (the hover card shows it) nor the branch: both
 // mostly repeat the title. A wait the server knows no text for (from before
-// it stored one) still leads, in a word per status; a plan the steered
-// course waits on at its plan step is its station line's. A spec never shows its
-// course's work. A spec a sent revision replaced says so (row.superseded),
+// it stored one) still leads, in a word per status. What waits says what the
+// owner has to do: answer the reply, merge the pull request and what their
+// word can take on after it. A spec never shows its course's work. A spec a sent revision replaced says so (row.superseded),
 // as its header does.
 export function lineTwo(row: Row, open: boolean): LineTwo {
   const s = row.session;
   const n = steeredNow(row);
   const atStep = n?.step && { ...n, step: n.step };
-  if (waits(s.status) && !(s.status === "plan" && atStep?.step.id === "plan")) {
+  if (waits(s.status)) {
     return {
       kind: "waiting",
       status: s.status,
@@ -199,6 +199,16 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   }
   if (isSpec(s) && s.specApprovedAt) {
     return { kind: "spec", spec: s, superseded: row.superseded === true };
+  }
+  const on = waitOn(row);
+  if (on === "reply") return { kind: "waiting", status: "reply" };
+  if (on === "pull" && s.course && atStep?.pull) {
+    const { step, pull } = atStep;
+    const ready =
+      ownersStep(s.course, step) === "merge" &&
+      pullOf(s.course, step.repo)?.number === pull;
+    const then = ready ? chainOf(s.course, "merge", step.repo).slice(1) : [];
+    return { kind: "waiting", status: "pull", pull, then };
   }
   // The steered course speaks for the session while it stands at a step.
   // Once all is through its work lines follow.
@@ -230,7 +240,13 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   if (ended) return { kind: "ended", child: ended };
   if (s.repos.length === 0) return { kind: "noRepo" };
   const c = isSpec(s) ? undefined : s.course;
-  if (!c?.work) return { kind: "none" };
+  // Not steered: the open pull request is what waits.
+  const pull = on === "pull" ? s.openPulls?.[0]?.number : undefined;
+  const merge: LineTwo | undefined =
+    pull === undefined
+      ? undefined
+      : { kind: "waiting", status: "pull", pull: pull, then: [] };
+  if (!c?.work) return merge ?? { kind: "none" };
   const works: { where?: string; work: Work }[] = c.work.map((w) => ({
     where: w.repo,
     work: workOf(c, w),
@@ -239,8 +255,11 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
   const all = c.deploy
     ? [{ where: c.deploy.target, work: deployOf(c.deploy) }, ...works]
     : works;
-  if (all.length === 0) return { kind: "none" };
+  if (all.length === 0) return merge ?? { kind: "none" };
   const top = all.reduce((a, b) => (rank(b.work) < rank(a.work) ? b : a));
+  // A red gate, a failed deploy or commits not pushed come before the merge.
+  const first = ["deployFailed", "gateFailed", "pullUnpushed"];
+  if (merge && !first.includes(top.work.state)) return merge;
   // The deploy speaks for the session: no repository beside it.
   const more = works.includes(top)
     ? works.filter((w) => w !== top && w.work.state !== "clean").length

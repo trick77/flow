@@ -340,4 +340,48 @@ describe("useSessionActions", () => {
     expect(result.current.actions.asking).toBeNull();
     expect(one("a")).toBeDefined();
   });
+
+  it("tidies like a mark done, but never over an archive's undo", async () => {
+    const { result, one, sent } = await setup();
+    let did = false;
+    act(() => {
+      did = result.current.actions.tidy("a");
+    });
+    expect(did).toBe(true);
+    expect(one("a")).toMatchObject({ settled: true });
+    expect(result.current.actions.notice).toMatchObject({
+      title: en.noticeSettled,
+      body: "Title a",
+    });
+    act(() => result.current.actions.notice?.undo?.());
+    expect(one("a")).toMatchObject({ settled: false });
+    await flush();
+    expect(sent("PATCH").map((c) => c.body)).toEqual([
+      { settled: true },
+      { settled: false },
+    ]);
+
+    await archiveNow(result, "b");
+    expect(result.current.actions.notice).toMatchObject(archived("b"));
+    act(() => {
+      did = result.current.actions.tidy("a");
+    });
+    expect(did).toBe(false);
+    expect(one("a")).toMatchObject({ settled: false });
+    expect(result.current.actions.notice).toMatchObject(archived("b"));
+    expect(sent("DELETE")).toHaveLength(0);
+  });
+
+  it("puts a tidied row the server refuses back without a word", async () => {
+    const { result, one } = await setup({
+      "PATCH /api/sessions/a": json(409, { error: { code: "conflict" } }),
+    });
+    act(() => {
+      result.current.actions.tidy("a");
+    });
+    expect(one("a")).toMatchObject({ settled: true });
+    await flush();
+    expect(one("a")).toMatchObject({ settled: false });
+    expect(result.current.actions.notice).toBeNull();
+  });
 });

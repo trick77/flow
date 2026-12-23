@@ -299,7 +299,7 @@ describe("Sidebar", () => {
     renderSidebar({
       sessions: [
         ...sessions,
-        s({ id: "pin", title: "Pinned one", status: "approval", pinned: true }),
+        s({ id: "pin", title: "Pinned one", status: "done", pinned: true }),
       ],
     });
     const pinned = screen.getByRole("region", { name: en.sectionPinned });
@@ -309,6 +309,70 @@ describe("Sidebar", () => {
     expect(screen.getAllByRole("button", { name: /Pinned one/ })).toHaveLength(
       1,
     );
+  });
+
+  it("stands a pinned session that waits in Needs you with its pin, then back in Pinned", () => {
+    const pin = (over: Partial<SessionSummary>) => [
+      s({ id: "pin", title: "Pinned one", pinned: true, ...over }),
+    ];
+    const { update } = renderSidebar({ sessions: pin({ status: "question" }) });
+    expect(screen.queryByRole("region", { name: en.sectionPinned })).toBeNull();
+    const needs = screen.getByRole("region", { name: en.sectionNeeds });
+    expect(within(needs).getByText(/Pinned one/)).toBeInTheDocument();
+    expect(
+      within(needs).getByRole("img", { name: en.sectionPinned }),
+    ).toBeInTheDocument();
+    update({ sessions: pin({ status: "working" }) });
+    expect(screen.queryByRole("region", { name: en.sectionNeeds })).toBeNull();
+    const pinned = screen.getByRole("region", { name: en.sectionPinned });
+    expect(within(pinned).getByText(/Pinned one/)).toBeInTheDocument();
+    expect(
+      within(pinned).queryByRole("img", { name: en.sectionPinned }),
+    ).toBeNull();
+  });
+
+  it("says in Needs you how long a row waits, and does not fold it", () => {
+    // Folded in an older version: it shows all the same.
+    window.localStorage.setItem(
+      "flow.sidebar.folds",
+      JSON.stringify({ "section:needs": true }),
+    );
+    const { update } = renderSidebar({
+      sessions: [
+        s({
+          id: "ask",
+          title: "Ask",
+          status: "question",
+          waitingFor: "Keep it?",
+          lastActivityAt: ago(4),
+        }),
+      ],
+    });
+    const needs = screen.getByRole("region", { name: en.sectionNeeds });
+    expect(within(needs).queryByRole("button", { name: /^Needs/ })).toBeNull();
+    const row = needs.querySelector('[data-session="ask"] > .srow')!;
+    expect(row.querySelector(".s-since time")).toHaveTextContent(/^4m$/);
+    // The word stays for a screen reader.
+    expect(row.querySelector(".s-since .sr")).toHaveTextContent(
+      en.statusQuestion,
+    );
+    expect(row.querySelector(".s-lead")).toHaveTextContent(/^Keep it\?$/);
+    // By project no heading says that it waits: the word does.
+    update({
+      grouping: "project",
+      sessions: [s({ id: "ask", title: "Ask", status: "question" })],
+    });
+    expect(document.querySelector(".s-since")).toBeNull();
+    expect(
+      document.querySelector('[data-session="ask"] .s-stat'),
+    ).toHaveTextContent(en.statusQuestion);
+  });
+
+  it("leaves out sections without rows", () => {
+    renderSidebar({ sessions: [s({ id: "one", title: "One" })] });
+    expect(
+      screen.getAllByRole("region").map((r) => r.getAttribute("aria-label")),
+    ).toEqual([en.sectionIdle]);
   });
 
   it("folds a status section", () => {
@@ -409,7 +473,7 @@ describe("Sidebar", () => {
     update({ sessions: sent, selectedId: undefined });
     expect(seenRow()).toHaveTextContent(en.statusWorking);
 
-    // It asks: it stands in Needs you, back at its place once answered.
+    // It asks: it stands in Needs you, in Working once answered.
     const asks = sent.map((x) =>
       x.id === "seen" ? { ...x, status: "approval" as const } : x,
     );
@@ -422,11 +486,15 @@ describe("Sidebar", () => {
       ),
     ).toBeInTheDocument();
     update({ sessions: sent, selectedId: "seen" });
-    expect(seenRow()).toHaveTextContent(en.statusWorking);
+    const working = () =>
+      within(
+        screen.getByRole("region", { name: en.sectionWorking }),
+      ).queryByRole("button", { name: /Tidy seen/ });
+    expect(working()).toHaveAttribute("aria-current", "true");
 
-    // Picking another sends it to Working.
+    // Picking another leaves its count alone.
     update({ sessions: sent, selectedId: "ask" });
-    expect(seenRow()).toBeNull();
+    expect(working()).toBeNull();
     expect(
       within(screen.getByRole("region", { name: en.sectionWorking })).getByRole(
         "button",
@@ -435,18 +503,39 @@ describe("Sidebar", () => {
     ).toHaveTextContent("2");
   });
 
-  it("hides the session being read under a folded Working heading", () => {
+  it("shows only the session being read under a folded Working heading, in one line", () => {
     const more = [
-      ...sessions,
+      ...sessions.map((x) =>
+        x.id === "b1" ? { ...x, turnStartedAt: ago(3) } : x,
+      ),
+      s({ id: "k", title: "Kid", parentId: "b1", status: "working" }),
       s({ id: "w2", title: "Other work", status: "working" }),
     ];
-    renderSidebar({ sessions: more, selectedId: "b1" });
+    const { update, props } = renderSidebar({
+      sessions: more,
+      selectedId: "b1",
+    });
     const working = screen.getByRole("region", { name: en.sectionWorking });
     const fold = within(working).getByRole("button", { name: /^Working/ });
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold).toHaveTextContent("2");
-    expect(screen.queryByRole("button", { name: /Beta work/ })).toBeNull();
+    const line = () => screen.queryByRole("button", { name: /Beta work/ });
+    expect(line()).toHaveAttribute("aria-current", "true");
+    expect(line()).toHaveClass("one-line");
+    expect(line()?.querySelector(".s-stat")).toHaveTextContent(/^3m$/);
+    expect(line()?.querySelector(".s-branch")).toBeNull();
+    expect(
+      within(working).queryByRole("button", { name: en.showChildren }),
+    ).toBeNull();
     expect(screen.queryByRole("button", { name: /Other work/ })).toBeNull();
+    // A session it started is read: the line stands for it, and leads back.
+    update({ sessions: more, selectedId: "k" });
+    fireEvent.click(line()!);
+    expect(props.onSelect).toHaveBeenLastCalledWith("b1");
+    // Another one is read: the count alone.
+    update({ sessions: more, selectedId: "ask" });
+    expect(line()).toBeNull();
+    update({ sessions: more, selectedId: "b1" });
     fireEvent.click(fold);
     expect(
       within(working).getByRole("button", { name: /Beta work/ }),
@@ -454,12 +543,17 @@ describe("Sidebar", () => {
   });
 
   it("lets the selected row out of Working once it ends, then holds it where it came to", () => {
+    // Another row in each section: they stay on the page without b1.
+    const all = [
+      ...sessions,
+      s({ id: "w2", title: "Other work", status: "working" }),
+    ];
     openWorking();
-    const { update } = renderSidebar({ selectedId: "b1" });
+    const { update } = renderSidebar({ sessions: all, selectedId: "b1" });
     const at = (over: Partial<SessionSummary>) =>
       update({
         selectedId: "b1",
-        sessions: sessions.map((x) => (x.id === "b1" ? { ...x, ...over } : x)),
+        sessions: all.map((x) => (x.id === "b1" ? { ...x, ...over } : x)),
       });
     const rowIn = (section: string) =>
       within(screen.getByRole("region", { name: section })).queryByRole(
@@ -542,7 +636,7 @@ describe("Sidebar", () => {
     renderSidebar({ asks: 2, onOpenAsks });
     const needs = screen.getByRole("region", { name: en.sectionNeeds });
     expect(
-      within(needs).getByRole("button", { name: /^Needs/ }),
+      within(needs).getByRole("heading", { name: /^Needs/ }),
     ).toHaveTextContent("3");
     fireEvent.click(
       within(needs).getByRole("button", { name: "Network: 2 hosts waiting" }),
@@ -817,7 +911,7 @@ describe("Sidebar", () => {
       document.querySelector(
         `[data-session="${id}"] > .srow .s-branch`,
       ) as HTMLElement;
-    expect(last("ask")).toHaveTextContent("Asks: Keep the old index?");
+    expect(last("ask")).toHaveTextContent(/^Keep the old index\?$/);
     expect(last("ask").firstElementChild).toHaveClass("waiting", "question");
     expect(last("old")).toHaveTextContent(en.waitsPlanBare);
     expect(last("rest")).toHaveTextContent(/^PR #241 open$/);
@@ -1000,9 +1094,8 @@ describe("Sidebar", () => {
     expect(last("rest")).toHaveTextContent(/^Workshop · Build 1 of 2$/);
     expect(last("rest").querySelector(".s-lead.waiting")).toBeNull();
     expect(stat("rest")?.querySelector(".st-approval") ?? null).toBeNull();
-    expect(last("merge")).toHaveTextContent(
-      /^Shipping · Merge #372 waits on you$/,
-    );
+    // What the owner has to do, not where it stands.
+    expect(last("merge")).toHaveTextContent(/^Merge #372$/);
     expect(last("merge").querySelector(".s-lead.waiting")).not.toBeNull();
     expect(stat("merge")).toHaveTextContent(en.statusWaits);
     expect(stat("merge")?.querySelector(".st-approval")).not.toBeNull();
@@ -1283,8 +1376,7 @@ describe("Sidebar", () => {
       expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
       expect(row("spec").querySelector(".s-right")).toBeNull();
       // Not a row of its own in Seen.
-      const idle = screen.getByRole("region", { name: en.sectionIdle });
-      expect(within(idle).queryByText("Rate limits")).toBeNull();
+      expect(screen.queryByRole("region", { name: en.sectionIdle })).toBeNull();
       expect(screen.queryByText("Rate limits")).toBeNull();
     });
 

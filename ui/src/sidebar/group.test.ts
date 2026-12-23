@@ -24,7 +24,9 @@ import {
   rowStatus,
   sectionOf,
   shelved,
+  shipped,
   shownEnded,
+  waitsSince,
   type Row,
   type SectionId,
   type StatusLayout,
@@ -601,9 +603,10 @@ describe("layouts", () => {
     s("lost", "idle", "2026-11-26T12:00:00Z", { projectId: "gone" }),
   ];
 
-  it("lays out by status: pinned only in pinned", () => {
+  it("lays out by status: a pinned row that waits in Needs you", () => {
     const got = layoutByStatus(list);
-    expect(ids(got.pinned)).toEqual([["pin", []]]);
+    expect(ids(got.pinned)).toEqual([]);
+    expect(ids(got.sections.needs)).toEqual([["pin", []]]);
     expect(ids(got.sections.working)).toEqual([["op", ["op-child"]]]);
     expect(ids(got.sections.idle)).toEqual([
       ["lost", []],
@@ -774,7 +777,12 @@ describe("the selected row's hold", () => {
 
   it("keeps section and index while status and activity change", () => {
     const hold = placeInStatus(layoutByStatus(list), "b");
-    expect(hold).toEqual({ rowId: "b", section: "idle", index: 1 });
+    expect(hold).toEqual({
+      rowId: "b",
+      section: "idle",
+      index: 1,
+      above: ["a"],
+    });
     const sent = list.map((x) =>
       x.id === "b"
         ? { ...x, status: "working" as const, lastActivityAt: at(9) }
@@ -792,8 +800,30 @@ describe("the selected row's hold", () => {
     ]);
   });
 
+  it("moves up with the rows above that leave, not past the one below", () => {
+    const hold = placeInStatus(layoutByStatus(list), "b");
+    const gone = list.filter((x) => x.id !== "a");
+    expect(section(holdInStatus(layoutByStatus(gone), hold), "idle")).toEqual([
+      "b",
+      "c",
+    ]);
+    const projects = [proj("p")];
+    const inProject = placeInProject(layoutByProject(list, projects), "b");
+    expect(
+      holdInProject(
+        layoutByProject(gone, projects),
+        inProject,
+      ).projects[0].sessions.map((r) => r.session.id),
+    ).toEqual(["b", "c", "w"]);
+  });
+
   it("clamps the index and leaves a pinned, shelved or gone row alone", () => {
-    const hold = { rowId: "w", section: "idle" as const, index: 9 };
+    const hold = {
+      rowId: "w",
+      section: "idle" as const,
+      index: 9,
+      above: [],
+    };
     expect(section(holdInStatus(layoutByStatus(list), hold), "idle")).toEqual([
       "a",
       "b",
@@ -811,7 +841,12 @@ describe("the selected row's hold", () => {
   });
 
   it("lets a row that needs the owner into Needs you", () => {
-    const hold = { rowId: "w", section: "idle" as const, index: 0 };
+    const hold = {
+      rowId: "w",
+      section: "idle" as const,
+      index: 0,
+      above: [],
+    };
     const asks = list.map((x) =>
       x.id === "w" ? { ...x, status: "approval" as const } : x,
     );
@@ -828,7 +863,12 @@ describe("the selected row's hold", () => {
   it("keeps the index by project and the section behind the working line", () => {
     const projects = [proj("p")];
     const hold = placeInProject(layoutByProject(list, projects), "c");
-    expect(hold).toEqual({ rowId: "c", section: "idle", index: 2 });
+    expect(hold).toEqual({
+      rowId: "c",
+      section: "idle",
+      index: 2,
+      above: ["a", "b"],
+    });
     const sent = list.map((x) =>
       x.id === "c"
         ? { ...x, status: "working" as const, lastActivityAt: at(9) }
@@ -843,5 +883,104 @@ describe("the selected row's hold", () => {
       "idle",
       "working",
     ]);
+  });
+});
+
+describe("a row whose work is out", () => {
+  const at = "2026-12-23T10:00:00Z";
+  const out: Course = {
+    steps: [
+      { id: "merge", state: "done", round: 1 },
+      { id: "release", state: "done", round: 1 },
+      { id: "deploy", state: "done", round: 1 },
+    ],
+    deploy: { state: "done", at },
+    // A rebase merge leaves its commits ahead of the base.
+    work: [{ repo: "o/a", ahead: 3, pushed: true }],
+  };
+  const steps = (
+    merge: Course["steps"][number]["state"],
+    release: Course["steps"][number]["state"],
+  ): Course => ({
+    steps: [
+      { id: "merge", state: merge, round: 1 },
+      { id: "release", state: release, round: 1 },
+    ],
+  });
+  const row = (
+    extra: Partial<SessionSummary> = {},
+    kids: SessionSummary[] = [],
+  ): Row => ({
+    session: s("p", "done", at, { course: out, ...extra }),
+    children: kids,
+  });
+
+  it("is shipped once merged, released and deployed as far as its course goes", () => {
+    expect(shipped(row())).toBe(true);
+    expect(shipped(row({ course: steps("done", "done") }))).toBe(true);
+    expect(shipped(row({ course: steps("done", "off") }))).toBe(true);
+    expect(shipped(row({ course: undefined }))).toBe(false);
+    expect(shipped(row({ course: { steps: [] } }))).toBe(false);
+    for (const [m, r] of [
+      ["pending", "pending"],
+      ["refused", "pending"],
+      ["done", "pending"],
+      ["done", "ci"],
+      ["done", "failed"],
+    ] as const) {
+      expect(shipped(row({ course: steps(m, r) })), `${m} ${r}`).toBe(false);
+    }
+    // The deploy is still on offer, runs, or failed.
+    expect(
+      shipped(row({ course: { ...steps("done", "done"), deployable: true } })),
+    ).toBe(false);
+    for (const state of ["running", "failed"] as const) {
+      expect(shipped(row({ course: { ...out, deploy: { state, at } } }))).toBe(
+        false,
+      );
+    }
+  });
+
+  it("is not while anything of it is left for the owner or runs", () => {
+    const left: Partial<SessionSummary>[] = [
+      { unseen: true },
+      { pinned: true },
+      { settled: true },
+      { scheduled: true },
+      { queued: 1 },
+      { backgroundTasks: 1 },
+      { asksOwner: true },
+      { openPulls: [{ repo: "o/a", number: 1 }] },
+      { status: "working" },
+      { status: "question" },
+      { status: "failed" },
+      { kind: "spec" },
+    ];
+    for (const extra of left)
+      expect(shipped(row(extra)), JSON.stringify(extra)).toBe(false);
+    const kid = (status: SessionStatus) =>
+      s("k", status, at, { parentId: "p" });
+    expect(shipped(row({}, [kid("working")]))).toBe(false);
+    expect(shipped(row({}, [kid("done")]))).toBe(true);
+    // A revision of its spec not sent yet.
+    const rev = s("r", "idle", at, { kind: "spec", revisionOf: "p" });
+    expect(shipped(row({}, [rev]))).toBe(false);
+  });
+
+  it("tells since when a row waits: the one that asks, a refused merge's own time", () => {
+    const later = "2026-12-23T11:00:00Z";
+    expect(waitsSince(row({ status: "question" }))).toBe(at);
+    const kid = s("k", "question", later, { parentId: "p" });
+    expect(waitsSince(row({ status: "working" }, [kid]))).toBe(later);
+    const refused: Course = {
+      steps: [{ id: "merge", state: "refused", round: 1, at: later }],
+    };
+    expect(waitsSince(row({ course: refused }))).toBe(later);
+    const rev = s("r", "done", later, {
+      kind: "spec",
+      revisionOf: "p",
+      asksOwner: true,
+    });
+    expect(waitsSince(row({}, [rev]))).toBe(later);
   });
 });
