@@ -482,6 +482,52 @@ func TestMigration0096_openDecisions(t *testing.T) {
 	}
 }
 
+// 0101 keeps the mark of a reply that ends with a question, and clears one on a leftover or without its text.
+func TestMigration0101_ownerAskReset(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0101")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`)
+	replies := map[string]string{
+		"asks":     "Shall I deploy?",
+		"asks-end": "All green.\n\n**Open**\n- One.\n\n5 tests are new. Shall I deploy?",
+		"leftover": "Deployed.\n\n**Open**\n- Should the head show a total?",
+		"numbered": "Deployed.\n\n12. Should the head show a total?",
+		"no-ask":   "Shall I?\n\nThe gate still runs.",
+		"blanked":  "",
+	}
+	for id, input := range replies {
+		exec(`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, owner_ask_seq)
+			VALUES (?, 'p1', ?, 'claude', 'm', 'auto', 'b', 7)`, id, id)
+		exec(`INSERT INTO course_decisions (project_id, session_id, seq, kind, state, input, probability, asked_at)
+			VALUES ('p1', ?, 7, 'build', 'answered', ?, 0.99, '2026-12-23T09:00:00Z')`, id, input)
+	}
+	// Its question is an earlier turn's.
+	exec(`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, owner_ask_seq)
+		VALUES ('earlier', 'p1', 'earlier', 'claude', 'm', 'auto', 'b', 9)`)
+	exec(`INSERT INTO course_decisions (project_id, session_id, seq, kind, state, input, probability, asked_at)
+		VALUES ('p1', 'earlier', 7, 'build', 'answered', 'Shall I?', 0.99, '2026-12-23T09:00:00Z')`)
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var got string
+	if err := db.QueryRowContext(t.Context(), `SELECT group_concat(id, ' ' ORDER BY id) FROM sessions
+		WHERE owner_ask_seq > 0`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "asks asks-end" {
+		t.Errorf("marked: %s", got)
+	}
+}
+
 // 0087 and 0088 keep the sessions and worktrees there are: nothing counted as queued, the worktree without its pull
 // request columns.
 func TestMigration0088_keepsWorktrees(t *testing.T) {

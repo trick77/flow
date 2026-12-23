@@ -207,6 +207,20 @@ describe("nest", () => {
       expect(rowStatus(row)).toBe("plan");
     });
 
+    it("does not wait while a revision works, but for a refused merge", () => {
+      const at = (state: "done" | "refused") => ({
+        steps: [{ id: "merge" as const, state, round: 1 }],
+      });
+      const rest = { status: "done" as const, asksOwner: true };
+      const pull = { openPulls: [{ repo: "o/a", number: 1 }] };
+      const working = { ...v4, status: "working" as const };
+      const section = (extra: Partial<SessionSummary>) =>
+        rowSection(nest([orchestrated({ ...rest, ...extra }), working])[0]);
+      expect(section({ course: at("done") })).toBe("working");
+      expect(section({ course: at("done"), ...pull })).toBe("working");
+      expect(section({ course: at("refused") })).toBe("needs");
+    });
+
     it("raises a simple build by a revision that waits for the owner", () => {
       const [row] = nest([build(), v3, { ...v4, status: "plan" }]);
       expect(rowSection(row)).toBe("needs");

@@ -98,7 +98,11 @@ export function FactoryView({
     !nextWaiting && !rests
       ? undefined
       : asksOn || (!rests && !failed)
-        ? t("asks")
+        ? !asksOn && now?.why === "pull"
+          ? t("pullOpen", { number: now.pull })
+          : !asksOn && now?.why === "failed"
+            ? t("releaseFailed")
+            : t("asks")
         : step
           ? t("stoppedAt", { step })
           : t("stopped");

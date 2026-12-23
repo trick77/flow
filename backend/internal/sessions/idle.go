@@ -21,7 +21,7 @@ func (s *Service) SettleIdle(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	// Read first: the pass at Flow's start knows no pull request yet, and would set aside a session that waits for a
-	// merge. GitHub away holds nothing back.
+	// merge. GitHub away holds one back for a while (pullDoubt).
 	if err := s.readPulls(ctx); err != nil {
 		return 0, err
 	}

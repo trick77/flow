@@ -9,7 +9,12 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage } from "../api";
-import type { Course, CourseGo, CourseGoThrough } from "../api/types.gen";
+import type {
+  Course,
+  CourseGo,
+  CourseGoThrough,
+  SessionSummary,
+} from "../api/types.gen";
 import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
 import type { PlanItem } from "../timeline/fold";
@@ -65,11 +70,15 @@ export function waitOf(
   course: Course,
   now: Now | undefined,
   plan: PlanItem | undefined,
-  o: { idle: boolean; sending: boolean },
+  o: {
+    idle: boolean;
+    sending: boolean;
+    overtaken?: SessionSummary["overtaken"];
+  },
 ): Wait | undefined {
   const rests =
     (now?.mode === "you" || now?.mode === "rest") &&
-    !refused(course) &&
+    !refused(course, o.overtaken) &&
     !o.sending
       ? now
       : undefined;
@@ -79,12 +88,21 @@ export function waitOf(
   // The step the course stands at, not the one now() waits at: an open pull
   // request waits at the merge while a check before it is still missing.
   const at = rests?.step && shownCurrent(course);
-  const through = now === undefined || (now.why === "asked" && !at);
-  if (through && o.idle && !o.sending && deployOffered(course))
+  // Nothing of the course is left: a question, or another pull request of the
+  // session still open, does not take the deploy away.
+  const through =
+    now === undefined || (!at && (now.why === "asked" || now.why === "pull"));
+  if (through && o.idle && !o.sending && deployOffered(course, o.overtaken))
     return { kind: "deploy", offer: true };
-  if (!rests || !o.idle || !at) return undefined;
+  if (!rests?.step || !o.idle || !at) return undefined;
+  // A wait only at the very step now() waits at: an open pull request of an
+  // earlier cycle does not make the release the owner's turn.
   const offer =
-    rests.mode === "rest" || rests.why === "asked" ? { offer: true } : {};
+    rests.mode === "rest" ||
+    rests.why === "asked" ||
+    stepKey(rests.step) !== stepKey(at)
+      ? { offer: true }
+      : {};
   if (at.id === "mock_review" && at.state === "running")
     return { kind: "mockReview", ...offer };
   const kind = ownersStep(course, at);
@@ -99,11 +117,14 @@ export function waitOf(
 // tool: before that, a released cycle has no step left and now() is done.
 // Offered once a merge of the cycle is in and every release is out, while
 // no deploy runs.
-function deployOffered(c: Course): boolean {
+function deployOffered(
+  c: Course,
+  overtaken?: SessionSummary["overtaken"],
+): boolean {
   const listed = stepOf(c, "deploy");
   return (
     deployOpen(c) &&
-    !refused(c) &&
+    !refused(c, overtaken) &&
     (listed === undefined || listed.state === "pending") &&
     c.deploy?.state !== "running" &&
     c.steps.some((s) => s.id === "merge" && s.state === "done") &&

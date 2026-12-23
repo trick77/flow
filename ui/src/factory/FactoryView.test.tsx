@@ -709,6 +709,18 @@ describe("FactoryView", () => {
     expect(screen.getByTestId("conversation")).not.toBeVisible();
   });
 
+  it("names what waits when it is no question", () => {
+    const at = (why: "pull" | "failed") => ({
+      now: { mode: "you" as const, why, pull: 7 },
+      asks: false,
+    });
+    const { rerender } = render(view(at("pull")));
+    expect(screen.getByText("Pull request #7 is open on GitHub")).toBeVisible();
+    rerender(view(at("failed")));
+    expect(screen.getByText("The release run failed")).toBeVisible();
+    expect(screen.queryByText("Answer the orchestrator")).toBeNull();
+  });
+
   it("shows the latest word at the running station, whole and as Markdown", () => {
     const latest = latestView();
     latest.said.text = "## Built\n\n- one\n- two";
