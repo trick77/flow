@@ -1,0 +1,1 @@
+No, the badge does not come from the server. The names of the steps are only in the UI, so old and new entries carry the same label. The setting is read once at start, which is why a change needs a restart.
