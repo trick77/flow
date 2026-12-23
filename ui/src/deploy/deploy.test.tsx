@@ -321,6 +321,23 @@ describe("useDeploys' last targets", () => {
     expect(calls).toHaveLength(3);
   });
 
+  it("reach a view mounted before a read ahead answered", async () => {
+    let answer!: (r: Response) => void;
+    const fetching = vi
+      .fn()
+      .mockReturnValueOnce(new Promise<Response>((r) => (answer = r)))
+      // The view's own read never answers.
+      .mockReturnValue(new Promise<Response>(() => {}));
+    vi.stubGlobal("fetch", fetching);
+    warmDeploys("p1");
+    const { result } = mount();
+    expect(fetching).toHaveBeenCalledTimes(2);
+    expect(result.current.listed).toBeNull();
+    answer(new Response(JSON.stringify({ targets: [target()], failed: [] })));
+    await pass(0);
+    expect(result.current.listed?.targets).toEqual([target()]);
+  });
+
   it("keep those of a server that could not be asked", async () => {
     routeFetch({ [LIST]: [listed(target()), down()] });
     warmDeploys("p1");

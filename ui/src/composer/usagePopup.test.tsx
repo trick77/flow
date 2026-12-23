@@ -214,6 +214,25 @@ describe("useUsageRead's last answer", () => {
     await settled();
   });
 
+  it("reaches a view mounted before a read ahead answered", async () => {
+    let respond!: (u: SessionUsage) => void;
+    reads
+      .mockReturnValueOnce(new Promise((r) => (respond = r)))
+      // The view's own read never answers.
+      .mockReturnValue(new Promise(() => {}));
+    warmUsage("s1");
+    const { result } = mount();
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(result.current.state).toEqual({ state: "loading" });
+    respond(usage(1));
+    await settled();
+    expect(result.current.state).toEqual({
+      state: "ready",
+      usage: usage(1),
+      stale: false,
+    });
+  });
+
   it("is failed while none is held, stale once one is", async () => {
     reads.mockRejectedValueOnce(new Error("down"));
     const { result } = mount();

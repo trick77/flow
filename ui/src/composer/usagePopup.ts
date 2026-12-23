@@ -245,12 +245,22 @@ export function useUsageRead(
       ? { state: "ready", usage, stale: false }
       : { state: "loading" };
   });
+  // One read ahead may answer after the mount, before this view's own read.
+  const read = useUsageReadState(sessionId, { turns, tail });
+  if (state.state !== "ready" && read === "answered") {
+    const usage = usageReads.get(usageKey(sessionId, { turns, tail }));
+    if (usage) setState({ state: "ready", usage, stale: false });
+  }
   const [endsBefore] = useState(ends);
   const afterEnd = justEnded || ends !== endsBefore;
   // The turns of the figures in state.
-  const held = useRef<number | undefined>(
-    state.state === "ready" ? state.usage.totals.turns : undefined,
-  );
+  const inState =
+    state.state === "ready" ? state.usage.totals.turns : undefined;
+  const held = useRef(inState);
+  // Those of a read ahead came by no read of this view's (readOnce).
+  useEffect(() => {
+    held.current ??= inState;
+  }, [inState]);
   // The reads by number: the last one sent, the newest with figures.
   const sent = useRef(0);
   const answered = useRef(0);
