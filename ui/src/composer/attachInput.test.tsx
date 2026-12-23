@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { createEvent, fireEvent, render, screen } from "@testing-library/react";
 import { useRef } from "react";
 import { describe, expect, it, vi } from "vitest";
 
@@ -46,6 +46,13 @@ const transfer = (types = ["Files"]) => ({
 });
 const overlay = () => document.querySelector(".comp-drop");
 const at = (id: string) => screen.getByTestId(id);
+// jsdom has no DragEvent: relatedTarget is set by hand. null is the window's
+// edge.
+const leave = (from: Element, to: Element | null) => {
+  const e = createEvent.dragLeave(from, transfer());
+  Object.defineProperty(e, "relatedTarget", { value: to });
+  return fireEvent(from, e);
+};
 
 describe("useAttachDrop", () => {
   it("takes files dropped anywhere on the window", () => {
@@ -81,7 +88,7 @@ describe("useAttachDrop", () => {
     render(<Harness onFiles={vi.fn()} />);
     expect(fireEvent.dragEnter(at("sidebar"), transfer())).toBe(false);
     expect(overlay()?.parentElement).toBe(document.body);
-    fireEvent.dragLeave(at("sidebar"), transfer());
+    leave(at("sidebar"), null);
     expect(overlay()).toBeNull();
   });
 
@@ -97,9 +104,30 @@ describe("useAttachDrop", () => {
     render(<Harness onFiles={vi.fn()} />);
     fireEvent.dragEnter(at("row"), transfer());
     fireEvent.dragEnter(at("nested"), transfer());
-    fireEvent.dragLeave(at("row"), transfer());
+    leave(at("row"), at("nested"));
     expect(overlay()).not.toBeNull();
-    fireEvent.dragLeave(at("nested"), transfer());
+    leave(at("nested"), null);
+    expect(overlay()).toBeNull();
+  });
+
+  it("keeps the overlay while the drag moves inside a textarea", () => {
+    render(<Harness onFiles={vi.fn()} />);
+    const box = screen.getByRole("textbox");
+    fireEvent.dragEnter(box, transfer());
+    fireEvent.dragEnter(box, transfer());
+    leave(box, box);
+    expect(overlay()).not.toBeNull();
+  });
+
+  it("shows the overlay once a modal closes under the drag", () => {
+    const { rerender } = render(<Harness onFiles={vi.fn()} modal />);
+    fireEvent.dragEnter(at("row"), transfer());
+    fireEvent.dragOver(at("row"), transfer());
+    expect(overlay()).toBeNull();
+    rerender(<Harness onFiles={vi.fn()} />);
+    fireEvent.dragOver(at("row"), transfer());
+    expect(overlay()).not.toBeNull();
+    leave(at("row"), null);
     expect(overlay()).toBeNull();
   });
 
@@ -108,8 +136,46 @@ describe("useAttachDrop", () => {
     fireEvent.dragEnter(at("row"), transfer());
     rerender(<Harness onFiles={vi.fn()} row={false} />);
     expect(overlay()).not.toBeNull();
-    fireEvent.dragLeave(at("sidebar"), transfer());
+    leave(at("sidebar"), null);
     expect(overlay()).toBeNull();
+  });
+
+  it("ignores a drag that started in the page", () => {
+    const onFiles = vi.fn();
+    render(<Harness onFiles={onFiles} />);
+    const ownDrag = () => {
+      fireEvent.dragStart(at("nested"), transfer());
+      expect(fireEvent.dragEnter(at("row"), transfer())).toBe(true);
+      expect(fireEvent.dragOver(at("row"), transfer())).toBe(true);
+      expect(overlay()).toBeNull();
+    };
+    // Dropped.
+    ownDrag();
+    expect(fireEvent.drop(at("row"), transfer())).toBe(true);
+    expect(onFiles).not.toHaveBeenCalled();
+    fireEvent.dragEnd(at("nested"), transfer());
+    // Cancelled: no drop, dragend alone.
+    ownDrag();
+    fireEvent.dragEnd(at("nested"), transfer());
+
+    expect(fireEvent.dragEnter(at("row"), transfer())).toBe(false);
+    expect(overlay()).not.toBeNull();
+    expect(fireEvent.drop(at("row"), transfer())).toBe(false);
+    expect(onFiles).toHaveBeenCalledExactlyOnceWith([file]);
+  });
+
+  it("takes files after a dragged element of the page was removed", () => {
+    const onFiles = vi.fn();
+    const { rerender } = render(<Harness onFiles={onFiles} />);
+    fireEvent.dragStart(at("nested"), transfer());
+    expect(fireEvent.dragEnter(at("sidebar"), transfer())).toBe(true);
+    // Its dragend never reaches the window.
+    rerender(<Harness onFiles={onFiles} row={false} />);
+
+    expect(fireEvent.dragEnter(at("sidebar"), transfer())).toBe(false);
+    expect(overlay()).not.toBeNull();
+    expect(fireEvent.drop(at("sidebar"), transfer())).toBe(false);
+    expect(onFiles).toHaveBeenCalledExactlyOnceWith([file]);
   });
 
   it.each([
