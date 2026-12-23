@@ -199,7 +199,10 @@ func (r *rig) start() {
 	}
 	r.cmd = exec.Command(r.flowd, "host", "--session", sessionID, "--spec", filepath.Join(r.dir, "spec.json"), //nolint:gosec,noctx // stopped by stop, which lets it end its children
 		"--log", r.log, "--socket", sock, "--node", r.node, "--sidecar", r.sidecar, "--claude", r.claude,
-		"--settings", filepath.Join(r.dir, "settings.json"))
+		"--settings", filepath.Join(r.dir, "settings.json"),
+		// No flowd listens there, so commands run at once. The real one, in a Flow sandbox, would queue the scripted
+		// pushes behind the push whose gate runs this.
+		"--admit-socket", filepath.Join(r.dir, "flowd.sock"))
 	r.cmd.Env, r.cmd.Dir = r.hostEnv(), r.dir
 	r.cmd.Stdout, r.cmd.Stderr = r.stderr, r.stderr
 	if err := r.cmd.Start(); err != nil {
