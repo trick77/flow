@@ -378,6 +378,31 @@ export interface ModelUsage {
   costUsd?: number;
 }
 
+/** One model call of the main thread, or all calls under one top-level tool call on one model added up. */
+export interface TurnWork {
+  /** When the call's first frame arrived (an aggregated entry: its first call's). */
+  at: string;
+  /** The model id the call's message names. */
+  model: string;
+  /**
+   * The top-level tool call the work ran under: a subagent's Agent call, also for agents and forked
+   * skills that subagent started. Absent: the main thread's own call.
+   */
+  parentTool?: string;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** The part of cacheWriteTokens written to the 1-hour cache. */
+  cacheWrite1hTokens?: number;
+  /**
+   * Set on an entry for a task whose model calls the stream does not carry (a forked skill): how long it
+   * ran. Its token fields are 0; a reader gives it what the turn's per-model totals have beyond the
+   * entries.
+   */
+  unseenMs?: number;
+}
+
 /**
  * How full the session's context window is. tokens: what the latest model call of the main
  * conversation read (its input, cached or not), not the size after its answer: the answer's output
@@ -405,6 +430,12 @@ export interface TurnEnded {
    * resumed process continues from. Not the turn's work (that is models).
    */
   modelTotals?: ModelUsage[];
+  /**
+   * Claude only: the turn's model calls as the stream showed them, for splitting the turn's cost over
+   * time and subagents: the main thread's one entry per call, a subagent's added up per top-level call
+   * and model. Measurement, may be incomplete; costUsd and models stay the totals. Absent: not measured.
+   */
+  work?: TurnWork[];
   /** The context window as the turn ended; absent when the provider reported none. */
   context?: ContextUsage;
   /** The turn's cost as the provider reports it; absent when it reports none (not the same as 0). */
