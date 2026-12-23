@@ -1594,6 +1594,11 @@ export interface Course {
   deploy?: CourseDeploy;
   head?: string;
   go?: CourseGo;
+  /**
+   * The owner's decisions of the current cycle in log order (each go, each override); at most 64, the
+   * oldest dropped; absent while there is none. For the UI only.
+   */
+  decisions?: CourseOwnerDecision[];
   deployable?: boolean;
 }
 
@@ -1609,6 +1614,25 @@ export interface CourseGo {
   repo?: string;
   head?: string;
   at?: string;
+}
+
+export type CourseOwnerDecisionKind = "go" | "override";
+export const COURSE_OWNER_DECISION_KIND_VALUES: readonly CourseOwnerDecisionKind[] = ["go", "override"];
+
+/**
+ * A decision of the owner's the course keeps for good, unlike go, which holds only while it can still
+ * be carried out (contract/events.schema.json, CourseOwnerDecision).
+ */
+export interface CourseOwnerDecision {
+  kind: CourseOwnerDecisionKind;
+  /** When the owner's message or override was logged. */
+  at: string;
+  /** go only: the step it goes through. */
+  through?: CourseGoThrough;
+  /** The repository (owner/name) it is for; absent: every repository in the cycle. */
+  repo?: string;
+  /** override only: the steps the merge lacked. */
+  missing?: CourseStepId[];
 }
 
 export interface CourseOverride {
@@ -2261,6 +2285,41 @@ export interface UsageOwnCall {
   costUsd?: number;
 }
 
+/** One subagent's work in the running turn so far. */
+export interface UsageOpenSubagent {
+  /** The subagent's top-level tool call. */
+  toolId: string;
+  /** An estimate at list rate. Absent: its model has no list rate. */
+  costUsd?: number;
+}
+
+/** One model's work in the running turn so far. */
+export interface UsageOpenModel {
+  /** The provider the model runs on. */
+  provider: string;
+  /** The model's id. */
+  model: string;
+  /** An estimate at list rate. Absent: the model has no list rate. */
+  costUsd?: number;
+}
+
+/**
+ * What the session's running turn cost so far, estimated: the measured tokens of its model calls at
+ * list rate. Not in totals, models or turns; gone once the turn ends, whose reported cost replaces it.
+ */
+export interface UsageOpen {
+  /** The open turn's id. */
+  turn?: string;
+  /** The main thread's calls so far, by time, each with its estimated cost. */
+  own: UsageOwnCall[];
+  /** The subagents that worked in the turn so far. */
+  subagents: UsageOpenSubagent[];
+  /** The models that worked in the turn so far. */
+  models: UsageOpenModel[];
+  /** The sum of the estimates. Absent: none could be priced. */
+  costUsd?: number;
+}
+
 /** One ended turn. */
 export interface UsageTurn {
   /** The seq of the turn's turn.ended event in the session's log. */
@@ -2368,7 +2427,7 @@ export const USAGE_LINK_VALUES: readonly UsageLink[] = ["spec", "revision", "bui
 
 /**
  * A session this one started, or one of its spec and build group or one such a session started, with
- * at least one ended turn.
+ * at least one ended turn or with open work.
  */
 export interface UsageStarted {
   /** The session's id. */
@@ -2394,6 +2453,11 @@ export interface UsageStarted {
   totals: UsageTotals;
   /** Its models, highest cost first, those without one last. */
   models: UsageModel[];
+  /**
+   * Its running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured
+   * yet.
+   */
+  open?: UsageOpen;
 }
 
 /**
@@ -2450,6 +2514,11 @@ export interface SessionUsage {
   linked: UsageStarted[];
   /** The ended turns, in seq order. Present only when asked for with turns=true. */
   turns?: UsageTurn[];
+  /**
+   * The running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured
+   * yet.
+   */
+  open?: UsageOpen;
 }
 
 /** What all sessions used in a window, from the usage ledger. */

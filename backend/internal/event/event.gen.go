@@ -538,6 +538,14 @@ type TurnWork struct {
 	UnseenMs int64 `json:"unseenMs,omitempty"`
 }
 
+// TurnWorkAdded: Claude only: the model calls measured since the turn's previous turn.work, while the turn runs,
+// for an estimate of what the turn cost so far. Each measured call is in exactly one turn.work: a main-thread
+// call once it is complete, a subagent's entry (per top-level call and model) with its growth since the last
+// one. Measurement; turn.ended.work stays the turn's whole work and replaces it.
+type TurnWorkAdded struct {
+	Work []TurnWork `json:"work"`
+}
+
 // ContextUsage: How full the session's context window is. tokens: what the latest model call of the main
 // conversation read (its input, cached or not), not the size after its answer: the answer's output joins with
 // the next call. limit: the size at which the provider compacts the conversation or, where it does not compact
@@ -1860,6 +1868,9 @@ type CourseUpdated struct {
 	// whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a
 	// new cycle opens. For the UI only: the agent's note and the merge guard do not read it.
 	Go *CourseGo `json:"go,omitempty"`
+	// The owner's decisions of the current cycle in log order (each go, each override); at most 64, the oldest
+	// dropped; absent while there is none. For the UI only.
+	Decisions []CourseOwnerDecision `json:"decisions,omitempty"`
 	// The session is offered the deploy tool and its project has a target on a registered deploy server, as Flow
 	// read them when the session's host started; only then is a go through deploy taken. Absent otherwise. The
 	// deploy step itself shows only once the session called the tool.
@@ -1891,6 +1902,32 @@ type CourseGo struct {
 	Head string `json:"head,omitempty"`
 	// When its message was logged; set by the course, absent on a message.
 	At *time.Time `json:"at,omitempty"`
+}
+
+// CourseOwnerDecisionKind is part of the contract.
+type CourseOwnerDecisionKind string
+
+// CourseOwnerDecisionKind values.
+const (
+	CourseOwnerDecisionKindGo       CourseOwnerDecisionKind = "go"
+	CourseOwnerDecisionKindOverride CourseOwnerDecisionKind = "override"
+)
+
+// CourseOwnerDecisionKindValues lists every CourseOwnerDecisionKind.
+var CourseOwnerDecisionKindValues = []CourseOwnerDecisionKind{CourseOwnerDecisionKindGo, CourseOwnerDecisionKindOverride}
+
+// CourseOwnerDecision: A decision of the owner's the course keeps for good, unlike go, which holds only while it
+// can still be carried out.
+type CourseOwnerDecision struct {
+	Kind CourseOwnerDecisionKind `json:"kind"`
+	// When the owner's message or override was logged.
+	At time.Time `json:"at"`
+	// go only: the step it goes through.
+	Through CourseGoThrough `json:"through,omitempty"`
+	// The repository (owner/name) it is for; absent: every repository in the cycle.
+	Repo string `json:"repo,omitempty"`
+	// override only: the steps the merge lacked.
+	Missing []CourseStepId `json:"missing,omitempty"`
 }
 
 // CourseRefused: The merge guard stopped a command: the steps it lacked for head.
@@ -2052,6 +2089,7 @@ const (
 	KindMessageQueued       EventKind = "message.queued"
 	KindMessageDequeued     EventKind = "message.dequeued"
 	KindTurnStarted         EventKind = "turn.started"
+	KindTurnWork            EventKind = "turn.work"
 	KindTurnEnded           EventKind = "turn.ended"
 	KindContextUpdated      EventKind = "context.updated"
 	KindAssistantText       EventKind = "assistant.text"
@@ -2117,6 +2155,7 @@ var EventKindInfos = []EventKindInfo{
 	{Kind: KindMessageQueued, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageQueued) }},
 	{Kind: KindMessageDequeued, Ephemeral: false, Sidecar: false, New: func() any { return new(MessageDequeued) }},
 	{Kind: KindTurnStarted, Ephemeral: false, Sidecar: false, New: func() any { return new(TurnStarted) }},
+	{Kind: KindTurnWork, Ephemeral: false, Sidecar: false, New: func() any { return new(TurnWorkAdded) }},
 	{Kind: KindTurnEnded, Ephemeral: false, Sidecar: false, New: func() any { return new(TurnEnded) }},
 	{Kind: KindContextUpdated, Ephemeral: false, Sidecar: false, New: func() any { return new(ContextUsage) }},
 	{Kind: KindAssistantText, Ephemeral: false, Sidecar: false, New: func() any { return new(AssistantText) }},

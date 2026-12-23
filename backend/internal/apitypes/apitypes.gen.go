@@ -1873,7 +1873,10 @@ type Course struct {
 	Deploy     *CourseDeploy       `json:"deploy,omitempty"`
 	Head       string              `json:"head,omitempty"`
 	Go         *CourseGo           `json:"go,omitempty"`
-	Deployable bool                `json:"deployable,omitempty"`
+	// The owner's decisions of the current cycle in log order (each go, each override); at most 64, the oldest
+	// dropped; absent while there is none. For the UI only.
+	Decisions  []CourseOwnerDecision `json:"decisions,omitempty"`
+	Deployable bool                  `json:"deployable,omitempty"`
 }
 
 // CourseGoThrough is part of the contract.
@@ -1896,6 +1899,32 @@ type CourseGo struct {
 	Repo    string          `json:"repo,omitempty"`
 	Head    string          `json:"head,omitempty"`
 	At      *time.Time      `json:"at,omitempty"`
+}
+
+// CourseOwnerDecisionKind is part of the contract.
+type CourseOwnerDecisionKind string
+
+// CourseOwnerDecisionKind values.
+const (
+	CourseOwnerDecisionKindGo       CourseOwnerDecisionKind = "go"
+	CourseOwnerDecisionKindOverride CourseOwnerDecisionKind = "override"
+)
+
+// CourseOwnerDecisionKindValues lists every CourseOwnerDecisionKind.
+var CourseOwnerDecisionKindValues = []CourseOwnerDecisionKind{CourseOwnerDecisionKindGo, CourseOwnerDecisionKindOverride}
+
+// CourseOwnerDecision: A decision of the owner's the course keeps for good, unlike go, which holds only while it
+// can still be carried out (contract/events.schema.json, CourseOwnerDecision).
+type CourseOwnerDecision struct {
+	Kind CourseOwnerDecisionKind `json:"kind"`
+	// When the owner's message or override was logged.
+	At time.Time `json:"at"`
+	// go only: the step it goes through.
+	Through CourseGoThrough `json:"through,omitempty"`
+	// The repository (owner/name) it is for; absent: every repository in the cycle.
+	Repo string `json:"repo,omitempty"`
+	// override only: the steps the merge lacked.
+	Missing []CourseStepId `json:"missing,omitempty"`
 }
 
 // CourseOverride is part of the contract.
@@ -2582,6 +2611,39 @@ type UsageOwnCall struct {
 	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
+// UsageOpenSubagent: One subagent's work in the running turn so far.
+type UsageOpenSubagent struct {
+	// The subagent's top-level tool call.
+	ToolID string `json:"toolId"`
+	// An estimate at list rate. Absent: its model has no list rate.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageOpenModel: One model's work in the running turn so far.
+type UsageOpenModel struct {
+	// The provider the model runs on.
+	Provider string `json:"provider"`
+	// The model's id.
+	Model string `json:"model"`
+	// An estimate at list rate. Absent: the model has no list rate.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
+// UsageOpen: What the session's running turn cost so far, estimated: the measured tokens of its model calls at
+// list rate. Not in totals, models or turns; gone once the turn ends, whose reported cost replaces it.
+type UsageOpen struct {
+	// The open turn's id.
+	Turn string `json:"turn,omitempty"`
+	// The main thread's calls so far, by time, each with its estimated cost.
+	Own []UsageOwnCall `json:"own"`
+	// The subagents that worked in the turn so far.
+	Subagents []UsageOpenSubagent `json:"subagents"`
+	// The models that worked in the turn so far.
+	Models []UsageOpenModel `json:"models"`
+	// The sum of the estimates. Absent: none could be priced.
+	CostUSD *float64 `json:"costUsd,omitempty"`
+}
+
 // UsageTurn: One ended turn.
 type UsageTurn struct {
 	// The seq of the turn's turn.ended event in the session's log.
@@ -2685,7 +2747,7 @@ const (
 var UsageLinkValues = []UsageLink{UsageLinkSpec, UsageLinkRevision, UsageLinkBuild}
 
 // UsageStarted: A session this one started, or one of its spec and build group or one such a session started,
-// with at least one ended turn.
+// with at least one ended turn or with open work.
 type UsageStarted struct {
 	// The session's id.
 	SessionID string `json:"sessionId"`
@@ -2708,6 +2770,8 @@ type UsageStarted struct {
 	Totals UsageTotals `json:"totals"`
 	// Its models, highest cost first, those without one last.
 	Models []UsageModel `json:"models"`
+	// Its running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured yet.
+	Open *UsageOpen `json:"open,omitempty"`
 }
 
 // UsageBaseline: What the compared turns' tokens would have cost on one model, beside what they cost: an
@@ -2752,6 +2816,8 @@ type SessionUsage struct {
 	Linked []UsageStarted `json:"linked"`
 	// The ended turns, in seq order. Present only when asked for with turns=true.
 	Turns []UsageTurn `json:"turns,omitempty"`
+	// The running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured yet.
+	Open *UsageOpen `json:"open,omitempty"`
 }
 
 // UsageReport: What all sessions used in a window, from the usage ledger.

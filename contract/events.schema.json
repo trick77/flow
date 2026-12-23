@@ -23,6 +23,7 @@
         { "kind": "message.queued", "payload": "MessageQueued" },
         { "kind": "message.dequeued", "payload": "MessageDequeued" },
         { "kind": "turn.started", "payload": "TurnStarted" },
+        { "kind": "turn.work", "payload": "TurnWorkAdded" },
         { "kind": "turn.ended", "payload": "TurnEnded" },
         { "kind": "context.updated", "payload": "ContextUsage" },
         { "kind": "assistant.text", "payload": "AssistantText" },
@@ -404,6 +405,14 @@
         "cacheWriteTokens": { "type": "integer", "format": "int64" },
         "cacheWrite1hTokens": { "type": "integer", "format": "int64", "description": "The part of cacheWriteTokens written to the 1-hour cache." },
         "unseenMs": { "type": "integer", "format": "int64", "description": "Set on an entry for a task whose model calls the stream does not carry (a forked skill): how long it ran. Its token fields are 0; a reader gives it what the turn's per-model totals have beyond the entries." }
+      }
+    },
+    "TurnWorkAdded": {
+      "type": "object",
+      "description": "Claude only: the model calls measured since the turn's previous turn.work, while the turn runs, for an estimate of what the turn cost so far. Each measured call is in exactly one turn.work: a main-thread call once it is complete, a subagent's entry (per top-level call and model) with its growth since the last one. Measurement; turn.ended.work stays the turn's whole work and replaces it.",
+      "required": ["work"],
+      "properties": {
+        "work": { "type": "array", "items": { "$ref": "#/$defs/TurnWork" } }
       }
     },
     "ContextUsage": {
@@ -1288,6 +1297,7 @@
         "work": { "type": "array", "items": { "$ref": "#/$defs/CourseWork" }, "description": "Each worktree and clone as the last git read found it, with its gate runs, the course's first repository first; absent before the first read." },
         "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "One target's last run of those the session deployed in the current release: the last found failed, else the last still running, else the last answered; absent when none." },
         "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a new cycle opens. For the UI only: the agent's note and the merge guard do not read it." },
+        "decisions": { "type": "array", "items": { "$ref": "#/$defs/CourseOwnerDecision" }, "description": "The owner's decisions of the current cycle in log order (each go, each override); at most 64, the oldest dropped; absent while there is none. For the UI only." },
         "deployable": { "type": "boolean", "description": "The session is offered the deploy tool and its project has a target on a registered deploy server, as Flow read them when the session's host started; only then is a go through deploy taken. Absent otherwise. The deploy step itself shows only once the session called the tool." }
       }
     },
@@ -1301,6 +1311,19 @@
         "repo": { "type": "string", "description": "The repository (owner/name) it is for; absent: every repository in the cycle, head then the first one's (CourseUpdated.head)." },
         "head": { "type": "string", "description": "The full commit id HEAD was when the owner gave it; commits with another head before the merge end it. Absent: not known." },
         "at": { "type": "string", "format": "date-time", "description": "When its message was logged; set by the course, absent on a message." }
+      }
+    },
+    "CourseOwnerDecisionKind": { "type": "string", "enum": ["go", "override"] },
+    "CourseOwnerDecision": {
+      "type": "object",
+      "description": "A decision of the owner's the course keeps for good, unlike go, which holds only while it can still be carried out.",
+      "required": ["kind", "at"],
+      "properties": {
+        "kind": { "$ref": "#/$defs/CourseOwnerDecisionKind" },
+        "at": { "type": "string", "format": "date-time", "description": "When the owner's message or override was logged." },
+        "through": { "$ref": "#/$defs/CourseGoThrough", "description": "go only: the step it goes through." },
+        "repo": { "type": "string", "description": "The repository (owner/name) it is for; absent: every repository in the cycle." },
+        "missing": { "type": "array", "items": { "$ref": "#/$defs/CourseStepId" }, "description": "override only: the steps the merge lacked." }
       }
     },
     "CourseRefused": {
