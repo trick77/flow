@@ -74,6 +74,7 @@ export const schedules = {
   openSession: "Open session",
   openSessionOf: "Open the session in {{project}}",
   sessionArchived: "archived",
+  openArchivedOf: "Show the archived session in {{project}}",
   noSession: "no session",
   // A target's line when the agent's sentence is missing.
   waitingForYou: "Waiting for you in its session.",
