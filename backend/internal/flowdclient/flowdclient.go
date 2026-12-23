@@ -307,6 +307,11 @@ func (c *Client) StopSession(ctx context.Context, id string, remove bool) error 
 	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?remove="+strconv.FormatBool(remove), nil, nil)
 }
 
+// StopForRestart implements flowdproto.API.
+func (c *Client) StopForRestart(ctx context.Context, id string) error {
+	return c.call(ctx, http.MethodDelete, "/v1/sessions/"+url.PathEscape(id)+"?restart=true", nil, nil)
+}
+
 // EndSession implements flowdproto.API.
 func (c *Client) EndSession(ctx context.Context, id string) error {
 	return c.call(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(id)+"/end", nil, nil)

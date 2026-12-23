@@ -297,3 +297,57 @@ func TestEnvQuote(t *testing.T) {
 		}
 	}
 }
+
+// A session's environment file is stale once flowd holds another credential for the session's own mode, also for a
+// flowd started after the file was written; never while flowd holds none.
+func TestCredentialStale(t *testing.T) {
+	t.Parallel()
+	tricky := `to"k\e$n` + "`x"
+	held := flowdproto.Env{ClaudeOAuthToken: tricky, AnthropicAPIKey: "key-1"}
+	token := flowdproto.SessionSpec{ID: "s1", Provider: event.ProviderClaude, ClaudeAuth: event.ClaudeAuthSubscriptionToken}
+	with := func(change func(*flowdproto.SessionSpec)) flowdproto.SessionSpec {
+		sp := token
+		change(&sp)
+		return sp
+	}
+	for _, tc := range []struct {
+		name          string
+		spec          flowdproto.SessionSpec
+		before, after flowdproto.Env
+		want          bool
+	}{
+		{"same", token, held, held, false},
+		{"token replaced", token, held, flowdproto.Env{ClaudeOAuthToken: "new", AnthropicAPIKey: "key-1"}, true},
+		{"token stored after the start", token, flowdproto.Env{}, held, true},
+		{"the other mode's key replaced", token, held, flowdproto.Env{ClaudeOAuthToken: tricky, AnthropicAPIKey: "key-2"}, false},
+		{"none held", token, held, flowdproto.Env{}, false},
+		{"api key replaced", with(func(sp *flowdproto.SessionSpec) { sp.ClaudeAuth = event.ClaudeAuthAPIKey }), held,
+			flowdproto.Env{ClaudeOAuthToken: tricky, AnthropicAPIKey: "key-2"}, true},
+		{"login", with(func(sp *flowdproto.SessionSpec) { sp.ClaudeAuth = event.ClaudeAuthSubscriptionLogin }), held,
+			flowdproto.Env{ClaudeOAuthToken: "new", AnthropicAPIKey: "new"}, false},
+		{"replay", with(func(sp *flowdproto.SessionSpec) { sp.Replay = true }), held,
+			flowdproto.Env{ClaudeOAuthToken: "new"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			start := func(e flowdproto.Env) *Supervisor {
+				s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
+				s.mu.Lock()
+				s.envSet = e
+				s.mu.Unlock()
+				return s
+			}
+			s := start(tc.before)
+			if s.credentialStale(tc.spec.ID, tc.spec) {
+				t.Error("stale with no environment file")
+			}
+			if _, err := s.writeSessionEnv(layout.SessionEnvFile(tc.spec.ID), tc.spec, tc.spec.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := start(tc.after).credentialStale(tc.spec.ID, tc.spec); got != tc.want {
+				t.Errorf("stale %v, want %v", got, tc.want)
+			}
+		})
+	}
+}

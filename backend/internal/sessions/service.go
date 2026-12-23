@@ -2195,7 +2195,12 @@ func (s *Service) hostForCommand(ctx context.Context, id string, c *event.Comman
 			}
 		}()
 	}
+	started := func(error) {}
+	if c.Kind == event.CmdMessageSend || c.Kind == event.CmdChildReport {
+		started = s.refreshCredential(ctx, id)
+	}
 	api, _, err = s.ensureHost(ctx, id, "", true)
+	started(err)
 	if err == nil {
 		s.Touch(id)
 		err = s.ownerWrites(ctx, id, *c)

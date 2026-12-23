@@ -543,6 +543,9 @@ type SessionState struct {
 	// started with `&`), with Hello: they die with the host. A host from before that does not say is counted from
 	// its log since its start.
 	UserRuns int `json:"userRuns,omitempty"`
+	// CredentialStale: the running host was started with another Claude credential than the one flowd holds now for
+	// the session's mode, with Hello. It keeps the old one until it stops. False when flowd holds none.
+	CredentialStale bool `json:"credentialStale,omitempty"`
 }
 
 // SessionHistory heads an archived session's history file: what Flow's database holds of it and flowd does not know.
@@ -1234,6 +1237,10 @@ type API interface {
 	// state; events.jsonl, spec.json and the committed attachments stay. A directory another session claims is left
 	// alone. On the wire: DELETE ...?remove=true.
 	StopSession(ctx context.Context, id string, remove bool) error
+	// StopForRestart is StopSession without remove for a host the caller starts again at once (another credential): the
+	// session's secrets stay, which any other stop removes, so the new host finds them where the agent knows them and
+	// masks them again. On the wire: DELETE ...?restart=true.
+	StopForRestart(ctx context.Context, id string) error
 	// EndSession stops the host for good and keeps every file: an open plan expires, the session's terminals, the
 	// processes and containers of its own directory and its OpenCode session go; worktrees, branches, directory, claim
 	// and log stay for the archive. ErrCleanupIncomplete: the host stopped, some of the rest did not go.

@@ -1479,6 +1479,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 	if h, err := s.hostHello(ctx, id); err == nil {
 		st.Hello, st.LastSeq, st.Status, st.PeerMessages, st.Busy = true, h.LastSeq, h.Status, h.PeerMessages, h.Busy
 		st.Release = s.hostReleaseOf(ctx, id, h.PID)
+		st.CredentialStale = s.credentialStale(id, sp.Session)
 		if h.UserRuns != nil {
 			st.UserRuns = *h.UserRuns
 			return st, nil
@@ -1821,6 +1822,14 @@ const shutdownWait = 5 * time.Second
 // stopHost is what StopSession and dropSession do first, under the unit's lock: ask the host to stop, stop its unit,
 // remove its environment file (a missing one is fine) and its secrets.
 func (s *Supervisor) stopHost(ctx context.Context, id string, reason event.ShutdownReason) error {
+	if err := s.stopHostKeepSecrets(ctx, id, reason); err != nil {
+		return err
+	}
+	s.dropSecrets(id)
+	return nil
+}
+
+func (s *Supervisor) stopHostKeepSecrets(ctx context.Context, id string, reason event.ShutdownReason) error {
 	s.shutdownHost(ctx, id, reason)
 	if err := s.o.Units.Stop(ctx, layout.HostUnit(id)); err != nil {
 		return err
@@ -1828,8 +1837,17 @@ func (s *Supervisor) stopHost(ctx context.Context, id string, reason event.Shutd
 	if err := os.Remove(s.p(layout.SessionEnvFile(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	s.dropSecrets(id)
 	return nil
+}
+
+// StopForRestart implements flowdproto.API. When the restart then fails, Flow follows with a plain stop: nothing else
+// here removes the secrets of a session without a host.
+func (s *Supervisor) StopForRestart(ctx context.Context, id string) error {
+	if !layout.ValidName(id) {
+		return invalid("session id %q", id)
+	}
+	defer s.lock(layout.HostUnit(id))()
+	return s.stopHostKeepSecrets(ctx, id, event.ShutdownReasonStop)
 }
 
 // waitUp polls probe every 50 ms until it succeeds or HostWait passes: systemd-run returns before a unit listens. It
