@@ -2,6 +2,7 @@ package system
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -47,6 +48,9 @@ type Sampler struct {
 
 	// The last failures logged; the same one again stays quiet, so a broken sandbox does not log every minute.
 	sampleFail, pruneFail string
+	// warmLate: the last sample's Warm ran out of time. The first one after a start always may (a bring-up takes
+	// longer than sampleTimeout), so only a second in a row is a failure.
+	warmLate bool
 }
 
 // Run prunes and samples at once, then samples every interval and prunes once an hour, until ctx ends. A sample runs
@@ -103,7 +107,9 @@ func (s *Sampler) sample(ctx context.Context, at time.Time) {
 		// Warm answered after the deadline it ignored: the figures would be late.
 		err = sctx.Err()
 	}
-	if sandboxwait.NotRunning(err) {
+	late := s.warmLate
+	s.warmLate = errors.Is(err, context.DeadlineExceeded)
+	if sandboxwait.NotRunning(err) || s.warmLate && !late {
 		return
 	}
 	if err != nil {

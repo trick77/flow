@@ -460,6 +460,26 @@ func TestProxy_changedOnAFlip(t *testing.T) {
 	})
 }
 
+// The end of Run's context is Flow stopping, not an outage: Changed is told of the listen alone, so a deploy logs no
+// error and alarms nobody.
+func TestProxy_aStopIsNoOutage(t *testing.T) {
+	var told atomic.Int32
+	p := &Proxy{Sandbox: netip.MustParseAddr("127.0.0.1"), Log: slog.New(slog.DiscardHandler),
+		Changed: func() { told.Add(1) }}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.Run(ctx, "127.0.0.1:0")
+	}()
+	waittest.For(t, "Changed told of the listen", func() bool { return told.Load() == 1 })
+	cancel()
+	waittest.Done(t, "run ended", done)
+	if got := told.Load(); got != 1 {
+		t.Errorf("told %d times, want once", got)
+	}
+}
+
 // timedResolver answers from a map and notes when its last lookup began and ended.
 type timedResolver struct {
 	fakeResolver

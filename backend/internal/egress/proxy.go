@@ -54,8 +54,9 @@ type Proxy struct {
 	// Dial connects to a checked address (tests); nil: a net.Dialer with a 10 s timeout.
 	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 	Log  *slog.Logger
-	// Changed is told, without the lock, when the proxy starts or stops listening, and at the first listen's outcome (the watch reads Status again:
-	// proxy_down shows and alarms at once, not at flowd's next check); nil: nobody.
+	// Changed is told, without the lock, when the proxy starts or stops listening (not when Run's context ended it),
+	// and at the first listen's outcome (the watch reads Status again: proxy_down shows and alarms at once, not at
+	// flowd's next check); nil: nobody.
 	Changed func()
 	// listen opens Run's listener (tests); nil: net.ListenConfig.
 	listen func(ctx context.Context, network, address string) (net.Listener, error)
@@ -74,8 +75,8 @@ func (p *Proxy) Status() (bool, error) {
 	return p.listening, p.listenErr
 }
 
-// Run listens on addr until ctx ends. A listen that fails (the bridge not there yet) is retried every 5 s and
-// logged once per distinct error: the sandbox has no way out meanwhile, the rest of Flow runs on.
+// Run listens on addr until ctx ends, which Changed is not told. A listen that fails (the bridge not there yet) is
+// retried every 5 s and logged once per distinct error: the sandbox has no way out meanwhile, the rest of Flow runs on.
 func (p *Proxy) Run(ctx context.Context, addr string) {
 	listen := p.listen
 	if listen == nil {
@@ -91,10 +92,11 @@ func (p *Proxy) Run(ctx context.Context, addr string) {
 			if err = p.Serve(ctx, l); err != nil {
 				p.Log.Error("egress proxy stopped", "addr", addr, "err", err)
 			}
-			p.setStatus(false, err)
 			if ctx.Err() != nil {
+				// Flow itself stops: every deploy ends here, and no outage may be logged or alarmed for it.
 				return
 			}
+			p.setStatus(false, err)
 		} else {
 			p.setStatus(false, err)
 			if err.Error() != lastErr {
