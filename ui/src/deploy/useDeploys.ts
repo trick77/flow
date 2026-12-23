@@ -89,6 +89,12 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
   const [listed, setListed] = useState<DeployTargets | null>(
     () => targetReads.get(listKey) ?? null,
   );
+  // One read ahead may answer after the mount, before this view's own read.
+  const read = useReadState(targetReads, listKey);
+  if (listed === null && read === "answered") {
+    const held = targetReads.get(listKey);
+    if (held) setListed(held);
+  }
   const [failed, setFailed] = useState(false);
   const [runs, setRuns] = useState<Record<string, DeployRunState>>({});
   const [rev, setRev] = useState(0);

@@ -255,6 +255,21 @@ describe("useDiffPanel's last worktrees", () => {
     await settled();
   });
 
+  it("reach a view mounted before a read ahead answered", async () => {
+    let respond!: (s: Session) => void;
+    vi.mocked(api.getSession)
+      .mockReturnValueOnce(new Promise((r) => (respond = r)))
+      // The view's own read never answers.
+      .mockReturnValue(new Promise(() => {}));
+    warmDetail("s1");
+    const { result } = open();
+    expect(reads()).toBe(2);
+    expect(result.current.panel.worktrees).toBeUndefined();
+    respond(answer("dev/a"));
+    await settled();
+    expect(result.current.panel.worktrees).toEqual([wt("dev/a")]);
+  });
+
   it("are failed while none are held", async () => {
     vi.mocked(api.getSession).mockRejectedValueOnce(new Error("down"));
     const { result } = open();

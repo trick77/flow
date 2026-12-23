@@ -254,6 +254,12 @@ function useSessionDetail(sessionId: string, rev: number): SessionDetail {
   const [state, setState] = useState<SessionDetail>(() => ({
     worktrees: worktreeReads.get(sessionId),
   }));
+  // One read ahead may answer after the mount, before this view's own read.
+  const read = useReadState(worktreeReads, sessionId);
+  if (state.worktrees === undefined && read === "answered") {
+    const worktrees = worktreeReads.get(sessionId);
+    if (worktrees) setState({ worktrees });
+  }
   useEffect(() => {
     let live = true;
     const known = worktreeReads.ticket(sessionId);
