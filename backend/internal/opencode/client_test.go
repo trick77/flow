@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -230,6 +231,41 @@ func TestSessionIDIsEscapedInThePath(t *testing.T) {
 	}
 	if got.URI != "/api/session/ses_1%2F..%2Fx/interrupt" {
 		t.Errorf("uri = %s", got.URI)
+	}
+}
+
+// The active list holds every session that executes, in the shape opencode serve 2.6.7 answers it; a refused read says
+// nothing about any session.
+func TestActive(t *testing.T) {
+	t.Parallel()
+	var got request
+	status := http.StatusOK
+	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = record(t, r)
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"data":{"ses_1":{"type":"running"},"ses_child":{"type":"running"}}}`)
+	})
+	active, err := c.Active(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URI != "/api/session/active" {
+		t.Errorf("%s %s", got.Method, got.URI)
+	}
+	if want := map[string]bool{"ses_1": true, "ses_child": true}; !maps.Equal(active, want) {
+		t.Errorf("active %v, want %v", active, want)
+	}
+	for id, want := range map[string]bool{"ses_child": true, "ses_idle": false} {
+		if runs, err := c.Running(t.Context(), id); err != nil || runs != want {
+			t.Errorf("Running(%s) = %t, %v, want %t", id, runs, err, want)
+		}
+	}
+	status = http.StatusInternalServerError
+	if active, err := c.Active(t.Context()); err == nil {
+		t.Errorf("active %v from a refused read, want an error", active)
+	}
+	if _, err := c.Running(t.Context(), "ses_1"); err == nil {
+		t.Error("Running from a refused read, want an error")
 	}
 }
 

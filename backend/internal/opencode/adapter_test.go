@@ -71,6 +71,13 @@ const (
 	subagentCall  = "call_00_ET_UAIeisjMnm8TIGdf8z3i1726"
 	subagentShell = "call_00_ET_6Wr9WcoODrWaDWDD9cws1687"
 	subagentRead  = "call_01_ET_kLQTQrAWyktezfL3PgaS9778"
+	// wokenTurn is the recorded subagent whose own background shell's result wakes it for a second round. The session
+	// is subagentSID too; wokenChild, wokenCall and wokenShell are the subagent, the call and that shell.
+	wokenTurn  = "../../../contract/fixtures/opencode/subagent-woken.sse"
+	wokenInbox = "msg_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"
+	wokenChild = "ses_d5ec3eb20ffeSkO8tI78yXZ1YP"
+	wokenCall  = "call_2"
+	wokenShell = "sh_2a13c17e9001MOwl9s3pKvsFfp"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -222,8 +229,10 @@ type fakeServe struct {
 	messageStatusFor func(n int) int
 	messageCalls     int
 	// active is what GET /api/session/active answers for this session; activeStatus and activeStatusFor refuse that
-	// call, activeCalls counts the calls.
+	// call, activeCalls counts the calls. activeChildren are the subagent sessions the list holds beside it, whatever
+	// the job list says of them.
 	active          bool
+	activeChildren  map[string]bool
 	activeStatus    int
 	activeStatusFor func(n int) int
 	activeCalls     int
@@ -1123,24 +1132,27 @@ func (f *fakeServe) message(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": list, "cursor": map[string]any{}})
 }
 
-// activeList answers the sessions that execute now: this one while the test says it runs.
+// activeList answers the sessions that execute now: this one while the test says it runs, and activeChildren.
 func (f *fakeServe) activeList(w http.ResponseWriter) {
 	f.mu.Lock()
 	n := f.activeCalls
 	f.activeCalls++
-	status, active := f.activeStatus, f.active
+	status := f.activeStatus
 	if f.activeStatusFor != nil {
 		status = f.activeStatusFor(n)
+	}
+	data := map[string]any{}
+	if f.active {
+		data[f.sid] = map[string]any{"type": "running"}
+	}
+	for id := range f.activeChildren {
+		data[id] = map[string]any{"type": "running"}
 	}
 	f.mu.Unlock()
 	if status != 0 {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, `{"_tag":"InternalError","message":"no"}`)
 		return
-	}
-	data := map[string]any{}
-	if active {
-		data[f.sid] = map[string]any{"type": "running"}
 	}
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": data})
 }
@@ -4380,6 +4392,56 @@ func TestSubagentReplay(t *testing.T) {
 	}
 }
 
+// The recorded subagent its own shell's result woke: both rounds run under the one call, each a run of its row, and the
+// shell between them is one task that ends with the result.
+func TestSubagentWokenReplay(t *testing.T) {
+	t.Parallel()
+	frames := readFrames(t, wokenTurn)
+	f := newFake(t)
+	f.onPrompt = func(_ int, prompt string) {
+		f.replayAll(frames, subagentSID, wokenInbox, prompt)
+	}
+	r := newRig(t, opts{serve: f})
+	r.send("m1", "use a subagent")
+	// The owner's turn, and one per round, each ended by the parent's report run.
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	type report struct {
+		kind         event.EventKind
+		task, status any
+	}
+	var got []report
+	for _, e := range evs {
+		if e.Kind != event.KindTaskStarted && e.Kind != event.KindTaskEnded {
+			continue
+		}
+		raw := jobReports(t, []event.Event{e}, e.Kind)[0].raw
+		got = append(got, report{e.Kind, raw["id"], raw["status"]})
+		if e.ParentTool != wokenCall {
+			t.Errorf("%s of %v: parent %q, want the subagent's call", e.Kind, raw["id"], e.ParentTool)
+		}
+	}
+	want := []report{
+		{event.KindTaskStarted, wokenChild, nil},
+		{event.KindTaskStarted, wokenShell, nil},
+		{event.KindTaskEnded, wokenChild, "completed"},
+		{event.KindTaskEnded, wokenShell, "completed"},
+		{event.KindTaskStarted, wokenChild, nil},
+		{event.KindTaskEnded, wokenChild, "completed"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("task reports %v, want %v", got, want)
+	}
+	starts, turns := turnStarts(t, evs)
+	if len(turns) != 3 || starts[1].Origin != event.TurnOriginProvider || starts[2].Origin != event.TurnOriginProvider {
+		t.Fatalf("turn.started %+v, want the owner's, then one of the provider's per round", starts)
+	}
+	for i, block := range []string{"msg_2a13c1852001TraYWZ47Gfp14Q:0", "msg_2a13c463400175ESXv6a1kRxs4:0"} {
+		if parent, turn, _ := parentOf(evs, block); parent != wokenCall || turn != turns[i+1] {
+			t.Errorf("round %d's text: parent %q turn %q, want the call in the turn %s", i+1, parent, turn, turns[i+1])
+		}
+	}
+}
+
 // subagentStart pushes a parent call that starts a subagent: the call's name and input, the child's session when
 // created, and the call's success, which names the child at once.
 func subagentStart(f *fakeServe, call, child string, created bool) {
@@ -4549,6 +4611,7 @@ func TestSubagentBreakChildRuns(t *testing.T) {
 	const child = "ses_child"
 	f := newFake(t)
 	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	f.activeChildren = map[string]bool{child: true}
 	f.messageBySession = map[string][]map[string]any{child: {
 		recordStep("msg_c2", "after the break", 200, 20),
 		recordStep("msg_c1", "child at work", 100, 10),
@@ -5437,18 +5500,31 @@ func TestStreamBreakReconcilesIdleChild(t *testing.T) {
 	}
 }
 
-// A child that ended its run waits on nobody: a stream break reads its pending lists only when the job list holds it
-// running again. Before, every child the run had ever seen cost two calls on the loop at each reconnect.
+// A child that ended its run waits on nobody: a stream break reads its pending lists only when the active list holds
+// it (woken by its own shell's result, which the job list does not show) or cannot be read. Before, every child the run
+// had ever seen cost two calls on the loop at each reconnect.
 func TestStreamBreakSkipsPendingOfEndedChild(t *testing.T) {
 	t.Parallel()
-	for _, woken := range []bool{false, true} {
-		t.Run(fmt.Sprint("woken=", woken), func(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		woken, unreadable bool
+	}{{name: "idle"}, {name: "woken", woken: true}, {name: "active list unreadable", unreadable: true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			const child = "ses_child"
 			f := newFake(t)
 			f.messageList = withoutIdle(turnRecord(withPrompt(readMessageList(t))))
-			if woken {
-				f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+			if tc.woken {
+				f.activeChildren = map[string]bool{child: true}
+			}
+			if tc.unreadable {
+				// The first read, whether the parent runs, answers; the one for the idle child does not.
+				f.activeStatusFor = func(n int) int {
+					if n == 0 {
+						return 0
+					}
+					return http.StatusInternalServerError
+				}
 			}
 			f.onPrompt = func(_ int, prompt string) {
 				f.push(jsonFrame("session.inbox.delivered", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
@@ -5471,8 +5547,8 @@ func TestStreamBreakSkipsPendingOfEndedChild(t *testing.T) {
 				return n
 			}
 			f.closeStreams()
-			if woken {
-				waitFor(t, "the woken child's lists read", func() bool { return asked(child) >= 2 })
+			if tc.woken || tc.unreadable {
+				waitFor(t, "the child's lists read", func() bool { return asked(child) >= 2 })
 				return
 			}
 			// A second break's reads come after the first break's are all done.
@@ -5650,7 +5726,7 @@ func TestSubagentMutedEndAfterReconnect(t *testing.T) {
 	})
 	f.mu.Lock()
 	f.active = false
-	f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+	f.activeChildren = map[string]bool{child: true}
 	f.mu.Unlock()
 	f.closeStreams()
 	r.waitKind(event.KindTurnStarted, 3)
@@ -5682,6 +5758,7 @@ func TestSubagentBreakMapsChildFromRecord(t *testing.T) {
 		f.mu.Lock()
 		// Listed from here on: the life's start read no child.
 		f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe"}}
+		f.activeChildren = map[string]bool{child: true}
 		f.mu.Unlock()
 		f.push(delivered(f, prompt))
 		f.closeStreams()
@@ -5737,6 +5814,7 @@ func TestSubagentBreakFirstRoundNoAnchor(t *testing.T) {
 			} else {
 				f.messageBySession = map[string][]map[string]any{child: record}
 				f.jobs = []map[string]any{{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running"}}
+				f.activeChildren = map[string]bool{child: true}
 			}
 			f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}
 			f.mu.Unlock()
@@ -5820,12 +5898,13 @@ func childResult(f *fakeServe, child, inbox, state string) string {
 			"metadata": map[string]any{"source": "subagent", "childID": child, "agent": "General", "state": state}}}})
 }
 
-// dropJobOnStop takes a child's job off the job list once the child's interrupt was answered, as the server's list
-// drops a stopped child.
+// dropJobOnStop takes a child off the job list and the active list once the child's interrupt was answered, as the
+// server's lists drop a stopped child.
 func (f *fakeServe) dropJobOnStop() {
 	f.onChildInterrupt = func(session string) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
+		delete(f.activeChildren, session)
 		f.jobs = slices.DeleteFunc(slices.Clone(f.jobs), func(j map[string]any) bool { return j["id"] == session })
 	}
 }

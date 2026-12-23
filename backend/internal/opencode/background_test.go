@@ -263,10 +263,33 @@ func shellEntry(exit int) map[string]any {
 func breakWith(f *fakeServe, jobs []map[string]any, newest ...map[string]any) {
 	f.mu.Lock()
 	f.jobs = jobs
-	f.messageBySession = map[string][]map[string]any{shellChild: append(slices.Clone(newest),
-		idleEntry("msg_cidle", "succeeded"), recordStep("msg_c1", "started a shell", 100, 10), childPrompt())}
+	f.shellChildRecord(newest...)
 	f.mu.Unlock()
 	f.closeStreams()
+}
+
+// shellChildRecord sets the subagent's record: the given entries, newest first, on top of its first round. The caller
+// holds the lock.
+func (f *fakeServe) shellChildRecord(newest ...map[string]any) {
+	f.messageBySession = map[string][]map[string]any{shellChild: append(slices.Clone(newest),
+		idleEntry("msg_cidle", "succeeded"), recordStep("msg_c1", "started a shell", 100, 10), childPrompt())}
+}
+
+// setChildActive says whether the active list holds the subagent.
+func (f *fakeServe) setChildActive(active bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.activeChildren = map[string]bool{}
+	if active {
+		f.activeChildren[shellChild] = true
+	}
+}
+
+// subagentStarts are the logged starts of the subagent's row.
+func subagentStarts(t *testing.T, evs []event.Event) []jobReport {
+	t.Helper()
+	return slices.DeleteFunc(jobReports(t, evs, event.KindTaskStarted),
+		func(s jobReport) bool { return s.raw["id"] != shellChild })
 }
 
 func childReads(f *fakeServe) int {
@@ -387,18 +410,18 @@ func TestSubagentShellAnswerInBreak(t *testing.T) {
 	}
 }
 
-// The subagent still works on the result when the stream is back: its row runs again, as at a round's start frame, in
-// a turn opened for its work, and its end frame ends the row once more.
+// The subagent still works on the result when the stream is back, which the active list says and the job list does not:
+// its row runs again, as at a round's start frame, in a turn opened for its work, and its end frame ends the row once
+// more.
 func TestSubagentShellWokenStillRunning(t *testing.T) {
 	t.Parallel()
 	r := idleChildShellRig(t, opts{})
 	f := r.f
-	breakWith(f, []map[string]any{{"kind": "subagent", "id": shellChild, "sessionID": f.sid, "status": "running"}},
-		recordStep("msg_c2", "looking at it", 200, 20), shellEntry(0))
+	f.setChildActive(true)
+	breakWith(f, nil, recordStep("msg_c2", "looking at it", 200, 20), shellEntry(0))
 	r.waitLog("the subagent's text", func(evs []event.Event) bool { return blockCount(evs, "msg_c2:0") == 1 })
 	evs := r.waitKind(event.KindTurnStarted, 3)
-	started := slices.DeleteFunc(jobReports(t, evs, event.KindTaskStarted),
-		func(s jobReport) bool { return s.raw["id"] != shellChild })
+	started := subagentStarts(t, evs)
 	if len(started) != 2 || started[1].ev.ParentTool != "call_sub" {
 		t.Errorf("the subagent's task.started %+v, want a second under call_sub", started)
 	}
@@ -408,6 +431,197 @@ func TestSubagentShellWokenStillRunning(t *testing.T) {
 	evs = r.waitKind(event.KindTurnEnded, 3)
 	if ends := endsOf(t, evs, shellChild); len(ends) != 2 || ends[1].raw["status"] != "completed" {
 		t.Errorf("the subagent's task.ended %+v, want one per round", ends)
+	}
+}
+
+// The frame with the shell's result was lost and no reconnect follows: a turn's end finds the result in the subagent's
+// record, and the active list then says the subagent works on it, though the job list does not hold it. Its row runs
+// again until its own end frame.
+func TestSubagentShellWokenFoundAtTurnEnd(t *testing.T) {
+	t.Parallel()
+	r := idleChildShellRig(t, opts{})
+	f := r.f
+	f.setChildActive(true)
+	f.mu.Lock()
+	f.jobs = nil
+	f.shellChildRecord(recordStep("msg_c2", "looking at it", 200, 20), shellEntry(0))
+	f.mu.Unlock()
+	r.send("m2", "two")
+	r.waitLog("the subagent's row running again", func(evs []event.Event) bool { return len(subagentStarts(t, evs)) == 2 })
+	childText(f, shellChild, "msg_c3", "done")
+	coverText(t, r, "msg_c3:0")
+	evs := r.events()
+	for _, block := range []string{"msg_c2:0", "msg_c3:0"} {
+		if parent, _, _ := parentOf(evs, block); parent != "call_sub" || blockCount(evs, block) != 1 {
+			t.Errorf("text %s logged %d times, parent %q, want once under call_sub", block, blockCount(evs, block), parent)
+		}
+	}
+	if ends := endsOf(t, evs, shellChild); len(ends) != 1 {
+		t.Errorf("the subagent's task.ended %+v while it works, want its first round's alone", ends)
+	}
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
+	evs = r.waitKind(event.KindTurnEnded, 4)
+	if ends := endsOf(t, evs, shellChild); len(ends) != 2 || ends[1].raw["status"] != "completed" {
+		t.Errorf("the subagent's task.ended %+v, want one per round", ends)
+	}
+	if n := f.connectedCount(); n != 1 {
+		t.Errorf("%d streams, want the first alone", n)
+	}
+}
+
+// runningChildRig returns with a subagent in its first round, a call of its open, in the turn opened for its work; the
+// job list holds it running from here on, and the parent's run is over.
+func runningChildRig(t *testing.T) *rig {
+	t.Helper()
+	f := newFake(t)
+	f.active = false
+	f.dropJobOnStop()
+	r := breakRig(t, opts{serve: f, reportTimeout: 50 * time.Millisecond})
+	f.push(jsonFrame("session.tool.input.started", map[string]any{"sessionID": shellChild, "id": "call_c", "name": "shell"}))
+	f.push(jsonFrame("session.tool.called", map[string]any{"sessionID": shellChild, "id": "call_c",
+		"input": map[string]any{"command": "sleep 90"}}))
+	r.waitLog("the subagent's call", func(evs []event.Event) bool { return toolEnd(evs, "call_c") == "open" })
+	f.mu.Lock()
+	f.jobs = []map[string]any{{"kind": "subagent", "id": shellChild, "sessionID": f.sid, "status": "running"}}
+	f.messageBySession = map[string][]map[string]any{shellChild: {recordStep("msg_c1", "child at work", 100, 10),
+		childPrompt()}}
+	f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}
+	f.mu.Unlock()
+	return r
+}
+
+// toolEnd is the status the call's row ended with, "open" while it has not, "" when it never started.
+func toolEnd(evs []event.Event, call string) event.ToolStatus {
+	var status event.ToolStatus
+	for _, e := range evs {
+		var p struct {
+			ToolID string           `json:"toolId"`
+			Status event.ToolStatus `json:"status"`
+		}
+		if (e.Kind != event.KindToolStarted && e.Kind != event.KindToolFinished) || json.Unmarshal(e.Data, &p) != nil ||
+			p.ToolID != call {
+			continue
+		}
+		if status = p.Status; e.Kind == event.KindToolStarted {
+			status = "open"
+		}
+	}
+	return status
+}
+
+// A server restart cut the subagent's round off: the job list goes on holding it running, but nothing executes and its
+// record shows no end. It ends stopped, its open call with it, and the turn opened for it ends.
+func TestSubagentGoneThoughJobListed(t *testing.T) {
+	t.Parallel()
+	r := runningChildRig(t)
+	r.f.closeStreams()
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != "stopped" {
+		t.Errorf("the subagent's task.ended %+v, want one, stopped", ends)
+	}
+	if got := toolEnd(evs, "call_c"); got != event.ToolStatusInterrupted {
+		t.Errorf("the subagent's open call ended %q, want interrupted", got)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want the turn opened for the subagent completed", te)
+	}
+}
+
+// The subagent's round ended in the break and nothing executes, while the job list still holds it running: it ends with
+// the outcome its record holds, not taken for one woken again.
+func TestSubagentEndedThoughJobListed(t *testing.T) {
+	t.Parallel()
+	r := runningChildRig(t)
+	f := r.f
+	f.mu.Lock()
+	f.messageBySession[shellChild] = append([]map[string]any{idleEntry("msg_cidle", "failed"),
+		recordStep("msg_c2", "it broke", 200, 20)}, f.messageBySession[shellChild]...)
+	f.mu.Unlock()
+	f.closeStreams()
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != "failed" {
+		t.Errorf("the subagent's task.ended %+v, want one, failed", ends)
+	}
+	if n := blockCount(evs, "msg_c2:0"); n != 1 {
+		t.Errorf("text msg_c2:0 logged %d times, want once", n)
+	}
+}
+
+// An active list that cannot be read ends no subagent whose record shows no end, however often its record is read; once
+// the list answers, the subagent goes on or ends as it says.
+func TestSubagentActiveListUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		active bool
+		status string
+	}{{"still running", true, "completed"}, {"gone", false, "stopped"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := runningChildRig(t)
+			f := r.f
+			f.setChildActive(tc.active)
+			f.mu.Lock()
+			f.activeStatus = http.StatusInternalServerError
+			f.mu.Unlock()
+			before := childReads(f)
+			f.closeStreams()
+			// The third read of its record comes after the second conclusion without the list.
+			waitFor(t, "the subagent's record read again", func() bool { return childReads(f) >= before+3 })
+			if ends := endsOf(t, r.events(), shellChild); len(ends) != 0 {
+				t.Fatalf("the subagent's task.ended %+v without a list to say so", ends)
+			}
+			f.mu.Lock()
+			f.activeStatus = 0
+			calls := f.activeCalls
+			f.mu.Unlock()
+			if tc.active {
+				waitFor(t, "the list read", func() bool {
+					f.mu.Lock()
+					defer f.mu.Unlock()
+					return f.activeCalls > calls
+				})
+				childText(f, shellChild, "msg_c2", "still at work")
+				coverText(t, r, "msg_c2:0")
+				f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
+			}
+			evs := r.waitKind(event.KindTurnEnded, 2)
+			if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != tc.status {
+				t.Errorf("the subagent's task.ended %+v, want one, %s", ends, tc.status)
+			}
+		})
+	}
+}
+
+// The owner's stop of the row of a subagent its own shell's result woke interrupts the subagent's session, though the
+// job list does not hold it, and the row ends stopped.
+func TestTaskStopWokenSubagent(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.onChildInterrupt = func(session string) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": session, "reason": "user"}))
+	}
+	r := idleChildShellRig(t, opts{serve: f})
+	f.setChildActive(true)
+	f.mu.Lock()
+	f.jobs = nil
+	f.mu.Unlock()
+	f.push(childShellResult(shellChild, "msg_shell", "sh_child", "completed", 0))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": shellChild}))
+	childText(f, shellChild, "msg_c2", "looking at it")
+	coverText(t, r, "msg_c2:0")
+	r.taskStop("i1", shellChild)
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	if got := f.childInterrupts(); !slices.Equal(got, []string{shellChild}) {
+		t.Errorf("interrupted %v, want the subagent once", got)
+	}
+	if ends := endsOf(t, evs, shellChild); len(ends) != 2 || ends[1].raw["status"] != "stopped" {
+		t.Errorf("the subagent's task.ended %+v, want the second round's stopped", ends)
+	}
+	for _, nt := range notices(t, evs) {
+		if nt.Code == "interrupt_failed" {
+			t.Errorf("notice %+v", nt)
+		}
 	}
 }
 
@@ -482,14 +696,12 @@ func TestSubagentRoundsInBreak(t *testing.T) {
 			coverText(t, r, "msg_c1:0")
 			newest := []map[string]any{recordStep("msg_c3", "the shell is done", 300, 30), shellEntry(0),
 				idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "waiting for it", 200, 20)}
-			var jobs []map[string]any
-			if tc.runs {
-				jobs = []map[string]any{{"kind": "subagent", "id": shellChild, "sessionID": f.sid, "status": "running"}}
-			} else {
+			// Woken by its shell, the subagent is in the active list alone.
+			f.setChildActive(tc.runs)
+			if !tc.runs {
 				newest = append([]map[string]any{idleEntry("msg_cidle3", "failed")}, newest...)
 			}
 			f.mu.Lock()
-			f.jobs = jobs
 			f.messageBySession = map[string][]map[string]any{shellChild: append(newest,
 				recordStep("msg_c1", "started a shell", 100, 10), childPrompt())}
 			f.messageList = []map[string]any{idleEntry("msg_lidle", "succeeded"), {"id": firstPrompt, "type": "user"}}

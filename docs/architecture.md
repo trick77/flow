@@ -141,7 +141,8 @@ against targeted escapes.
   The OpenCode API facts were measured through recordings (`contract/fixtures/opencode/`): the older ones against
   opencode serve 2.4.1 on macOS; the runs the server starts by itself, the inbox frames, the job API and the
   interrupt behaviour in `docs/events.md` against the image's 2.4.2 in a Linux sandbox (`background-shell.sse`,
-  `background-shell.messages.json`). The unit's systemd properties (`Restart=always` over the transient default,
+  `background-shell.messages.json`); which list holds a subagent (active list, job list) against the image's 2.6.7 on
+  Linux with a local fake model (`subagent-woken.sse`). The unit's systemd properties (`Restart=always` over the transient default,
   `StartLimitIntervalSec=0`, the optional `EnvironmentFile=-`) are not verified on a sandbox yet.
 - OpenCode's message list carries a failed step's `error` on its assistant entry: measured for `aborted` only (an
   interrupted step, `tool-turn.messages.json`); how the list holds a provider's failure is unmeasured, so the
