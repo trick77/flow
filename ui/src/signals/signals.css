@@ -1,7 +1,7 @@
 /* The signals pages: the list of signals, one signal's own page and the
-   Signals section in Settings (mock: .sig-*, .ticks, .tabs, .tbl, .box-card,
-   .d-grid, .facts, .tline, .lvl, .trig, .once). Page frame, buttons, fields
-   and pills are the pages'. */
+   Signals section in Settings (mock: .sig-*, .tabs, .tbl, .box-card, .d-grid,
+   .facts, .tline, .lvl, .trig, .once). Page frame, buttons, fields and pills
+   are the pages'. */
 
 /* The page's lead stays narrow: the tabs of the list stand beside it. */
 .sig-lead {
@@ -80,6 +80,7 @@
 
 /* ---------- the list of signals ---------- */
 .sig-list {
+  container: sig-list / inline-size;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -90,7 +91,7 @@
 .sig-row {
   position: relative;
   display: grid;
-  grid-template-columns: 92px minmax(0, 1fr) 210px 200px;
+  grid-template-columns: 92px minmax(0, 1fr) auto;
   column-gap: 16px;
   align-items: center;
   padding: 12px 14px;
@@ -206,71 +207,6 @@
   color: var(--color-faint);
 }
 
-/* The run's steps: one tick per step, the one it is at wider. */
-.steps {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-.ticks {
-  display: flex;
-  gap: 3px;
-}
-.ticks i {
-  flex: 1 1 0;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--color-track);
-}
-.ticks i.d {
-  background: color-mix(in srgb, var(--color-success) 70%, transparent);
-}
-.ticks i.c {
-  flex-grow: 2.4;
-  background: var(--color-ink-warm);
-  animation: sig-pulse-bar 1.6s ease-in-out infinite;
-}
-.ticks i.x {
-  flex-grow: 2.4;
-  background: var(--color-danger);
-}
-.ticks i.w {
-  flex-grow: 2.4;
-  background: var(--color-sun);
-}
-.ticks i.s {
-  background: repeating-linear-gradient(
-    90deg,
-    var(--color-track) 0 3px,
-    transparent 3px 5px
-  );
-}
-@keyframes sig-pulse-bar {
-  0%,
-  100% {
-    opacity: 0.55;
-  }
-  50% {
-    opacity: 1;
-  }
-}
-.step-txt {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
-  line-height: 1rem;
-  white-space: nowrap;
-}
-.step-txt b {
-  color: var(--color-ink-dim);
-  font-weight: 500;
-}
-.step-txt b.bad {
-  color: var(--color-danger);
-}
 .sig-end {
   position: relative;
   z-index: 1;
@@ -287,6 +223,19 @@
 .sig-lnk:hover {
   color: var(--color-ink);
   text-decoration: underline;
+}
+/* Narrow: the state and the actions go under the text, not beside it. By the
+   list's width: beside the sidebar it is narrow in a wide window too. */
+@container sig-list (max-width: 700px) {
+  .sig-row {
+    grid-template-columns: 76px minmax(0, 1fr);
+    row-gap: 8px;
+  }
+  .sig-end {
+    grid-column: 2;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
 }
 /* One that counts on the owner is marked at its left edge. */
 .sig-row.ack {

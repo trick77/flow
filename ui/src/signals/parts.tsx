@@ -189,20 +189,11 @@ export const stepKeys = [
 
 type StepState = "done" | "skip" | "current" | "wait" | "fail" | "todo";
 
-const tickClass: Record<StepState, string> = {
-  done: "d",
-  skip: "s",
-  current: "c",
-  wait: "w",
-  fail: "x",
-  todo: "",
-};
-
 // stepStates is what Flow saw of the run, one state per step. A step's time
 // makes it done; a later time makes an empty step before it skipped. The
 // first step without a time is the one the run is at: while it runs the
-// current one (wider, waiting for the owner when its session waits), once it
-// ended where it stopped (red on a failure, waiting while the owner is to
+// current one (waiting for the owner when its session waits), once it ended
+// where it stopped (failed on a failure, waiting while the owner is to
 // release and deploy, skipped when there was nothing to do).
 export function stepStates(s: Signal): StepState[] {
   const times = [
@@ -263,44 +254,6 @@ function activeStep(states: StepState[]): number {
   return at >= 0 ? at : states.length - 1;
 }
 
-// StepStrip is a run's five steps as ticks: the one it is at wider (red when
-// it stopped there, gold while the owner is asked), the ones it skipped
-// dashed. Under them the step it is at and its number.
-export function StepStrip({ signal: s }: { signal: Signal }) {
-  const { t } = useTranslation("signals");
-  if (s.status === "unmatched") {
-    return (
-      <div className="steps">
-        <div className="step-txt">
-          <span className="sig-dim">{t("notStarted")}</span>
-        </div>
-      </div>
-    );
-  }
-  const states = stepStates(s);
-  const at = activeStep(states);
-  return (
-    <div className="steps">
-      <div className="ticks" aria-hidden="true">
-        {states.map((st, i) => (
-          <i key={i} className={tickClass[st] || undefined} />
-        ))}
-      </div>
-      <div className="step-txt">
-        <b className={states[at] === "fail" ? "bad" : undefined}>
-          {t(stepKeys[at])}
-        </b>
-        <span>
-          {t("stepCount", {
-            n: formatNumber(at + 1),
-            total: formatNumber(states.length),
-          })}
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export type PillTone = "ok" | "err" | "sun" | "mute" | "cold" | "run";
 
 const toneClass: Record<PillTone, string> = {
@@ -326,14 +279,18 @@ export function Pill({
 }
 
 // SignalPill is what a signal ended as, or the step its run is at while it
-// runs.
+// runs (gold while its session waits for the owner).
 export function SignalPill({ signal: s }: { signal: Signal }) {
   const { t } = useTranslation("signals");
   switch (s.status) {
     case "pending":
       return <Pill tone="cold">{t("statusQueued")}</Pill>;
     case "running":
-      return <Pill tone="run">{t(stepKeys[activeStep(stepStates(s))])}</Pill>;
+      return (
+        <Pill tone={s.waiting ? "sun" : "run"}>
+          {t(stepKeys[activeStep(stepStates(s))])}
+        </Pill>
+      );
     case "changed":
       return (
         <Pill tone="ok">

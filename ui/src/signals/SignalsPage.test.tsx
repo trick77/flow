@@ -148,7 +148,6 @@ describe("SignalsPage", () => {
     expect(
       within(none).getByText(en.statusNoProject, { selector: ".sig-pill" }),
     ).toBeInTheDocument();
-    expect(none.querySelector(".step-txt")).toHaveTextContent(en.notStarted);
     expect(
       within(none).queryByRole("button", { name: en.openSession }),
     ).toBeNull();
@@ -158,14 +157,23 @@ describe("SignalsPage", () => {
     expect(
       within(done).getByText(en.statusFixed, { selector: ".sig-pill" }),
     ).toBeInTheDocument();
-    expect(done.querySelector(".step-txt")).toHaveTextContent(en.stepResult);
-    expect(done.querySelector(".step-txt")).toHaveTextContent("5 of 5");
     expect(within(done).queryByText(en.acknowledge)).toBeNull();
     expect(
       within(row("trick77/radar")).getByText(en.statusNothing, {
         selector: ".sig-pill",
       }),
     ).toBeInTheDocument();
+  });
+
+  it("turns a running signal's pill gold while its session waits", () => {
+    renderPage([
+      running,
+      { ...running, id: "sig-wait", repo: "trick77/loom", waiting: true },
+    ]);
+    const pill = (repo: string) =>
+      within(row(repo)).getByText(en.stepBuild, { selector: ".sig-pill" });
+    expect(pill("trick77/trakk")).toHaveClass("pill-run");
+    expect(pill("trick77/loom")).toHaveClass("pill-sun");
   });
 
   it("shows the lead finding and how many more there are", () => {
