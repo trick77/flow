@@ -100,8 +100,8 @@ func bundledClaude(t *testing.T, sidecar string) string {
 	return bin
 }
 
-// newRig prepares a session on the scripted model at url; nothing runs yet. set changes its spec.
-func newRig(t *testing.T, url string, set func(*rig)) *rig {
+// init prepares a session on the scripted model at url; nothing runs yet. set changes its spec.
+func (r *rig) init(t *testing.T, url string, set func(*rig)) {
 	t.Helper()
 	// Not t.TempDir: its path is too long for a unix socket on macOS.
 	dir, err := os.MkdirTemp("", "e2e")
@@ -113,7 +113,7 @@ func newRig(t *testing.T, url string, set func(*rig)) *rig {
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	root := repoRoot(t)
-	r := &rig{t: t, dir: dir, sidecar: filepath.Join(root, "sidecar"), flowd: filepath.Join(dir, "flowd"),
+	*r = rig{t: t, dir: dir, sidecar: filepath.Join(root, "sidecar"), flowd: filepath.Join(dir, "flowd"),
 		claude: filepath.Join(dir, "claude"), log: filepath.Join(dir, "events.jsonl")}
 	if r.node, err = exec.LookPath("node"); err != nil {
 		t.Fatal(err)
@@ -133,6 +133,10 @@ func newRig(t *testing.T, url string, set func(*rig)) *rig {
 		"export ANTHROPIC_BASE_URL='"+url+"' CLAUDE_CONFIG_DIR='"+filepath.Join(dir, "config")+"'\n"+
 		"export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1\n"+
 		"exec '"+bundledClaude(t, r.sidecar)+"' \"$@\"\n", 0o700)
+	// Auto mode's safety check runs on Anthropic's servers and never for another address: Claude Code then refuses
+	// what needs it. The scripts' own commands are allowed by rule instead, so a fixed run says nothing about the check.
+	r.write("config/settings.json", `{"permissions": {"allow": ["Bash(git add:*)", "Bash(git commit:*)",`+
+		`"Bash(git push:*)", "Bash(git tag:*)", "Bash(git fetch:*)", "Bash(git rebase:*)", "Bash(git -C:*)", "Skill(code-review)"]}}`, 0o600)
 	r.write("settings.json", "{}", 0o600)
 	r.spec = host.Spec{Session: flowdproto.SessionSpec{ID: sessionID, Name: "e2e", Provider: event.ProviderClaude,
 		ClaudeAuth: event.ClaudeAuthAPIKey, Model: "opus", Mode: event.PermissionModeAuto},
@@ -140,7 +144,6 @@ func newRig(t *testing.T, url string, set func(*rig)) *rig {
 	if set != nil {
 		set(r)
 	}
-	return r
 }
 
 func (r *rig) write(name, content string, perm os.FileMode) {
@@ -202,6 +205,13 @@ func (r *rig) stop() {
 	<-r.exited
 	_ = r.stderr.Close()
 	r.cmd, r.conn = nil, nil
+}
+
+// restart stops the host and starts it again on the same log.
+func (r *rig) restart() {
+	r.t.Helper()
+	r.stop()
+	r.start()
 }
 
 // command sends the host a command and waits until it took it.

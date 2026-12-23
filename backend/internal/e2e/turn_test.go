@@ -13,7 +13,8 @@ func TestTurn(t *testing.T) {
 	m := newModel(t, func(r request) ([]block, bool) {
 		return text(answer), r.has("Bash") && r.said("Say something.")
 	})
-	r := newRig(t, m.URL, nil)
+	r := &rig{}
+	r.init(t, m.URL, nil)
 	r.start()
 	r.say("Say something.")
 	r.wait("the turn's end", func() bool { return r.count(event.KindTurnEnded) == 1 })
@@ -27,8 +28,5 @@ func TestTurn(t *testing.T) {
 	}
 	for _, u := range m.unanswered() {
 		t.Errorf("no scripted answer for: %s", u)
-	}
-	for _, s := range m.requests() {
-		t.Log(s)
 	}
 }

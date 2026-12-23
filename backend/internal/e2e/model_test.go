@@ -45,7 +45,6 @@ type model struct {
 	mu      sync.Mutex
 	n       int
 	unknown []string
-	seen    []string
 }
 
 func newModel(t *testing.T, script func(request) ([]block, bool)) *model {
@@ -67,7 +66,6 @@ func (m *model) id(prefix string) string {
 func (m *model) note(what string, ok bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.seen = append(m.seen, what)
 	if !ok {
 		m.unknown = append(m.unknown, what)
 	}
@@ -77,12 +75,6 @@ func (m *model) unanswered() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]string(nil), m.unknown...)
-}
-
-func (m *model) requests() []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return append([]string(nil), m.seen...)
 }
 
 func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,14 +109,13 @@ func (m *model) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	m.answer(w, req, blocks)
 }
 
-// describe is a request in one line for a failure: model, tools, and the start of system prompt and last message.
+// describe is a request in one line for a failure: model, tools, and the end of the last message.
 func describe(r request) string {
 	last := ""
 	if n := len(r.Messages); n > 0 {
 		last = r.Messages[n-1].Role + " " + string(r.Messages[n-1].Content)
 	}
-	return fmt.Sprintf("%s, %d messages, %d tools, system %s … last %s", r.Model, len(r.Messages), len(r.Tools),
-		clip(string(r.System), 400), clip(last, 600))
+	return fmt.Sprintf("%s, %d messages, %d tools, last … %s", r.Model, len(r.Messages), len(r.Tools), tail(last, 400))
 }
 
 func clip(s string, n int) string {
@@ -133,6 +124,8 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+func tail(s string, n int) string { return s[max(0, len(s)-n):] }
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
