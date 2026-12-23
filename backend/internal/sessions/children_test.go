@@ -1384,9 +1384,11 @@ func TestChildWait_askedAgain(t *testing.T) {
 	eventually(t, "w2 never took w1's place", func() bool {
 		return slices.Equal(deciding(r, "w1", "w2"), []string{"w2"})
 	})
-	if holds, waits := holdsOn(r, "c1"); holds != 1 || waits != 1 {
-		t.Errorf("%d holds on c1 and %d waits kept, want w2's alone", holds, waits)
-	}
+	// w1 is no longer being decided at its drop, its holds go after that.
+	eventually(t, "c1 held and a wait kept by more than w2", func() bool {
+		holds, waits := holdsOn(r, "c1")
+		return holds == 1 && waits == 1
+	})
 	if _, rep := seqs(t, r, "c1"); rep != 0 {
 		t.Errorf("c1 reported up to %d by a wait nobody heard", rep)
 	}
