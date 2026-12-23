@@ -18,6 +18,9 @@ steps:
   # The sidecar is outside ui: (floors, patch gate, Dependabot); this is its
   # whole gate.
   - { name: sidecar, dir: sidecar, run: npm ci && npm run lint && npm test && npm run build && npm audit --audit-level=high --omit=dev }
+  # A new Claude Code or Agent SDK plays the scripted course first (docs/processes.md, End to end). After the sidecar:
+  # it needs that step's install and bundle.
+  - { name: e2e on a new Claude Code, run: backend/internal/e2e/gate.sh }
   # The browser API's machine-readable contract (riptide's convention). Route
   # registration and the generated Go/TS types are held to it by Go tests.
   - { name: openapi lint, run: npx --yes @stoplight/spectral-cli@6.15.0 lint backend/api/openapi.json --ruleset .spectral.yaml }

@@ -9,6 +9,7 @@ import (
 // One message, one scripted answer: the parts start, talk and end the turn.
 func TestTurn(t *testing.T) {
 	fixedOnly(t)
+	t.Parallel()
 	const answer = "The scripted answer."
 	m := newModel(t, func(r request) ([]block, bool) {
 		return text(answer), r.has("Bash") && r.said("Say something.")

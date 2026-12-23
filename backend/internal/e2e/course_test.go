@@ -83,6 +83,7 @@ func orchestrated(repos ...string) func(*rig) {
 func begin(t *testing.T, repos []string, steps ...[]step) *rig {
 	t.Helper()
 	fixedOnly(t)
+	t.Parallel()
 	r := &rig{}
 	m := orchestra(t, r, steps...)
 	r.init(t, m.URL, orchestrated(repos...))

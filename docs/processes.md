@@ -596,11 +596,12 @@ lifecycles.md, Session flags). Its review sessions are reached
   variant on any model, so it runs at its provider's default (the owner's decision). `xiaomi-token-plan-sgp/mimo-v2.6-pro` has no variants in OpenCode: no efforts offered, it runs
   at the provider's default (the owner's decision).
 - **End to end.** `backend/internal/e2e` plays an orchestrated course through the real host, sidecar, Claude Code and
-  git, from the plan to the release tag. By hand only: the gate compiles it and skips it. It needs the sidecar's
-  bundle (`npm ci && npm run build` in `sidecar/`), whose Claude Code must be the version Flow pins.
+  git, from the plan to the release tag. The gate runs the scripted mode when a push moves
+  Claude Code's pin or the Agent SDK (`e2e/gate.sh`), and skips it otherwise. It needs the sidecar's bundle
+  (`npm ci && npm run build` in `sidecar/`), whose Claude Code must be the version Flow pins.
   - `BACKEND_E2E=fixed go -C backend test -count=1 ./internal/e2e/`: a script answers in the model's place, no cost,
-    under a minute. Before a release, and with every new Claude Code or Agent SDK version. A request the script does
-    not know fails the run by name: Claude Code asks something new, and the script learns it.
+    under a minute. By hand before a release. A request the script does not know fails the run by name: Claude Code
+    asks something new, and the script learns it.
   - `BACKEND_E2E=real go -C backend test -count=1 -v -timeout 60m -run 'TestReal$' ./internal/e2e/`, with
     `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set: a small task on real models, which costs money. Only on the
     owner's word, and only in a Flow sandbox (it refuses elsewhere): nothing else holds the agent's commands in. It
