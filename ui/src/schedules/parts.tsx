@@ -136,8 +136,8 @@ export function Toggle({
 }
 
 // TargetState is a target's status, or needs: its session waits for the
-// owner.
-export type TargetState = ScheduleRunTarget["status"] | "needs";
+// owner, or leftOpen: it ended as changed or nothing with something undone.
+export type TargetState = ScheduleRunTarget["status"] | "needs" | "leftOpen";
 
 // LiveSession finds a session in the app's live list.
 export type LiveSession = (id: string) => SessionSummary | undefined;
@@ -148,6 +148,9 @@ export function targetState(
   tg: ScheduleRunTarget,
   live: LiveSession,
 ): TargetState {
+  if (tg.leftOpen && (tg.status === "changed" || tg.status === "nothing")) {
+    return "leftOpen";
+  }
   if (tg.status !== "running") return tg.status;
   const s = tg.sessionId ? live(tg.sessionId) : undefined;
   const waits = s ? sectionOf(s) === "needs" : tg.waiting;
@@ -187,6 +190,7 @@ const statusKeys = {
   running: "statusRunning",
   needs: "statusNeeds",
   changed: "statusChanged",
+  leftOpen: "statusLeftOpen",
   nothing: "statusNothing",
   unreported: "statusUnreported",
   failed: "statusFailed",
@@ -197,6 +201,7 @@ const stateTone: Record<TargetState, PillTone> = {
   running: "running",
   needs: "needs",
   changed: "changed",
+  leftOpen: "changed",
   nothing: "plain",
   // An unreported run stays under Unseen; a changed one goes to Done.
   unreported: "changed",
@@ -207,7 +212,10 @@ const stateTone: Record<TargetState, PillTone> = {
 export function TargetPill({ state }: { state: TargetState }) {
   const { t } = useTranslation("schedules");
   return (
-    <Pill tone={stateTone[state]} dot={state === "changed"}>
+    <Pill
+      tone={stateTone[state]}
+      dot={state === "changed" || state === "leftOpen"}
+    >
       {t(statusKeys[state])}
     </Pill>
   );
@@ -233,6 +241,7 @@ export function countStates(
     running: 0,
     needs: 0,
     changed: 0,
+    leftOpen: 0,
     nothing: 0,
     unreported: 0,
     failed: 0,
@@ -261,14 +270,15 @@ export function RunPill({
   }
   const parts = [
     n.changed > 0 && t("countChanged", { n: formatNumber(n.changed) }),
+    n.leftOpen > 0 && t("countLeftOpen", { n: formatNumber(n.leftOpen) }),
     n.failed > 0 && t("countFailed", { n: formatNumber(n.failed) }),
     n.unreported > 0 && t("countUnreported", { n: formatNumber(n.unreported) }),
   ];
   if (!parts.some(Boolean)) return <TargetPill state="nothing" />;
-  const tone: PillTone =
-    n.changed > 0 ? "changed" : n.failed > 0 ? "failed" : "changed";
+  const news = n.changed + n.leftOpen > 0;
+  const tone: PillTone = !news && n.failed > 0 ? "failed" : "changed";
   return (
-    <Pill tone={tone} dot={n.changed > 0}>
+    <Pill tone={tone} dot={news}>
       <Joined parts={parts} />
     </Pill>
   );
@@ -311,7 +321,8 @@ export function knownSchedule(
 
 // scheduleAttention is the number on the sidebar's Schedules row: the live
 // sessions a known schedule started that are unseen, the changed runs whose
-// session Flow set aside, and the failed runs that left no session to look at.
+// session Flow set aside, the runs with nothing changed that left something
+// open, and the failed runs that left no session to look at.
 export function scheduleAttention(
   schedules: readonly Schedule[],
   sessions: readonly SessionSummary[],

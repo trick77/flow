@@ -3,7 +3,7 @@
 // word for a session's own timers.
 export const schedules = {
   title: "Schedules",
-  lead: "Sessions Flow starts on its own. A run that changed something goes to Done and counts on Schedules until you open its schedule.",
+  lead: "Sessions Flow starts on its own. A run that changed something goes to Done; it counts on Schedules until you open its schedule, as does one that left something open.",
   add: "New schedule",
   loading: "Loading schedules…",
   loadFailed: "The schedules could not be loaded.",
@@ -29,6 +29,8 @@ export const schedules = {
   statusChanged: "Changed",
   // Changed, with a release its project does not run yet.
   statusReleased: "Released, not deployed",
+  // Changed or not, something of the run stayed undone.
+  statusLeftOpen: "Left open",
   statusNothing: "Nothing to do",
   statusUnreported: "No report",
   statusFailed: "Failed",
@@ -37,6 +39,7 @@ export const schedules = {
   statusNeeds: "Needs you",
   // A run of several projects, counted.
   countChanged: "{{n}} changed",
+  countLeftOpen: "{{n}} left open",
   countFailed: "{{n}} failed",
   countUnreported: "{{n}} without report",
   countNothing: "{{n}} nothing to do",
