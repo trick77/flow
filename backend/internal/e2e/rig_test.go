@@ -162,11 +162,16 @@ func (r *rig) write(name, content string, perm os.FileMode) {
 	}
 }
 
-// env is the whole environment of the host and of the test's git: nothing of the developer's leaks in but a real run's
-// credential and the proxy it goes through.
+// env is the whole environment of what the test runs itself, git and the agent's scripts: nothing of the developer's
+// leaks in, and no credential.
 func (r *rig) env() []string {
-	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(r.dir, "home"),
+	return []string{"PATH=" + os.Getenv("PATH"), "HOME=" + filepath.Join(r.dir, "home"),
 		"TMPDIR=" + filepath.Join(r.dir, "tmp"), "LANG=C.UTF-8", "SHELL=/bin/sh"}
+}
+
+// hostEnv is the host's: env, the credential and, in a real run, the proxy it goes through.
+func (r *rig) hostEnv() []string {
+	env := r.env()
 	if r.credential == "" {
 		return append(env, claude.APIKeyVar+"="+apiKey, "NO_PROXY=127.0.0.1")
 	}
@@ -194,7 +199,7 @@ func (r *rig) start() {
 	r.cmd = exec.Command(r.flowd, "host", "--session", sessionID, "--spec", filepath.Join(r.dir, "spec.json"), //nolint:gosec,noctx // stopped by stop, which lets it end its children
 		"--log", r.log, "--socket", sock, "--node", r.node, "--sidecar", r.sidecar, "--claude", r.claude,
 		"--settings", filepath.Join(r.dir, "settings.json"))
-	r.cmd.Env, r.cmd.Dir = r.env(), r.dir
+	r.cmd.Env, r.cmd.Dir = r.hostEnv(), r.dir
 	r.cmd.Stdout, r.cmd.Stderr = r.stderr, r.stderr
 	if err := r.cmd.Start(); err != nil {
 		r.t.Fatal(err)
@@ -274,7 +279,8 @@ func (r *rig) events() []event.Event {
 	return evs
 }
 
-// wait waits for cond; a run that stalls shows its log.
+// wait waits for cond; a run that stalls shows its log. The guard starts anew with every event: a whole course may take
+// longer than it on a busy machine.
 func (r *rig) wait(what string, cond func() bool) {
 	r.t.Helper()
 	ok := false
@@ -283,7 +289,13 @@ func (r *rig) wait(what string, cond func() bool) {
 			r.dump()
 		}
 	}()
-	waittest.For(r.t, what, cond)
+	for met := false; !met; {
+		n := len(r.events())
+		waittest.For(r.t, what, func() bool {
+			met = cond()
+			return met || len(r.events()) > n
+		})
+	}
 	ok = true
 }
 

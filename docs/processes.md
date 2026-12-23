@@ -603,7 +603,8 @@ lifecycles.md, Session flags). Its review sessions are reached
     not know fails the run by name: Claude Code asks something new, and the script learns it.
   - `BACKEND_E2E=real go -C backend test -count=1 -v -timeout 60m -run 'TestReal$' ./internal/e2e/`, with
     `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set: a small task on real models, which costs money. Only on the
-    owner's word. It checks what came out, and logs the cost per model. The orchestrator runs on Opus, not on the
-    composition's Fable (the owner's decision), so it does not tell how Fable follows the role texts.
+    owner's word, and only in a Flow sandbox (it refuses elsewhere): nothing else holds the agent's commands in. It
+    checks what came out, and logs the cost per model. The orchestrator runs on Opus, not on the composition's Fable
+    (the owner's decision), so it does not tell how Fable follows the role texts.
   - Not covered: auto mode's safety check in a fixed run (Anthropic's servers make it; the script's commands are
     allowed by rule instead), deploy, spec and started sessions (they need the server), OpenCode.
