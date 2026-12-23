@@ -96,23 +96,21 @@ const ATTACH_SLOT = "new-session-attach";
 // and modes come from the agent catalog; without an agent that can run it
 // points to Settings instead. The project of the session on screen is the
 // default, else the one used last in this browser. The model a start begins
-// with is the project's stored default, else the owner's, else the last one
-// used in this browser, else the catalog's; a stored composition counts as
+// with is the project's stored default, else the owner's, else the catalog's,
+// never the last one used; a stored composition counts as
 // one while it is available; a spec begins on Fable or Opus instead
 // (specDefault). A model picked by hand stays across a project
 // switch. A session runs on its model's default effort. Every session starts
 // in plan mode (defaultMode), never in the one picked last. A new form
 // begins as Spec (a spec session is asked for each time, a revision is one);
 // the switch moves it to Build, and a spec pick fixes the kind. A spec
-// session runs on a model that can write a spec, in plan, and never becomes
-// the remembered model. A build may start from a ready spec of the
+// session runs on a model that can write a spec, in plan. A build may start from a ready spec of the
 // project (the shelf under the box, or specPick): its plan goes in front of
 // the first message, so the start defaults to auto, and on the spec's own
 // model, Opus for Fable's (buildDefault), unless picked otherwise; a pick for an orchestrated build begins on a composition.
 // Orchestrating starts only from one: without it the compositions are listed
-// disabled and a composition picked or remembered gives way to the first
-// other model, the pick and the remembered one kept for when a spec comes
-// back. A revision (specPick as revise) is a spec session on the built
+// disabled and a composition picked gives way to the default model, the pick
+// kept for when a spec comes back. A revision (specPick as revise) is a spec session on the built
 // spec's project, its kind fixed; the server puts the spec it revises in
 // front of the owner's text. onCreated gets the session the moment the
 // server has made it.
@@ -333,7 +331,7 @@ export function NewSession({
   // A spec session runs on a spec-capable model alone (below): the one the
   // defaults would begin on. None: nothing here can write a spec.
   const specModel = catalog
-    ? defaultChoice(catalog, prefs, storedDefaults, specCapable)
+    ? defaultChoice(catalog, storedDefaults, specCapable)
     : undefined;
   // The default kind, latched when the catalog first answers for this
   // form: a catalog read again (a credential changed) must not flip a form
@@ -408,12 +406,8 @@ export function NewSession({
   const wayChoice =
     catalog && fromSpec
       ? way === "orchestrated"
-        ? (defaultChoice(
-            catalog,
-            prefs,
-            storedDefaults,
-            (c) => !!c.composition,
-          ) ?? firstComposition(catalog))
+        ? (defaultChoice(catalog, storedDefaults, (c) => !!c.composition) ??
+          firstComposition(catalog))
         : ownModel && buildDefault(ownModel)
       : undefined;
   // Reviewed was asked for and no composition can run: the start waits for a
@@ -427,7 +421,7 @@ export function NewSession({
   const buildChoice = catalog
     ? (buildPick ??
       wayChoice ??
-      defaultChoice(catalog, prefs, storedDefaults, buildable))
+      defaultChoice(catalog, storedDefaults, buildable))
     : undefined;
   // A spec session runs on a spec-capable model alone: the pick, else Fable
   // or Opus by Fable's limit (specDefault, over the stored defaults, which are
@@ -441,21 +435,6 @@ export function NewSession({
         (ownModel && revised && specCapable(ownModel) ? ownModel : specModel))
     : undefined;
   const choice = spec ? specChoice : buildChoice;
-  // Only a model picked by hand, or the one the browser would begin on
-  // anyway (remembered, else the catalog's), becomes the last one used: a
-  // project's or the owner's stored default must not preselect elsewhere.
-  // The remembered model is a build's: a spec session leaves it alone. A
-  // remembered composition stood in for without a spec stays remembered:
-  // the model shown is not the one the browser would begin on.
-  const unstored =
-    catalog && !buildPick ? defaultChoice(catalog, prefs) : undefined;
-  const rememberModel =
-    !spec &&
-    !!choice &&
-    (!!buildPick ||
-      (!!unstored &&
-        choiceKey(unstored.provider.provider, unstored.model.id) ===
-          choiceKey(choice.provider.provider, choice.model.id)));
   const modes = (catalog?.modes ?? []).filter((m) => m in modeKeys);
   const chosenMode =
     mode ?? (catalog ? defaultMode({ ...catalog, modes }) : undefined);
@@ -517,7 +496,7 @@ export function NewSession({
   };
 
   // A start waits for this showing's profile read: before it answers, the
-  // model shown may be the remembered one rather than the owner's default,
+  // model shown may be the catalog's default rather than the owner's,
   // and the session would run on the wrong model. A spec waits for Fable's
   // limit likewise.
   const ready =
@@ -657,13 +636,7 @@ export function NewSession({
     setProjectId(project.id);
     createSession({ ...setup, message: { clientId, text: body } }).then(
       (session) => {
-        const stored = loadPrefs();
-        savePrefs({
-          projectId: project.id,
-          ...(rememberModel
-            ? { provider: choice.provider.provider, model: choice.model.id }
-            : { provider: stored.provider, model: stored.model }),
-        });
+        savePrefs({ projectId: project.id });
         onCreated(session, echo, draft);
       },
       (err: unknown) => {

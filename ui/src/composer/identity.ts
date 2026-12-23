@@ -26,7 +26,7 @@ interface StartProfile {
 
 // knownDefault is the owner's default model as last read, kept across
 // mounts: the app mounts the new-session view anew after every start, and
-// each opening must begin on it, not on the remembered model until its own
+// each opening must begin on it, not on the catalog's default until its own
 // read answers (or stay there when that read fails).
 let knownDefault = "";
 

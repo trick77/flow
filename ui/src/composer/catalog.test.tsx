@@ -92,13 +92,12 @@ describe("agent catalog", () => {
   });
 
   it("picks the defaults", () => {
-    expect(defaultChoice(catalog, {})?.model.id).toBe("haiku");
-    expect(defaultChoice(catalog, { model: "opus" })?.model.id).toBe("opus");
+    expect(defaultChoice(catalog)?.model.id).toBe("haiku");
     expect(
-      defaultChoice(
-        { ...catalog, providers: [{ ...claude, available: false }] },
-        {},
-      ),
+      defaultChoice({
+        ...catalog,
+        providers: [{ ...claude, available: false }],
+      }),
     ).toBeUndefined();
 
     // Plan, whatever was used before; without plan the most careful offered.
@@ -128,21 +127,13 @@ describe("agent catalog", () => {
     expect(defaultProject(list, {})?.id).toBe("a");
   });
 
-  it("begins with the stored defaults before the remembered model", () => {
-    const remembered = { model: "opus" };
-    // Project beats owner, owner beats the remembered one.
-    expect(
-      defaultChoice(catalog, remembered, { project: "haiku", owner: "opus" })
-        ?.model.id,
-    ).toBe("haiku");
-    expect(
-      defaultChoice(catalog, { model: "haiku" }, { project: "", owner: "opus" })
-        ?.model.id,
-    ).toBe("opus");
-    // Both empty: the remembered one.
-    expect(
-      defaultChoice(catalog, remembered, { project: "", owner: "" })?.model.id,
-    ).toBe("opus");
+  it("begins with the stored defaults before the catalog's", () => {
+    const first = (project: string, owner: string) =>
+      defaultChoice(catalog, { project, owner })?.model.id;
+    expect(first("opus", "haiku")).toBe("opus");
+    expect(first("", "opus")).toBe("opus");
+    expect(first("gone", "opus")).toBe("opus");
+    expect(first("", "")).toBe("haiku");
   });
 
   it("compares modes with the cap, and toggles plan and auto", () => {

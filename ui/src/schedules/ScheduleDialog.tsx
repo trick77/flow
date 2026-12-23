@@ -30,14 +30,12 @@ import type {
 import {
   choiceKey,
   defaultAuth,
-  findModel,
   parseChoiceKey,
   useCatalog,
   type Choice,
 } from "../composer/catalog";
 import { authKeys, modeKeys } from "../composer/modes";
 import { Picker } from "../composer/Picker";
-import { loadPrefs } from "../composer/prefs";
 import { useSessionOptions } from "../composer/sessionOptions";
 import { formatDateTime, formatNumber } from "../i18n/format";
 import { useModal } from "../shell/useModal";
@@ -101,13 +99,9 @@ function ownSentence(err: unknown): "noHelper" | "invalidTimeZone" | undefined {
   return undefined;
 }
 
-// firstChoice is the model a new schedule begins on: the one last started
-// with in this browser, else the first available agent's default. Never a
-// composition: a schedule runs on one model.
+// firstChoice is the model a new schedule begins on: the first available
+// agent's default. Never a composition: a schedule runs on one model.
 function firstChoice(catalog: AgentCatalog): Choice | undefined {
-  const prefs = loadPrefs();
-  const remembered = findModel(catalog, prefs.model, prefs.provider);
-  if (remembered && !remembered.composition) return remembered;
   const provider = catalog.providers.find(
     (p) => p.available && p.models.length > 0,
   );

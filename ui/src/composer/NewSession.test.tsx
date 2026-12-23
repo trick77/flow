@@ -326,11 +326,9 @@ describe("NewSession", () => {
       },
     });
     expect(props.onCreated.mock.calls[0][0].summary.id).toBe("s-new");
-    // The mode is not remembered.
+    // Neither the model nor the mode is remembered.
     expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
       projectId: "p1",
-      provider: "claude",
-      model: "claude-opus-5-5",
     });
   });
 
@@ -374,12 +372,13 @@ describe("NewSession", () => {
       mode: "auto",
     });
 
-    // The next new session keeps the project and model, and starts in plan.
+    // The next new session keeps the project alone: it starts on the
+    // default model, in plan.
     cleanup();
     view();
     await box();
     expect(
-      screen.getByRole("button", { name: "Model: Haiku 5.5, Claude Code" }),
+      screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Permission mode: Plan" }),
@@ -390,7 +389,8 @@ describe("NewSession", () => {
     screen.findByRole("button", {
       name: `Model: ${label}, Claude Code`,
     });
-  const remember = (model: string) =>
+  // As an earlier version stored it.
+  const usedLast = (model: string) =>
     window.localStorage.setItem(PREFS_KEY, JSON.stringify({ model }));
 
   it.each([
@@ -403,7 +403,7 @@ describe("NewSession", () => {
       "claude-haiku-5-5",
     ],
     [
-      "the owner's default over the remembered one",
+      "the owner's default over the one used last",
       "claude-haiku-5-5",
       "claude-opus-5-5",
       "",
@@ -411,15 +411,15 @@ describe("NewSession", () => {
       "claude-opus-5-5",
     ],
     [
-      "the remembered model when no default is stored",
+      "the catalog's default, not the one used last, when none is stored",
       "claude-haiku-5-5",
       "",
       "",
-      "Haiku 5.5",
-      "claude-haiku-5-5",
+      "Opus 5.5",
+      "claude-opus-5-5",
     ],
-  ])("starts on %s", async (_, remembered, owner, project, label, model) => {
-    if (remembered) remember(remembered);
+  ])("starts on %s", async (_, last, owner, project, label, model) => {
+    if (last) usedLast(last);
     ownerDefault = owner;
     serve();
     const props = view({ projects: withDefaults(project) });
@@ -436,11 +436,7 @@ describe("NewSession", () => {
   });
 
   it("holds a start until the owner's default is known", async () => {
-    window.localStorage.setItem(
-      PREFS_KEY,
-      JSON.stringify({ provider: "claude", model: "claude-haiku-5-5" }),
-    );
-    ownerDefault = "claude-opus-5-5";
+    ownerDefault = "claude-haiku-5-5";
     let release: () => void = () => {};
     profileHold = new Promise<void>((r) => {
       release = r;
@@ -448,20 +444,20 @@ describe("NewSession", () => {
     serve();
     const props = view();
     fireEvent.change(await box(), { target: { value: "Go" } });
-    // Still on the remembered model: a start now would run on it.
+    // Still on the catalog's default: a start now would run on it.
     expect(
       screen.getByRole("button", { name: /^Model:/ }),
-    ).toHaveAccessibleName("Model: Haiku 5.5, Claude Code");
+    ).toHaveAccessibleName("Model: Opus 5.5, Claude Code");
     expect(startButton()).toBeDisabled();
     fireEvent.keyDown(await box(), { key: "Enter" });
     fireEvent.click(startButton());
     await act(async () => {});
     expect(posted()).toBeUndefined();
     await act(async () => release());
-    expect(await modelButton("Opus 5.5")).toBeInTheDocument();
+    expect(await modelButton("Haiku 5.5")).toBeInTheDocument();
     fireEvent.keyDown(await box(), { key: "Enter" });
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-    expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
+    expect(posted()).toMatchObject({ model: "claude-haiku-5-5" });
   });
 
   it("keeps the client id across retries and reloads the list after a lost answer", async () => {
@@ -646,8 +642,6 @@ describe("NewSession", () => {
     expect(posted()).not.toHaveProperty("effort");
     expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
       projectId: "p1",
-      provider: "claude",
-      model: "claude-opus-5-5",
     });
   });
 
@@ -1263,11 +1257,8 @@ describe("NewSession", () => {
       ]);
     });
 
-    it("writes a spec on a spec model, in plan, and leaves the remembered model", async () => {
-      window.localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ provider: "claude", model: "claude-haiku-5-5" }),
-      );
+    it("writes a spec on a spec model, in plan", async () => {
+      ownerDefault = "claude-haiku-5-5";
       serve(specCatalog);
       const props = view();
       expect(await specTab()).toHaveAttribute("aria-selected", "true");
@@ -1284,7 +1275,7 @@ describe("NewSession", () => {
             el.textContent === "What needs a spec in riptide?",
         ),
       ).toBeInTheDocument();
-      // Haiku is remembered, but cannot write a spec: the catalog's default.
+      // Haiku is the owner's default, but cannot write a spec: the catalog's default.
       expect(
         screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
       ).toBeInTheDocument();
@@ -1317,11 +1308,6 @@ describe("NewSession", () => {
         provider: "claude",
         model: SONNET,
       });
-      expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
-        projectId: "p1",
-        provider: "claude",
-        model: "claude-haiku-5-5",
-      });
     });
 
     it.each([
@@ -1330,24 +1316,20 @@ describe("NewSession", () => {
         "orchestrated",
         "",
         "Opus 5.5, Claude Code",
-        { model: "orchestrated" },
       ],
       [
-        "Haiku as the owner's default, Sonnet remembered",
-        "",
+        "Haiku as the project's default for the owner's Sonnet",
         "claude-haiku-5-5",
+        SONNET,
         "Sonnet 5.5, Claude Code",
-        { provider: "claude", model: SONNET },
       ],
       [
-        "Haiku as the owner's default and DeepSeek, remembered",
-        "",
+        "Haiku as the owner's default and DeepSeek as the project's",
+        DS,
         "claude-haiku-5-5",
         "Opus 5.5, Claude Code",
-        { provider: "opencode", model: DS },
       ],
-    ])("skips %s", async (_, project, owner, label, remembered) => {
-      window.localStorage.setItem(PREFS_KEY, JSON.stringify(remembered));
+    ])("skips %s", async (_, project, owner, label) => {
       ownerDefault = owner;
       serve(specCatalog);
       view({ projects: withDefaults(project) });
@@ -1790,11 +1772,8 @@ describe("NewSession", () => {
       });
     });
 
-    it("stands in for a remembered composition without a spec, and keeps it remembered", async () => {
-      window.localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ provider: "claude", model: "orchestrated" }),
-      );
+    it("stands in for a stored composition without a spec", async () => {
+      ownerDefault = "orchestrated";
       serve(compCatalog);
       const props = view({ sessions });
       await shelf();
@@ -1807,18 +1786,10 @@ describe("NewSession", () => {
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
       expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
       expect(posted()).not.toHaveProperty("specId");
-      expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
-        projectId: "p1",
-        provider: "claude",
-        model: "orchestrated",
-      });
     });
 
-    it("builds a picked spec on its own model, a remembered composition aside", async () => {
-      window.localStorage.setItem(
-        PREFS_KEY,
-        JSON.stringify({ provider: "claude", model: "orchestrated" }),
-      );
+    it("builds a picked spec on its own model, a stored composition aside", async () => {
+      ownerDefault = "orchestrated";
       serve(compCatalog);
       view({ sessions });
       await shelf();
