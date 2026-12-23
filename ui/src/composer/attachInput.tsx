@@ -1,56 +1,95 @@
 import {
+  useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../shell/Icon";
 import { ACCEPTED_TYPES } from "./attachments";
 
-// The ways files reach a composer: dropped on its form, pasted into its
-// box, picked with the file dialog its actions menu opens. Both composers
-// use them alike.
+// The ways files reach a composer: dropped anywhere on the window, pasted
+// into its box, picked with the file dialog its actions menu opens. Both
+// composers use them alike.
 
 const carriesFiles = (e: DragEvent) =>
   Array.from(e.dataTransfer?.types ?? []).includes("Files");
 
-// useAttachDrop: the form's drag handlers, whether the drop overlay shows,
-// and the box's paste handler. Nothing is taken while canAttach is false.
+// useAttachDrop takes files dropped anywhere on the window for the composer
+// around root: whether the drop overlay shows, and the box's paste handler.
+// Nothing is taken while canAttach is false, the composer's view is hidden
+// (it stays mounted) or a modal is open.
 export function useAttachDrop(
+  root: RefObject<HTMLElement | null>,
   canAttach: boolean,
   onFiles: (files: File[]) => void,
 ) {
-  // Counts dragenter minus dragleave: entering a child must not hide the
-  // overlay.
-  const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const latest = useRef({ canAttach, onFiles });
+  useLayoutEffect(() => {
+    latest.current = { canAttach, onFiles };
+  });
 
-  const onDragEnter = (e: DragEvent) => {
-    if (!canAttach || !carriesFiles(e)) return;
-    e.preventDefault();
-    dragDepth.current++;
-    setDragging(true);
-  };
-  const onDragOver = (e: DragEvent) => {
-    if (!canAttach || !carriesFiles(e)) return;
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-  };
-  const onDragLeave = (e: DragEvent) => {
-    if (dragDepth.current === 0 || !carriesFiles(e)) return;
-    dragDepth.current--;
-    if (dragDepth.current === 0) setDragging(false);
-  };
-  const onDrop = (e: DragEvent) => {
-    dragDepth.current = 0;
-    setDragging(false);
-    if (!canAttach || !carriesFiles(e)) return;
-    e.preventDefault();
-    onFiles(Array.from(e.dataTransfer.files));
-  };
+  // App's window guard refuses the drops not taken here. It may run first:
+  // defaultPrevented says nothing.
+  useEffect(() => {
+    // The last target entered, not a count of enters and leaves: an element
+    // removed under the pointer (a running timeline) never sends its
+    // dragleave, a count would stick. The next target's dragenter comes
+    // before the old one's dragleave.
+    let entered: Node | null = null;
+    const hide = () => {
+      entered = null;
+      setDragging(false);
+    };
+    const acceptable = () =>
+      latest.current.canAttach &&
+      !!root.current &&
+      !root.current.closest("[hidden]") &&
+      document.querySelector('[aria-modal="true"]') === null;
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      if (!acceptable()) return hide();
+      e.preventDefault();
+      entered = e.target as Node;
+      setDragging(true);
+    };
+    const onDragOver = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      if (!acceptable()) return hide();
+      e.preventDefault();
+      e.dataTransfer!.dropEffect = "copy";
+    };
+    const onDragLeave = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      if (!acceptable() || e.target === entered || !entered?.isConnected)
+        hide();
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!carriesFiles(e)) return;
+      hide();
+      if (!acceptable()) return;
+      e.preventDefault();
+      const files = Array.from(e.dataTransfer!.files);
+      if (files.length > 0) latest.current.onFiles(files);
+    };
+    window.addEventListener("dragenter", onDragEnter);
+    window.addEventListener("dragover", onDragOver);
+    window.addEventListener("dragleave", onDragLeave);
+    window.addEventListener("drop", onDrop);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter);
+      window.removeEventListener("dragover", onDragOver);
+      window.removeEventListener("dragleave", onDragLeave);
+      window.removeEventListener("drop", onDrop);
+    };
+  }, [root]);
 
   // A copy from a spreadsheet or word processor carries a picture of it
   // next to its text and HTML: that paste is text. A file with only its
@@ -68,21 +107,18 @@ export function useAttachDrop(
     onFiles(files);
   };
 
-  return {
-    dragging: dragging && canAttach,
-    dropHandlers: { onDragEnter, onDragOver, onDragLeave, onDrop },
-    onPaste,
-  };
+  return { dragging: dragging && canAttach, onPaste };
 }
 
-// DropOverlay covers the form while files are dragged over it.
+// DropOverlay covers the window while files are dragged over it.
 export function DropOverlay() {
   const { t } = useTranslation("composer");
-  return (
+  return createPortal(
     <div className="comp-drop" aria-hidden="true">
       <Icon name="image" />
       <span>{t("attachDrop")}</span>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

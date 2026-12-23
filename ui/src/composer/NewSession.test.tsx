@@ -834,6 +834,20 @@ describe("NewSession", () => {
         img.getAttribute("alt"),
       );
 
+    it("attaches files dropped outside the form", async () => {
+      serve();
+      view();
+      await box();
+      fireEvent.drop(document.body, {
+        dataTransfer: {
+          types: ["Files"],
+          files: [png("a.png")],
+          dropEffect: "none",
+        },
+      });
+      await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+    });
+
     it("starts with images: holds the message and hands over the draft", async () => {
       const answer = holdCreate();
       const props = view();

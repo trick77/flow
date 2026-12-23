@@ -1854,24 +1854,26 @@ button.picker[aria-disabled="true"]:hover {
 .comp-actions-pop .opt svg.i {
   color: var(--color-muted);
 }
+/* Over the whole window: above the sidebar and the notices, below the modals
+   (60). */
 .comp-drop {
-  position: absolute;
+  position: fixed;
   inset: 0;
-  z-index: 5;
+  z-index: 59;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  border: 2px dashed var(--color-accent);
-  border-radius: inherit;
-  background: color-mix(in srgb, var(--color-raised) 88%, transparent);
+  gap: 12px;
+  background: color-mix(in srgb, var(--color-bg) 82%, transparent);
+  backdrop-filter: blur(2px);
   color: var(--color-ink-bright);
-  font-size: 0.875rem;
+  font-size: 1rem;
   pointer-events: none;
 }
 .comp-drop svg.i {
-  width: 18px;
-  height: 18px;
+  width: 44px;
+  height: 44px;
   color: var(--color-accent);
 }
 

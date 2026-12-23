@@ -932,6 +932,53 @@ describe("App: a first message with images", () => {
     return e.defaultPrevented;
   };
 
+  const dropOnWindow = (name: string) =>
+    fireEvent.drop(document.body, {
+      dataTransfer: {
+        types: ["Files"],
+        files: [png(name)],
+        dropEffect: "none",
+      },
+    });
+  // Every view's, the hidden ones' too.
+  const allNames = () =>
+    Array.from(document.querySelectorAll(".att-strip img")).map((i) =>
+      i.getAttribute("alt"),
+    );
+
+  it("attaches dropped files to the view on screen only", async () => {
+    images({});
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    newSessionIn("scener");
+    await screen.findByLabelText(en.composer.startPlaceholder);
+    dropOnWindow("new.png");
+    await waitFor(() => expect(stripNames()).toEqual(["new.png"]));
+    expect(allNames()).toEqual(["new.png"]);
+
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).getByRole("button", { name: /Persist the sidebar width/ }),
+    );
+    expect(stripNames()).toEqual([]);
+    dropOnWindow("session.png");
+    await waitFor(() => expect(stripNames()).toEqual(["session.png"]));
+    expect(allNames().sort()).toEqual(["new.png", "session.png"]);
+  });
+
+  it("refuses dropped files on a page without a composer", async () => {
+    images({});
+    renderSignedIn();
+    await screen.findByRole("heading", { level: 2, name: summary({}).title });
+    openPage(en.shell.settings);
+    // Prevented: the browser does not open the file.
+    expect(dropOnWindow("a.png")).toBe(false);
+    // An attached file is decoded at once.
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(allNames()).toEqual([]);
+  });
+
   it("uploads and sends after the create even when another view shows", async () => {
     let open!: () => void;
     const { server, net, sent } = images({

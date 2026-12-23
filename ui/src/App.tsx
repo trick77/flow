@@ -314,8 +314,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   useEffect(() => {
     viewRef.current = view;
   });
-  // Files dropped beside the composer: the browser would open them in place
-  // of the app. A drop target that takes them handles the event first.
+  // Refuses file drops no composer takes: the browser would open them in
+  // place of the app. The composers listen on the window themselves.
   useEffect(() => {
     const guard = (e: DragEvent) => {
       const dt = e.dataTransfer;
