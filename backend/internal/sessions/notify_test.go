@@ -178,6 +178,38 @@ func TestMirror_notifies(t *testing.T) {
 	}
 }
 
+// A held done becomes an asks note once the decision model said, within the quiet time, that the turn's reply asks the
+// owner; background work of the session's own, an earlier turn's answer or none leave it a done.
+func TestMirror_doneThatAsks(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		asked      int64
+		background int
+		want       string
+	}{
+		{"asks", 3, 0, NoteAsks},
+		{"no answer yet", 0, 0, NoteDone},
+		{"an earlier turn asked", 1, 0, NoteDone},
+		{"background work", 3, 1, NoteDone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, se, n := noteRig(t)
+			ns := &noteState{}
+			evs := []event.Event{turnStarted(t, 1), text(t, 2, "Merge it?"), turnEnded(t, 3, event.TurnOutcomeCompleted),
+				ev(t, 4, 0, event.KindSessionBackground, event.SessionBackground{Count: tc.background}),
+				status(t, 5, event.SessionStatusDone)}
+			r.svc.mirrorPass(t.Context(), scripted{evs: evs}, se, map[string]bool{}, map[string]toolInfo{}, ns)
+			if tc.asked > 0 {
+				r.svc.AsksOwner(t.Context(), "s1", tc.asked)
+			}
+			r.svc.sendHeld(t.Context(), ns)
+			if got, d := n.list(), n.detailList(); !slices.Equal(got, want(tc.want)) || d[0].Excerpt != "Merge it?" {
+				t.Errorf("notified %q %+v, want %q", got, d, tc.want)
+			}
+		})
+	}
+}
+
 // An old approval with the stream quiet after it is sent once the quiet passes, while the session still waits;
 // the timer ends with the pass.
 func TestMirror_heldNoteSentWhenQuiet(t *testing.T) {

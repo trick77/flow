@@ -235,7 +235,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
 
 Web Push to the owner's browsers (`internal/notify`, `internal/webpush`), one switch per kind on the profile:
 - **needs you** (`notifyNeedsYou`): a session's status turns `approval` (a secret request says so), `question` or
-  `plan`; sent urgent.
+  `plan`, or it turns `done` on a reply that asks the owner in plain text (`asksOwner`, course.md, "Course
+  decisions"; the sidebar's rule: not while background tasks of its own run, nor for an approved spec); sent urgent.
 - **turn done** (`notifyTurnDone`), **turn failed** (`notifyTurnFailed`): a session's status turns `done` or
   `failed`.
 - **system** (`notifySystem`): the sandbox turns `failed` and was not failed when the operation began (a retry of a
@@ -276,7 +277,9 @@ the present: it is held, dropped by any later status, and sent once the follower
 than 2 minutes, or 2 s without an event) if the stored row still has that status and is not archived. A fresh
 `done` waits 3 s the same way: the host writes `done` at every turn's end, also right before it starts the next
 queued message, so a `turn.started` or any other status in that time drops it, and nothing
-is announced between queued turns. A row that cannot be read keeps a held note for the next try, 5 times. A repeated
+is announced between queued turns. The decision model reads the reply meanwhile (p99 about 3 s): its yes makes the
+note a `needs you` that quotes the reply's end, where the question stands; an answer after the 3 s changes nothing,
+no second note follows. A row that cannot be read keeps a held note for the next try, 5 times. A repeated
 status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. The
 title says the event and the agent ("Claude is done"); the body gives the session's title as stored when the note is
 made, the project's name, the turn's duration and error code (done, failed), and up to 120 characters of agent text
@@ -289,8 +292,8 @@ one is dropped.
 Nothing is sent while a Flow tab is present: visible, focused and with input in the last 5 minutes (the UI decides
 and reports every 20 s; the server forgets a tab after 45 s without a report, memory only). A waiting note
 (`needs you`) held back that way is kept, the newest per session, at most 32: once no tab is present (the last
-tab's report that it left, else a look every 15 s) it is delivered if the session still waits with that status and
-is not archived, else forgotten. Other notes are dropped. The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
+tab's report that it left, else a look every 15 s) it is delivered if the session still waits with that status (or rests on that
+reply) and is not archived, else forgotten. Other notes are dropped. The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
 subscription (each is dropped at its next send), and dev mode without the variable has push off. An endpoint is
 accepted only on the browser vendors' push hosts (Google, Mozilla, Apple, Microsoft). Every session shares the one
 owner: notifications isolate nothing between sessions.

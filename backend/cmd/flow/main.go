@@ -946,12 +946,13 @@ var waitsWith = map[string]event.SessionStatus{sessions.NoteApproval: event.Sess
 //
 // Order is n's: one worker delivers the notes in the order they were made. A session that cannot be read sends
 // nothing; a project that cannot be read, the note without its name. A waiting note is deferrable: Still holds
-// while the stored session is not archived and still has the status the note announced.
+// while the stored session is not archived and still has the status the note announced; an asks note's, while the
+// session still rests on that reply.
 //
 // A child (a session another one started) sends only its waiting notes, which name and open its parent (itself when
 // the parent cannot be read). Tag and Still stay the child's: the parent's own notes must not replace them.
 //
-// ended (a schedule's or a signal's SessionEnded; nil: neither) is asked first about a done or failed session: true
+// ended (a schedule's or a signal's SessionEnded; nil: neither) is asked first about a done, asking or failed session: true
 // means the run it was started for tells its end itself, so no note is sent here. It runs in the hook, bounded like
 // the reads: it also ends the run's target at once instead of at the worker's next pass.
 func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sandboxes.Manager, gh *github.Service,
@@ -968,7 +969,7 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 	svc.Notify = func(id, what string, d sessions.NoteDetail) {
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
 		defer cancel()
-		if ended != nil && (what == sessions.NoteDone || what == sessions.NoteFailed) &&
+		if ended != nil && (what == sessions.NoteDone || what == sessions.NoteAsks || what == sessions.NoteFailed) &&
 			ended(sctx, id, what == sessions.NoteFailed, d.ErrorCode) {
 			return
 		}
@@ -995,6 +996,13 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 			note.Still = func(ctx context.Context) bool {
 				se, err := svc.Store.Get(ctx, id)
 				return err == nil && se.ArchivedAt == nil && se.Status == string(status)
+			}
+		}
+		if what == sessions.NoteAsks {
+			asked := se.OwnerAskSeq
+			note.Still = func(ctx context.Context) bool {
+				se, err := svc.Store.Get(ctx, id)
+				return err == nil && se.OwnerAskSeq == asked && sessions.AsksNow(se)
 			}
 		}
 		n.Notify(note)

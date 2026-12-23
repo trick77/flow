@@ -13,19 +13,20 @@ import (
 )
 
 // What Notify is told: the session waits for an approval, a secret, an answer or a plan decision, or its turn ended
-// or failed.
+// or failed. NoteAsks is a done whose reply asks the owner in plain text (AsksNow).
 const (
 	NoteApproval = "approval"
 	NoteSecret   = "secret"
 	NoteQuestion = "question"
 	NotePlan     = "plan"
+	NoteAsks     = "asks"
 	NoteDone     = "done"
 	NoteFailed   = "failed"
 )
 
 // NoteDetail is what Notify is told of a note's event besides its Note* value. Excerpt is agent text as written, not
-// cleaned or cut: the last reply of the turn (done, failed), "<tool>: <command or path>" (approval), a secret's name
-// (secret), the question (question), the plan's first line (plan). DurationMs and ErrorCode are the ended turn's.
+// cleaned or cut: the last reply of the turn (asks, done, failed), "<tool>: <command or path>" (approval), a secret's
+// name (secret), the question (question), the plan's first line (plan). DurationMs and ErrorCode are the ended turn's.
 type NoteDetail struct {
 	DurationMs int64
 	ErrorCode  string
@@ -346,6 +347,11 @@ func (s *Service) heldDueLocked(ctx context.Context, id string, ns *noteState) (
 	ns.clearHeldLocked()
 	if se.ArchivedAt != nil || se.Status != status {
 		return "", NoteDetail{}
+	}
+	if what == NoteDone && AsksNow(se) {
+		// The decision model answered within the quiet time, as it nearly always does (p99 about 3 s, December
+		// 2026). A later answer leaves the note a done: nothing waits for the model.
+		what = NoteAsks
 	}
 	return what, d
 }

@@ -263,8 +263,9 @@ yes; `internal/decide`). Optional: without `LLMWIRE_OPENAI_API_KEY` no question 
 
 A probability of 0.85 or more writes the turn's end to `sessions.owner_ask_seq`, and the summary says
 `asksOwner` while that is still the last turn's end, so the sidebar and the factory view call the owner for a question
-asked in plain text. An undecided answer, a refusal or a failed call shows nothing. A display only: no step, guard or
-note hangs on it.
+asked in plain text, and the push note of that turn's end says "has a question" (projects.md, "Notifications"). An
+undecided answer, a refusal or a failed call shows nothing. A display only: no step, guard or note to the agent hangs
+on it.
 
 The model reads only a reply that ends with a question (`closingQuestion`): its last paragraph is prose, no list item,
 heading, table, quote or code, not right below a report's section title ("Open"), and holds a question mark. Nearly every final report lists leftovers, and one put as a
