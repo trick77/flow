@@ -17,6 +17,12 @@ func frozen(se Session) bool {
 	return rowKind(se) == apitypes.SessionKindSpec && (se.BuiltBy != nil || se.RevisionSentAt != nil)
 }
 
+// specReady reports whether se is an approved spec no build was started from: the owner's open work, so never set
+// aside (readySpec is the rule in SQL). A revision never is: its plan goes to its build by itself.
+func specReady(se Session) bool {
+	return rowKind(se) == apitypes.SessionKindSpec && se.SpecApprovedAt != nil && se.RevisionOf == nil && !frozen(se)
+}
+
 // errFrozen refuses what would change a built spec.
 func errFrozen() error {
 	return apitypes.Fail(apitypes.ErrorCodeConflict, "the spec is built: write to its build session")

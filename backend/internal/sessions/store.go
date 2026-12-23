@@ -169,8 +169,8 @@ type Store interface {
 	OwnerAsked(ctx context.Context, id string, seq int64) error
 	// SettleIdle sets aside (settled_at = now) every session quiet since before that nothing keeps in the main
 	// list: no child, not archived, not set aside already, not pinned, seen, idle, done or failed, its last reply
-	// not asking the owner, not brought back by the owner since before, not in keep, and every child not archived idle,
-	// done or failed. Returns their ids.
+	// not asking the owner, no spec ready to build, not brought back by the owner since before, not in keep, and every
+	// child not archived idle, done or failed. Returns their ids.
 	SettleIdle(ctx context.Context, before, now time.Time, keep []string) ([]string, error)
 	// Archive marks a session archived; cleanupPending: its sandbox was stopped, so its host and worktrees are still
 	// there, to be removed at the next bring-up (CleanedUp then). It opens the session's final recap pass

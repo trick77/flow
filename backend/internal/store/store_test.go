@@ -528,6 +528,46 @@ func TestMigration0101_ownerAskReset(t *testing.T) {
 	}
 }
 
+// 0103 brings back the approved specs nothing was built from; every other session set aside stays so.
+func TestMigration0103_readySpecsBack(t *testing.T) {
+	path := open(t)
+	db := migrateBefore(t, path, "0103")
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`)
+	add := func(id, kind string, approved, spec, revisionOf, archived any) {
+		t.Helper()
+		exec(`INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, kind, spec_approved_at, spec_id,
+			revision_of, archived_at, settled_at)
+			VALUES (?, 'p1', ?, 'claude', 'm', 'auto', 'b', ?, ?, ?, ?, ?, '2026-12-23T09:00:00Z')`,
+			id, id, kind, approved, spec, revisionOf, archived)
+	}
+	const at = "2026-12-23T08:00:00Z"
+	add("ready", "spec", at, nil, nil, nil)
+	add("open", "spec", nil, nil, nil, nil)
+	add("built", "spec", at, nil, nil, nil)
+	add("build", "build", nil, "built", nil, at) // archived alone: its spec was built all the same
+	add("revision", "spec", at, nil, "build", nil)
+	_ = db.Close()
+	db, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	var got string
+	if err := db.QueryRowContext(t.Context(), `SELECT group_concat(id, ' ' ORDER BY id) FROM sessions
+		WHERE settled_at IS NULL`).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != "ready" {
+		t.Errorf("back in the list: %s", got)
+	}
+}
+
 // 0087 and 0088 keep the sessions and worktrees there are: nothing counted as queued, the worktree without its pull
 // request columns.
 func TestMigration0088_keepsWorktrees(t *testing.T) {

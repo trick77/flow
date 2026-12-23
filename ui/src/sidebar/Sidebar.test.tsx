@@ -1171,6 +1171,35 @@ describe("Sidebar", () => {
     expect(row("fresh")).not.toHaveTextContent(en.statusReady);
   });
 
+  it("offers no Mark done on an approved spec before its build", () => {
+    renderSidebar({
+      sessions: [
+        s({ id: "fresh", title: "Fresh spec", kind: "spec" }),
+        s({
+          id: "ready",
+          title: "Approved spec",
+          kind: "spec",
+          specApprovedAt: "2026-11-27T10:00:00Z",
+        }),
+      ],
+      ...acts(),
+    });
+    const items = (id: string) => {
+      const row = document.querySelector(
+        `[data-session="${id}"]`,
+      ) as HTMLElement;
+      fireEvent.click(within(row).getByRole("button", { name: en.rowActions }));
+      return screen.getAllByRole("menuitem").map((i) => i.textContent);
+    };
+    expect(items("fresh")).toEqual([
+      en.settle,
+      en.pin,
+      en.rename,
+      en.archiveRow,
+    ]);
+    expect(items("ready")).toEqual([en.pin, en.rename, en.archiveRow]);
+  });
+
   describe("a build and its specs", () => {
     // A spec course at plan version n.
     const v = (n: number) => ({

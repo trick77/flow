@@ -1278,14 +1278,14 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 	if pin && settle {
 		return apitypes.Session{}, apitypes.Invalid("settled")
 	}
-	// A busy session, or one with a busy child, is never set aside; a failure may be put away. Checked before any
-	// command goes out; the store's write guards it again against a status mirrored meanwhile.
+	// A busy session, one with a busy child, or a spec ready to build is never set aside; a failure may be put away.
+	// Checked before any command goes out; the store's write guards it again against a status mirrored meanwhile.
 	if settle {
 		children, err := s.Store.Children(ctx, id)
 		if err != nil {
 			return apitypes.Session{}, err
 		}
-		if blocksSettle(se) || slices.ContainsFunc(children, blocksSettle) {
+		if blocksSettle(se) || specReady(se) || slices.ContainsFunc(children, blocksSettle) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "settled"}
 		}
 	}

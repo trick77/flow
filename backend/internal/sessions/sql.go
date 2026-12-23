@@ -356,11 +356,12 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	case p.Settled == nil:
 	case *p.Settled:
 		// A busy session, or one with a busy child, is never set aside, also when the mirror wrote that status after
-		// the caller read the rows (blocksSettle).
+		// the caller read the rows (blocksSettle). Nor is a spec ready to build (specReady).
 		q, args = q+`, settled_at = ?, pinned = 0`, append(args, args[0])
 		where += ` AND status NOT IN ('working', 'queued', 'approval', 'question', 'plan')
 			AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
-				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))`
+				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))
+			AND NOT ` + readySpec
 	default:
 		q, args = q+`, settled_at = NULL, unsettled_at = ?`+reopened, append(args, args[0], args[0])
 	}
@@ -375,6 +376,11 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	}
 	return affected(res, err, "session "+id)
 }
+
+// readySpec is specReady on a sessions row; the build it looks for is cols' (BuiltBy).
+const readySpec = `(kind = 'spec' AND spec_approved_at IS NOT NULL AND revision_of IS NULL AND revision_sent_at IS NULL
+			AND NOT EXISTS (SELECT 1 FROM sessions b WHERE b.spec_id = sessions.id
+				AND (b.archived_at IS NULL OR sessions.archived_at IS NOT NULL)))`
 
 // SetBranches implements Store.
 func (s SQL) SetBranches(ctx context.Context, id, branch string, byPath map[string]string) (bool, error) {
@@ -824,7 +830,7 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time, keep []strin
 		WHERE parent_id IS NULL AND archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
 		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
 		AND NOT (status = 'done' AND owner_ask_seq > 0 AND owner_ask_seq = turn_end_seq AND turn_interrupted = 0)
-		AND id NOT IN (SELECT value FROM json_each(?))
+		AND id NOT IN (SELECT value FROM json_each(?)) AND NOT `+readySpec+`
 		AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
 			AND c.status NOT IN ('idle', 'done', 'failed'))
 		RETURNING id`, store.Format(now), b, b, string(kept))
