@@ -1,6 +1,10 @@
 import {
+  createContext,
+  memo,
+  useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -35,7 +39,11 @@ import {} from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
 import { useComposerBox, useComposerFocus } from "../composer/useComposerFocus";
-import { SharedUsage, useTurnEnded } from "../composer/usagePopup";
+import {
+  SharedUsage,
+  useTurnEnded,
+  useUsageReadState,
+} from "../composer/usagePopup";
 import {
   FactoryView,
   latest,
@@ -69,6 +77,7 @@ import {
 } from "../preview";
 import { useColdRequests } from "../preview/PreviewButton";
 import { PreviewRequestsDialog } from "../preview/PreviewRequests";
+import { usePreviewsReadState } from "../preview/usePreviews";
 import type { SessionPatch } from "../sidebar";
 import { sectionOf, turnOpen } from "../sidebar/group";
 import {
@@ -105,13 +114,14 @@ import {
   releasedBy,
   useDeploys,
 } from "../deploy";
+import { useDeploysReadState } from "../deploy/useDeploys";
 import { PlanCard } from "../timeline/PlanCard";
 import { SpecPlans, type SpecPlansView } from "../timeline/SpecPlans";
 import { OpenSession } from "../timeline/SessionLink";
 import { useNow } from "../timeline/time";
 import { useLogPreview } from "../timeline/useLogPreview";
 import { ChildRequests } from "./ChildRequests";
-import { useDiffPanel } from "./diffPanel";
+import { useDetailReadState, useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
 import {
@@ -126,6 +136,7 @@ import { BuildChoice, buildWaits, type BuildWay } from "../course/BuildChoice";
 import { RecapFrame } from "./RecapFrame";
 import { FrozenBar, SpecMark } from "./SpecBar";
 import { useWayView, WayRoles } from "./Way";
+import { CAP_MS, LATE_MS, viewReady, type ReadyInput } from "./ready";
 import type { Recap } from "./Recap";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
@@ -136,6 +147,7 @@ import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
 import { useSandboxStep } from "./sandboxStep";
 import { useSandboxStart } from "./useSandboxStart";
+import { releasedIn } from "./warm";
 import "./shell.css";
 
 // SandboxNotice stands in for a session's history while its sandbox does not
@@ -783,14 +795,150 @@ export function shownTimeline(
   };
 }
 
+// useFilled says whether the view shows its content: once all it waits for is
+// in (viewReady), for good. It is set during render, so what completes the
+// view and the view's showing are one commit. onReady is told in a layout
+// effect: the children's, which place their scroll, ran before it.
+function useFilled(
+  input: Omit<ReadyInput, "late" | "capped">,
+  onReady?: () => void,
+): boolean {
+  const [past, setPast] = useState<"late" | "capped">();
+  const [filled, setFilled] = useState(false);
+  const ready =
+    filled ||
+    viewReady({
+      ...input,
+      late: past !== undefined,
+      capped: past === "capped",
+    });
+  if (ready && !filled) setFilled(true);
+  useEffect(() => {
+    if (ready) return;
+    const late = setTimeout(() => setPast("late"), LATE_MS);
+    const cap = setTimeout(() => setPast("capped"), CAP_MS);
+    return () => {
+      clearTimeout(late);
+      clearTimeout(cap);
+    };
+  }, [ready]);
+  const told = useRef(onReady);
+  useLayoutEffect(() => {
+    told.current = onReady;
+  });
+  useLayoutEffect(() => {
+    if (ready) told.current?.();
+  }, [ready]);
+  return ready;
+}
+
+// Staged: the view is on the stage (App.tsx). Only the small parts below read
+// it: taken off the stage, the view shows without its content being rendered
+// a second time.
+const Staged = createContext(false);
+
+// ViewSection is the view's own element. staged is laid out but invisible,
+// filling shows only what is final already.
+function ViewSection({
+  panel,
+  filled,
+  hidden,
+  children,
+}: {
+  panel: boolean;
+  filled: boolean;
+  hidden?: boolean;
+  children: ReactNode;
+}) {
+  const { t } = useTranslation("shell");
+  const staged = useContext(Staged);
+  return (
+    <section
+      className={
+        "view session-view" +
+        (panel ? " panel-open" : "") +
+        (staged ? " staged" : "") +
+        (filled ? "" : " filling")
+      }
+      aria-label={t("session")}
+      hidden={hidden}
+    >
+      {children}
+    </section>
+  );
+}
+
+function ViewChatButton({ hidden }: { hidden?: boolean }) {
+  const staged = useContext(Staged);
+  return <ChatButton hidden={hidden || staged} />;
+}
+
+function ViewAskNotice(props: Parameters<typeof PreviewAskNotice>[0]) {
+  const staged = useContext(Staged);
+  return <PreviewAskNotice {...props} shown={props.shown && !staged} />;
+}
+
+// ViewPreviews: the asked list takes the focus as it opens, not before it can.
+function ViewPreviews(props: Parameters<typeof PreviewProvider>[0]) {
+  const staged = useContext(Staged);
+  return <PreviewProvider {...props} ask={staged ? undefined : props.ask} />;
+}
+
+function MarkSeen(props: Parameters<typeof useMarkSeen>[0]) {
+  const staged = useContext(Staged);
+  useMarkSeen({ ...props, shown: props.shown && !staged });
+  return null;
+}
+
+// ComposerFocus: the composer takes the focus when the session shows and on
+// the way to the conversation; on the way back the switch keeps it.
+// Invisible, it takes none. It hears of the box itself (heardRef), which often
+// comes after the view: the view need not render again for it.
+function ComposerFocus({
+  input,
+  heardRef,
+  shown,
+  talking,
+}: {
+  input: RefObject<HTMLTextAreaElement | null>;
+  heardRef: RefObject<BoxRef | null>;
+  shown: boolean;
+  talking: boolean;
+}) {
+  const [box, tell, boxed] = useComposerBox();
+  useLayoutEffect(() => {
+    heardRef.current = tell;
+    tell(input.current);
+    return () => {
+      heardRef.current = null;
+    };
+  }, [heardRef, tell, input]);
+  const at = !useContext(Staged) && shown && boxed;
+  useComposerFocus(box, at ? "shown" : undefined);
+  useComposerFocus(box, at && talking ? "talking" : undefined);
+  return null;
+}
+
+type BoxRef = (el: HTMLTextAreaElement | null) => void;
+
 // SessionView is one session. Mount it with key={session.id}: a switch starts
 // a fresh stream. A child (main is its main session) is only looked at, any
 // other session worked with.
+// staged: laid out where it will stand, but invisible until it is ready
+// (App.tsx). It reads as a shown view does and counts as not seen.
 export function SessionView({
   main,
+  staged = false,
   ...props
-}: Parameters<typeof MainView>[0] & { main?: SessionSummary }) {
-  return main ? <ChildView main={main} {...props} /> : <MainView {...props} />;
+}: Parameters<typeof MainView>[0] & {
+  main?: SessionSummary;
+  staged?: boolean;
+}) {
+  return (
+    <Staged value={staged}>
+      {main ? <ChildBody main={main} {...props} /> : <MainBody {...props} />}
+    </Staged>
+  );
 }
 
 // childBarKey words a started session's bar: who started it (its main
@@ -998,7 +1146,10 @@ function ChildView({
   EventSource,
   onStatus,
   hidden,
+  onReady,
 }: {
+  // As MainView's.
+  onReady?: () => void;
   session: SessionSummary;
   main: SessionSummary;
   sessions?: readonly SessionSummary[];
@@ -1049,6 +1200,16 @@ function ChildView({
     open: panelOpen,
     show: setPanelOpen,
   });
+  const detail = useDetailReadState(diffSession);
+  const filled = useFilled(
+    {
+      down,
+      kind: "child",
+      log: { ended: shown.ended, previewing: false },
+      detail,
+    },
+    onReady,
+  );
   const panelToggle = useRef<HTMLButtonElement>(null);
   const overlay = useMediaQuery(OVERLAY);
   const narrow = useMediaQuery(NARROW);
@@ -1068,13 +1229,7 @@ function ChildView({
               : "openBuild",
         );
   return (
-    <section
-      className={
-        panelOpen ? "view session-view panel-open" : "view session-view"
-      }
-      aria-label={t("session")}
-      hidden={hidden}
-    >
+    <ViewSection panel={panelOpen} filled={filled} hidden={hidden}>
       <div className="view-col">
         <Header
           project={projectName}
@@ -1105,7 +1260,7 @@ function ChildView({
               >
                 <Icon name="panelRight" />
               </button>
-              <ChatButton hidden={hidden} />
+              <ViewChatButton hidden={hidden} />
             </div>
           }
         />
@@ -1163,13 +1318,15 @@ function ChildView({
           narrow={narrow}
         />
       )}
-    </section>
+    </ViewSection>
   );
 }
 
 const noSessions: readonly SessionSummary[] = [];
 const NO_LINKS: SpecLinks = { superseded: false };
 const NO_VERSIONS: ReadonlyMap<string, number> = new Map();
+// What useRunUsage asks for: the read's state is kept under it.
+const USAGE_OPTS = { turns: true };
 
 // MainView is a main session: header, timeline, composer, terminal drawer.
 function MainView({
@@ -1189,6 +1346,7 @@ function MainView({
   onConfirmArchive,
   onCancelArchive,
   hidden,
+  onReady,
   catalog,
   echo,
   draft,
@@ -1250,6 +1408,8 @@ function MainView({
   // hidden keeps the view mounted while a page shows: the composer's draft,
   // the terminal and the stream stay as they are.
   hidden?: boolean;
+  // onReady is told once the view is complete, before that paint.
+  onReady?: () => void;
   // previewAsk: a signed-out preview page sent the owner here for this
   // target; the header's preview list opens with it first. onPreviewAskDone
   // is told once the list closed with it.
@@ -1362,18 +1522,13 @@ function MainView({
     trackSend(session.id, e, outcome, running);
   // A send that failed while its composer was gone, for this one to take.
   const failedSend = sends.list.find((s) => s.failed !== undefined);
-  useMarkSeen({
-    sessionId: session.id,
-    // With the sandbox down the stream delivers nothing: the row's mirrored
-    // last seq is all there is to see (a turn cut off by the stop).
-    lastSeq: down
-      ? Math.max(stream.lastSeq, session.lastSeq ?? 0)
-      : stream.lastSeq,
-    unseen: session.unseen,
-    shown: !hidden,
-    onSeen,
-  });
-  const [composerInput, composerRef, boxed] = useComposerBox();
+  // The composer's box, and who hears of it (ComposerFocus).
+  const composerInput = useRef<HTMLTextAreaElement | null>(null);
+  const boxHeard = useRef<BoxRef | null>(null);
+  const composerRef = useCallback<BoxRef>((el) => {
+    composerInput.current = el;
+    boxHeard.current?.(el);
+  }, []);
   // Counts the composer's sends: each takes the timeline to its end.
   const [sent, setSent] = useState(0);
   // An orchestrator's page shows its run, a spec session's its plan; the
@@ -1387,7 +1542,17 @@ function MainView({
   // Where these views show what waits on the owner: the requests at the
   // run's station, the course's asks in Next. The timeline owns both.
   const [cardSlot, setCardSlot] = useState<HTMLElement | null>(null);
-  const [nextSlot, setNextSlot] = useState<HTMLElement | null>(null);
+  // Next's is there before its place is mounted: nearly every page has it, and
+  // one told of by a state would render the whole view twice as it opens.
+  const [nextSlot] = useState(() => {
+    const slot = document.createElement("div");
+    slot.className = "moved";
+    return slot;
+  });
+  const placeNext = useCallback(
+    (el: HTMLElement | null) => el?.append(nextSlot),
+    [nextSlot],
+  );
   // A rename under way shows at once; a refusal puts the old title back.
   const [renaming, setRenaming] = useState<string | null>(null);
   // A rename holds one notice slot: another try takes the old failure
@@ -1519,10 +1684,8 @@ function MainView({
   const sessionId = session.id;
   // A release of the session's that does not run yet: the owner deploys it
   // here, no agent in it. A ship course (a standard session's) has it too.
-  const released =
-    session.course?.release !== undefined ||
-    session.course?.releases !== undefined;
-  const deploys = useDeploys(session.projectId, released && !hidden);
+  const deploysOn = releasedIn(session) && !hidden;
+  const deploys = useDeploys(session.projectId, deploysOn);
   // The wait line's messages: shown at once, as the composer's are.
   const say = useSay(sessionId, steered, !running, (e, outcome) => {
     setSent((n) => n + 1);
@@ -1622,11 +1785,27 @@ function MainView({
   const talking = spec
     ? doc === undefined || talks !== false
     : orchestrator && talks === true;
-  // The composer takes the focus when the session shows and on the way to
-  // the conversation; on the way back the switch keeps it.
-  const boxShown = boxed && !hidden;
-  useComposerFocus(composerInput, boxShown ? "shown" : undefined);
-  useComposerFocus(composerInput, boxShown && talking ? "talking" : undefined);
+  // One poll of the session's ports for the header, the cards and the
+  // links (PreviewProvider); phones list them in the More menu.
+  const previewsOn = warm && !hidden;
+  const usageState = useUsageReadState(session.id, USAGE_OPTS);
+  const deploysState = useDeploysReadState(session.projectId);
+  const detailState = useDetailReadState(diffSession);
+  const previewsState = usePreviewsReadState(session.id);
+  const filled = useFilled(
+    {
+      // The start's echo is what a session just started has to show.
+      down: down || echo !== undefined,
+      kind: orchestrator ? "orchestrator" : spec ? "spec" : "standard",
+      log: { ended: shown.ended, previewing },
+      decided: talks !== undefined,
+      usage: orchestrator ? usageState : undefined,
+      deploys: deploysOn ? deploysState : undefined,
+      detail: detailState,
+      previews: previewsOn ? previewsState : undefined,
+    },
+    onReady,
+  );
   // A view stands beside the conversation: the switch leads between them.
   const paged = orchestrator || doc !== undefined;
   const shownKey = doc?.plan.key;
@@ -1635,9 +1814,6 @@ function MainView({
       spec ? { versions, shown: shownKey, open: () => setTalks(false) } : null,
     [spec, versions, shownKey],
   );
-  // One poll of the session's ports for the header, the cards and the
-  // links (PreviewProvider); phones list them in the More menu.
-  const previewsOn = warm && !hidden;
   // The panel's toggles, or on phones the menu holding both: the focus goes
   // back to the shown view's toggle when the panel closes.
   const panelToggle = useRef<HTMLButtonElement>(null);
@@ -1705,18 +1881,19 @@ function MainView({
       say={say}
     />
   );
+  const nextAsks = Boolean(
+    waitLine ||
+    deployLine ||
+    refusal ||
+    choose ||
+    (!down && started.some((s) => sectionOf(s) === "needs")),
+  );
   const sideNext = (() => {
     const nodes: ReactNode[] = [];
     // In the conversation it stands above the thread.
     if (sandboxNotice && !talking) nodes.push(sandboxNotice);
-    if (
-      waitLine ||
-      deployLine ||
-      refusal ||
-      choose ||
-      (!down && started.some((s) => sectionOf(s) === "needs"))
-    )
-      nodes.push(<div key="asks" className="moved" ref={setNextSlot} />);
+    if (nextAsks)
+      nodes.push(<div key="asks" className="moved" ref={placeNext} />);
     if (planBelow && orchestrator)
       nodes.push(
         <PlanPeek
@@ -1943,26 +2120,44 @@ function MainView({
         dock={orchestrator || spec ? undefined : dockSlot}
         cardSlot={orchestrator ? (talking ? null : cardSlot) : undefined}
         afterSlot={
-          orchestrator || spec ? (talking ? null : nextSlot) : undefined
+          orchestrator || spec
+            ? nextAsks && !talking
+              ? nextSlot
+              : null
+            : undefined
         }
       />
     </OpenDiff.Provider>
   );
 
   return (
-    <PreviewProvider
+    <ViewPreviews
       sessionId={session.id}
       enabled={previewsOn}
-      ask={previewAsk}
+      ask={filled ? previewAsk : undefined}
       onAskDone={onPreviewAskDone}
     >
-      <section
-        className={
-          panelView ? "view session-view panel-open" : "view session-view"
-        }
-        aria-label={t("session")}
-        hidden={hidden}
-      >
+      <ViewSection panel={panelView !== null} filled={filled} hidden={hidden}>
+        <MarkSeen
+          sessionId={session.id}
+          // With the sandbox down the stream delivers nothing: the row's
+          // mirrored last seq is all there is to see (a turn cut off by the
+          // stop).
+          lastSeq={
+            down
+              ? Math.max(stream.lastSeq, session.lastSeq ?? 0)
+              : stream.lastSeq
+          }
+          unseen={session.unseen}
+          shown={!hidden}
+          onSeen={onSeen}
+        />
+        <ComposerFocus
+          input={composerInput}
+          heardRef={boxHeard}
+          shown={!hidden && filled}
+          talking={talking}
+        />
         <div className="view-col">
           <Header
             project={projectName}
@@ -1970,12 +2165,15 @@ function MainView({
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
-            // The page beside the conversation says both itself.
+            // The page beside the conversation says both itself; a spec
+            // has one once its log says so.
             spec={
-              paged ? undefined : <SpecMark session={session} links={links} />
+              paged || (spec && !filled) ? undefined : (
+                <SpecMark session={session} links={links} />
+              )
             }
             branch={session.branch}
-            branchChip={!paged}
+            branchChip={!paged && (!spec || filled)}
             repos={diff.repos}
             onOpenRepo={diff.openRepo}
             mcp={shown.mcp}
@@ -2037,12 +2235,12 @@ function MainView({
                       <Icon name="panelRight" />
                     </button>
                   )}
-                  <ChatButton hidden={hidden} />
+                  <ViewChatButton hidden={hidden} />
                 </div>
               </>
             }
           />
-          <PreviewAskNotice sessionId={session.id} shown={!hidden} />
+          <ViewAskNotice sessionId={session.id} shown={!hidden} />
           <PreviewRequestsDialog sessionId={session.id} />
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
@@ -2073,7 +2271,7 @@ function MainView({
                 shown={present}
                 next={sideNext}
                 cards={factoryCards}
-                ready={ready}
+                ready={ready && filled}
                 talking={talking}
                 conversation={
                   <>
@@ -2148,10 +2346,13 @@ function MainView({
             narrow={narrow}
           />
         )}
-      </section>
-    </PreviewProvider>
+      </ViewSection>
+    </ViewPreviews>
   );
 }
+
+const ChildBody = memo(ChildView);
+const MainBody = memo(MainView);
 
 // oldestCommandStart gives the earliest startedAt among the running shell
 // commands (kind bash), undefined if none has one. A waiting plan or question

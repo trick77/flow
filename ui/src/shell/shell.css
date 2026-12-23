@@ -430,6 +430,33 @@
   display: none;
 }
 
+/* The stage (App.tsx): the session picked is laid out over what still shows,
+   unseen, so its scroll is placed before its first picture. A slot is no box
+   of its own: the views stay the centre's children. */
+.main {
+  position: relative;
+}
+.stage-slot {
+  display: contents;
+}
+.view.session-view.staged {
+  position: absolute;
+  inset: 0;
+}
+/* While a view fills, what may still change is laid out but not shown. It is
+   inherited: a rule on every element costs a style pass over the whole view
+   when it shows. */
+.session-view.staged,
+.session-view.filling .center-body,
+.session-view.filling .hdr > :not(.menu-btn, .crumb, .branch-chip) {
+  visibility: hidden;
+}
+/* The one kind that shows itself wherever it stands (composer.css): a checked
+   option's tick. */
+.session-view:is(.staged, .filling) :is(.ck, .box svg.i) {
+  visibility: hidden !important;
+}
+
 /* The factory view fills the centre below the header: its page scrolls, its
    docked composer stays at the foot. */
 .center-body > .factory {

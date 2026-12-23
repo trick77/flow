@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, SessionSummary } from "../api/types.gen";
@@ -31,7 +31,7 @@ export interface FactoryViewProps {
   sending?: boolean;
   // The orchestrator's requests that wait on the owner, for its word.
   cards?: ReactNode;
-  // ready: the log is read back, the latest word is the latest.
+  // ready: the content is complete, the latest word is the latest.
   ready?: boolean;
   // talking: the conversation shows in place of the run. Both stay mounted.
   talking?: boolean;
@@ -44,6 +44,14 @@ export interface FactoryViewProps {
   roles?: ReactNode;
   catalog?: AgentCatalog;
 }
+
+// slotsFilled: what moves into the page (Moved) is in. It comes with a render
+// after the one that made its places, before the same paint.
+const slotsFilled = (page: HTMLElement) =>
+  [...page.querySelectorAll(".moved")].every(
+    (slot) =>
+      slot.childElementCount > 0 || slot.parentElement?.closest(".moved"),
+  );
 
 export function FactoryView({
   session,
@@ -109,22 +117,35 @@ export function FactoryView({
 
   const toDo = hasNext || task !== undefined;
 
-  // Opened, the page shows the orchestrator's word, once: when the log is
-  // read back, unless the owner has scrolled already. Hidden (another page,
-  // the conversation) it has no layout: then as soon as it shows.
+  // Opened, the page shows the orchestrator's word, once: before the paint
+  // that brings its complete content, unless the owner has scrolled already.
+  // Hidden (another page, the conversation) it has no layout: then as soon as
+  // it shows.
   const page = useRef<HTMLDivElement>(null);
   const brought = useRef(false);
+  const bring = (el: HTMLElement) => {
+    brought.current = true;
+    if (el.scrollTop === 0)
+      el.querySelector(".word")?.scrollIntoView({
+        block: "nearest",
+        behavior: "instant",
+      });
+  };
+  useLayoutEffect(() => {
+    const el = page.current;
+    if (!ready || brought.current || !el || el.clientHeight === 0) return;
+    if (slotsFilled(el)) bring(el);
+  });
   useEffect(() => {
     const el = page.current;
     if (!ready || brought.current || !el) return;
     if (typeof ResizeObserver === "undefined") return;
-    // Its first call comes after layout, with the waiting cards in the word.
     const ro = new ResizeObserver(() => {
-      if (el.clientHeight === 0) return;
+      if (!brought.current) {
+        if (el.clientHeight === 0) return;
+        bring(el);
+      }
       ro.disconnect();
-      brought.current = true;
-      if (el.scrollTop === 0)
-        el.querySelector(".word")?.scrollIntoView({ block: "nearest" });
     });
     ro.observe(el);
     return () => ro.disconnect();

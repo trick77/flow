@@ -26,6 +26,7 @@ import { fixtureLines, mk } from "./test/flowEvents";
 import { keepFailed, useSends } from "./shell/SessionView";
 import { foldEvents } from "./timeline/fold";
 import { emptyStream } from "./timeline/state";
+import { viewSession } from "./timeline/sessionStreams";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
 
 // The start question splits around the project name's span; match the whole line.
@@ -440,9 +441,9 @@ describe("App", () => {
     fireEvent.click(
       within(done).getByRole("button", { name: /Persist the sidebar width/ }),
     );
-    expect(ask[0].closed).toBe(true);
     const es = await doneStream();
     await emitDemo(es);
+    await waitFor(() => expect(ask[0].closed).toBe(true));
 
     expect(
       screen.getByText(/The sidebar width resets on every reload/),
@@ -685,10 +686,24 @@ describe("App address", () => {
       screen.getAllByRole("button", { name: en.shell.openSidebar })[0],
     );
     fireEvent.click(row(/Third one/));
-    await screen.findByRole("heading", { level: 2, name: "Third one" });
     // The drawer's close hands the focus back a frame later: past it.
     await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
-    expect(screen.getByLabelText(en.composer.placeholder)).toHaveFocus();
+    const url = "/api/sessions/s3/events";
+    await waitFor(() =>
+      expect(FakeEventSource.forUrl(url)).not.toHaveLength(0),
+    );
+    act(() => {
+      const [es] = FakeEventSource.forUrl(url);
+      es.open();
+      es.caughtUp();
+    });
+    // The view left goes with the swap.
+    await waitFor(() =>
+      expect(screen.getByLabelText(en.composer.placeholder)).toHaveFocus(),
+    );
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Third one" }),
+    ).toBeInTheDocument();
   });
 
   it("pushes a sidebar click, and Back shows the session before", async () => {
@@ -795,7 +810,8 @@ describe("App address", () => {
       const before = window.history.length;
       await openKid();
       expect(path()).toBe(main);
-      expect(screen.queryByRole("textbox")).toBeNull();
+      // The main session's view stands until the child's takes over.
+      await waitFor(() => expect(screen.queryByRole("textbox")).toBeNull());
       fireEvent.click(screen.getByTitle("Open Lead"));
       await shows("Lead");
       expect(path()).toBe(main);
@@ -852,6 +868,243 @@ describe("App address", () => {
       );
       expect(server.calls.join()).not.toContain(`${KID}/questions`);
     });
+  });
+});
+
+describe("App: a session on the stage", () => {
+  const A = summary({ id: "a", title: "Alpha", status: "approval" });
+  const B = summary({ id: "b", title: "Beta", unseen: true, lastSeq: 1 });
+  const C = summary({ id: "c", title: "Gamma", unseen: true, lastSeq: 1 });
+
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    window.localStorage.clear();
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const views = () =>
+    [...document.querySelectorAll<HTMLElement>(".session-view")].map((v) => ({
+      title: v.querySelector(".hdr h2")?.textContent,
+      staged: v.classList.contains("staged"),
+      inert: v.closest("[inert]") !== null,
+    }));
+  const shown = (title: string) => ({ title, staged: false, inert: false });
+  const left = (title: string) => ({ title, staged: false, inert: true });
+  const staged = (title: string) => ({ title, staged: true, inert: false });
+  const row = (name: RegExp) =>
+    within(
+      screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+    ).getByRole("button", { name });
+  const streams = (id: string) =>
+    FakeEventSource.forUrl(`/api/sessions/${id}/events`);
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  // The answers of the stubbed server, no timer among them.
+  const until = async (done: () => boolean) => {
+    while (!done())
+      await act(() => new Promise<void>((r) => setImmediate(() => r())));
+  };
+  // finish reads the session's log back; its other reads fail at once.
+  const finish = (id: string) =>
+    act(() => {
+      const es = streams(id)[0];
+      es.open();
+      es.emit(
+        "flow",
+        mk(
+          "message.user",
+          { messageId: "m", text: "Hi", origin: "user" },
+          {
+            seq: 1,
+          },
+        ),
+      );
+      es.caughtUp(1);
+    });
+
+  // open shows Alpha, its log read back; from then on time stands still.
+  const open = async () => {
+    window.history.replaceState(null, "", "/session/a");
+    const server: Server = {
+      sessions: [A, B, C],
+      projects: [project],
+      calls: [],
+    };
+    serve(server);
+    renderSignedIn();
+    await screen.findByRole("heading", { level: 2, name: "Alpha" });
+    await waitFor(() => expect(streams("a")).toHaveLength(1));
+    finish("a");
+    await waitFor(() =>
+      expect(document.querySelector(".session-view.filling")).toBeNull(),
+    );
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout", "performance", "Date"],
+    });
+    return server;
+  };
+
+  it("keeps the view left, without input, until the one picked is complete", async () => {
+    await open();
+    screen.getByLabelText(en.composer.placeholder).focus();
+    fireEvent.click(row(/Beta/));
+    expect(row(/Beta/)).toHaveAttribute("aria-current", "true");
+    expect(views()).toEqual([left("Alpha"), staged("Beta")]);
+    expect(document.activeElement).toBe(document.body);
+    const beta = document.querySelector(".session-view.staged");
+    finish("b");
+    await until(() => views().length === 1);
+    // In one step, and the same view.
+    expect(views()).toEqual([shown("Beta")]);
+    expect(document.querySelector(".session-view")).toBe(beta);
+    expect(beta).not.toHaveClass("filling");
+    expect(streams("b")).toHaveLength(1);
+    expect(streams("a")[0].closed).toBe(true);
+  });
+
+  it("shows the one picked after 300 ms, complete or not", async () => {
+    await open();
+    fireEvent.click(row(/Beta/));
+    await wait(299);
+    expect(views()).toEqual([left("Alpha"), staged("Beta")]);
+    await wait(1);
+    expect(views()).toEqual([shown("Beta")]);
+    expect(document.querySelector(".session-view")).toHaveClass("filling");
+    finish("b");
+    await until(() => document.querySelector(".filling") === null);
+    expect(views()).toEqual([shown("Beta")]);
+  });
+
+  it("stages only the last of several picked, its time from its own click", async () => {
+    const server = await open();
+    fireEvent.click(row(/Beta/));
+    act(() => {
+      const es = streams("b")[0];
+      es.open();
+      es.emit("flow", mk("session.status", { status: "working" }, { seq: 2 }));
+    });
+    await wait(200);
+    fireEvent.click(row(/Gamma/));
+    expect(views()).toEqual([left("Alpha"), staged("Gamma")]);
+    expect(streams("b")[0].closed).toBe(true);
+    // Its status reached no row.
+    expect(row(/Beta/)).not.toHaveTextContent(en.sidebar.statusWorking);
+    await wait(299);
+    expect(views()).toEqual([left("Alpha"), staged("Gamma")]);
+    await wait(1);
+    expect(views()).toEqual([shown("Gamma")]);
+    finish("c");
+    // Shown, Gamma is marked seen in time; Beta never was.
+    await wait(2000);
+    const seen = server.calls.filter((c) => c.startsWith("SEEN"));
+    expect(seen.join()).toContain("/sessions/c/seen");
+    expect(seen.join()).not.toContain("/sessions/b/seen");
+  });
+
+  it("mounts nothing anew for the session shown already", async () => {
+    await open();
+    const alpha = document.querySelector(".session-view");
+    fireEvent.click(row(/Alpha/));
+    expect(document.querySelector(".session-view")).toBe(alpha);
+    expect(views()).toEqual([shown("Alpha")]);
+    // Back to it from a stage: that one goes.
+    fireEvent.click(row(/Beta/));
+    expect(views()).toHaveLength(2);
+    fireEvent.click(row(/Alpha/));
+    expect(views()).toEqual([shown("Alpha")]);
+    expect(document.querySelector(".session-view")).toBe(alpha);
+    await wait(1000);
+    expect(views()).toEqual([shown("Alpha")]);
+    expect(streams("a")).toHaveLength(1);
+  });
+
+  it("shows the session under a page at once, another one from the stage", async () => {
+    await open();
+    openPage(en.shell.settings);
+    const page = () =>
+      screen.queryByRole("heading", { level: 1, name: en.settings.title });
+    await until(() => page() !== null);
+    const alpha = document.querySelector(".session-view");
+    fireEvent.click(row(/Alpha/));
+    expect(page()).toBeNull();
+    expect(document.querySelector(".session-view")).toBe(alpha);
+    expect(alpha).toBeVisible();
+
+    openPage(en.shell.settings);
+    await until(() => page() !== null);
+    fireEvent.click(row(/Beta/));
+    expect(page()?.closest("[inert]")).not.toBeNull();
+    expect(views()).toContainEqual(staged("Beta"));
+    await wait(300);
+    expect(page()).toBeNull();
+    expect(views()).toEqual([shown("Beta")]);
+  });
+
+  it("ends the stage when a page opens", async () => {
+    await open();
+    fireEvent.click(row(/Beta/));
+    openPage(en.shell.settings);
+    expect(document.querySelector(".staged")).toBeNull();
+    const beta = document.querySelector(".session-view");
+    expect(beta).not.toBeVisible();
+    // No timer of the stage takes the page away.
+    await wait(1000);
+    await until(
+      () =>
+        screen.queryByRole("heading", { level: 1, name: en.settings.title }) !==
+        null,
+    );
+    expect(beta).not.toBeVisible();
+    expect(views()).toHaveLength(1);
+  });
+
+  it("reads a session ahead that is rested on, and forgets a removed one", async () => {
+    await open();
+    fireEvent.mouseEnter(row(/Beta/));
+    await wait(59);
+    expect(streams("b")).toHaveLength(0);
+    await wait(1);
+    expect(streams("b")).toHaveLength(1);
+    finish("b");
+    expect(streams("b")[0].closed).toBe(true);
+    const removed = (sessionId: string) =>
+      act(() =>
+        FakeEventSource.forUrl("/api/events")[0].emit("app", {
+          kind: "session.removed",
+          sessionId,
+        }),
+      );
+    expect(viewSession("b").snapshot().lastSeq).toBe(1);
+    removed("b");
+    expect(viewSession("b").snapshot().lastSeq).toBe(0);
+  });
+
+  it("reads nothing ahead while the sandbox is stopped", async () => {
+    window.history.replaceState(null, "", "/session/a");
+    const server: Server = {
+      sessions: [A, B],
+      projects: [project],
+      sandbox: { state: "stopped" } as Sandbox,
+      calls: [],
+    };
+    serve(server);
+    renderSignedIn();
+    await screen.findByRole("heading", { level: 2, name: "Alpha" });
+    await waitFor(() => expect(server.calls).toContain("/api/sandbox"));
+    await act(async () => {});
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    fireEvent.mouseEnter(row(/Beta/));
+    fireEvent.pointerDown(row(/Beta/));
+    await wait(1000);
+    expect(streams("b")).toHaveLength(0);
   });
 });
 
