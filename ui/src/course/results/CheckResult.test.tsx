@@ -1,5 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
+import type { Course, CourseStep } from "../../api/types.gen";
+import { resultData, resultOf } from ".";
 import { CheckResult } from "./CheckResult";
 
 describe("CheckResult", () => {
@@ -52,6 +54,54 @@ describe("CheckResult", () => {
     expect(
       screen.getByText("The day boundary is unclear."),
     ).toBeInTheDocument();
+  });
+
+  it("tells a pass nobody answered from one without objections", () => {
+    const at = (
+      state: CourseStep["state"],
+      count: number,
+      answers: Course["answers"],
+      objected = 1,
+    ) => {
+      const step: CourseStep = { id: "plan_check", state, round: 1, count };
+      const d = resultData(
+        {
+          steps: [step],
+          objections: [{ claim: "A race at the cap.", pass: objected }],
+          answers,
+        },
+        step,
+      );
+      const { unmount } = render(<>{resultOf(d!, "s1")}</>);
+      const said = screen.getAllByRole("tab").map((tab) => {
+        fireEvent.click(tab);
+        return screen.getByRole("tabpanel").textContent;
+      });
+      unmount();
+      return said;
+    };
+    const race = "1A race at the cap.";
+    const first = { session: "r1", pass: 1, count: 1 };
+    const none = "No objections.";
+    const silent = "The review gave no answer.";
+    const unknown = "No objections recorded.";
+    const clean = { ...first, pass: 2, count: 0 };
+    expect(at("missing", 2, [first])).toEqual([race, silent]);
+    expect(at("done", 2, [first, clean])).toEqual([race, none]);
+    // One of two reviewers answered.
+    expect(at("missing", 2, [first, clean])).toEqual([
+      race,
+      "No objections, but not every reviewer answered.",
+    ]);
+    // Approved while it read, a subagent's answer, one past the host's cap:
+    // no answer counted is no proof that none came.
+    expect(at("done", 2, [first])).toEqual([race, unknown]);
+    expect(at("done", 2, [{ ...first, pass: 2 }], 2)).toEqual([unknown, race]);
+    expect(at("done", 2, undefined, 2)).toEqual([unknown, race]);
+    // Objections counted but dropped at the host's cap are not none.
+    expect(at("done", 2, [first], 2)).toEqual([unknown, race]);
+    // One that still reads has said nothing yet.
+    expect(at("running", 2, [first])).toEqual([race, ""]);
   });
 
   it("keeps one list with a single pass", () => {

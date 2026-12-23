@@ -51,6 +51,11 @@ export const course = {
     checkPasses: "Plan check passes",
     checkPass: "Pass {{n}}",
     noObjections: "No objections.",
+    // A pass nobody answered, one not every reviewer did, one Flow cannot
+    // tell of.
+    noAnswer: "The review gave no answer.",
+    partAnswer: "No objections, but not every reviewer answered.",
+    noneRecorded: "No objections recorded.",
     why: "why: {{text}}",
     change: "change: {{text}}",
     colUnit: "Unit",
