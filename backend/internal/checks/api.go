@@ -18,5 +18,6 @@ func (a *API) ListFlakyTests(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, list)
+	// A table test's name carries its input, a secret included.
+	httpapi.WriteReader(w, r, list)
 }
