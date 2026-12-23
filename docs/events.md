@@ -446,9 +446,10 @@ call still out when a release, merge or new plan comes records nothing; after a 
 pending, none stamps until the next release; shown once the session called `deploy` or `deploy_status` in a project with a target
 (`deployable`, or an answer that listed one or ran there), read from
 the answer's first line `deploy <id> <state> …` (the agent's word, relayed by Flow; not what the orchestrator says; a
-`failed` or `running` run changes nothing; a `failed` one is done once a later list of targets shows it as its
-target's last run and the target `running/healthy` on the version the start asked for, another than it ran
-before: the container came up after the agent stopped waiting), back to pending with the session's next release or merge, never guarded; gate =
+`failed` or `running` run changes nothing; a `failed` one is done once a later list of targets shows its
+target `running/healthy` on the version the start asked for, another than it ran before (the container came up after
+the agent stopped waiting), or on a newer plain `major.minor.patch`, whoever's run is the target's last; accepted: a
+newer release after a revert or from another branch counts too), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one where HEAD has no `ship.yaml`: only the review counts; `missing`
 where it has, whatever another worktree's hook did, a merge refused until the hook is installed); shown `running` while a `git push` call

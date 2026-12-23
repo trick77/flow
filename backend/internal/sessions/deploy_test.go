@@ -764,7 +764,7 @@ func TestSignalDeployed_ownRunsOnly(t *testing.T) {
 	svc.startedDeploy(sig, "d-9", deployWeb)
 	svc.forgetDeploys(sig.ID)
 	for _, id := range []string{"d-own", "d-9"} {
-		if _, ok := svc.ownDeploy(sig.ID, id); ok {
+		if svc.ownDeploy(sig.ID, id) {
 			t.Errorf("a gone session's run %s was kept", id)
 		}
 	}
@@ -807,14 +807,18 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 		change func(*deploy.ProjectTarget)
 		want   int
 	}{
-		"healthy":       {func(*deploy.ProjectTarget) {}, 1},
-		"v prefix":      {func(p *deploy.ProjectTarget) { p.Target.Version = "v1.2.3" }, 1},
-		"unhealthy":     {func(p *deploy.ProjectTarget) { p.Target.Health = "unhealthy" }, 0},
-		"no health":     {func(p *deploy.ProjectTarget) { p.Target.Health = "" }, 0},
-		"other version": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.2.2" }, 0},
-		"no version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "" }, 0},
-		"foreign run":   {func(p *deploy.ProjectTarget) { p.Target.LastDeploy.ID = "d-foreign" }, 0},
-		"no run":        {func(p *deploy.ProjectTarget) { p.Target.LastDeploy = nil }, 0},
+		"healthy":          {func(*deploy.ProjectTarget) {}, 1},
+		"v prefix":         {func(p *deploy.ProjectTarget) { p.Target.Version = "v1.2.3" }, 1},
+		"unhealthy":        {func(p *deploy.ProjectTarget) { p.Target.Health = "unhealthy" }, 0},
+		"no health":        {func(p *deploy.ProjectTarget) { p.Target.Health = "" }, 0},
+		"other version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "1.2.2" }, 0},
+		"no version":       {func(p *deploy.ProjectTarget) { p.Target.Version = "" }, 0},
+		"newer version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "1.3.0" }, 1},
+		"newer, not plain": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.3.0-rc.1" }, 0},
+		"another run last": {func(p *deploy.ProjectTarget) {
+			p.Target.LastDeploy = &deploy.LastDeploy{ID: "d-foreign", State: deploy.StateDone}
+		}, 1},
+		"no run listed": {func(p *deploy.ProjectTarget) { p.Target.LastDeploy = nil }, 1},
 		"other service": {func(p *deploy.ProjectTarget) { p.Target.Service = "api" }, 0},
 		"other server":  {func(p *deploy.ProjectTarget) { p.Server.ID = "sv2" }, 0},
 	} {
@@ -823,5 +827,26 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 				t.Errorf("told %d times, want %d", n, c.want)
 			}
 		})
+	}
+}
+
+// Of several runs a signal session started for a target the latest says what it asked for; a target no run of its own
+// was started for marks nothing.
+func TestLastDeploy(t *testing.T) {
+	signal := "t1"
+	sig := Session{ID: "sig", SignalTargetID: &signal}
+	svc := &Service{}
+	for i, v := range []string{"1.2.3", "1.2.4", "1.2.5"} {
+		svc.startedDeploy(sig, "d"+strconv.Itoa(i), flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "web",
+			Version: v})
+	}
+	svc.startedDeploy(sig, "d0", flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "web", Version: "1.2.3"})
+	svc.startedDeploy(sig, "d9", flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "api", Version: "2.0.0"})
+	pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web"}}
+	if id, asked := svc.lastDeploy("sig", pt); id != "d2" || asked != "1.2.5" {
+		t.Errorf("last run %q for %q, want d2 for 1.2.5", id, asked)
+	}
+	if id, _ := svc.lastDeploy("sig2", pt); id != "" {
+		t.Errorf("another session's run %q", id)
 	}
 }

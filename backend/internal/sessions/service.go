@@ -285,9 +285,9 @@ type Service struct {
 	// session with nothing in that session's log yet (deciding). An entry goes when its handler returns.
 	inflight map[string]bool
 	// deploys holds, per session, the deploy runs its own deploy requests started (the ones a signal session's
-	// deploy counts for), by run id with what each asked for, in memory only: a restart counts such a run as not deployed, the safe side. An entry goes
-	// when the session is archived, deleted or ended.
-	deploys map[string]map[string]flowdproto.Deploy
+	// deploy counts for), by run id with what each asked for, in memory only: a restart counts such a run as not
+	// deployed, the safe side. An entry goes when the session is archived, deleted or ended.
+	deploys map[string]map[string]ownRun
 	// waitHolds counts, per session, what holds its report: the child.waits running that name it, as a wait's answer
 	// may tell the parent the same state, its end by the parent and its parent's archive. An entry goes with the last.
 	waitHolds map[string]int

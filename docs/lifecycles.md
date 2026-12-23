@@ -660,9 +660,10 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   agent says — the tool's call is what `deployed_at` records, the first one kept, and only a run the session's own
   deploy request started counts: the one `deploy` followed to its end, and a later `deploy_status` with its id. A run read
   as one of the project's targets' last (`deploy_status` without arguments lists them) marks nothing: an old run found
-  there must not make a signal look deployed. One exception: the session's own `failed` run, its target there
-  `running/healthy` on the version the start asked for, another than it ran before (the container came up after the
-  agent stopped waiting). Duration (from the target's
+  there must not make a signal look deployed. One exception: the session's own latest run
+  for a target `failed`, the target there `running/healthy` on the version the start asked for, another than it ran
+  before (the container came up after the agent stopped waiting), or on a newer release, whoever's run is its last
+  (events.md, the deploy step). Duration (from the target's
   start) and cost (the session's metered turns) go with the end, and the target's plan-reviewer sessions end with
   it. A `changed` target's session is set aside at once (the sidebar's Done shelf) and marked seen, and one note
   goes out with the reported sentence; `failed` and `unreported` send a failed note (the error code, or "ended
