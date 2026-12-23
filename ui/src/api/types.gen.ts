@@ -305,6 +305,8 @@ export interface FlakyTest {
   runs: number;
   /** When its last red run started. */
   lastRedAt: string;
+  /** Green runs of its step since its last red one: many hint that it is fixed. */
+  greenSinceLastRed: number;
 }
 
 export interface IdeaCreate {

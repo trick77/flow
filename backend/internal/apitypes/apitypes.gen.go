@@ -410,6 +410,8 @@ type FlakyTest struct {
 	Runs int64 `json:"runs"`
 	// When its last red run started.
 	LastRedAt time.Time `json:"lastRedAt"`
+	// Green runs of its step since its last red one: many hint that it is fixed.
+	GreenSinceLastRed int64 `json:"greenSinceLastRed"`
 }
 
 // IdeaCreate is part of the contract.

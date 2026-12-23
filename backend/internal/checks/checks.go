@@ -125,6 +125,8 @@ func render(project string, tests []apitypes.FlakyTest) string {
 		b.WriteString("\nNone seen.\n")
 		return b.String()
 	}
+	b.WriteString("A fixed test stays listed until its red runs are too old: with many green runs since the last red, " +
+		"look for a fix in the git log first.\n")
 	byRepo := map[string][]apitypes.FlakyTest{}
 	var repos []string
 	for _, t := range tests {
@@ -141,8 +143,8 @@ func render(project string, tests []apitypes.FlakyTest) string {
 			if t.Name != "" {
 				name = "`" + t.Name + "`"
 			}
-			line := fmt.Sprintf("- %s in `%s`, step `%s`: red in %d of %d runs, last %s\n", name, t.Scope, t.Step,
-				t.Red, t.Runs, t.LastRedAt.UTC().Format(time.DateOnly))
+			line := fmt.Sprintf("- %s in `%s`, step `%s`: red in %d of %d runs, last %s, green runs since: %d\n", name,
+				t.Scope, t.Step, t.Red, t.Runs, t.LastRedAt.UTC().Format(time.DateOnly), t.GreenSinceLastRed)
 			if b.Len()+len(line) > fileBudget {
 				fmt.Fprintf(&b, "\n%d more, left out for the file's size: the project page lists them all.\n", left)
 				return b.String()
@@ -174,7 +176,8 @@ type stepKey struct{ repo, step string }
 // work tree dirty), or lies between two of its red runs while those came from more than one session. A test red once
 // and green ever since is a fixed failure, not a flaky one; so is one red on a branch until fixed there, whatever
 // other sessions passed meanwhile, and one an uncommitted edit fixed. Red counts its red runs, Runs the runs that
-// reached its step from its first red on, red or green.
+// reached its step from its first red on, red or green. A fixed flake stays listed until its red runs are past
+// KeepRuns: hiding it after so many greens would hide a rare one too, so GreenSinceLastRed leaves that to the reader.
 func (s *Service) Flaky(ctx context.Context, projectID string) ([]apitypes.FlakyTest, error) {
 	ok, err := s.Store.HasProject(ctx, projectID)
 	if err != nil {
@@ -229,9 +232,16 @@ func flaky(runs []Run, failed map[int64][]Failure) []apitypes.FlakyTest {
 				since++
 			}
 		}
-		last := runs[red[len(red)-1]]
+		last := red[len(red)-1]
+		var green int64
+		for _, i := range greens[step] {
+			if i > last {
+				green++
+			}
+		}
 		out = append(out, apitypes.FlakyTest{Repo: k.repo, Step: k.step, Scope: k.scope, Name: k.name,
-			Red: int64(len(red)), Runs: int64(max(since, len(red))), LastRedAt: last.StartedAt})
+			Red: int64(len(red)), Runs: int64(max(since, len(red))), LastRedAt: runs[last].StartedAt,
+			GreenSinceLastRed: green})
 	}
 	slices.SortStableFunc(out, func(a, b apitypes.FlakyTest) int {
 		return cmp.Or(cmp.Compare(b.Red, a.Red), b.LastRedAt.Compare(a.LastRedAt))
