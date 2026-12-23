@@ -48,6 +48,7 @@ import {
   useRunUsage,
   withPlanning,
 } from "../factory";
+import { endedAgents } from "../factory/model";
 import { planVersions, specDoc } from "../spec/model";
 import { SpecView } from "../spec/SpecView";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";
@@ -906,6 +907,7 @@ function FactoryHost({
   const lastEnd = settled.ends === ended.ends ? settled.at : nowMs;
   const justEnded = ended.ends > 0 && nowMs - lastEnd < JUST_ENDED_MS;
   const live = useMemo(() => liveAgents(folded), [folded]);
+  const done = useMemo(() => endedAgents(folded), [folded]);
   const read = useRunUsage(session.id, ended.ends, justEnded, started, {
     course: session.course,
     live,
@@ -918,13 +920,13 @@ function FactoryHost({
   const run = useMemo(
     () =>
       withPlanning(
-        runModel(session, started, read.usage, live, nowMs),
+        runModel(session, started, read.usage, live, nowMs, done),
         planning,
         sessions,
         read.usage,
         nowMs,
       ),
-    [session, sessions, started, planning, read.usage, live, nowMs],
+    [session, sessions, started, planning, read.usage, live, nowMs, done],
   );
   const way = useWayView(session, catalog, (roles) => {
     const costs = roleCosts(read.usage, roles, agentKinds(folded));
