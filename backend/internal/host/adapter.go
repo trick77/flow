@@ -21,7 +21,7 @@ import (
 
 // Paths are the files the Claude adapter needs; empty Sidecar means the release's bundle beside this binary.
 // GuardSocket is this host's own socket, which an orchestrator or spec session's sidecar asks before a merge, and a
-// spec session's before ExitPlanMode (course.go).
+// spec session's before ExitPlanMode; one that is offered the deploy tool asks it before a deploy (course.go).
 type Paths struct {
 	Node, Sidecar, Claude, Settings, GuardSocket string
 }
@@ -82,6 +82,9 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 	}
 	if courseOn(spec) && !s.Replay {
 		cfg.Session.GuardSocket = paths.GuardSocket
+	}
+	if deployAsks(spec) {
+		cfg.Session.DeploySocket = paths.GuardSocket
 	}
 	return claude.New(cfg), nil
 }

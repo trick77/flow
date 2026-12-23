@@ -81,6 +81,9 @@ type StartSpec struct {
 	// session's ExitPlanMode hook whether the plan was checked (op plan_check); set for an orchestrator or spec session
 	// (the host answers a spec session's merge check at once: its course has no review or gate), absent: no merge guard.
 	GuardSocket string `json:"guardSocket,omitempty"`
+	// DeploySocket is the same socket, which the deploy hook asks whether the session made the release it deploys (op
+	// deploy_check); set for a session with the deploy tool and a course of its own, absent: Claude Code decides.
+	DeploySocket string `json:"deploySocket,omitempty"`
 }
 
 // MCPServer is one MCP server: stdio (the SDK's McpStdioServerConfig: Command, Args, Env) or http
@@ -148,6 +151,8 @@ type Session struct {
 	NoteDirs []string
 	// GuardSocket is the host's own socket for the merge guard (StartSpec.GuardSocket); empty: none.
 	GuardSocket string
+	// DeploySocket is the host's own socket for the deploy hook (StartSpec.DeploySocket); empty: none.
+	DeploySocket string
 	// ForkOf: a build forked from this spec session (SessionSpec.ForkOf): its first start continues that conversation.
 	// A standard build starts as the spec session does, for its prompt cache; an orchestrator keeps its own role.
 	ForkOf string
@@ -235,7 +240,7 @@ func NewStartSpec(s Session, st adapterkit.AgentState) StartSpec {
 	spec := StartSpec{SessionID: s.ID, Resume: st.Resume, Cwd: s.Cwd, Mode: mode, ModeCap: st.ModeCap, Model: st.Model,
 		Effort: st.Effort, ClaudeAuth: s.ClaudeAuth, ClaudeExecutable: s.ClaudeExecutable, SettingsPath: s.SettingsPath,
 		Settings: SettingsLayer(s), OwnerPrompt: s.OwnerPrompt, Version: s.Version, AttachmentsDir: s.AttachmentsDir,
-		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket}
+		AdmitSocket: s.AdmitSocket, GuardSocket: s.GuardSocket, DeploySocket: s.DeploySocket}
 	if s.Chat {
 		// A chat reads every project and Flow's docs and answers; it changes nothing outside its own directory and
 		// starts nothing (the sidecar's canUseTool decides each call): the work volume's projects and the docs as its

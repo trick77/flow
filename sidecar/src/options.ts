@@ -33,8 +33,10 @@ import type { BashCwds } from "./cwds.js";
 import {
   deny,
   fromSpecMatcher,
+  GUARD_HOOK_TIMEOUT_S,
   guardMatcher,
   irreversibleMatcher,
+  releasedHere,
   specMatchers,
 } from "./guard.js";
 import { toSDKMode } from "./modes.js";
@@ -110,6 +112,9 @@ export interface StartSpec {
   // the plan was checked (guard.ts). Absent: no merge guard, a spec
   // session's ExitPlanMode is denied.
   guardSocket?: string;
+  // deploySocket: the same socket, asked before a deploy whether this session
+  // made the release it names (leadOnlyHook). Absent: Claude Code decides.
+  deploySocket?: string;
   // specSession: a spec session, which never commits; its shell commands
   // that would, an unchecked ExitPlanMode and SendMessage are denied
   // (guard.ts, specMatchers).
@@ -321,6 +326,8 @@ export function parseStartSpec(v: unknown): StartSpec | string {
     return "admitSocket";
   if (s.guardSocket !== undefined && typeof s.guardSocket !== "string")
     return "guardSocket";
+  if (s.deploySocket !== undefined && typeof s.deploySocket !== "string")
+    return "deploySocket";
   if (s.specSession !== undefined && typeof s.specSession !== "boolean")
     return "specSession";
   if (s.chat !== undefined && typeof s.chat !== "boolean") return "chat";
@@ -492,6 +499,8 @@ function subagentMatcher(
   };
 }
 
+// DEPLOY starts a deploy.
+const DEPLOY = "mcp__flow__deploy";
 // DEPLOY_STATUS reads deploys: the targets, or one run. It starts nothing.
 export const DEPLOY_STATUS = "mcp__flow__deploy_status";
 export const END_SESSION = "mcp__flow__end_session";
@@ -499,7 +508,7 @@ export const END_SESSION = "mcp__flow__end_session";
 // LEAD_ONLY is the flow tools a subagent of any type, Claude Code's own too,
 // never calls, each with the reason it reads when refused.
 export const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
-  ["mcp__flow__deploy", "Only the lead deploys."],
+  [DEPLOY, "Only the lead deploys."],
   [DEPLOY_STATUS, "Only the lead reads deploys."],
   [END_SESSION, "Only the lead ends sessions."],
 ]);
@@ -509,15 +518,30 @@ export const LEAD_ONLY: ReadonlyMap<string, string> = new Map([
 // for what the auto mode's classifier decides: a deploy it let through would
 // run for a subagent Flow gave no disallowedTools (Claude Code's own), and it
 // refused the read-only list of targets as "destructive" when that was a
-// deploy call without arguments. The main thread's deploy and end_session are
-// left undecided: the classifier, the rules and the owner judge them.
-export function leadOnlyHook(): HookCallback {
-  return async (input) => {
+// deploy call without arguments.
+//
+// In auto it allows the main thread's deploy of a version this session
+// released (the host says so, asked at socket): the release passed the owner's
+// word already, and an unattended run has nobody to clear a refusal. The
+// allow overrides the classifier (measured on Claude Code 2.1.354 with a rule
+// that denies every deploy: 5 of 5 ran with the hook, 0 of 5 without). Any
+// other deploy, and end_session, is left undecided: the classifier, the rules
+// and the owner judge them.
+export function leadOnlyHook(socket?: string): HookCallback {
+  return async (input, _id, o) => {
     if (input.hook_event_name !== "PreToolUse") return {};
     const reason = LEAD_ONLY.get(input.tool_name);
     if (reason === undefined) return {};
     if (input.agent_id !== undefined) return deny(reason);
-    if (input.tool_name !== DEPLOY_STATUS) return {};
+    if (input.tool_name === DEPLOY) {
+      if (
+        socket === undefined ||
+        input.permission_mode !== "auto" ||
+        !(await releasedHere(socket, input.tool_input, o.signal))
+      ) {
+        return {};
+      }
+    } else if (input.tool_name !== DEPLOY_STATUS) return {};
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
@@ -528,10 +552,11 @@ export function leadOnlyHook(): HookCallback {
 }
 
 // onFailure block: a failed hook must not let a subagent's call through.
-function leadOnlyMatcher(): HookCallbackMatcher {
+function leadOnlyMatcher(socket?: string): HookCallbackMatcher {
   return {
     matcher: [...LEAD_ONLY.keys()].join("|"),
-    hooks: [leadOnlyHook()],
+    hooks: [leadOnlyHook(socket)],
+    timeout: GUARD_HOOK_TIMEOUT_S,
     onFailure: "block",
   };
 }
@@ -906,7 +931,7 @@ export function buildOptions(spec: StartSpec, st: QueryState): Options {
             ...(spec.fromSpec === true ? [fromSpecMatcher()] : []),
             subagentMatcher(spec, st.lostAgents),
             // A chat has none of these tools and its own rule above.
-            ...(spec.chat === true ? [] : [leadOnlyMatcher()]),
+            ...(spec.chat === true ? [] : [leadOnlyMatcher(spec.deploySocket)]),
             ...mockWriter,
             ...mockScope,
           ],

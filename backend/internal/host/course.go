@@ -55,6 +55,13 @@ func shipOn(spec Spec) bool {
 	return !courseOn(spec) && !s.Replay && s.ParentID == ""
 }
 
+// deployAsks reports whether the session's deploy hook asks this host first (op deploy_check): it is offered the deploy
+// tool and keeps a course with a release step.
+func deployAsks(spec Spec) bool {
+	s := spec.Session
+	return s.Deploy && !s.Spec && !s.Replay && (courseOn(spec) || shipOn(spec))
+}
+
 // newCourse is the session's empty course, in its shape: a spec session's ends at the plan check, an orchestrator's
 // from an approved spec begins with it, a session without a course of its own keeps ship's (a build forked from its
 // spec session too). A session logged before FromSpec existed has no flag: the shape it had.
@@ -584,6 +591,55 @@ func (h *Host) PlanCheck() (hostproto.PlanFact, bool) {
 		return hostproto.PlanFact{}, false
 	}
 	return hostproto.PlanFact{Checked: h.course.PlanChecked()}, true
+}
+
+// deployCheckWait bounds DeployCheck's reads of GitHub and origin, under the hook's own deadline (sidecar's
+// GUARD_DEADLINE_MS).
+const deployCheckWait = 25 * time.Second
+
+// DeployCheck answers the deploy hook (op deploy_check): whether d deploys a release this session made. The course
+// names the release runs the session dispatched for that target's image (course.Fold.OwnReleases); GitHub says whether
+// one succeeded, origin whether the version's tag is on the very commit it ran on. Read now, off mu: the course's own
+// stamps may come from a tag alone, while the run still builds or after it failed.
+func (h *Host) DeployCheck(ctx context.Context, d hostproto.DeployCheck) bool {
+	version := strings.TrimPrefix(d.Version, "v")
+	if h.cfg.Repos == nil || version == "" {
+		return false
+	}
+	type release struct{ run, dir string }
+	var releases []release
+	h.mu.Lock()
+	if h.course != nil && !h.stopped {
+		for _, r := range h.course.OwnReleases(d.Server, d.Project, d.Service) {
+			if dir, ok := h.repoDirs[r.Repo]; ok {
+				releases = append(releases, release{r.Run, dir[0]})
+			}
+		}
+	}
+	h.mu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, deployCheckWait)
+	defer cancel()
+	for _, r := range releases {
+		run, err := h.cfg.Repos.Run(ctx, r.run)
+		if err != nil {
+			h.cfg.Log.Warn("course: release run not read for a deploy", "run", r.run, "err", err)
+			continue
+		}
+		if !run.Ended || run.Conclusion != course.RunSuccess || run.Head == "" {
+			continue
+		}
+		tags, err := h.cfg.Repos.Tags(ctx, r.dir)
+		if err != nil {
+			h.cfg.Log.Warn("course: origin's tags not read for a deploy", "run", r.run, "err", err)
+			continue
+		}
+		// The run's version is the one version tag on its commit; with several, one may be another session's run's.
+		tags = slices.DeleteFunc(tags, func(t turnfacts.Tag) bool { return t.SHA != run.Head || !course.IsVersion(t.Name) })
+		if len(tags) == 1 && strings.TrimPrefix(tags[0].Name, "v") == version {
+			return true
+		}
+	}
+	return false
 }
 
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command

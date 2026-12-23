@@ -751,6 +751,22 @@ func TestStartLine_admitSocket(t *testing.T) {
 	}
 }
 
+// The start line names the host's socket for the deploy hook; none, no key (Claude Code decides).
+func TestStartLine_deploySocket(t *testing.T) {
+	t.Parallel()
+	for _, socket := range []string{"/run/flow/sessions/s.sock", ""} {
+		line, err := claude.StartLine("s1", claude.NewStartSpec(claude.Session{ID: sid, Cwd: "/w", DeploySocket: socket},
+			adapterkit.AgentState{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := bytes.Contains(line, []byte(`"deploySocket":"/run/flow/sessions/s.sock"`)); got != (socket != "") ||
+			socket == "" && bytes.Contains(line, []byte("deploySocket")) {
+			t.Errorf("socket %q: start line %s", socket, line)
+		}
+	}
+}
+
 // A build from a spec tells the sidecar so (its plan guard); any other session's start line has no fromSpec.
 func TestStartLine_fromSpec(t *testing.T) {
 	t.Parallel()

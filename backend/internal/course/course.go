@@ -279,6 +279,8 @@ type Fold struct {
 	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
 	deploySeen bool                  // the session called deploy or deploy_status, answered or not (deployShown)
 	targetSeen bool                  // a deploy answer proved a target of the project's: never reset (deployShown)
+	ownRuns    map[string]bool       // release runs a command of this session dispatched, by address
+	images     map[string]string     // the image of each target the last list named, by "<server> <project>/<service>"
 	unreleased bool                  // a merge put the done release back to pending: no deploy stamps until a new one
 	heads      map[string]string     // HEAD by repo from commits.added
 	repos      []string              // repos in the order their worktrees were added (head)
@@ -560,6 +562,7 @@ func New() *Fold {
 		reviewers: map[string]bool{},
 		implement: map[string]Model{}, sends: map[string]send{}, checkSends: map[string]checkWas{}, waits: map[string]bool{}, ends: map[string]string{}, deploys: map[string]deployCall{},
 		deployRuns: map[string]deployCall{}, runsSeen: map[string]time.Time{},
+		ownRuns: map[string]bool{}, images: map[string]string{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
 		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
@@ -2064,6 +2067,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			// A workflow the command only dispatched releases later, or not: its run decides (RunEnded), or the tag.
 			// Without the run's address nobody could tell how it ended: the command counts, as before.
 			if run := dispatchedRun(p.Output); run != "" && Dispatching(cmd) {
+				if onlyRun(cmd, p.Output) {
+					f.ownRuns[run] = true
+				}
 				f.dispatched(o, run, start, at)
 				break
 			}

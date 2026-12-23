@@ -38,6 +38,9 @@ const (
 	// OpPlanCheck asks whether a plan reviewer session call ended in the course's current cycle (Response.Plan): the spec guard's
 	// ExitPlanMode hook of the same host's spec session asks it, never flowd. No request payload.
 	OpPlanCheck Op = "plan_check"
+	// OpDeployCheck asks whether a deploy is of a release this session made (Request.Deploy, Response.Deploy). Sent by
+	// the Claude sidecar's deploy hook of the same host's session, never by flowd.
+	OpDeployCheck Op = "deploy_check"
 )
 
 // Request is one line from flowd.
@@ -48,6 +51,21 @@ type Request struct {
 	Notice  *event.Notice  `json:"notice,omitempty"`
 	Task    *TaskRead      `json:"task,omitempty"`
 	Check   *CourseCheck   `json:"check,omitempty"`
+	Deploy  *DeployCheck   `json:"deploy,omitempty"`
+}
+
+// DeployCheck is a deploy the agent is about to start: its target and the version it expects.
+type DeployCheck struct {
+	Server  string `json:"server"`
+	Project string `json:"project"`
+	Service string `json:"service"`
+	Version string `json:"version"`
+}
+
+// DeployFact is the host's answer to OpDeployCheck, a fact the sidecar judges: Released, a release run this session
+// dispatched succeeded and made that version of the target's image (Host.DeployCheck).
+type DeployFact struct {
+	Released bool `json:"released"`
 }
 
 // CourseCheck is a shell command the agent is about to run.
@@ -77,6 +95,7 @@ type Response struct {
 	Task    *TaskOutput    `json:"task,omitempty"`
 	Check   *CourseVerdict `json:"check,omitempty"`
 	Plan    *PlanFact      `json:"plan,omitempty"`
+	Deploy  *DeployFact    `json:"deploy,omitempty"`
 }
 
 // PlanFact is the course's answer to OpPlanCheck, a fact the sidecar judges: Checked, a plan reviewer session call

@@ -99,17 +99,17 @@ func TestOwnerName(t *testing.T) {
 // is no run's is refused before anything is asked.
 func TestParseRun(t *testing.T) {
 	for out, want := range map[string]Run{
-		"completed,failure,1\n": {Attempt: 1, Ended: true, Conclusion: "failure"},
-		"completed,success,2\n": {Attempt: 2, Ended: true, Conclusion: "success"},
-		"completed,,1\n":        {Attempt: 1, Ended: true, Conclusion: "unknown"},
-		"in_progress,,2\n":      {Attempt: 2},
-		"queued,,1\n":           {Attempt: 1},
+		"completed,failure,1,c1\n": {Attempt: 1, Ended: true, Conclusion: "failure", Head: "c1"},
+		"completed,success,2,c1\n": {Attempt: 2, Ended: true, Conclusion: "success", Head: "c1"},
+		"completed,,1,\n":          {Attempt: 1, Ended: true, Conclusion: "unknown"},
+		"in_progress,,2,c1\n":      {Attempt: 2, Head: "c1"},
+		"queued,,1,c1\n":           {Attempt: 1, Head: "c1"},
 	} {
 		if got, err := parseRun(out); err != nil || got != want {
 			t.Errorf("parseRun(%q) = %+v, %v, want %+v", out, got, err, want)
 		}
 	}
-	for _, out := range []string{"", "completed,failure", "completed,failure,0", ",,1", "{\"message\":\"Not Found\"}"} {
+	for _, out := range []string{"", "completed,failure", "completed,failure,1", "completed,failure,0,c1", ",,1,c1", "{\"message\":\"Not Found\"}"} {
 		if _, err := parseRun(out); !errors.Is(err, errRunAnswer) {
 			t.Errorf("parseRun(%q): %v", out, err)
 		}

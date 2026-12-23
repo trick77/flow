@@ -81,6 +81,16 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
   with a guard socket (orchestrators, spec sessions) carry the hook; every other command never asks. A spec session's
   host lets every merge through at once (no review or gate in its course): its spec guard refuses them.
+- The deploy hook asks the host too (`deploy_check` with target and `version`, answer `{deploy: {released}}`), in
+  every session with the deploy tool and a release step (its own `deploySocket`, no guard needed): whether it deploys
+  a release this session made. All of it has to hold: a command of the session dispatched the run and printed no
+  other run's address, no merge came after it, the target's image (as the last `deploy_status` list named it) is
+  `ghcr.io/<owner>/<repo>` of the run's repository (`Fold.OwnReleases`; not a `-suffix` image, which may be another
+  repository's), and, read at that moment, the run succeeded and the version's tag is the only version tag on the
+  commit it ran on.
+  Never from the release step or its `version`: a tag that holds the merge closes the step while the run still builds
+  or after it failed, and may be another session's. A `gh release create` or a pushed tag has no run to ask, so it is
+  not covered. It opens a door and closes none, so a failure answers no.
 - Spec session, two more hooks with the spec guard (`specSession`; off where it is off, a forked build too), both
   rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, no payload,
   answer `{plan: {checked}}`): whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
