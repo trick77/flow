@@ -207,9 +207,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   group (the spec sessions, reviewers without a line) at the plan, since one conversation writes mock and plan and
   its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it on a Plan
   row before the approval; the view's costs are the cost popover's, one reading for both. A build step's cost is its
-  runs plus the orchestrator's own model calls that began while it ran, in the breakdown's time, or before it in the
-  same turn; the rest is "Orchestrating". Why: every finished step must say what it cost (owner's rule). A step with no
-  known cost (a turn without measured calls) shows none. A started session links to the one that started it.
+  runs' alone; the orchestrator's own model calls, in and between the steps, are all in "Orchestrating" at the foot, and
+  a step the orchestrator does itself (Gate, Merge, the Breakdown) shows no model and no cost. Why: the owner wants the
+  orchestrator's cost in one place only (owner: "'orchestrator' soll dort gar nie erscheinen"). A step with no known
+  cost shows none. A started session links to the one that started it.
   The sidebar row of a steered course says the station and the step it stands at, its wait on the owner as a wait.
 - While a turn runs, the factory view and the cost popover show an estimate (≈): the turn's calls measured so far at
   list rate (`open`; `docs/lifecycles.md`, Session usage), each at the row its measured cost lands on at the turn's

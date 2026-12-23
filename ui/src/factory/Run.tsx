@@ -332,20 +332,6 @@ function RunRow({
   );
 }
 
-// OwnRow is the orchestrator's own share of a step that has runs: with it the
-// rows add up to the step's amount.
-function OwnRow({ own, model }: { own: Money; model: string | undefined }) {
-  const { t } = useTranslation("factory");
-  return (
-    <li className="kid run">
-      <div className="tl-line">
-        <div className="tl-step">{t("orchestrator")}</div>
-        <Figures model={model} cost={moneyText(own)} />
-      </div>
-    </li>
-  );
-}
-
 // useFact is what a step's row says under its name. asked: the decision row
 // after it waits on the owner.
 function useFact(
@@ -550,7 +536,6 @@ function StepRow({
   live,
   newest,
   word,
-  orchestrator,
   catalog,
 }: {
   course: Course | undefined;
@@ -564,8 +549,6 @@ function StepRow({
   // No run of another step began after the last thing in this one.
   newest: boolean;
   word: ReactNode;
-  // The orchestrator's model by name, for its own share of a step.
-  orchestrator: string | undefined;
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("course");
@@ -704,9 +687,6 @@ function StepRow({
           >
             <summary className="tl-line">{line}</summary>
             <ul className="subs">
-              {st.own && st.runs.length > 0 && (
-                <OwnRow own={st.own} model={orchestrator} />
-              )}
               {st.passes.map((p) => (
                 <PassRow
                   key={`p${p.n}`}
@@ -858,7 +838,6 @@ export function Run({
                 (lastIn(st) > -Infinity && lastIn(st) >= lastRun.at)
               }
               word={st.key === wordAt ? word : undefined}
-              orchestrator={orchestrationModel}
               catalog={catalog}
             />
           ),

@@ -30,7 +30,8 @@ export const factory = {
   // More work a message handed to a unit's session.
   followUp: "Follow-up by message",
   orchestrating: "Orchestrating",
-  orchestratingHint: "Coordination and your requests, outside the steps",
+  orchestratingHint:
+    "The orchestrator's own work in and between the steps, and your requests",
   // A mock's cost is in the plan's amount.
   costIn: "cost in {{step}}",
   total: "Total",
