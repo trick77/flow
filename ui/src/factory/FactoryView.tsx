@@ -175,6 +175,7 @@ export function FactoryView({
                 run={run}
                 here={here}
                 waitKey={waitKey}
+                why={now?.why}
                 working={status.tone === "run"}
                 word={
                   latest.you || latest.said || cards ? (

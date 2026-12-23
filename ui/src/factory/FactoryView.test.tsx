@@ -1307,6 +1307,22 @@ describe("FactoryView", () => {
       expect(word().closest("li")).toBe(stepRow("Merge"));
     });
 
+    it("waits at the merge itself for anything but the go", () => {
+      const at = (why: "approval" | "refused", state: CourseStep["state"]) =>
+        shown(build(state), ended, {
+          mode: "you",
+          why,
+          step: step("merge", state),
+        });
+      const { rerender } = render(at("approval", "pending"));
+      for (const next of [undefined, at("refused", "refused")]) {
+        if (next) rerender(next);
+        expect(stepRow("Your go")).toHaveClass("coming");
+        expect(stepRow("Merge")).toHaveClass("you");
+        expect(word().closest("li")).toBe(stepRow("Merge"));
+      }
+    });
+
     it("C: shipped, the go stays before the merge", () => {
       const s = build("done", {
         decisions: [{ kind: "go", at: at(10, 52), through: "deploy" }],

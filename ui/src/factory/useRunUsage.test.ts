@@ -124,7 +124,6 @@ describe("useRunUsage", () => {
       });
       expect(result.current.usage?.totals.costUsd).toBe(1);
       expect(calls()).toBe(1);
-      expect(vi.getTimerCount()).toBe(0);
 
       // A child that is new and not working does not trigger a read.
       rerender({ started: [...working, child("c2", "idle")] });
@@ -222,6 +221,32 @@ describe("useRunUsage", () => {
       expect(vi.getTimerCount()).toBe(1);
       unmount();
       expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("reads every 30 s while only a started session works, no longer", async () => {
+      const { rerender } = renderHook(
+        ({ started }: { started: SessionSummary[] }) =>
+          useRunUsage("s1", 0, false, started, { working: false }),
+        { initialProps: { started: [child("c1", "working")] } },
+      );
+      await pass(0);
+      expect(calls()).toBe(1);
+      await pass(30_000);
+      expect(calls()).toBe(2);
+      // A new list does not start the wait anew.
+      await pass(20_000);
+      rerender({ started: [child("c1", "working"), child("c2", "idle")] });
+      await pass(10_000);
+      expect(calls()).toBe(3);
+
+      // Its end reads once and retries, then nothing.
+      rerender({ started: [child("c1", "idle"), child("c2", "idle")] });
+      await pass(4500);
+      const after = calls();
+      expect(after).toBeGreaterThan(3);
+      expect(vi.getTimerCount()).toBe(0);
+      await pass(60_000);
+      expect(calls()).toBe(after);
     });
 
     it("keeps the last figures when such a read fails", async () => {

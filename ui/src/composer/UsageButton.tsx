@@ -251,11 +251,12 @@ function UsageView({
   const counted = others(usage);
   // The first turn, running: its estimate is a figure already.
   const nothing = usage.totals.turns === 0 && money(usage).total === undefined;
+  const estimate = usage.open?.costUsd !== undefined;
   if (nothing && counted.length === 0) {
     return (
       <>
         {work ? (
-          <Running work={work} startedAt={turn.startedAt}>
+          <Running work={work} startedAt={turn.startedAt} estimate={estimate}>
             {hints}
           </Running>
         ) : (
@@ -268,7 +269,9 @@ function UsageView({
       </>
     );
   }
-  const running = work && <Running work={work} startedAt={turn.startedAt} />;
+  const running = work && (
+    <Running work={work} startedAt={turn.startedAt} estimate={estimate} />
+  );
 
   const rows = modelRows(usage);
   const row = rows.find((r) => rowKey(r) === picked);
@@ -328,16 +331,18 @@ export function Hint({
   );
 }
 
-// Running: the open turn's work so far. Its cost is an estimate, in the
-// figures around it, until its end reports it; the tokens are its subagents'
-// alone, a lower bound.
+// Running: the open turn's work so far. Its cost comes with its end; until
+// then the figures around it hold an estimate, if there is one (estimate). The
+// tokens are its subagents' alone, a lower bound.
 function Running({
   work,
   startedAt,
+  estimate,
   children,
 }: {
   work: TurnWork;
   startedAt?: string;
+  estimate: boolean;
   children?: ReactNode;
 }) {
   const { t } = useTranslation("composer");
@@ -361,7 +366,7 @@ function Running({
         )}
       </div>
       <Hint icon="info" calm>
-        {t("usageRunningTurn")}
+        {t(estimate ? "usageRunningEstimate" : "usageRunningTurn")}
       </Hint>
       {children}
     </section>

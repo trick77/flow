@@ -30,6 +30,13 @@ func (r *rig) observe(t *testing.T, id string, parent *string, turn string, seq 
 	}
 }
 
+// launch starts a subagent call in the session's turn t1.
+func (r *rig) launch(t *testing.T, id string, parent *string, seq int64, tool string) {
+	t.Helper()
+	r.observe(t, id, parent, "t1", seq, event.KindToolStarted,
+		event.ToolStarted{ToolID: tool, Name: "Agent", Kind: event.ToolKindSubagent})
+}
+
 // pricedModel is a Claude release llmwire prices, with its rate.
 func pricedModel(t *testing.T) (string, *llmwire.CostBlock) {
 	t.Helper()
@@ -61,12 +68,14 @@ func TestUsage_open(t *testing.T) {
 	model, c := pricedModel(t)
 	const m = 1_000_000
 	at := func(s int) time.Time { return t0.Add(time.Duration(s) * time.Second) }
-	r.observe(t, "s1", nil, "t1", 2, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
+	r.launch(t, "s1", nil, 1, "sub-1")
+	r.launch(t, "s1", nil, 2, "sub-2")
+	r.observe(t, "s1", nil, "t1", 3, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
 		{At: at(5), Model: model, OutputTokens: m},
 		{At: at(6), Model: model, ParentTool: "sub-1", InputTokens: m},
 		{At: at(7), Model: noRate, ParentTool: "sub-2", InputTokens: m},
 	}})
-	r.observe(t, "s1", nil, "t1", 3, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
+	r.observe(t, "s1", nil, "t1", 4, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
 		{At: at(1), Model: model, InputTokens: m, CacheReadTokens: 2 * m, CacheWriteTokens: 3 * m, CacheWrite1hTokens: m},
 		{At: at(8), Model: model, ParentTool: "sub-1", InputTokens: 2 * m},
 		{At: at(9), Model: noRate, InputTokens: m},
@@ -101,7 +110,7 @@ func TestUsage_open(t *testing.T) {
 	same(t, "model without a rate", o.Models[1], apitypes.UsageOpenModel{Provider: "claude", Model: noRate})
 	same(t, "totals while it runs", u.Totals, apitypes.UsageTotals{})
 
-	r.observe(t, "s1", nil, "t1", 4, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+	r.observe(t, "s1", nil, "t1", 5, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
 		DurationMs: 1000, CostUSD: usd(0.5)})
 	want := apitypes.UsageTotals{Turns: 1, DurationMs: 1000, CostUSD: usd(0.5)}
 	for _, when := range []string{"ended", "late work"} {
@@ -110,7 +119,7 @@ func TestUsage_open(t *testing.T) {
 			t.Errorf("%s: open %+v, want none", when, u.Open)
 		}
 		same(t, when+": totals", u.Totals, want)
-		r.observe(t, "s1", nil, "t1", 5, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
+		r.observe(t, "s1", nil, "t1", 6, event.KindTurnWork, event.TurnWorkAdded{Work: []event.TurnWork{
 			{At: at(10), Model: model, InputTokens: m}}})
 	}
 }
@@ -184,4 +193,81 @@ func TestUsage_openOfOthers(t *testing.T) {
 		t.Fatalf("linked of the spec: %+v", linked)
 	}
 	check("the build's started", linked[1:], "ended", "child")
+}
+
+// Work under a call that launched no subagent, a forked skill, is the main thread's own, as the ended turn counts it;
+// a subagent still running is one, in a started session too.
+func TestUsage_openForkedSkill(t *testing.T) {
+	r := newRig(t)
+	model, c := pricedModel(t)
+	parent := "s1"
+	work := event.TurnWorkAdded{Work: []event.TurnWork{
+		{At: t0, Model: model, ParentTool: "skill", InputTokens: 1_000_000},
+		{At: t0, Model: model, ParentTool: "sub", InputTokens: 2_000_000},
+	}}
+	r.session(t, "s1", "claude", "api_key")
+	r.session(t, "child", "claude", "api_key")
+	// Another session's call of the same id says nothing here.
+	r.session(t, "other", "claude", "api_key")
+	r.launch(t, "other", nil, 1, "skill")
+	for id, of := range map[string]*string{"s1": nil, "child": &parent} {
+		r.observe(t, id, of, "t1", 1, event.KindToolStarted,
+			event.ToolStarted{ToolID: "skill", Name: "Skill", Kind: event.ToolKindOther})
+		r.launch(t, id, of, 2, "sub")
+		r.observe(t, id, of, "t1", 3, event.KindTurnWork, work)
+	}
+	in := float64(*c.Input) / 1e9
+	check := func(what string, o *apitypes.UsageOpen) {
+		t.Helper()
+		if o == nil || len(o.Own) != 1 || len(o.Subagents) != 1 || o.Subagents[0].ToolID != "sub" {
+			t.Fatalf("%s: open %+v", what, o)
+		}
+		nearUSD(t, what+": own", o.Own[0].CostUSD, in)
+		nearUSD(t, what+": subagent", o.Subagents[0].CostUSD, 2*in)
+	}
+	u := r.get(t, "s1")
+	check("own session", u.Open)
+	if len(u.Started) != 1 {
+		t.Fatalf("started %+v", u.Started)
+	}
+	check("started", u.Started[0].Open)
+}
+
+// An archived session's cut-off turn is no running one: neither it, nor its parent, nor its group shows open work.
+func TestUsage_openArchived(t *testing.T) {
+	r := newRig(t)
+	for _, id := range []string{"build", "spec", "first", "ended"} {
+		r.session(t, id, "claude", "api_key")
+	}
+	r.exec(t, `UPDATE sessions SET kind = 'spec' WHERE id = 'spec'`)
+	r.exec(t, `UPDATE sessions SET spec_id = 'spec' WHERE id = 'build'`)
+	model, _ := pricedModel(t)
+	build := "build"
+	for id, parent := range map[string]*string{"spec": nil, "ended": &build} {
+		r.turn(t, metering.Turn{SessionID: id, ParentSessionID: parent, Seq: 1, Turn: "t0", Provider: "claude",
+			CostUSD: usd(1)})
+	}
+	work := event.TurnWorkAdded{Work: []event.TurnWork{{At: t0, Model: model, InputTokens: 1_000_000}}}
+	for id, parent := range map[string]*string{"spec": nil, "first": &build, "ended": &build} {
+		r.observe(t, id, parent, "t1", 2, event.KindTurnWork, work)
+	}
+	if u := r.get(t, "build"); len(u.Started) != 2 || len(u.Linked) != 1 || u.Linked[0].Open == nil {
+		t.Fatalf("before: started %+v, linked %+v", u.Started, u.Linked)
+	}
+	r.exec(t, `UPDATE sessions SET archived_at = '2026-12-02T00:00:00.000Z' WHERE id != 'build'`)
+
+	u := r.get(t, "build")
+	// The one never past its first turn is not listed.
+	if len(u.Started) != 1 || u.Started[0].SessionID != "ended" || len(u.Linked) != 1 {
+		t.Fatalf("started %+v, linked %+v", u.Started, u.Linked)
+	}
+	for _, s := range append(u.Started, u.Linked...) {
+		if !s.Archived || s.Open != nil {
+			t.Errorf("%s: archived %v, open %+v", s.SessionID, s.Archived, s.Open)
+		}
+		same(t, s.SessionID+": cost", s.Totals.CostUSD, usd(1))
+	}
+	if own := r.get(t, "spec"); own.Open != nil {
+		t.Errorf("its own usage: open %+v", own.Open)
+	}
 }

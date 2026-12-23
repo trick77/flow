@@ -8,7 +8,14 @@ import type {
   Provider,
 } from "../api/types.gen";
 import { modelLabel, releaseLabel } from "../composer/catalog";
-import { covered, isGoStep, summary, timeOf, unitLabel } from "../course/model";
+import {
+  covered,
+  isGoStep,
+  summary,
+  timeOf,
+  unitLabel,
+  type Now,
+} from "../course/model";
 import { useStepName } from "../course/Marks";
 import {
   calendarDay,
@@ -740,6 +747,7 @@ export function Run({
   run,
   here,
   waitKey,
+  why,
   working = false,
   word,
   hold = false,
@@ -749,7 +757,9 @@ export function Run({
   run: RunModel;
   // The key of the step the run stands at.
   here?: string;
+  // The key of the step it waits on the owner at, and what for.
   waitKey?: string;
+  why?: Now["why"];
   // The run works, as the status pill says: something here pulses with it.
   working?: boolean;
   // The orchestrator's latest word (Word).
@@ -762,7 +772,7 @@ export function Run({
   const { t } = useTranslation("factory");
   const { t: tc } = useTranslation("course");
   const orchestrationModel = modelName(catalog, run.orchestrating.model);
-  const waitAt = waitRow(run.steps, waitKey);
+  const waitAt = waitRow(run.steps, waitKey, why);
   const wordNow = wordKey(run.steps, here, waitAt);
   const [heldAt, setHeldAt] = useState(wordNow);
   const stay =

@@ -32,7 +32,8 @@ type Ledger interface {
 	// TurnWork are the measured model calls of the session's turns, by seq and idx.
 	TurnWork(ctx context.Context, sessionID string) ([]metering.TurnWork, error)
 	// OpenWork are the measured model calls of the session's running turn, by seq and idx. Read it after the turns: a
-	// turn that ends in between is then missing from one answer instead of counted twice.
+	// turn that ends in between is then missing from one answer instead of counted twice. ParentTool is empty for a call
+	// that launched no subagent too.
 	OpenWork(ctx context.Context, sessionID string) ([]metering.OpenWork, error)
 	// StartedOpenWork is OpenWork of the sessions parentID started, by session, seq and idx.
 	StartedOpenWork(ctx context.Context, parentID string) ([]metering.OpenWork, error)
@@ -159,6 +160,9 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 	startedOpen, err := a.Ledger.StartedOpenWork(ctx, se.ID)
 	if err != nil {
 		return none, err
+	}
+	if se.ArchivedAt != nil {
+		open = nil // a turn cut off with its sandbox: nothing runs, its rows wait for an end that never comes
 	}
 	started, err := a.started(ctx, startedTurns, startedModels, startedOpen)
 	if err != nil {
@@ -329,7 +333,8 @@ func dropUnpriced(turns []metering.Turn, models []metering.TurnModel) (partial m
 }
 
 // started lists the sessions a session started as the ledger knows them (StartedTurns, StartedTurnModels,
-// StartedOpenWork): one whose row is gone still counts, one in its first turn is listed by its open work.
+// StartedOpenWork): one whose row is gone still counts, one in its first turn is listed by its open work. An archived
+// one runs nothing: its open work, of a turn cut off with its sandbox, neither counts nor lists it.
 func (a *API) started(ctx context.Context, turns []metering.Turn, models []metering.TurnModel,
 	open []metering.OpenWork) ([]apitypes.UsageStarted, error) {
 	partial := dropUnpriced(turns, models)
@@ -373,7 +378,12 @@ func (a *API) started(ctx context.Context, turns []metering.Turn, models []meter
 		case len(own) == 0:
 			continue // deleted since the read, and its open work with it
 		}
-		u.Open = openOf(openOn[id], u.Provider)
+		if u.Archived && len(own) == 0 {
+			continue
+		}
+		if !u.Archived {
+			u.Open = openOf(openOn[id], u.Provider)
+		}
 		out = append(out, u)
 	}
 	slices.SortFunc(out, func(x, y apitypes.UsageStarted) int {

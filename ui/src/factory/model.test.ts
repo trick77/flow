@@ -1598,7 +1598,7 @@ describe("runModel own calls", () => {
   it("books each at the step it worked for, the rest to the orchestrating", () => {
     const m = build(course(), calls());
     const booked = Object.fromEntries(
-      m.steps.map((s) => [s.key, [s.own?.usd, s.cost?.usd]]),
+      stepsOf(m).map((s) => [s.key, [s.own?.usd, s.cost?.usd]]),
     );
     const near = (n: number) => expect.closeTo(n, 10);
     expect(booked).toEqual({
@@ -2080,9 +2080,102 @@ describe("runModel the running turn", () => {
       { name: "implementer", model: "impl-model" },
     ];
     const estimate = (usd: number) => ({ usd, atLeast: false, estimate: true });
-    expect(roleCosts(usage, roles, new Map([["a", "implementer"]]))).toEqual({
+    const kinds = new Map([["a", { agentType: "implementer" }]]);
+    expect(roleCosts(usage, roles, kinds)).toEqual({
       roles: [estimate(1.25), estimate(0.5)],
       other: estimate(0.25),
+    });
+  });
+
+  describe("with a background call", () => {
+    // The unit "impl", and a review placed by its start.
+    const calls: LiveAgent[] = [
+      {
+        toolId: "impl",
+        agentType: "implementer",
+        startedAt: T("13:10"),
+        background: true,
+      },
+      {
+        toolId: "rev",
+        agentType: "code-reviewer",
+        startedAt: T("13:23"),
+        background: true,
+      },
+    ];
+    const during = usageOf({
+      totals: totals({ turns: 0 }),
+      open: {
+        own: [],
+        subagents: [
+          { toolId: "impl", costUsd: 3 },
+          { toolId: "rev", costUsd: 1 },
+        ],
+        models: [],
+        costUsd: 4,
+      },
+    });
+    const after = usageOf({
+      totals: totals({ costUsd: 4 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 4,
+          own: [],
+          subagents: calls.map((a) =>
+            subagent({
+              toolId: a.toolId,
+              agentType: a.agentType,
+              startedAt: a.startedAt,
+              background: true,
+            }),
+          ),
+        }),
+      ],
+    });
+    const show = (
+      usage: SessionUsage,
+      live: LiveAgent[],
+      ended: EndedAgent[] = [],
+    ) =>
+      runModel(
+        ses({ id: "orch", role: "orchestrator", status: "working", course }),
+        [],
+        usage,
+        new Map(live.map((a) => [a.toolId, a])),
+        NOW,
+        new Map(ended.map((a) => [a.toolId, a])),
+      );
+    const over = calls.map((a): EndedAgent => ({ ...a, state: "done" }));
+
+    it.each([
+      ["while it runs", show(during, calls), true],
+      ["once it ended", show(during, [], over), true],
+      ["after the turn", show(after, [], over), false],
+      [
+        "in the turn after its own",
+        show({ ...after, open: during.open }, []),
+        true,
+      ],
+    ])("leaves its share in the orchestrating %s", (_, m, estimate) => {
+      expect(costs(m)).toEqual([]);
+      expect(m.orchestrating.cost?.usd).toBe(m.total?.usd);
+      expect(m.orchestrating.cost?.estimate ?? false).toBe(estimate);
+    });
+
+    it("leaves it with the orchestrator's role, before and after the end", () => {
+      const roles = [
+        { name: "orchestrator", model: "orch-model" },
+        { name: "implementer", model: "impl-model" },
+      ];
+      const kinds = new Map(calls.map((a) => [a.toolId, a]));
+      const bound = { usd: 4, atLeast: false, atMost: true };
+      expect(roleCosts(during, roles, kinds)).toEqual({
+        roles: [{ ...bound, estimate: true }, undefined],
+      });
+      expect(roleCosts(after, roles, kinds)).toEqual({
+        roles: [bound, undefined],
+      });
     });
   });
 });
@@ -2119,7 +2212,8 @@ describe("runModel the owner's decisions", () => {
   it("keeps a go before the merge it carried, once all is done too", () => {
     const decisions = [go(T("13:05"))];
     const at = ["gate", "decision:go:0", "merge", "release"];
-    expect(keys(ship("pending", "pending", { decisions }))).toEqual(at);
+    const inForce = { decisions, go: { through: "release" as const } };
+    expect(keys(ship("pending", "pending", inForce))).toEqual(at);
     const done = rows(ship("done", "done", { decisions }));
     expect(done.map((l) => l.key)).toEqual(at);
     expect(done[1]).toMatchObject({
@@ -2151,6 +2245,7 @@ describe("runModel the owner's decisions", () => {
     const course: Course = {
       steps,
       decisions: [go(T("13:05"), { repo: "o/b" })],
+      go: { through: "release", repo: "o/b" },
     };
     expect(keys(course)).toEqual([
       // The other one still wants its own.
@@ -2167,31 +2262,47 @@ describe("runModel the owner's decisions", () => {
       decisions: [{ kind: "override", at: T("13:09"), missing }],
     });
     const lines = rows(course);
+    // The release still wants its go.
     expect(lines.map((l) => l.key)).toEqual([
       "gate",
       "decision:override:0",
       "merge",
+      "decision:go:0",
       "release",
     ]);
     expect(lines[1]).toMatchObject({
       at: T("13:09"),
       decision: { kind: "override", missing },
     });
+    expect(waitRow(lines, "release", "stopped")).toBe("decision:go:0");
   });
 
   it("wants no go for a merge let through, still for another repository's", () => {
     const override = { kind: "override" as const, at: T("13:09") };
-    const lines = rows(ship("pending", "pending", { decisions: [override] }));
+    const decisions = [override];
+    const lines = rows(ship("overridden", "pending", { decisions }));
     expect(lines.map((l) => l.key)).toEqual([
       "gate",
       "decision:override:0",
       "merge",
+      "decision:go:0",
       "release",
     ]);
-    expect(waitRow(lines, "merge")).toBe("merge");
+    expect(waitRow(lines, "merge", "stopped")).toBe("merge");
+    // HEAD moved: what was let through is no more.
+    expect(keys(ship("refused", "pending", { decisions }))).toEqual([
+      "gate",
+      "decision:override:0",
+      "decision:go:0",
+      "merge",
+      "release",
+    ]);
     expect(
       keys({
-        steps: ["o/a", "o/b"].map((repo) => step("merge", "pending", { repo })),
+        steps: [
+          step("merge", "overridden", { repo: "o/a" }),
+          step("merge", "pending", { repo: "o/b" }),
+        ],
         decisions: [{ ...override, repo: "o/a" }],
       }),
     ).toEqual([
@@ -2212,10 +2323,51 @@ describe("runModel the owner's decisions", () => {
     ]);
     expect(lines[1].decision?.given).toBe(false);
     expect(lines[1].at).toBeUndefined();
-    expect(waitRow(lines, "merge")).toBe("decision:go:0");
+    expect(waitRow(lines, "merge", "stopped")).toBe("decision:go:0");
     // It waits for something else there.
-    expect(waitRow(lines, "gate")).toBe("gate");
-    expect(waitRow(lines, undefined)).toBeUndefined();
+    expect(waitRow(lines, "gate", "stopped")).toBe("gate");
+    for (const why of ["approval", "question", "child", "plan"] as const)
+      expect(waitRow(lines, "merge", why)).toBe("merge");
+    expect(waitRow(lines, undefined, "stopped")).toBeUndefined();
+    // Refused, it is not the go that is missing.
+    const refused = rows(ship("refused", "pending"));
+    expect(waitRow(refused, "merge", "refused")).toBe("merge");
+    expect(waitRow(refused, "merge", "stopped")).toBe("merge");
+  });
+
+  it("wants a new go once the last one ended without the merge", () => {
+    const decisions = [go(T("13:05"))];
+    const lines = rows(ship("pending", "pending", { decisions }));
+    expect(lines.map((l) => l.key)).toEqual([
+      "gate",
+      "decision:go:0",
+      "decision:go:1",
+      "merge",
+      "release",
+    ]);
+    expect(lines.map((l) => l.decision?.given)).toEqual([
+      undefined,
+      true,
+      false,
+      undefined,
+      undefined,
+    ]);
+    expect(waitRow(lines, "merge", "stopped")).toBe("decision:go:1");
+  });
+
+  it("wants the next go where the one in force stops", () => {
+    const through = "merge" as const;
+    const given = { decisions: [go(T("13:05"), { through })], go: { through } };
+    const at = ["gate", "decision:go:0", "merge", "decision:go:1", "release"];
+    expect(keys(ship("pending", "pending", given))).toEqual(at);
+    expect(keys(ship("running", "pending", given))).toEqual(at);
+  });
+
+  it("wants none for a release its CI cuts", () => {
+    const course = ship("done", "pending");
+    course.steps[2].selfRelease = true;
+    expect(keys(course)).toEqual(["gate", "merge", "release"]);
+    expect(keys(ship("done", "ci"))).toEqual(["gate", "merge", "release"]);
   });
 
   it("says nothing of a merge done without a word", () => {
@@ -2257,10 +2409,15 @@ describe("runModel the owner's decisions", () => {
       undefined,
       false,
     ]);
-    expect(waitRow(open, "mock_review")).toBe("decision:mock:mock_review");
-    expect(waitRow(open, "plan")).toBe("decision:plan:plan");
+    const look = "decision:mock:mock_review";
+    expect(waitRow(open, "mock_review", "stopped")).toBe(look);
+    expect(waitRow(open, "mock_review", "question")).toBe(look);
+    expect(waitRow(open, "plan", "plan")).toBe("decision:plan:plan");
+    // A question while it is planned.
+    expect(waitRow(open, "plan", "question")).toBe("plan");
     // None was proposed: nothing to approve.
-    expect(waitRow(rows(course("done", "pending")), "plan")).toBe("plan");
+    const planless = rows(course("done", "pending"));
+    expect(waitRow(planless, "plan", "plan")).toBe("plan");
     // A round without a plan.
     expect(keys({ steps: [step("plan", "none")] })).toEqual(["plan"]);
   });
@@ -2465,6 +2622,7 @@ describe("endedAgents", () => {
             },
           }),
           row("bg-runs", { task }),
+          row("launched", { background: true }),
           row("runs", { finished: undefined }),
           row("nested", { nested: true }),
           row("bash", { kind: "bash" }),
@@ -2476,6 +2634,7 @@ describe("endedAgents", () => {
       { ...agent, toolId: "fg", state: "done", ms: 2000 },
       { ...agent, toolId: "failed", state: "failed" },
       { ...agent, toolId: "bg", state: "done", ms: 90_000 },
+      { ...agent, toolId: "launched", state: "done", background: true },
     ]);
   });
 });

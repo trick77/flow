@@ -20,6 +20,7 @@ import { costOf, modelRows, money, others } from "../composer/usage";
 import {
   checkPass,
   offState,
+  ownersStep,
   planVersion,
   releaseOf,
   shownSteps,
@@ -27,6 +28,7 @@ import {
   took,
   unitCount,
   unitsOf,
+  type Now,
 } from "../course/model";
 import { startedLines } from "../sidebar/group";
 import type { Folded, TimelineItem, ToolRow } from "../timeline/fold";
@@ -76,6 +78,8 @@ export interface LiveAgent {
   agentType?: string;
   startedAt?: string;
   tokens?: number;
+  // Launched to run on by itself: the ledger gives such a call no share.
+  background?: true;
 }
 
 // EndedAgent is a subagent tool row of the stream that ended.
@@ -109,7 +113,8 @@ export interface PassLine {
 
 // Decision is a fixed decision of the owner's: the word on a mock, a plan's
 // approval, a go, a merge let through. One not given is waited on while the
-// run waits at one of its steps (waitRow), else still to come.
+// run waits at one of its steps for that very word (waitRow), else still to
+// come.
 export interface Decision {
   kind: "mock" | "plan" | "go" | "override";
   given: boolean;
@@ -848,11 +853,11 @@ export interface RoleCosts {
 // nested agent, whose calls are in the top-level call's share. Undefined where
 // the ledger knows nothing of a role. The running turn counts as far as it is
 // priced; kinds are its subagent calls' (agentKinds), one without falls under
-// other.
+// other. A background one of it has no share, as once the turn has ended.
 export function roleCosts(
   usage: SessionUsage | undefined,
   roles: readonly CostRole[],
-  kinds?: ReadonlyMap<string, string>,
+  kinds?: ReadonlyMap<string, AgentKind>,
 ): RoleCosts {
   if (!usage) return { roles: roles.map(() => undefined) };
   const calls = (usage.turns ?? []).flatMap((t) =>
@@ -874,8 +879,17 @@ export function roleCosts(
   };
   const isSpec = (s: UsageStarted) =>
     s.link === "spec" || s.link === "revision";
-  const running = (usage.open?.subagents ?? []).filter(
-    (sa) => sa.costUsd !== undefined,
+  const booked = ledgerBackground(usage);
+  const inTurn = usage.open?.subagents ?? [];
+  // Launched in this turn: an earlier turn's is among calls.
+  const launched = inTurn.filter(
+    (sa) => kinds?.get(sa.toolId)?.background && !booked.has(sa.toolId),
+  );
+  const running = inTurn.filter(
+    (sa) =>
+      sa.costUsd !== undefined &&
+      !launched.includes(sa) &&
+      !booked.has(sa.toolId),
   );
   const parts: {
     at: number;
@@ -889,10 +903,14 @@ export function roleCosts(
       atLeast: sa.costUsd === undefined,
     })),
     ...running.map((sa) => ({
-      at: indexOf(kinds?.get(sa.toolId)),
+      at: indexOf(kinds?.get(sa.toolId)?.agentType),
       usd: sa.costUsd,
       atLeast: false,
       estimate: true,
+    })),
+    ...launched.map((sa) => ({
+      at: indexOf(kinds?.get(sa.toolId)?.agentType),
+      atLeast: true,
     })),
     ...others(usage)
       .filter((s) => !isSpec(s))
@@ -918,7 +936,8 @@ export function roleCosts(
   const orchestrator = (): Money | undefined => {
     const all = sessionCost(usage);
     if (all === undefined) return undefined;
-    const atMost = calls.some((sa) => sa.costUsd === undefined);
+    const atMost =
+      launched.length > 0 || calls.some((sa) => sa.costUsd === undefined);
     // Bounded on neither side: no figure at all.
     if (all.atLeast && atMost) return undefined;
     return {
@@ -966,12 +985,26 @@ function* subagentTools(folded: Pick<Folded, "items">): Generator<ToolRow> {
   }
 }
 
+// AgentKind is what a subagent call asked for.
+export type AgentKind = Pick<LiveAgent, "agentType" | "background">;
+
 // agentKinds are the log's subagent calls' kinds, ended ones too.
-export function agentKinds(folded: Pick<Folded, "items">): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const { toolId, agentType } of subagentTools(folded))
-    if (agentType) out.set(toolId, agentType);
+export function agentKinds(
+  folded: Pick<Folded, "items">,
+): Map<string, AgentKind> {
+  const out = new Map<string, AgentKind>();
+  for (const tool of subagentTools(folded)) out.set(tool.toolId, agentOf(tool));
   return out;
+}
+
+// ledgerBackground are the ended turns' background calls: one may run on into
+// the running turn.
+function ledgerBackground(usage: SessionUsage | undefined): Set<string> {
+  return new Set(
+    (usage?.turns ?? []).flatMap((t) =>
+      t.subagents.flatMap((sa) => (sa.background ? [sa.toolId] : [])),
+    ),
+  );
 }
 
 // agentEnded: a background call returns at once while its task runs on: the
@@ -981,6 +1014,8 @@ const agentEnded = ({ task, finished }: ToolRow): boolean =>
   task !== undefined ? task.status !== undefined : finished !== undefined;
 
 // agentOf is what the stream knows of a subagent call: its kind and start.
+// background is the call's own, as the ledger reads it, not its task's: a call
+// sent to the background while it ran keeps its share.
 function agentOf(tool: ToolRow): LiveAgent {
   const startedAt = tool.startedAt ?? tool.task?.startedAt;
   return {
@@ -988,6 +1023,7 @@ function agentOf(tool: ToolRow): LiveAgent {
     ...(tool.agentType !== undefined &&
       tool.agentType !== "" && { agentType: tool.agentType }),
     ...(startedAt !== undefined && { startedAt }),
+    ...(tool.background && { background: true as const }),
   };
 }
 
@@ -1223,15 +1259,28 @@ export const mockDecision = (
 const GO: readonly CourseStepId[] = ["merge", "release", "deploy"];
 
 // goCovers: the go reaches the step. One without a repository is for each.
-const goCovers = (d: CourseOwnerDecision, s: CourseStep) =>
+const goCovers = (
+  d: Pick<CourseOwnerDecision, "through" | "repo">,
+  s: CourseStep,
+) =>
   GO.indexOf(s.id) <= GO.indexOf(d.through ?? "merge") &&
   (d.repo === undefined || s.repo === undefined || s.repo === d.repo);
+
+// wantsGo: the step is still to come on a go not given yet: the one in force
+// (c.go) does not reach it; one that ended carries nothing. None is wanted for
+// a merge let through while that holds, for a step under way, nor for a
+// release the repository's CI cuts.
+const wantsGo = (c: Course, s: CourseStep) =>
+  !["done", "running", "ci", "overridden"].includes(s.state) &&
+  !offState(s.state) &&
+  !(s.id === "release" && s.selfRelease) &&
+  !(c.go && goCovers(c.go, s));
 
 // withDecisions puts the owner's decisions between the steps: the word on a
 // mock in place of its review, a plan's approval after it (a build from a
 // spec has it in its planning, withPlanning), each go before the first step
 // it carried, each merge let through before that merge, and the go still to
-// give before the merge that wants one.
+// give before the first step that wants one.
 function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
   const fromSpec = c.steps.some((s) => s.id === "spec");
   const out = lines.flatMap((l) => {
@@ -1297,24 +1346,20 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
       );
     }
   }
-  const open = ship.find(
-    ({ step: s }) =>
-      s.id === "merge" &&
-      s.state !== "done" &&
-      !offState(s.state) &&
-      // An override lets its merge through as a go through the merge does.
-      !given.some((d) => goCovers(d, s)),
-  );
-  if (open)
+  const wanting = ship.filter((l) => wantsGo(c, l.step));
+  if (wanting.length > 0)
     put(
-      open,
+      wanting[0],
       // Its key is the next go's: once given, the row is the same one.
       decisionLine(
         String(goes.length),
         {
           kind: "go",
           given: false,
-          waits: ship.filter((l) => l.step.state !== "done").map((l) => l.key),
+          // A refused merge, say, asks for something else.
+          waits: wanting
+            .filter((l) => ownersStep(c, l.step) !== undefined)
+            .map((l) => l.key),
         },
         undefined,
       ),
@@ -1322,15 +1367,30 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
   return out.flatMap((l) => [...(before.get(l) ?? []), l]);
 }
 
+// ASKED are the reasons of a wait (now) that ask for the decision. A question
+// while the owner looks at a mock is about the mock.
+const ASKED: Record<Decision["kind"], readonly Now["why"][]> = {
+  mock: ["stopped", "question"],
+  plan: ["plan"],
+  go: ["stopped"],
+  override: [],
+};
+
 // waitRow is the row the run waits on the owner at: the decision still to
-// give that the step waits for, else the step's own.
+// give when that is what the step waits for (why), else the step's own.
 export function waitRow(
   steps: readonly StepLine[],
   waitKey: string | undefined,
+  why: Now["why"] | undefined,
 ): string | undefined {
   if (waitKey === undefined) return undefined;
   const asked = steps.find(
-    ({ decision: d }) => d && !d.given && d.waits.includes(waitKey),
+    ({ decision: d }) =>
+      d &&
+      !d.given &&
+      d.waits.includes(waitKey) &&
+      why !== undefined &&
+      ASKED[d.kind].includes(why),
   );
   return asked?.key ?? waitKey;
 }
@@ -1371,9 +1431,17 @@ export function runModel(
     }
   }
   // The running turn's subagent shares; one without a run line stays in the
-  // orchestrating.
+  // orchestrating, and so does a background call's, as once the turn has ended.
+  const booked = ledgerBackground(usage);
   const open = new Map(
-    (usage?.open?.subagents ?? []).map((sa) => [sa.toolId, sa.costUsd]),
+    (usage?.open?.subagents ?? [])
+      .filter(
+        ({ toolId: id }) =>
+          !booked.has(id) &&
+          !live.get(id)?.background &&
+          !ended.get(id)?.background,
+      )
+      .map((sa) => [sa.toolId, sa.costUsd]),
   );
 
   const earlierEntries = c.earlier ?? [];

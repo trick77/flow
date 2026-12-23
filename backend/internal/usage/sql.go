@@ -170,10 +170,15 @@ func (s SQL) StartedOpenWork(ctx context.Context, parentID string) ([]metering.O
 	return s.openWork(ctx, `parent_session_id = ? ORDER BY session_id, seq, idx`, parentID)
 }
 
+// openWork takes ParentTool off work under a call that launched no subagent: a skill the main thread forked, its own
+// call, as workShares counts it once the turn has ended. The starts tell: a running subagent has no finished row yet.
 func (s SQL) openWork(ctx context.Context, where, id string) ([]metering.OpenWork, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT session_id, seq, idx, turn, at, model, parent_tool, input_tokens,
+	const q = `SELECT session_id, seq, idx, turn, at, model,
+		CASE WHEN EXISTS (SELECT 1 FROM metering_subagent_starts x WHERE x.session_id = w.session_id
+			AND x.tool_id = w.parent_tool) THEN parent_tool ELSE '' END, input_tokens,
 		output_tokens, cache_read_tokens, cache_write_tokens, cache_write_1h_tokens
-		FROM metering_open_work WHERE `+where, id) //nolint:gosec // constant fragments
+		FROM metering_open_work w WHERE `
+	rows, err := s.DB.QueryContext(ctx, q+where, id) //nolint:gosec // constant fragments
 	if err != nil {
 		return nil, err
 	}
