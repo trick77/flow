@@ -17,6 +17,7 @@ import {
   stepTime,
   sumCosts,
   sumTotals,
+  type Money,
   type PassLine,
   type RunModel,
   type StepLine,
@@ -106,10 +107,29 @@ function planningPasses(
   });
 }
 
+// atSpec puts the planning's cost on the build's own spec step (its plan step
+// where there is none): no spec session is listed to hold it at. A line with a
+// cost of its own keeps it, summed; without either line the amount is dropped.
+function atSpec(run: RunModel, rest: Money | undefined): RunModel {
+  const line =
+    run.steps.find((l) => l.step.id === "spec") ??
+    run.steps.find((l) => l.step.id === "plan");
+  if (rest === undefined || !line) return run;
+  return {
+    ...run,
+    steps: run.steps.map((l) =>
+      l === line
+        ? { ...l, cost: line.cost ? sumCosts([line.cost, rest]) : rest }
+        : l,
+    ),
+  };
+}
+
 // withPlanning puts the steps of the spec a build was started from before the
 // build's own: the spec step alone says neither who checked the plan nor
-// whether the approved version was checked. What the planning cost
-// is a figure of its own, part of the run's total.
+// whether the approved version was checked. The planning cost stands at these
+// steps, part of the run's total: one conversation writes mock and plan, its
+// cost is not split over steps.
 export function withPlanning(
   run: RunModel,
   planning: PlanningFrom | undefined,
@@ -118,9 +138,8 @@ export function withPlanning(
   nowMs: number,
 ): RunModel {
   const linked = usage?.linked ?? [];
-  const cost = sumTotals(linked.map((u) => u.totals));
-  const planningCost = cost && { planningCost: cost };
-  if (!planning?.session.course) return { ...run, ...planningCost };
+  if (!planning?.session.course)
+    return atSpec(run, sumTotals(linked.map((u) => u.totals)));
 
   const spec = planning.session;
   const c = planning.session.course;
@@ -205,5 +224,36 @@ export function withPlanning(
     .map((line, i) => ({ line, t: startOf(i), i }))
     .sort((a, b) => (a.t === b.t ? a.i - b.i : a.t - b.t))
     .map((x) => x.line);
-  return { ...run, ...planningCost, steps: [...sorted, ...run.steps] };
+
+  // The rest of the linked cost stands at the plan: all but the reviewers
+  // whose cost stands at the check (their run's cost is their session's whole
+  // total). Reviewers without a line, earlier versions and revisions stay in.
+  const atCheck = new Set(
+    sorted
+      .find((l) => l.key === "spec:plan_check")
+      ?.runs.filter((r) => r.cost)
+      .map((r) => r.id) ?? [],
+  );
+  const rest = sumTotals(
+    linked.filter((u) => !atCheck.has(u.sessionId)).map((u) => u.totals),
+  );
+  const plan = sorted.find((l) => l.key === "spec:plan");
+  // No plan line to hold it: the build's own spec step does.
+  if (!plan) {
+    const own = atSpec(run, rest);
+    return { ...own, steps: [...sorted, ...own.steps] };
+  }
+  const steps = [...sorted, ...run.steps];
+  if (rest === undefined) return { ...run, steps };
+  const mock = sorted.find((l) => l.key === "spec:mock");
+  return {
+    ...run,
+    steps: steps.map((l) => {
+      if (l === plan) return { ...l, cost: rest };
+      // A mock that ran: its cost is in the plan's amount.
+      if (l === mock && l.step.state !== "pending")
+        return { ...l, costInPlan: true };
+      return l;
+    }),
+  };
 }
