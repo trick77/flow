@@ -49,6 +49,30 @@ func TestExcerpt(t *testing.T) {
 	}
 }
 
+// A reply that asks is quoted from its end, where the question stands; the note is one that waits for the owner.
+func TestSessionNote_asks(t *testing.T) {
+	long := strings.Repeat("Lots of context. ", 20) + "Shall I merge **PR #5**?"
+	for _, tc := range []struct{ reply, want string }{
+		{"## Done\n\nAll tests pass.\n \nShall I `merge` it?\n", "Shall I merge it?"},
+		{"Merge it?", "Merge it?"},
+		{"Done.\r\n\r\nMerge it?", "Merge it?"},
+		{"Done.\n\n" + long, ""},
+	} {
+		n, ok := SessionNote("asks", SessionDetail{ID: "s1", Title: "t", Provider: "claude", DurationMs: 1, Excerpt: tc.reply})
+		body, found := strings.CutPrefix(n.Body, "\"t\"\n")
+		if !ok || !found || n.Title != "Claude has a question" || n.Kind != KindNeedsYou || !n.Urgent {
+			t.Fatalf("%+v", n)
+		}
+		if tc.want == "" {
+			if len([]rune(body)) > excerptRunes || !strings.HasPrefix(body, "…") || !strings.HasSuffix(body, "Shall I merge PR #5?") {
+				t.Errorf("a long question: %q", body)
+			}
+		} else if body != tc.want {
+			t.Errorf("%q: %q, want %q", tc.reply, body, tc.want)
+		}
+	}
+}
+
 // A schedule note opens the session, or the schedule when the run had none.
 func TestScheduleNote(t *testing.T) {
 	const sep = "\u2002·\u2002"

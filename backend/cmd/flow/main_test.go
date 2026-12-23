@@ -302,7 +302,7 @@ func TestAttachNotes(t *testing.T) {
 	svc, m, gh := &sessions.Service{Store: st}, &sandboxes.Manager{}, &github.Service{}
 	attachNotes(t.Context(), n, svc, m, gh, ps, nil)
 	for _, what := range []string{sessions.NoteApproval, sessions.NoteSecret, sessions.NoteQuestion, sessions.NotePlan,
-		sessions.NoteDone, sessions.NoteFailed} {
+		sessions.NoteAsks, sessions.NoteDone, sessions.NoteFailed} {
 		if _, ok := notify.SessionNote(what, notify.SessionDetail{ID: "s1", Title: "t", Project: "p"}); !ok {
 			t.Errorf("no note for %q", what)
 		}
@@ -334,6 +334,40 @@ func TestAttachNotes(t *testing.T) {
 		if text(got[i]) != text(want[i]) {
 			t.Errorf("note %d: %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// A session that asks in plain text goes to the run it was started for first, as any end does; else its note waits
+// for the owner while the session rests on that very reply.
+func TestAttachNotes_asks(t *testing.T) {
+	n := &notes{}
+	asking := sessions.Session{ID: "s1", Title: "Fix it", ProjectID: "p1", Provider: "claude", Status: "done",
+		TurnEndSeq: 7, OwnerAskSeq: 7}
+	st := rows{m: map[string]sessions.Session{"s1": asking}}
+	svc := &sessions.Service{Store: st}
+	owned, asked := true, 0
+	attachNotes(t.Context(), n, svc, &sandboxes.Manager{}, &github.Service{}, projects.SQL{DB: testDB(t)},
+		func(_ context.Context, id string, failed bool, _ string) bool {
+			if id != "s1" || failed {
+				t.Errorf("ended asked of %s, failed %t", id, failed)
+			}
+			asked++
+			return owned
+		})
+	svc.Notify("s1", sessions.NoteAsks, sessions.NoteDetail{Excerpt: "Merge it?"})
+	if asked != 1 || len(n.list()) != 0 {
+		t.Fatalf("a run's session: asked %d times, notes %+v", asked, n.list())
+	}
+	owned = false
+	svc.Notify("s1", sessions.NoteAsks, sessions.NoteDetail{Excerpt: "Merge it?"})
+	got := n.list()
+	if len(got) != 1 || got[0].Kind != notify.KindNeedsYou || got[0].Still == nil || !got[0].Still(t.Context()) {
+		t.Fatalf("notes %+v", got)
+	}
+	asking.TurnEndSeq, asking.OwnerAskSeq = 9, 9
+	st.m["s1"] = asking
+	if got[0].Still(t.Context()) {
+		t.Error("a later turn asks: the earlier note still holds")
 	}
 }
 

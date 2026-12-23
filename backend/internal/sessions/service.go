@@ -2450,6 +2450,12 @@ func asksOwner(se Session) bool {
 		!se.TurnInterrupted && se.ParentID == nil && se.ArchivedAt == nil
 }
 
+// AsksNow reports whether the owner is to be called for the reply se rests on, by the sidebar's rule (restsOnAsk):
+// background tasks of its own go first, and an approved spec waits on the choice of its build alone.
+func AsksNow(se Session) bool {
+	return asksOwner(se) && se.BackgroundTasks <= 0 && se.SpecApprovedAt == nil && se.RevisionSentAt == nil
+}
+
 // AsksOwner takes the decision model's word that the reply of the turn that ended at seq asks the owner.
 func (s *Service) AsksOwner(ctx context.Context, id string, seq int64) {
 	if err := s.Store.OwnerAsked(ctx, id, seq); err != nil {

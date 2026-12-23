@@ -25,6 +25,7 @@ var sessionNotes = map[string]struct {
 	"secret":   {KindNeedsYou, "asks for a secret"},
 	"question": {KindNeedsYou, "has a question"},
 	"plan":     {KindNeedsYou, "has a plan to review"},
+	"asks":     {KindNeedsYou, "has a question"},
 	"done":     {KindTurnDone, "is done"},
 	"failed":   {KindTurnFailed, "failed"},
 }
@@ -56,7 +57,7 @@ type SessionDetail struct {
 
 // SessionNote is the note for a session: what is one of the sessions package's Note* values (false for another).
 // The title names the agent and the event; the body's first line the session's title, project, the turn's duration
-// and error code, its second line the excerpt. Empty parts drop out. It links to /session/<id>, the id (OpenID,
+// and error code, its second line the excerpt (of an asking reply the end, closing). Empty parts drop out. It links to /session/<id>, the id (OpenID,
 // else ID) path-escaped; the tag is ID's.
 func SessionNote(what string, d SessionDetail) (Note, bool) {
 	n, ok := sessionNotes[what]
@@ -83,7 +84,11 @@ func SessionNote(what string, d SessionDetail) (Note, bool) {
 		parts = append(parts, d.ErrorCode)
 	}
 	body := strings.Join(parts, " · ")
-	if e := excerpt(d.Excerpt, what == "approval" || what == "secret"); e != "" {
+	e := excerpt(d.Excerpt, what == "approval" || what == "secret")
+	if what == "asks" {
+		e = closing(d.Excerpt)
+	}
+	if e != "" {
 		body += "\n" + e
 	}
 	return Note{Kind: n.kind, Title: agent + " " + n.title, Body: body,
@@ -202,18 +207,37 @@ var link = regexp.MustCompile(`!?\[([^\]\n]*)\]\([^)\s]*\)`)
 // cut: its marks are its content.
 func excerpt(s string, literal bool) string {
 	if !literal {
-		var lines []string
-		for _, line := range strings.Split(s, "\n") {
-			line = strings.TrimSpace(line)
-			if strings.HasPrefix(line, "```") {
-				continue
-			}
-			lines = append(lines, stripMarks(line))
-		}
-		s = link.ReplaceAllString(strings.Join(lines, " "), "$1")
-		s = strings.NewReplacer("`", "", "**", "", "__", "").Replace(s)
+		s = plain(s)
 	}
 	return shorten(strings.Join(strings.Fields(s), " "), excerptRunes)
+}
+
+// plain is Markdown without its marks, on one line; its whitespace is not collapsed yet.
+func plain(s string) string {
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "```") {
+			continue
+		}
+		lines = append(lines, stripMarks(line))
+	}
+	s = link.ReplaceAllString(strings.Join(lines, " "), "$1")
+	return strings.NewReplacer("`", "", "**", "", "__", "").Replace(s)
+}
+
+// blankLine parts a reply's paragraphs.
+var blankLine = regexp.MustCompile(`\n[ \t\r]*\n`)
+
+// closing is the excerpt of a reply that ends by asking: its last paragraph, cleaned as excerpt does, a long one cut
+// at its start, since the question stands at the end.
+func closing(reply string) string {
+	parts := blankLine.Split(strings.TrimSpace(reply), -1)
+	s := strings.Join(strings.Fields(plain(parts[len(parts)-1])), " ")
+	if r := []rune(s); len(r) > excerptRunes {
+		return "…" + strings.TrimLeft(string(r[len(r)-excerptRunes+1:]), " ")
+	}
+	return s
 }
 
 // shorten cuts s to n runes, the last one "…" (no space before it) when it was cut.
