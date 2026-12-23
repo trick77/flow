@@ -41,6 +41,7 @@ import {
   workSeq,
   agentKinds,
   liveAgents,
+  endedAgents,
   moneyText,
   planningOf,
   roleCosts,
@@ -48,7 +49,6 @@ import {
   useRunUsage,
   withPlanning,
 } from "../factory";
-import { endedAgents } from "../factory/model";
 import { planVersions, specDoc } from "../spec/model";
 import { SpecView } from "../spec/SpecView";
 import { PANEL_ID, PlanPanel, ReviewPanel } from "../panel";

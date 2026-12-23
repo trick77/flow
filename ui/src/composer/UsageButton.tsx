@@ -328,8 +328,9 @@ export function Hint({
   );
 }
 
-// Running: the open turn's work so far. Its cost comes only with its end;
-// the tokens are its subagents' alone, a lower bound.
+// Running: the open turn's work so far. Its cost is an estimate, in the
+// figures around it, until its end reports it; the tokens are its subagents'
+// alone, a lower bound.
 function Running({
   work,
   startedAt,

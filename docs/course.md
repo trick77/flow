@@ -197,20 +197,32 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   there though they follow the review), Inspection (code review, acceptance, gate: they check the work, a fix pushed
   after them opens the station again), Shipping (merge, release, deploy: the steps the owner's go carries). An
   orchestrator's build shows them as the factory view: there the spec session's plan steps stand before the build's
-  spec step, with each reviewer's model and objections. Without a spec its plan check row stands before the plan's (a
+  own, with each reviewer's model and objections. Without a spec its plan check row stands before the plan's (a
   check runs before the plan it belongs to is approved); the step a course stands at goes by the course's own order.
-  After the spec step the view puts a Breakdown of its own, no
+  After the approval of the spec's plan the view puts a Breakdown of its own, no
   step of the course: from the spec to the first step that begins, while the orchestrator reads and splits the work
   and the units are still pending. A check that read an older version ("stale") holds nothing
   up, after the approval either; a plan approved though its reviewers could not be started reads "missing". The
   planning cost stands at its steps and is part of the total: the reviewers at the plan check, the rest of the spec
   group (the spec sessions, reviewers without a line) at the plan, since one conversation writes mock and plan and
-  its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it at the build's
-  spec step; the view's costs are the cost popover's, one reading for both. A build step's cost is its runs plus the
-  orchestrator's own model calls that began while it ran, in the breakdown's time, or before it in the same turn; the
-  rest is "Orchestrating". Why: every finished step must say what it cost (owner's rule). A step with no known cost (a
-  turn without measured calls) shows none. A started session links to the one that started it.
+  its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it on a Plan
+  row before the approval; the view's costs are the cost popover's, one reading for both. A build step's cost is its
+  runs plus the orchestrator's own model calls that began while it ran, in the breakdown's time, or before it in the
+  same turn; the rest is "Orchestrating". Why: every finished step must say what it cost (owner's rule). A step with no
+  known cost (a turn without measured calls) shows none. A started session links to the one that started it.
   The sidebar row of a steered course says the station and the step it stands at, its wait on the owner as a wait.
+- While a turn runs, the factory view and the cost popover show an estimate (≈): the turn's calls measured so far at
+  list rate (`open`; `docs/lifecycles.md`, Session usage), each at the row its measured cost lands on at the turn's
+  end. Why: Claude reports cost per turn and an orchestrator builds in one turn, so finished steps stood without a cost
+  for the whole build (owner: "Es gibt immer noch abschnitte ohne kosten"). A model without a list rate shows none until
+  the turn ends.
+- The factory view has a row for each decision of the owner's without which the process does not go on: a mock accepted,
+  a plan approved, a go (`course.updated` `decisions`: it stays after the go ended), a merge let through (once given
+  only). A row is given (with its time), waiting ("Waiting on you") or coming, and has no cost: no model works there.
+  Why: the owner wants to see where a human decision is needed. The build's spec step and the mock review are no step
+  rows there, their decisions stand in their place; the plan's row says "Proposed", the decision row after it that it
+  was approved. The go still to give stands before the merge; a release or deploy that wants a further word waits at its
+  own row.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the
   agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can
