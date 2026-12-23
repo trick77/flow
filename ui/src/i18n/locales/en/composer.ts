@@ -302,7 +302,7 @@ export const composer = {
   kindInfoOrderGeneral2:
     "<b>With one model</b> it is a plain conversation without stations: you ask for review, merge and release in the chat.",
   kindInfoOrderGeneral3:
-    "<b>Orchestrated</b>, from a ready spec, the task passes the stations: builders build, inspectors check, Flow stamps each step.",
+    "<b>Orchestrated</b>, from a ready spec, the task passes the stations: builders build, inspectors check, Flow records each step.",
   kindInfoSpecGeneral1:
     "A spec session <b>is the Planning station</b>: it reads the code, asks you, writes the plan and has it checked.",
   kindInfoSpecGeneral2:
@@ -359,7 +359,7 @@ export const composer = {
   kindInfoOrderShippedName: "Shipped",
   kindInfoOrderShippedWho: "The agent, on your word.",
   kindInfoOrderShippedWhat:
-    "Merged, released or deployed, as far as your word reached. An orchestrated build has a stamp on each step; new work after its merge opens a new cycle.",
+    "Merged, released or deployed, as far as your word reached. An orchestrated build shows when each step was done; new work after its merge opens a new cycle.",
   // Planning: the boxes' details.
   kindInfoSpecMockName: "Mock",
   kindInfoSpecMockWho: "The spec session.",
@@ -442,7 +442,7 @@ export const composer = {
   kindInfoOrchShipName: "Merge, release, deploy",
   kindInfoOrchShipWho: "The orchestrator on your word, and Flow's merge guard.",
   kindInfoOrchShipWhat:
-    "Flow's merge guard stops a merge whose code review or gate is missing. Release and deploy run only on your word. Flow stamps each step as it sees it happen.",
+    "Flow's merge guard stops a merge whose code review or gate is missing. Release and deploy run only on your word. Flow records each step as it sees it happen.",
   kindInfoOrchShipYou:
     "Say how far: one control sends go through merge, release or deploy. Your pass is the way past a stopped merge.",
   // A build's ready specs under the box: the project's approved spec
