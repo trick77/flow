@@ -2338,6 +2338,19 @@ describe("runModel the owner's decisions", () => {
     expect(waitRow(refused, "merge", "pull")).toBe("merge");
   });
 
+  it("puts the go still to give after the release that failed", () => {
+    const decisions = [go(T("13:05"))];
+    const lines = rows(ship("done", "failed", { decisions }));
+    expect(lines.map((l) => l.key)).toEqual([
+      "gate",
+      "decision:go:0",
+      "merge",
+      "release",
+      "decision:go:1",
+    ]);
+    expect(waitRow(lines, "release", "failed")).toBe("decision:go:1");
+  });
+
   it("wants a new go once the last one ended without the merge", () => {
     const decisions = [go(T("13:05"))];
     const lines = rows(ship("pending", "pending", { decisions }));

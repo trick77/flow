@@ -160,21 +160,25 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  /* The Run card: the orchestrator's word leaves the dot's and the time's
-     columns and spans the card, over the line that joins the dots. */
+  /* The factory's page has no frames to spare: its cards keep the margin. */
+  .run-view .d-side > .box-card {
+    margin-inline: 0;
+  }
+  .run-view .d-side > .card-do {
+    border-inline-width: 1px;
+  }
+
+  /* The orchestrator's word leaves the dot's and the time's columns, over the
+     line that joins the dots: indented it is a narrow column. */
   .factory .tl-row {
-    --tl-in: calc(16px + 8px + 40px + 8px);
+    --tl-in: calc(16px + 8px + 46px + 8px);
     column-gap: 8px;
   }
-  .factory .word {
-    position: relative;
-    margin-inline: calc(-1 * var(--page-x));
-    padding-inline: var(--page-x);
-    border-inline-width: 0;
-    border-radius: 0;
-  }
   .factory .tl-row .word {
-    margin-left: calc(-1 * (var(--page-x) + var(--tl-in)));
+    position: relative;
+    z-index: 1;
+    margin-left: calc(-1 * var(--tl-in));
+    background: var(--color-bg);
   }
   .factory .word .card,
   .factory .word .wl {
@@ -183,15 +187,11 @@
     border-radius: 0;
   }
   .factory .word .wl,
-  .factory .d-side .factory-next-slot .wl {
+  .spec-view .d-side .factory-next-slot .wl {
     padding-inline: var(--page-x);
   }
-  /* The runs under a step line up with its text. */
-  .factory .subs > li {
-    padding-left: 0;
-  }
-  .factory .row-open::after {
-    inset: 0 -8px;
+  .run-view .d-side .factory-next-slot .wl {
+    margin-inline: 0;
   }
 }
 

@@ -389,6 +389,18 @@ describe("WaitLine", () => {
       expect(sub(container)).toBe(`merges #20${SEP}release is offered after`);
     });
 
+    it("says what a step would do while the mouse is on it, picking nothing", () => {
+      const { container } = show(deployable, "merge");
+      const merge = screen.getByRole("radio", { name: "through Merge" });
+      fireEvent.pointerEnter(merge, { pointerType: "touch" });
+      expect(sub(container)).toBe("merges #20, releases, deploys");
+      fireEvent.pointerEnter(merge, { pointerType: "mouse" });
+      expect(sub(container)).toBe(`merges #20${SEP}release is offered after`);
+      expect(merge).not.toBeChecked();
+      fireEvent.pointerLeave(screen.getByRole("radiogroup"));
+      expect(sub(container)).toBe("merges #20, releases, deploys");
+    });
+
     it("moves the pick with the arrow keys, as a radio group", () => {
       show(deployable, "merge");
       const group = screen.getByRole("radiogroup", { name: "How far" });

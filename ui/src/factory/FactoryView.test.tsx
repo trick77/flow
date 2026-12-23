@@ -9,7 +9,6 @@ import type {
   SessionUsage,
 } from "../api/types.gen";
 import { formatDateTime, formatTime } from "../i18n/format";
-import { SEP } from "../i18n/middot";
 import { MainSession, OpenSession } from "../timeline/SessionLink";
 import { FactoryView, type FactoryViewProps } from "./FactoryView";
 import {
@@ -288,6 +287,12 @@ function view(
 const word = () =>
   screen.getByRole("region", { name: "Latest from the orchestrator" });
 
+// figures are the row's own columns: how long, on which model, for how much.
+const figures = (row: HTMLElement) =>
+  [".tl-took", ".tl-model", ".tl-cost"].map(
+    (cell) => row.querySelector(cell)?.textContent,
+  );
+
 function stepRow(name: string): HTMLElement {
   const el = screen.getByText(name, {
     selector: ".tl-step, .row-open",
@@ -343,8 +348,8 @@ describe("FactoryView", () => {
     const run = builtRun();
     run.steps.push(stepLine(step("merge", "pending"), { at: at(14, 0) }));
     render(view({ run }));
-    expect(stepRow("Merge").querySelector(".tl-plain")).toHaveTextContent(/^$/);
-    const amounts = [...document.querySelectorAll(".tline .tl-plain")];
+    expect(stepRow("Merge").querySelector(".tl-cost")).toHaveTextContent(/^$/);
+    const amounts = [...document.querySelectorAll(".tline .tl-cost")];
     expect(amounts.length).toBeGreaterThan(5);
     for (const el of amounts) expect(el).not.toHaveTextContent("–");
   });
@@ -361,15 +366,11 @@ describe("FactoryView", () => {
     const first = units.querySelector(".subs > li") as HTMLElement;
     expect(first).toHaveClass("kid", "run");
     expect(within(first).getByText("Orchestrator")).toBeInTheDocument();
-    expect(within(first).getByText("Fable 5.2 · $0.42")).toBeInTheDocument();
+    expect(figures(first)).toEqual(["", "Fable 5.2", "$0.42"]);
     expect(within(first).queryByRole("button")).toBeNull();
-    expect(
-      within(units.querySelector("summary") as HTMLElement).getByText(
-        "Sonnet 5.5 · $2.50",
-      ),
-    ).toBeInTheDocument();
+    expect(figures(units).slice(1)).toEqual(["Sonnet 5.5", "$2.50"]);
     const gate = stepRow("Gate");
-    expect(within(gate).getByText("Sonnet 5.5 · $0.11")).toBeInTheDocument();
+    expect(figures(gate).slice(1)).toEqual(["Sonnet 5.5", "$0.11"]);
     expect(within(gate).queryByText("Orchestrator")).toBeNull();
   });
 
@@ -380,7 +381,7 @@ describe("FactoryView", () => {
       within(plan).getByText(formatTime(new Date(at(13, 14)))),
     ).toBeInTheDocument();
     expect(within(plan).getByText(/^Proposed/)).toBeInTheDocument();
-    expect(within(plan).getByText(/took 11m$/)).toBeInTheDocument();
+    expect(within(plan).getByText("11m")).toHaveAttribute("title", "took 11m");
     expect(within(plan).getByText("Fable 5.2")).toBeInTheDocument();
     expect(
       within(plan.querySelector("summary") as HTMLElement).getByText("v2"),
@@ -388,7 +389,7 @@ describe("FactoryView", () => {
 
     const gate = stepRow("Gate");
     expect(within(gate).getByText(/^Passed/)).toBeInTheDocument();
-    expect(within(gate).getByText(/took 2m$/)).toBeInTheDocument();
+    expect(within(gate).getByText("2m")).toBeInTheDocument();
     expect(within(gate).getByText("Sonnet 5.5")).toBeInTheDocument();
   });
 
@@ -406,38 +407,42 @@ describe("FactoryView", () => {
     expect(within(check).getByText("read v2")).toBeInTheDocument();
   });
 
-  it("words a duration as one, beside the times of day", () => {
+  it("shows how long each row took in its own column, in seconds under a minute", () => {
     const run = builtRun();
     run.steps[1].passes = [
       pass(1),
       pass(2, { end: undefined, ms: 24 * 60_000, running: true }),
     ];
     run.steps[2].runs[2].ms = 9 * 60_000;
-    // The tag says the state: the duration opens the line.
     run.steps.push(
       // The open span words it, not the step's state.
       stepLine(step("acceptance", "missing"), {
         ms: 3 * 60_000,
         running: true,
       }),
-      stepLine(step("merge", "pending"), { ms: 0 }),
+      stepLine(step("merge", "pending"), { ms: 34_000 }),
       stepLine(step("code_review", "stale"), { ms: 5 * 60_000 }),
     );
     render(view({ run }));
     const units = stepRow("Build");
-    expect(units.querySelector("summary")).toHaveTextContent(/29m so far/);
+    const span = (row: HTMLElement) => {
+      const el = row.querySelector(".tl-took");
+      return [el?.textContent, el?.getAttribute("title")];
+    };
+    expect(span(units)).toEqual(["29m", "29m so far"]);
     const kid = (row: HTMLElement, text: string) =>
-      within(row).getByText(text).closest("li");
+      within(row).getByText(text).closest("li") as HTMLElement;
     const check = stepRow("Plan check");
-    expect(kid(check, "Pass 1")).toHaveTextContent(/13:19·took 4m$/);
-    expect(kid(check, "Pass 2")).toHaveTextContent(/13:29·24m so far$/);
-    expect(kid(units, "U1")).toHaveTextContent(/Done 13:51.*·took 14m/);
-    expect(kid(units, "U3")).toHaveTextContent(/·9m so far/);
-    expect(stepRow("Code review").querySelector(".s")).toHaveTextContent(
-      /^Took 5m$/,
-    );
-    expect(stepRow("Acceptance")).toHaveTextContent(/3m so far/);
-    expect(stepRow("Merge")).toHaveTextContent(/Took 0m/);
+    expect(span(kid(check, "Pass 1"))).toEqual(["4m", "took 4m"]);
+    expect(span(kid(check, "Pass 2"))).toEqual(["24m", "24m so far"]);
+    expect(kid(units, "U1")).toHaveTextContent(/Done 13:51/);
+    expect(span(kid(units, "U1"))).toEqual(["14m", "took 14m"]);
+    expect(span(kid(units, "U3"))).toEqual(["9m", "9m so far"]);
+    // The tag says the state: nothing is left for the fact.
+    expect(stepRow("Code review").querySelector(".s")).toBeNull();
+    expect(span(stepRow("Code review"))).toEqual(["5m", "took 5m"]);
+    expect(span(stepRow("Acceptance"))).toEqual(["3m", "3m so far"]);
+    expect(span(stepRow("Merge"))).toEqual(["34s", "took 34s"]);
   });
 
   it("expands Build into child sessions and subagent runs with costs and tokens", () => {
@@ -451,14 +456,15 @@ describe("FactoryView", () => {
       within(units).getByText("Run card: stations, rows and their states"),
     ).toBeInTheDocument();
     expect(within(units).getByText("U1")).toBeInTheDocument();
-    expect(within(units).getByText("Sonnet 5.5 · $1.21")).toBeInTheDocument();
+    const kids = [...units.querySelectorAll<HTMLElement>(".kid")].map(figures);
+    expect(kids).toContainEqual(["14m", "Sonnet 5.5", "$1.21"]);
     expect(within(units).getByText(/Done 13:51/)).toBeInTheDocument();
     expect(within(units).getByText("+412")).toBeInTheDocument();
     expect(within(units).getByText("−18")).toBeInTheDocument();
 
-    expect(within(units).getByText("Opus 5.5 · $0.87")).toBeInTheDocument();
+    expect(kids.map((k) => k.slice(1))).toContainEqual(["Opus 5.5", "$0.87"]);
     expect(within(units).getByText(/1\.2K tokens/)).toBeInTheDocument();
-    expect(within(units).getByText("Sonnet 5.5")).toBeInTheDocument();
+    expect(kids.map((k) => k.slice(1))).toContainEqual(["Sonnet 5.5", ""]);
     expect(
       within(units).getByText("Editing ui/src/factory/Run.tsx"),
     ).toBeInTheDocument();
@@ -576,7 +582,8 @@ describe("FactoryView", () => {
     expect(
       screen.getByText("Coordination and your requests, outside the steps"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Fable 5.2 · $0.54")).toBeInTheDocument();
+    const own = screen.getByText("Orchestrating").closest(".sumrow");
+    expect(figures(own as HTMLElement)).toEqual(["", "Fable 5.2", "$0.54"]);
     const total = screen.getByText("Total").closest(".sumrow") as HTMLElement;
     expect(within(total).getByText("$6.82")).toBeInTheDocument();
     expect(screen.queryByText(/Earlier:/)).toBeNull();
@@ -853,10 +860,8 @@ describe("FactoryView", () => {
     const withTokens = within(check)
       .getByText("plan-review")
       .closest("li.kid") as HTMLElement;
-    // The amount so far first.
-    expect(withTokens.querySelector(".tl-plain")?.textContent).toBe(
-      ["gpt-5.2-codex", "≈$0.30", "500 tokens"].join(SEP),
-    );
+    expect(figures(withTokens).slice(1)).toEqual(["gpt-5.2-codex", "≈$0.30"]);
+    expect(within(withTokens).getByText("500 tokens")).toBeInTheDocument();
     const noTokens = within(check)
       .getByText("plan-review-2")
       .closest("li.kid") as HTMLElement;
@@ -1029,7 +1034,7 @@ describe("FactoryView", () => {
       const { rerender } = render(view({ run, now: work }));
       expect(stepRow("Breakdown")).toHaveClass("run", "live");
       expect(stepRow("Breakdown")).toHaveTextContent(
-        /Splitting the work into units\s·\s4m so far/,
+        /Splitting the work into units4m/,
       );
       expect(stepRow("Build")).toHaveClass("skip");
       expect(word().closest("li")).toBe(stepRow("Breakdown"));
@@ -1045,7 +1050,7 @@ describe("FactoryView", () => {
       run.steps.splice(1, 2, line("done"), stepLine(running));
       rerender(view({ run: { ...run }, now: { ...work, step: running } }));
       expect(stepRow("Breakdown")).toHaveClass("ok");
-      expect(stepRow("Breakdown")).toHaveTextContent(/Done\s·\stook 4m/);
+      expect(stepRow("Breakdown")).toHaveTextContent(/Done4m/);
       expect(stepRow("Build")).toHaveClass("run", "live");
     });
   });
@@ -1237,7 +1242,7 @@ describe("FactoryView", () => {
         (el) => el.firstChild?.textContent,
       );
     const amounts = () =>
-      [...document.querySelectorAll(".tl-plain")]
+      [...document.querySelectorAll(".tl-cost")]
         .map((el) => el.textContent)
         .filter((text) => text.includes("$"));
 
@@ -1246,7 +1251,7 @@ describe("FactoryView", () => {
       expect(rows.length).toBeGreaterThan(0);
       for (const row of rows) {
         expect(row.querySelector(".tl-dot svg")).not.toBeNull();
-        expect(row.querySelector(".tl-plain")).toBeNull();
+        expect(row.querySelector(".tl-cost")).toBeNull();
       }
       expect(names()).not.toContain("Spec");
       expect(names()).not.toContain("Mock review");
@@ -1284,13 +1289,12 @@ describe("FactoryView", () => {
       expect(stepRow("Breakdown")).toHaveTextContent("≈$0.42");
       expect(stepRow("Build")).toHaveTextContent("≈$2.10");
       expect(stepRow("Code review")).toHaveTextContent("≈$0.35");
-      expect(stepRow("Plan").querySelector(".tl-plain")).toHaveTextContent(
+      expect(stepRow("Plan").querySelector(".tl-cost")).toHaveTextContent(
         /^\$1\.40$/,
       );
       const total = () =>
         screen.getByText("Total").closest(".sumrow") as HTMLElement;
       expect(total()).toHaveTextContent("≈$4.45");
-      expect(document.querySelector(".box-h")).toHaveTextContent(/^Run$/);
 
       // The same rows, once the turn has ended.
       const before = amounts();

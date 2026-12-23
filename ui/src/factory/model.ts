@@ -1280,7 +1280,7 @@ const wantsGo = (c: Course, s: CourseStep) =>
 // mock in place of its review, a plan's approval after it (a build from a
 // spec has it in its planning, withPlanning), each go before the first step
 // it carried, each merge let through before that merge, and the go still to
-// give before the first step that wants one.
+// give before the first step that wants one, after it when that failed.
 function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
   const fromSpec = c.steps.some((s) => s.id === "spec");
   const out = lines.flatMap((l) => {
@@ -1306,6 +1306,7 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
   const ship = out.filter((l) => GO.includes(l.step.id));
   if (ship.length === 0) return out;
   const before = new Map<StepLine, StepLine[]>();
+  const after = new Map<StepLine, StepLine>();
   const put = (at: StepLine | undefined, row: StepLine) => {
     const to = at ?? ship[0];
     before.set(to, [...(before.get(to) ?? []), row]);
@@ -1347,24 +1348,28 @@ function withDecisions(c: Course, lines: readonly StepLine[]): StepLine[] {
     }
   }
   const wanting = ship.filter((l) => wantsGo(c, l.step));
-  if (wanting.length > 0)
-    put(
-      wanting[0],
-      // Its key is the next go's: once given, the row is the same one.
-      decisionLine(
-        String(goes.length),
-        {
-          kind: "go",
-          given: false,
-          // A refused merge, say, asks for something else.
-          waits: wanting
-            .filter((l) => ownersStep(c, l.step) !== undefined)
-            .map((l) => l.key),
-        },
-        undefined,
-      ),
+  if (wanting.length > 0) {
+    // Its key is the next go's: once given, the row is the same one.
+    const row = decisionLine(
+      String(goes.length),
+      {
+        kind: "go",
+        given: false,
+        // A refused merge, say, asks for something else.
+        waits: wanting
+          .filter((l) => ownersStep(c, l.step) !== undefined)
+          .map((l) => l.key),
+      },
+      undefined,
     );
-  return out.flatMap((l) => [...(before.get(l) ?? []), l]);
+    // What failed comes first, then the word it needs (owner decision).
+    if (wanting[0].step.state === "failed") after.set(wanting[0], row);
+    else put(wanting[0], row);
+  }
+  return out.flatMap((l) => {
+    const next = after.get(l);
+    return [...(before.get(l) ?? []), l, ...(next ? [next] : [])];
+  });
 }
 
 // ASKED are the reasons of a wait (now) that ask for the decision. A question

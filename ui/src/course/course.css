@@ -344,12 +344,15 @@
 }
 .go-seg {
   padding: 4px 16px 5px 20px;
-  background: var(--color-raised);
+  background: var(--go-off, var(--color-raised));
   color: var(--color-muted);
   font-size: 0.8125rem;
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
   clip-path: polygon(
     0 0,
     calc(100% - 9px) 0,
@@ -373,9 +376,6 @@
     0 100%
   );
 }
-.go-seg:hover {
-  color: var(--color-ink-bright);
-}
 .go-seg.in {
   background: color-mix(in srgb, var(--color-accent) 55%, var(--color-raised));
   color: var(--color-ink-bright);
@@ -383,7 +383,26 @@
 .go-seg.end {
   background: var(--color-accent);
   color: #fff;
-  font-weight: 560;
+}
+/* Pointed at, the chain fills as far as a pick there would. A change of
+   colour only: anything that moves is too playful (owner decision). */
+@media (hover: hover) {
+  .go-chain:hover .go-seg {
+    background: var(--go-off, var(--color-raised));
+    color: var(--color-muted);
+  }
+  .go-chain .go-seg:has(~ .go-seg:hover) {
+    background: color-mix(
+      in srgb,
+      var(--color-accent) 55%,
+      var(--color-raised)
+    );
+    color: var(--color-ink-bright);
+  }
+  .go-chain .go-seg:hover {
+    background: var(--color-accent);
+    color: #fff;
+  }
 }
 /* The clip cuts an outer ring: the focus shows inside. */
 .go-seg:focus-visible {

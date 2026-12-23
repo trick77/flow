@@ -107,6 +107,8 @@ export function FactoryView({
           ? t("stoppedAt", { step })
           : t("stopped");
 
+  const toDo = hasNext || task !== undefined;
+
   // Opened, the page shows the orchestrator's word, once: when the log is
   // read back, unless the owner has scrolled already. Hidden (another page,
   // the conversation) it has no layout: then as soon as it shows.
@@ -129,7 +131,7 @@ export function FactoryView({
   }, [ready]);
 
   return (
-    <div className="factory">
+    <div className="factory run-view">
       {bar && <div className="factory-bar">{bar}</div>}
       <div className="page" ref={page} hidden={talking}>
         <div className="page-in">
@@ -207,10 +209,12 @@ export function FactoryView({
                 roles={roles}
                 catalog={catalog}
               />
-              <div className={nextWaiting ? "box-card card-you" : "box-card"}>
-                <div className="box-h">
-                  <span>{t("next")}</span>
-                </div>
+              {/* What the owner can do stands first in the column, in the
+                  colour of a wait only when the run waits (factory.css). */}
+              <div
+                className={`box-card${toDo ? " card-do" : ""}${nextWaiting ? " card-you" : ""}`}
+              >
+                <h2 className={toDo ? "sr-only" : "box-h"}>{t("next")}</h2>
                 {hasNext ? (
                   <div className="factory-next-slot">{next}</div>
                 ) : task !== undefined ? (

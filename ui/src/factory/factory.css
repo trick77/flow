@@ -21,7 +21,7 @@
 .factory .page-in {
   flex: 1 0 auto;
   width: 100%;
-  max-width: 920px;
+  max-width: 1000px;
   margin: 0 auto;
   padding: 28px 0 32px;
 }
@@ -159,21 +159,161 @@
   }
 }
 
-/* The Run card. */
+/* The run: on the page itself, no card around it. One line a step, its facts
+   in columns. Done is quiet: a colour says where to look. */
+.run-view .d-main {
+  container-type: inline-size;
+}
+
 .factory .tline {
-  padding: 2px 14px 8px;
+  --tl-done: #7a776f;
+  padding: 0;
 }
 
 .factory .tl-row {
-  grid-template-columns: 16px 40px minmax(0, 1fr);
+  grid-template-columns: 16px 46px minmax(0, 1fr);
+  padding: 0;
+}
+
+/* One thread from the first dot to the last, whatever a row's height: it
+   starts at the row's own dot (--dot) and ends at the next one's. */
+.factory .tl-row {
+  --dot: 17px;
+}
+
+.factory .tl-row:not(:last-child)::before {
+  top: var(--dot);
+  bottom: -17px;
+  background: var(--color-track);
+}
+
+.factory .tl-dot {
+  position: relative;
+  z-index: 1;
+  height: 8px;
+  margin-top: calc(var(--dot) - 4px);
+}
+
+.factory .tl-dot::after {
+  background: var(--color-bg);
+}
+
+.factory .tl-row.ok .tl-dot::after {
+  border-color: var(--tl-done);
+  background: var(--tl-done);
 }
 
 .factory .tl-row .tl-time {
+  padding-top: calc(var(--dot) - 10px);
   white-space: nowrap;
 }
 
 .factory .tl-day {
   display: block;
+}
+
+.factory .tl-body {
+  min-width: 0;
+}
+
+.factory .tl-line {
+  display: grid;
+  grid-template-columns: 128px minmax(0, 1fr) 46px 88px 54px;
+  gap: 0 12px;
+  align-items: baseline;
+  min-width: 0;
+  padding: 7px 0;
+}
+
+.factory .tl-line > .tl-step {
+  grid-column: 1;
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.factory .tl-line .s {
+  min-width: 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.factory .tl-line > .s {
+  grid-column: 2;
+}
+
+.factory .tl-took,
+.factory .tl-model,
+.factory .tl-cost {
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.factory .tl-took {
+  grid-column: 3;
+  color: var(--color-muted);
+  text-align: right;
+}
+
+.factory .tl-model {
+  grid-column: 4;
+  overflow: hidden;
+  color: var(--color-muted-2);
+  text-overflow: ellipsis;
+}
+
+.factory .tl-cost {
+  grid-column: 5;
+  color: var(--color-ink-warm);
+  text-align: right;
+}
+
+.factory .tl-row.skip .tl-step {
+  font-weight: 400;
+}
+
+.factory .tl-row.skip .tl-time {
+  color: var(--color-muted-2);
+}
+
+/* Where the run stands reads the same in every state: the step in serif, its
+   dot in colour. Blue works, gold waits on the owner, red failed. */
+.factory .tl-row:is(.run, .live, .you, .fail) {
+  --dot: 21px;
+  margin: 10px 0;
+}
+
+.factory .tl-row:is(.run, .live, .you, .fail):not(:last-child)::before,
+.factory .tl-row:has(+ :is(.run, .live, .you, .fail))::before {
+  bottom: -31px;
+}
+
+.factory .tl-row:is(.run, .live, .you, .fail) > .tl-body > .tl-line > .tl-step,
+.factory
+  .tl-row:is(.run, .live, .you, .fail)
+  > .tl-body
+  > details
+  > summary
+  > .tl-step {
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 1.25rem;
+  line-height: 26px;
+}
+
+.factory .tl-row:is(.run, .live) > .tl-body > .tl-line > :is(.s, .tl-took),
+.factory
+  .tl-row:is(.run, .live)
+  > .tl-body
+  > details
+  > summary
+  > :is(.s, .tl-took) {
+  color: var(--color-rain);
 }
 
 .factory .tl-row.run .tl-dot::after {
@@ -191,12 +331,53 @@
   background: var(--color-danger);
 }
 
+.factory .tl-row.fail > .tl-body > .tl-line > :is(.tl-step, .s),
+.factory .tl-row.fail > .tl-body > details > summary > :is(.tl-step, .s) {
+  color: var(--color-danger);
+}
+
 .factory .tl-row.hint .tl-dot::after {
   border-color: var(--color-sun);
 }
 
-/* A decision of the owner's: a person on the rail in place of the dot, and no
-   right column. */
+.factory .tl-row.you:not(.fail) .tl-dot::after {
+  border-color: var(--color-sun);
+  background: var(--color-sun);
+  animation: none;
+}
+
+.factory .tl-row.you:not(.fail) .tl-time,
+.factory .tl-row.you:not(.fail) > .tl-body > .tl-line > .s,
+.factory .tl-row.you:not(.fail) > .tl-body > details > summary > .s {
+  color: var(--color-sun);
+}
+
+/* The owner's decisions divide the run: a person on the thread in place of
+   the dot, between two hairlines, no figures. */
+.factory .tl-row.dec {
+  --dot: 23px;
+  margin: 12px 0;
+}
+
+.factory .tl-row.dec > .tl-body > .tl-line {
+  grid-template-columns: auto minmax(0, 1fr);
+  padding: 11px 0;
+  border-block: 1px solid var(--color-border);
+}
+
+.factory .tl-row.dec .tl-step {
+  color: var(--color-ink-soft);
+  font-family: var(--font-serif);
+  font-size: 1.0625rem;
+  line-height: 24px;
+}
+
+.factory .tl-row.dec .tl-dot {
+  height: 14px;
+  margin-top: calc(var(--dot) - 7px);
+  background: var(--color-bg);
+}
+
 .factory .tl-row.dec .tl-dot::after {
   content: none;
 }
@@ -209,14 +390,31 @@
 }
 
 .factory .tl-row.dec.given .tl-dot {
-  color: var(--color-success);
+  color: var(--color-ink-warm);
 }
 
-.factory .tl-row.dec.given .tl-step {
-  color: var(--color-ink-dim);
+.factory .tl-row.dec:not(:last-child)::before {
+  bottom: -29px;
 }
 
-.factory .tl-row.dec.wait .tl-dot {
+.factory .tl-row:has(+ .dec)::before {
+  bottom: -35px;
+}
+
+/* The one loud place of the page. */
+.factory .tl-row.dec.wait {
+  --dot: 31px;
+  margin: 18px 0 30px;
+}
+
+.factory .tl-row.dec.wait > .tl-body > .tl-line {
+  padding: 16px 0 4px;
+  border-top-color: var(--color-sun-line);
+  border-bottom: 0;
+}
+
+.factory .tl-row.dec.wait .tl-dot,
+.factory .tl-row.dec.wait .tl-line > :is(.tl-step, .s) {
   color: var(--color-sun);
 }
 
@@ -225,11 +423,35 @@
 }
 
 .factory .tl-row.dec.wait .tl-step {
-  color: var(--color-ink-bright);
+  font-size: 1.5rem;
+  line-height: 30px;
 }
 
-.factory .tl-row.dec.wait .tl-step .s {
-  color: var(--color-sun);
+.factory .tl-row.dec.wait:not(:last-child)::before {
+  bottom: -47px;
+}
+
+.factory .tl-row:has(+ .dec.wait)::before {
+  bottom: -49px;
+}
+
+/* Still far off, a decision is a row like the others. */
+.factory .tl-row.dec.coming {
+  --dot: 17px;
+  margin: 0;
+}
+
+.factory .tl-row.dec.coming > .tl-body > .tl-line {
+  padding: 7px 0;
+  border: 0;
+}
+
+.factory .tl-row.dec.coming .tl-step {
+  color: var(--color-muted);
+  font-family: inherit;
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 20px;
 }
 
 .factory .tl-row.dec.coming .tl-dot {
@@ -240,12 +462,14 @@
   stroke-dasharray: 3 3.3;
 }
 
-.factory .tl-row.dec.coming .tl-step {
-  color: var(--color-muted);
+.factory .tl-row.dec.coming:not(:last-child)::before,
+.factory .tl-row:has(+ .dec.coming)::before {
+  bottom: -17px;
 }
 
 .factory .ftag {
   margin-left: 6px;
+  font-family: var(--font-sans);
   font-size: 0.75rem;
 }
 
@@ -259,55 +483,13 @@
   color: var(--color-danger);
 }
 
-.factory .tl-row.skip .tl-time {
-  color: var(--color-muted-2);
-}
-
-.factory .tl-body {
-  min-width: 0;
-}
-
-.factory .tl-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 2px 12px;
-  min-width: 0;
-}
-
-.factory .tl-line .tl-step {
-  flex: 1 1 200px;
-  min-width: 0;
-}
-
-.factory .tl-step .s {
-  overflow-wrap: anywhere;
-}
-
 .factory .tl-step .x {
   margin-left: 4px;
   color: var(--color-muted);
+  font-family: var(--font-sans);
   font-size: 0.8125rem;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
-}
-
-.factory .tl-plain {
-  flex: 0 1 auto;
-  max-width: 100%;
-  min-width: 0;
-  margin-left: auto;
-  overflow: hidden;
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
-  line-height: 20px;
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.factory .tl-row.skip .tl-plain {
-  color: var(--color-muted-2);
 }
 
 .factory .tl-body > details > summary {
@@ -320,7 +502,15 @@
   display: none;
 }
 
-.factory .tl-body > details > summary:hover .tl-step {
+.factory .tl-body > details > summary:hover {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--color-ink) 3%, transparent) 12%
+  );
+}
+
+.factory .tl-body > details > summary:hover > .tl-step {
   color: var(--color-ink);
 }
 
@@ -340,14 +530,37 @@
 
 /* Passes and runs under a step. */
 .factory .subs {
-  margin: 4px 0 0;
+  margin: 0 0 8px;
   padding: 0;
   list-style: none;
 }
 
 .factory .subs > li {
   position: relative;
-  padding: 4px 0 4px 16px;
+}
+
+/* In the columns of the step above it. */
+.factory .subs .tl-line {
+  grid-template-columns: minmax(0, 1fr) 46px 88px 54px;
+  padding: 4px 0 4px 14px;
+  border-left: 1px solid var(--color-border);
+}
+
+.factory .subs .tl-took {
+  grid-column: 2;
+}
+
+.factory .subs .tl-model {
+  grid-column: 3;
+}
+
+.factory .subs .tl-cost {
+  grid-column: 4;
+  color: var(--color-muted);
+}
+
+.factory .subs .tl-step .s {
+  margin-left: 10px;
 }
 
 /* A row with a session: its name opens it, its ::after is the whole row. The
@@ -390,33 +603,28 @@
 }
 
 .factory .tl-body > .tl-line .row-open::after {
-  inset: -4px -8px;
+  inset: 0 -8px;
 }
 
 .factory .subs .tl-step {
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
-}
-
-.factory .subs .tl-step .s {
-  font-size: 0.75rem;
-  line-height: 18px;
+  font-weight: 400;
 }
 
 .factory .kid-id {
   margin-right: 4px;
-  color: var(--color-ink-bright);
-  font-weight: 500;
 }
 
 .factory .doing {
   display: inline-flex;
-  align-items: center;
+  align-items: baseline;
   color: var(--color-rain);
 }
 
 .factory .fdot {
   display: inline-block;
+  align-self: center;
   width: 6px;
   height: 6px;
   margin-right: 5px;
@@ -462,15 +670,11 @@
   color: var(--color-danger);
 }
 
-/* The Run card's foot: Orchestrating, Earlier, Total. */
+/* The run's foot, in the steps' columns: Orchestrating, Earlier, Total. */
 .factory .run-foot {
-  margin-top: 2px;
-  padding: 4px 14px 8px;
+  margin: 10px 0 0 86px;
+  padding-top: 8px;
   border-top: 1px solid var(--color-border);
-}
-
-.factory .sumrow {
-  padding: 6px 0;
 }
 
 .factory .sumrow .tl-step {
@@ -486,21 +690,54 @@
   display: none;
 }
 
-.factory .sumrow.total {
-  margin-top: 2px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border);
-}
-
 .factory .sumrow.total .tl-step,
-.factory .sumrow.total .tl-plain {
-  color: var(--color-ink-bright);
-  font-weight: 500;
+.factory .sumrow.total .tl-cost {
+  color: var(--color-ink);
+  font-weight: 600;
 }
 
-.factory .sumrow.total .tl-step .s {
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
+/* Too narrow for the columns: a row's fact goes below its name. */
+@container (max-width: 640px) {
+  .factory .tl-line {
+    grid-template-columns: minmax(0, 1fr) auto 80px 50px;
+  }
+  .factory .tl-line > .s {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .factory .tl-line > .tl-took,
+  .factory .subs .tl-took {
+    grid-column: 2;
+  }
+  .factory .tl-line > .tl-model,
+  .factory .subs .tl-model {
+    grid-column: 3;
+  }
+  .factory .tl-line > .tl-cost,
+  .factory .subs .tl-cost {
+    grid-column: 4;
+  }
+  .factory .subs .tl-line {
+    grid-template-columns: minmax(0, 1fr) auto 80px 50px;
+  }
+}
+
+/* No room for the model: the Summary card names them. */
+@container (max-width: 420px) {
+  .factory .tl-line,
+  .factory .subs .tl-line {
+    grid-template-columns: minmax(0, 1fr) auto 50px;
+  }
+  .factory .tl-model {
+    display: none;
+  }
+  .factory .tl-line > .tl-cost,
+  .factory .subs .tl-cost {
+    grid-column: 3;
+  }
+  .factory .run-foot {
+    margin-left: 0;
+  }
 }
 
 /* The Summary card's model rows. */
@@ -626,38 +863,25 @@
   background: var(--color-sun);
 }
 
-/* The station that waits on the owner, and the orchestrator's latest word at
-   the station the run stands at. */
-.factory .tl-row.you:not(.fail) .tl-dot::after {
-  border: 1.5px solid var(--color-sun);
-  background: var(--color-sun);
-  animation: none;
-}
-
-.factory .tl-row.you:not(.fail) .tl-time {
-  color: var(--color-sun);
-}
-
-.factory .tl-row.you .tl-line > .tl-step {
-  color: var(--color-ink-bright);
-}
-
+/* The orchestrator's latest word, straight on the page at the station the run
+   stands at. */
 .factory .word {
-  margin: 8px 0 10px;
-  padding: 12px 16px 14px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: var(--color-raised);
+  max-width: 620px;
+  margin: 8px 0 26px;
   /* Brought into view, it stays clear of the fades at both ends. */
   scroll-margin: 40px 0;
 }
 
-.factory .word.you {
-  border-color: var(--color-sun-line);
+.factory .tl-row.dec .word {
+  margin-block: 0;
+  padding-top: 6px;
 }
 
-.factory .word-off {
-  padding: 0 14px 4px;
+.factory .word > .answer > p:first-child {
+  color: var(--color-ink);
+  font-size: 1.25rem;
+  line-height: 29px;
+  text-wrap: balance;
 }
 
 .factory .word-h {
@@ -701,11 +925,6 @@
   border-top: 1px solid var(--color-border-strong);
 }
 
-/* The card has the colour inline code is usually set off with. */
-.factory .word .answer :not(pre) > code {
-  background: var(--color-bg);
-}
-
 .factory .word .moved > * {
   margin-top: 12px;
 }
@@ -741,7 +960,7 @@
 }
 
 .factory .factory-dock .dock-in {
-  max-width: 920px;
+  max-width: 1000px;
 }
 
 .factory .factory-dock.talk .dock-in {
@@ -765,4 +984,144 @@
 
 .factory .factory-plan .card.plan {
   margin-top: 8px;
+}
+
+/* The factory's own page: a large title, and a side column that puts first
+   and frames what the owner does, with what they look up plain below it. */
+.run-view .page-in {
+  padding-top: 34px;
+}
+
+.run-view .page-title {
+  margin: 4px 0 6px;
+  font-size: 2.375rem;
+  line-height: 44px;
+  letter-spacing: -0.01em;
+}
+
+.run-view .page-top {
+  margin-bottom: 30px;
+}
+
+.run-view .lead-branch {
+  padding: 0;
+  background: none;
+  color: var(--color-muted);
+}
+
+.run-view .d-grid {
+  gap: 16px 48px;
+}
+
+.run-view .d-side {
+  gap: 30px;
+}
+
+.run-view .d-side > .box-card:not(.card-do) {
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.run-view .d-side > .box-card:not(.card-do) > * {
+  padding-inline: 0;
+}
+
+.run-view .d-side > .box-card:not(.card-do) > .box-h {
+  padding-block: 0 6px;
+  color: var(--color-ink-soft);
+  font-weight: 500;
+}
+
+.run-view .d-side .brk {
+  padding: 4px 0 0;
+  border: 0;
+}
+
+.run-view .d-side > .card-do {
+  order: -1;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--color-raised);
+}
+
+.run-view .d-side > .card-do > :is(.factory-next-slot, .next-line, .side-acts) {
+  padding: 0;
+}
+
+.run-view .d-side > .card-do > .side-acts {
+  margin-top: 12px;
+}
+
+.run-view .card-do .next-line,
+.run-view .d-side .wl-txt {
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 1.3125rem;
+  font-weight: 500;
+  line-height: 28px;
+}
+
+.run-view .next-line.you::before {
+  content: none;
+}
+
+.run-view .d-side .wl {
+  --go-off: var(--color-track);
+  display: block;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.run-view .d-side .wl > .st-mk {
+  display: none;
+}
+
+.run-view .d-side .wl-txt {
+  display: block;
+  margin-bottom: 12px;
+}
+
+.run-view .d-side .wl-acts {
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+}
+
+.run-view .d-side .wl .btn.primary {
+  justify-content: center;
+  width: 100%;
+  height: 38px;
+  border-radius: 9px;
+  font-size: 0.9375rem;
+}
+
+.run-view .d-side .wl-sub {
+  display: block;
+  margin: 8px 0 0;
+  padding: 0;
+  color: var(--color-muted);
+  opacity: 1;
+  text-align: center;
+}
+
+.run-view .d-side .wl-acc {
+  margin-top: 14px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--color-border);
+}
+
+@media (min-width: 1080px) {
+  .run-view .d-side {
+    position: sticky;
+    top: 20px;
+  }
+}
+
+@media (max-width: 700px) {
+  .run-view .page-title {
+    font-size: 1.875rem;
+    line-height: 36px;
+  }
 }

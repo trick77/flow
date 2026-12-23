@@ -223,7 +223,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   Why: the owner wants to see where a human decision is needed. The build's spec step and the mock review are no step
   rows there, their decisions stand in their place; the plan's row says "Proposed", the decision row after it that it
   was approved. The go still to give stands before the first of merge, release and deploy that the go in force does not
-  reach: a go that ended without its merge keeps its row and a new one is wanted. A merge let through wants none, nor
+  reach, after that step when it failed: what went wrong comes first, then the word it needs. A go that ended without
+  its merge keeps its row and a new one is wanted. A merge let through wants none, nor
   does a step under way or a release the CI cuts.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the
