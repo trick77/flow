@@ -92,7 +92,7 @@ Read-only access without the cookie, for a client on another machine (an agent r
   `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `getSessionRecap`, `readSessionLog`,
   `listSchedules`, `getSchedule`, `listScheduleRuns`, `getSessionUsage`, `getUsage`, `getUsageLimits`,
   `readPreviewLog`, `listHarnesses`, `getSystem`, `getSystemHistory`, `getSystemOperations`, `listCourseDecisions`,
-  `getEgress`, `listEgressRules`, `listEgressLog`. Anything else with a valid token is
+  `listFlakyTests`, `getEgress`, `listEgressRules`, `listEgressLog`. Anything else with a valid token is
   `403 forbidden`; an unknown, expired or malformed one is `401 unauthenticated`. Without a database (no
   `BACKEND_INCUS_URL`) every token request is `401`.
 - A token reads sessions, their logs and recaps, schedules and their runs with every secret Flow recognizes masked
