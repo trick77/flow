@@ -748,7 +748,7 @@
     "/api/projects/{projectId}/flaky-tests": {
       "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
       "get": {
-        "tags": ["checks"], "operationId": "listFlakyTests", "x-flow-area": "checks",
+        "tags": ["checks"], "operationId": "listFlakyTests", "x-flow-area": "checks", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "A project's flaky tests", "description": "Tests the project's gate runs saw red in one run and green in another: a green run of the test's step on the code of one of its red runs (same commit, neither work tree dirty), or between two of its red runs when those came from more than one session. A test red once and green since is a fixed failure, one red in one session until fixed there a broken branch: neither is listed. Most often red first; from the newest 500 runs.",
         "responses": { "200": { "description": "The flaky tests.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/FlakyTest" } } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }

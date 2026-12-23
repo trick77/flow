@@ -126,7 +126,7 @@ var Routes = []Route{
 	{"PATCH", "/api/ideas/{ideaId}", "updateIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.UpdateIdea }},
 	{"DELETE", "/api/ideas/{ideaId}", "deleteIdea", "ideas", false, false, func(a *Areas) http.HandlerFunc { return a.Ideas.DeleteIdea }},
 
-	{"GET", "/api/projects/{projectId}/flaky-tests", "listFlakyTests", "checks", false, false, func(a *Areas) http.HandlerFunc { return a.Checks.ListFlakyTests }},
+	{"GET", "/api/projects/{projectId}/flaky-tests", "listFlakyTests", "checks", false, true, func(a *Areas) http.HandlerFunc { return a.Checks.ListFlakyTests }},
 	{"GET", "/api/course-decisions", "listCourseDecisions", "decisions", false, true, func(a *Areas) http.HandlerFunc { return a.Decisions.ListCourseDecisions }},
 
 	{"GET", "/api/deploy/servers", "listDeployServers", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.ListDeployServers }},
