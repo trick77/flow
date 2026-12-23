@@ -125,11 +125,8 @@ export const Item = memo(function Item({
   onAnswerInComposer,
   planBelow,
   questionBare,
-  full = false,
 }: {
   item: TimelineItem;
-  // A result: the newest of its step, shown in full.
-  full?: boolean;
   sessionId: string;
   provider?: Provider;
   // A background task's stop is offered (taskStoppable).
@@ -198,7 +195,7 @@ export const Item = memo(function Item({
     case "child-reported":
       return <ChildReportedCard item={item} />;
     case "result":
-      return <ResultRow item={item} full={full} sessionId={sessionId} />;
+      return <ResultRow item={item} sessionId={sessionId} />;
     case "marker":
       return null;
   }
@@ -1123,7 +1120,7 @@ export function Timeline({
       turnOpen ?? folded.turnOpen,
       turnOpen === undefined ? folded.turnOrigin : turnOrigin,
     );
-  const renderItem = (item: TimelineItem, full = false) => {
+  const renderItem = (item: TimelineItem) => {
     const isLive = item === tail;
     return (
       <Item
@@ -1142,16 +1139,14 @@ export function Timeline({
         onAnswerInComposer={onAnswerInComposer}
         planBelow={ctx.planBelow}
         questionBare={ctx.questionBare}
-        full={full}
       />
     );
   };
   // The stream, in time: a step's marker folds its section (the items up
   // to the next marker), open by default for the newest marker and while it
   // holds something from the owner's last word (a message, an answered
-  // request) on. A result shows in full only as its
-  // step's newest. What waits on the owner leaves a trace where it came and
-  // shows last.
+  // request) on. Only a step's newest result shows.
+  // What waits on the owner leaves a trace where it came and shows last.
   const newest = new Map<string, TimelineItem>();
   let lastMark: MarkerItem | undefined;
   let spoke = -Infinity;
@@ -1170,9 +1165,9 @@ export function Timeline({
     if ((it.type === "user" || answered) && it.seq !== undefined)
       spoke = Math.max(spoke, it.seq);
   }
-  const isFull = (it: TimelineItem) =>
+  const outdated = (it: TimelineItem) =>
     it.type === "result" &&
-    newest.get(`result:${stepKey({ id: it.step, repo: it.repo })}`) === it;
+    newest.get(`result:${stepKey({ id: it.step, repo: it.repo })}`) !== it;
   const waitMark =
     waitsAt !== undefined ? newest.get(`marker:${waitsAt}`) : undefined;
   // The sections holding something from the owner's last word on.
@@ -1214,9 +1209,9 @@ export function Timeline({
         stream.push(<WaitTrace key={key} item={it} />);
         rows.push({ key, seq: it.seq, weight: 1 });
       }
-    } else if (!hidden || it === tail) {
+    } else if ((!hidden || it === tail) && !outdated(it)) {
       // The running group is the live line: a fold never hides it.
-      stream.push(renderItem(it, isFull(it)));
+      stream.push(renderItem(it));
       rows.push({ key: it.key, seq: it.seq, weight: weightOf(it) });
     }
   }

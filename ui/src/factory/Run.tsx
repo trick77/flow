@@ -17,17 +17,13 @@ import {
   type Now,
 } from "../course/model";
 import { useStepName } from "../course/Marks";
+import { StepTime } from "../course/StepTime";
 import {
-  calendarDay,
   formatClock,
   formatCompact,
-  formatDateTime,
-  formatDayShort,
   formatDuration,
   formatNumber,
-  formatTime,
   formatUsd,
-  isToday,
   sentence,
 } from "../i18n/format";
 import { SEP } from "../i18n/middot";
@@ -135,22 +131,6 @@ function Figures({
       </span>
       <span className="tl-cost">{cost}</span>
     </>
-  );
-}
-
-// StepTime is a step's start in the narrow time column: the time of day, under
-// its day when that is not today (both on one line do not fit), the whole date
-// on hover.
-function StepTime({ at }: { at: string | undefined }) {
-  if (!at) return <span className="tl-time">–</span>;
-  const d = new Date(at);
-  return (
-    <span className="tl-time" title={formatDateTime(d)}>
-      {!isToday(d) && (
-        <span className="tl-day">{formatDayShort(calendarDay(d))}</span>
-      )}
-      {formatTime(d)}
-    </span>
   );
 }
 

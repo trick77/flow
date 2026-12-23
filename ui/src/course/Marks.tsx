@@ -5,10 +5,15 @@ import type { CourseStep, CourseStepId } from "../api/types.gen";
 import { modelLabel, useLoadedCatalog } from "../composer/catalog";
 import type { MarkerItem, ResultItem } from "../timeline/fold";
 import { ListedSession } from "../timeline/SessionLink";
-import { formatClock } from "../i18n/format";
-import { repoName, stepKey, stepOf, summary, timeOf, took } from "./model";
+import {
+  formatClock,
+  formatDuration,
+  formatNumber,
+  sentence,
+} from "../i18n/format";
+import { repoName, stepKey, stepOf, summary, took } from "./model";
 import { resultData, resultOf } from "./results";
-import { StampMark } from "./StampMark";
+import { StepTime } from "./StepTime";
 import "./course.css";
 
 // keyOf is the step key (stepKey) of a marker's pass.
@@ -61,28 +66,10 @@ function useStepModel() {
   };
 }
 
-// StepModel is a step's model after its name, a middot before it.
-function StepModel({
-  model,
-  className,
-}: {
-  model: string | undefined;
-  className: string;
-}) {
-  const { t } = useTranslation("course");
-  if (!model) return null;
-  return (
-    <span className={className}>
-      {t("sm.sep")}
-      {model}
-    </span>
-  );
-}
-
-// StepMarker is where a pass of a step began: a divider in the stream
-// with the step's fact as of that pass, when it began or, once done, a
-// stamp at its end and what it took. It
-// folds its section, the items up to the next marker.
+// StepMarker is where a pass of a step began: a divider in the stream, in the
+// factory run's columns: when it began, the step, its fact as of that pass,
+// what it took and its model. It folds its section, the items up to the next
+// marker.
 export function StepMarker({
   item,
   open,
@@ -108,73 +95,74 @@ export function StepMarker({
   const sp = item.span;
   const state = markState(item, wait, rest);
   const step = stepOf(item.course, sp.step, sp.repo);
-  const fact =
+  const said =
     step && state !== "rest"
       ? summary(t, step, { course: item.course, wait })
       : "";
+  // An ended plan not approved is no longer being drafted: its version says
+  // which.
+  const fact =
+    state === "done" &&
+    sp.step === "plan" &&
+    step?.state === "running" &&
+    step.version
+      ? t("st.version", { n: formatNumber(step.version) })
+      : said;
   const ms = sp.end !== undefined ? took([sp]) : undefined;
-  // An ended pass is done unless it is its step's newest and the step is
-  // not (a refused merge, a red gate): that one keeps its bare time.
-  const passed = !newest || step?.state === "done";
-  // Done: the stamp at the pass's end, then what it took.
-  const time =
-    state === "done" && passed && ms !== undefined ? (
-      <>
-        <StampMark at={sp.end} />
-        <span>{formatClock(ms)}</span>
-      </>
-    ) : (
-      [timeOf(sp.at), ms !== undefined ? formatClock(ms) : ""]
-        .filter((s) => s !== "")
-        .join(t("res.sep"))
-    );
+  // Only the newest pass is its step's state; an earlier one ended.
+  const failed =
+    newest &&
+    state === "done" &&
+    (step?.state === "missing" ||
+      step?.state === "failed" ||
+      step?.state === "refused");
+  const model = modelOf(step);
   return (
     <button
       type="button"
-      className={`mk ${state}`}
+      className={`mk ${failed ? "fail" : state}`}
       aria-expanded={open}
       onClick={onToggle}
     >
       <span className="mk-d" aria-hidden="true" />
+      <StepTime at={sp.at} className="mk-t" />
       <b>{name(sp.step, sp.repo)}</b>
-      <StepModel model={modelOf(step)} className="mk-m" />
-      <span className="mk-f">{fact}</span>
-      <span className="mk-t">{time}</span>
+      <span className="mk-f">{fact && sentence(fact)}</span>
+      <span className="mk-took">
+        {ms !== undefined &&
+          (ms < 60_000 ? formatClock(ms) : formatDuration(ms))}
+      </span>
+      <span className="mk-m" title={model}>
+        {model}
+      </span>
       <i className="mk-chev" aria-hidden="true" />
     </button>
   );
 }
 
-// ResultRow is a step's result as one course change left it: the newest of
-// its step in full, an earlier one as one line with the fact it had then.
+// ResultRow is what a step produced, as its newest course change left it;
+// nothing for a step with no more to show than its marker says.
 export function ResultRow({
   item,
-  full,
   sessionId,
 }: {
   item: ResultItem;
-  full: boolean;
   sessionId: string;
 }) {
   const { t } = useTranslation("course");
   const name = useStepName();
-  const modelOf = useStepModel();
   const step = stepOf(item.course, item.step, item.repo);
-  if (!step) return null;
-  const fact = summary(t, step, { course: item.course });
-  const data = full ? resultData(item.course, step) : undefined;
+  const data = step && resultData(item.course, step);
+  if (!step || !data) return null;
   return (
-    <section
-      className={data ? "res" : "res res-old"}
-      aria-label={name(step.id, step.repo)}
-    >
+    <section className="res" aria-label={name(step.id, step.repo)}>
       <header className="res-h">
         <b>{name(step.id, step.repo)}</b>
-        <StepModel model={modelOf(step)} className="res-m" />
-        <span className="res-f">{fact}</span>
-        {!data && <span className="res-t">{timeOf(item.at)}</span>}
+        <span className="res-f">
+          {summary(t, step, { course: item.course })}
+        </span>
       </header>
-      {data && <div className="res-b">{resultOf(data, sessionId)}</div>}
+      <div className="res-b">{resultOf(data, sessionId)}</div>
     </section>
   );
 }
