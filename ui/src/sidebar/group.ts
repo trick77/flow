@@ -4,7 +4,13 @@ import type {
   SessionSummary,
   SidebarGrouping,
 } from "../api/types.gen";
-import { now, refused, type Now } from "../course/model";
+import {
+  deployOffered,
+  now,
+  offState,
+  refused,
+  type Now,
+} from "../course/model";
 import { buildOf, isSpec, specFrozen, specLinks } from "../shell/specs";
 import { shownStatus, type RowState, type Shown } from "./status";
 
@@ -20,7 +26,8 @@ const SECTION_ORDER: readonly SectionId[] = [
 ];
 
 // SHOWN_ORDER is the sections top to bottom: Working last, folded until the
-// owner opens it; a working session needs nothing from the owner.
+// owner opens it (but for the row being read); a working session needs
+// nothing from the owner.
 export const SHOWN_ORDER: readonly SectionId[] = [
   "needs",
   "done",
@@ -300,6 +307,56 @@ export function waitOn(row: Row): Evidence | undefined {
   return restsOnAsk(s) ? "reply" : undefined;
 }
 
+// waitsSince is when a row that waits (waitOn) began to: the last activity of
+// the session that asks, which is the nearest Flow has; a refused merge has
+// its own time.
+export function waitsSince(row: Row): string {
+  const s = row.session;
+  const on = waitOn(row);
+  if (on === "refused") {
+    const at = s.course?.steps.find(
+      (x) => x.id === "merge" && x.state === "refused",
+    )?.at;
+    if (at) return at;
+  }
+  if (on === "card" && ownSection(s) !== "needs")
+    return busyChild(row)?.child.lastActivityAt ?? s.lastActivityAt;
+  if (on === "reply" && !restsOnAsk(s))
+    return (
+      row.children.find((c) => isSpec(c) && restsOnAsk(c))?.lastActivityAt ??
+      s.lastActivityAt
+    );
+  return s.lastActivityAt;
+}
+
+// shipped: the row's work is out and nothing of it is left for the owner:
+// merged, released and deployed as far as its course has those steps, seen,
+// resting, no question open, no deploy on offer. Leaving it then sets it
+// aside (useAutoDone). Commits ahead of the base say nothing here: a rebase
+// merge leaves them. A pinned row stays: the owner wants it in sight.
+export function shipped(row: Row): boolean {
+  const s = row.session;
+  const c = s.course;
+  if (!c || isSpec(s) || isPinned(s) || isSettled(s)) return false;
+  const own = shownStatus(s);
+  if (own !== "idle" && own !== "done") return false;
+  if (s.unseen || s.scheduled || (s.queued ?? 0) > 0) return false;
+  if (waitOn(row) !== undefined || row.children.some(childBusy)) return false;
+  // A revision of its spec not sent yet is still talked about.
+  if (row.children.some((k) => isSpec(k) && !specFrozen(k))) return false;
+  if (c.deploy && c.deploy.state !== "done") return false;
+  if (deployOffered(c, s.overtaken)) return false;
+  return (
+    c.steps.some((x) => x.id === "merge" && x.state === "done") &&
+    c.steps.every(
+      (x) =>
+        !(x.id === "merge" || x.id === "release" || x.id === "deploy") ||
+        x.state === "done" ||
+        offState(x.state),
+    )
+  );
+}
+
 // rowStatus is the status a main row shows: its own, unless a child's is more
 // urgent. Open, a working child says so on its own line; one that waits for
 // the owner shows on the main row all the same: the main session asks. A
@@ -382,20 +439,23 @@ export interface StatusLayout {
 }
 
 // layoutByStatus is the "By status" layout: pinned rows, the sections by
-// rowSection, settled rows apart.
+// rowSection, settled rows apart. A pinned row that waits for the owner
+// stands in Needs you like any other, and goes back to Pinned after: one
+// place says what waits.
 export function layoutByStatus(
   sessions: readonly SessionSummary[],
 ): StatusLayout {
   const { pinned, open, settled } = splitRows(sessions);
+  const asks = (r: Row) => rowSection(r) === "needs";
   const sections: Record<SectionId, Row[]> = {
-    needs: [],
+    needs: pinned.filter(asks),
     working: [],
     done: [],
     idle: [],
   };
   for (const r of open) sections[rowSection(r)].push(r);
   for (const id of SECTION_ORDER) sections[id].sort(byRowActivity);
-  return { pinned, sections, settled };
+  return { pinned: pinned.filter((r) => !asks(r)), sections, settled };
 }
 
 // Hold is where the selected row stood when the owner picked it: its section
@@ -403,26 +463,43 @@ export function layoutByStatus(
 // its status and activity do; its dot and word stay live. The row the owner
 // works in must not move under the hand: sending would drop it into Working,
 // last and folded. Only the owner moves it (pin, shelf, another pick), but for
-// one held in Working: it leaves once it works no more (useHold).
+// one held in Working or Needs you: it leaves once it works or waits no more
+// (useHold).
 export interface Hold {
   rowId: string;
   section: SectionId;
   index: number;
+  // above: the rows above it then. One that leaves the list takes its line
+  // with it, or the held row would swap places with the one below.
+  above: readonly string[];
+  // answered: it left Needs you without working since (useHold).
+  answered?: boolean;
   // settling: it left Working and has not worked since (useHold).
   settling?: boolean;
 }
 
-// placeInStatus is a row's place by status; undefined when it is pinned, on
-// the shelf or not listed (no hold there).
+const idsTo = (list: readonly Row[], index: number) =>
+  list.slice(0, index).map((r) => r.session.id);
+
+// heldIndex is the hold's index in list as it is now: less the rows above it
+// that left.
+function heldIndex(list: readonly Row[], hold: Hold): number {
+  const left = hold.above.filter(
+    (id) => !list.some((r) => r.session.id === id),
+  ).length;
+  return Math.max(0, hold.index - left);
+}
+
+// placeInStatus is a row's place by status; undefined when it is pinned (and
+// does not wait), on the shelf or not listed (no hold there).
 export function placeInStatus(
   layout: StatusLayout,
   rowId: string,
 ): Hold | undefined {
   for (const section of SECTION_ORDER) {
-    const index = layout.sections[section].findIndex(
-      (r) => r.session.id === rowId,
-    );
-    if (index >= 0) return { rowId, section, index };
+    const list = layout.sections[section];
+    const index = list.findIndex((r) => r.session.id === rowId);
+    if (index >= 0) return { rowId, section, index, above: idsTo(list, index) };
   }
   return undefined;
 }
@@ -437,8 +514,7 @@ function moveTo(list: Row[], row: Row, index: number): Row[] {
 
 // holdInStatus puts the held row back at its place; nothing changes while it
 // is pinned, on the shelf or not listed, nor while it needs the owner: then
-// it must stand in Needs you, counted there (and in the title's badge), back
-// at its place once answered.
+// it must stand in Needs you, counted there (and in the title's badge).
 export function holdInStatus(
   layout: StatusLayout,
   hold: Hold | undefined,
@@ -446,11 +522,12 @@ export function holdInStatus(
   if (hold === undefined) return layout;
   const now = placeInStatus(layout, hold.rowId);
   if (now === undefined || now.section === "needs") return layout;
-  if (now.section === hold.section && now.index === hold.index) return layout;
+  const index = heldIndex(layout.sections[hold.section], hold);
+  if (now.section === hold.section && now.index === index) return layout;
   const row = layout.sections[now.section][now.index];
   const sections = { ...layout.sections };
   sections[now.section] = sections[now.section].filter((r) => r !== row);
-  sections[hold.section] = moveTo(sections[hold.section], row, hold.index);
+  sections[hold.section] = moveTo(sections[hold.section], row, index);
   return { ...layout, sections };
 }
 
@@ -540,7 +617,12 @@ export function placeInProject(
   for (const p of layout.projects) {
     const index = p.sessions.findIndex((r) => r.session.id === rowId);
     if (index >= 0) {
-      return { rowId, section: rowSection(p.sessions[index]), index };
+      return {
+        rowId,
+        section: rowSection(p.sessions[index]),
+        index,
+        above: idsTo(p.sessions, index),
+      };
     }
   }
   return undefined;
@@ -558,7 +640,10 @@ export function holdInProject(
     const row = p.sessions.find((r) => r.session.id === hold.rowId);
     return row === undefined
       ? p
-      : { ...p, sessions: moveTo(p.sessions, row, hold.index) };
+      : {
+          ...p,
+          sessions: moveTo(p.sessions, row, heldIndex(p.sessions, hold)),
+        };
   });
   return { ...layout, projects };
 }

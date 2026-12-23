@@ -222,13 +222,31 @@
   background: var(--color-raised);
   color: var(--color-ink-bright);
 }
-/* A section without rows: its heading folds nothing and does not answer the
-   pointer. It stays a focus stop (aria-disabled, not disabled). */
-.sb-section-h .fold-btn[aria-disabled="true"],
-.sb-section-h .fold-btn[aria-disabled="true"]:hover {
-  background: none;
-  color: var(--color-muted-2);
-  cursor: default;
+/* What waits for the owner: the only coloured heading. */
+.sb-needs .sb-section-h {
+  height: 24px;
+  color: var(--color-sun);
+}
+.sb-needs .sb-section-h .n {
+  background: color-mix(in srgb, var(--color-sun) 16%, transparent);
+  color: var(--color-sun);
+}
+.sb-needs .s-title {
+  color: var(--color-ink-bright);
+}
+.s-since {
+  font-variant-numeric: tabular-nums;
+}
+/* A pinned session's pin while it stands in Needs you. */
+.s-proj .s-pin {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+.sidebar .s-proj .s-pin svg.i {
+  display: block;
+  width: 12px;
+  height: 12px;
+  color: var(--color-muted);
 }
 .sidebar svg.chev {
   display: block;
@@ -281,6 +299,16 @@
 .srow-wrap + .srow-wrap,
 .sb-more.kid + .srow-wrap {
   margin-top: 2px;
+}
+/* The session being read under a folded Working: one line. */
+.srow.one-line {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 20px;
+  align-items: center;
+  padding-block: 6px;
+}
+.srow.one-line .s-title {
+  grid-column: auto;
 }
 /* The same gap around a row's children, which roll in a wrapper of their own;
    above them as content of that wrapper, so it rolls with them. */

@@ -25,7 +25,9 @@ const same = (a: Hold | undefined, b: Hold | undefined) =>
     a.rowId === b.rowId &&
     a.section === b.section &&
     a.index === b.index &&
-    a.settling === b.settling);
+    a.settling === b.settling &&
+    a.answered === b.answered &&
+    a.above.join() === b.above.join());
 
 // keep is the hold to go on with: the one taken while the row stays where a
 // hold applies, a fresh one when it comes there (picked, unpinned, off the
@@ -38,7 +40,9 @@ const keep = (held: Hold | undefined, now: Hold | undefined) =>
 // keepByStatus is keep, but a row held in Working leaves it once it works no
 // more: Working is mostly folded, an ended session would stay out of sight
 // there. It is held anew where it comes to, so the next message does not take
-// it back. One that asks keeps its hold: it goes back once answered.
+// it back. So does one that waits for the owner, wherever it was held before:
+// answered, it stands where it belongs then, the work its answer starts too
+// (answered: the wait may clear before that turn shows).
 // goesOn: its turn ended with a message queued, the next turn starts at once.
 // settling: status and unseen come on two streams, in either order, so the
 // row follows between Unseen and Seen until it works again.
@@ -50,10 +54,13 @@ function keepByStatus(
   if (held === undefined || now === undefined || held.rowId !== now.rowId) {
     return now;
   }
+  if (now.section === "needs") return now;
   if (now.section === "working") {
+    if (held.section === "needs" || held.answered) return now;
     return held.settling ? { ...held, settling: undefined } : held;
   }
-  if (now.section === "needs") return held;
+  if (held.section === "needs" || held.answered)
+    return { ...now, settling: true, answered: true };
   const leaves = held.section === "working" && !goesOn;
   return leaves || held.settling ? { ...now, settling: true } : held;
 }

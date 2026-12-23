@@ -73,6 +73,7 @@ import {
   shownEnded,
   startedLines,
   subagentUnits,
+  waitsSince,
   type Hold,
   type Row,
   type SectionId,
@@ -110,11 +111,15 @@ function RowStatus({
   at,
   onShelf,
   ready = false,
+  since,
 }: {
   status: RowState;
   unseen: boolean;
   at: string;
   onShelf: boolean;
+  // since: when the row began to wait, shown in place of the word where the
+  // section says already that it waits.
+  since?: string;
   // ready: an approved spec (specReady) says so in place of the time.
   ready?: boolean;
 }) {
@@ -124,6 +129,14 @@ function RowStatus({
       <span className="st-ready">{t("statusReady")}</span>
     ) : (
       <RelativeTime className="s-time" at={at} />
+    );
+  }
+  if (since !== undefined) {
+    return (
+      <span className={`status ${statusClass(status)} s-since`}>
+        <span className="sr">{t(statusKey(status))}</span>
+        <RelativeTime at={since} />
+      </span>
     );
   }
   return (
@@ -414,6 +427,27 @@ function LiveLead({ lead }: { lead: Extract<LineTwo, { kind: "live" }> }) {
   );
 }
 
+// turnStart is when what a working row does began: its own turn, else that of
+// a session it started. Undefined while only background tasks run.
+const turnStart = (row: Row): string | undefined => {
+  const runs = (s: SessionSummary) =>
+    s.status === "working" || s.status === "queued";
+  return [row.session, ...row.children].find(runs)?.turnStartedAt;
+};
+
+// Elapsed is how long a turn runs, on the sidebar's minute clock.
+function Elapsed({ at }: { at?: string }) {
+  const { t } = useTranslation("sidebar");
+  const clock = useMinuteClock();
+  const span = at === undefined ? NaN : clock - Date.parse(at);
+  if (Number.isNaN(span)) return null;
+  return (
+    <span className="s-time">
+      {span < 60_000 ? t("timeNow") : formatClock(span, true)}
+    </span>
+  );
+}
+
 // LineLead is the lead of a row's last line (lineTwo), one line, cut with an
 // ellipsis.
 function LineLead({ lead }: { lead: LineTwo }) {
@@ -435,14 +469,7 @@ function LineLead({ lead }: { lead: LineTwo }) {
           </span>
         );
       }
-      const key = {
-        question: "waitsQuestion",
-        plan: "waitsPlan",
-        approval: "waitsApproval",
-      } as const;
-      const text = lead.text
-        ? t(key[lead.status], { text: lead.text })
-        : t(`${key[lead.status]}Bare`);
+      const text = waitText(t, lead);
       return (
         <span className={`s-lead waiting ${lead.status}`} title={text}>
           {text}
@@ -509,6 +536,38 @@ function LineLead({ lead }: { lead: LineTwo }) {
   }
 }
 
+// waitText is what the owner has to do, in words. A question is its text: the
+// row stands where questions stand, a word before it would only repeat that.
+function waitText(
+  t: TFunction<"sidebar">,
+  w: Exclude<Extract<LineTwo, { kind: "waiting" }>, { status: "course" }>,
+): string {
+  switch (w.status) {
+    case "question":
+      return w.text || t("waitsQuestionBare");
+    case "plan":
+      return w.text ? t("waitsPlan", { text: w.text }) : t("waitsPlanBare");
+    case "approval":
+      return w.text
+        ? t("waitsApproval", { text: w.text })
+        : t("waitsApprovalBare");
+    case "reply":
+      return t("waitsReply");
+    case "pull": {
+      const release = w.then.includes("release");
+      const deploy = w.then.includes("deploy");
+      const key = release
+        ? deploy
+          ? "waitsMergeReleaseDeploy"
+          : "waitsMergeRelease"
+        : deploy
+          ? "waitsMergeDeploy"
+          : "waitsMerge";
+      return t(key, { pr: String(w.pull) });
+    }
+  }
+}
+
 // stationText is a station line in words: the station and step
 // names and the stamps are the course area's.
 function stationText(
@@ -522,9 +581,7 @@ function stationText(
   };
   switch (l.say) {
     case "waits":
-      return l.pull
-        ? t("stationWaitsPr", { ...at, pr: String(l.pull) })
-        : t("stationWaits", at);
+      return t("stationWaits", at);
     case "step":
       if (l.through)
         return t("stationThrough", {
@@ -597,6 +654,9 @@ function workText(t: TFunction<"sidebar">, w: Work): string {
 // children too (foldOnClick), the chevron alone is a small target. Picking a
 // row neither opens nor folds its lines: the owner goes there to read it. The
 // chevron and its actions (handlers) sit beside it in the wrapper, not inside.
+// In Needs you (waiting) it says how long it waits, and a pinned one carries
+// its pin. Under a folded Working (oneLine) it is its title and how long it
+// runs, no lines to unfold.
 function SessionRow({
   row,
   open,
@@ -607,6 +667,8 @@ function SessionRow({
   onSelect,
   inProject = false,
   onShelf = false,
+  waiting = false,
+  oneLine = false,
   fromSchedule = false,
   handlers,
   actsOpen = false,
@@ -625,6 +687,8 @@ function SessionRow({
   onSelect: (id: string) => void;
   inProject?: boolean;
   onShelf?: boolean;
+  waiting?: boolean;
+  oneLine?: boolean;
   // A schedule the app knows started the session: its own mark.
   fromSchedule?: boolean;
   handlers?: RowActionHandlers;
@@ -649,7 +713,7 @@ function SessionRow({
   const news = session.unseen || shownEnded(row, open) !== undefined;
   const scheduled = session.scheduled === true;
   const fromSignal = session.signalId !== undefined;
-  const hasKids = hasLines(row);
+  const hasKids = hasLines(row) && !oneLine;
   const busy = isBusy(session) || row.children.some(childBusy);
   // Mark done sees the open revision's unseen end too: else it holds the row
   // off the shelf. A failed mark leaves the row where it stands.
@@ -669,13 +733,18 @@ function SessionRow({
   const kidsLabel = t(open ? "hideChildren" : "showChildren");
   const status = (
     <span className="s-right s-stat">
-      <RowStatus
-        status={rowStatus(row, open)}
-        unseen={news}
-        at={session.lastActivityAt}
-        onShelf={rest}
-        ready={specReady(session)}
-      />
+      {oneLine ? (
+        <Elapsed at={turnStart(row)} />
+      ) : (
+        <RowStatus
+          status={rowStatus(row, open)}
+          unseen={news}
+          at={session.lastActivityAt}
+          onShelf={rest}
+          ready={specReady(session)}
+          since={waiting ? waitsSince(row) : undefined}
+        />
+      )}
     </span>
   );
   const title = (
@@ -693,6 +762,16 @@ function SessionRow({
         </span>
       ) : (
         <span>{name}</span>
+      )}
+      {waiting && session.pinned === true && (
+        <span
+          className="s-pin"
+          role="img"
+          aria-label={t("sectionPinned")}
+          title={t("sectionPinned")}
+        >
+          <Icon name="pin" />
+        </span>
       )}
     </span>
   );
@@ -746,6 +825,7 @@ function SessionRow({
           "srow" +
           (unseen ? " unseen" : "") +
           (inProject ? " in-proj" : "") +
+          (oneLine ? " one-line" : "") +
           (onShelf ? " settled" : "")
         }
         type="button"
@@ -763,7 +843,13 @@ function SessionRow({
         onMouseLeave={() => onLeave?.()}
         onBlur={() => onLeave?.()}
       >
-        {inProject ? (
+        {oneLine ? (
+          <>
+            <ProjectBadge project={project} name={name} />
+            {title}
+            {status}
+          </>
+        ) : inProject ? (
           <>
             {title}
             {status}
@@ -775,12 +861,14 @@ function SessionRow({
             {title}
           </>
         )}
-        <span className="s-branch">
-          <LineLead lead={lineTwo(row, open)} />
-          {(fromSignal || fromSchedule || scheduled) && (
-            <span className="s-marks">{meta}</span>
-          )}
-        </span>
+        {!oneLine && (
+          <span className="s-branch">
+            <LineLead lead={lineTwo(row, open)} />
+            {(fromSignal || fromSchedule || scheduled) && (
+              <span className="s-marks">{meta}</span>
+            )}
+          </span>
+        )}
       </button>
       {hasKids && (
         <button
@@ -1134,23 +1222,18 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 // FoldHeading is a section's heading as its fold button: chevron, label,
-// count. Disabled, it folds nothing: a section without rows. aria-disabled,
-// not disabled: a heading that holds the focus when its last row leaves keeps
-// it (a disabled button drops it to the body, out of the drawer's key
-// handling).
+// count.
 function FoldHeading({
   label,
   count,
   open,
   onToggle,
-  disabled = false,
   hint,
 }: {
   label: string;
   count: number;
   open: boolean;
   onToggle: () => void;
-  disabled?: boolean;
   // What stands beside the button.
   hint?: ReactNode;
 }) {
@@ -1160,8 +1243,7 @@ function FoldHeading({
         type="button"
         className="fold-btn"
         aria-expanded={open}
-        aria-disabled={disabled || undefined}
-        onClick={disabled ? undefined : onToggle}
+        onClick={onToggle}
       >
         <Chevron open={open} />
         <span>{label}</span>
@@ -1957,6 +2039,7 @@ export function Sidebar({
     row: Row,
     inProject: boolean,
     onShelf = false,
+    waiting = false,
   ): ReactNode => {
     const s = row.session;
     const key = childrenKey(s.id);
@@ -1994,6 +2077,7 @@ export function Sidebar({
             },
             inProject,
             onShelf,
+            waiting,
           })
         }
         handlers={handlers}
@@ -2010,12 +2094,14 @@ export function Sidebar({
       onPick,
       inProject,
       onShelf,
+      waiting,
     }: {
       open: boolean;
       onToggle: () => void;
       onPick: (id: string) => void;
       inProject: boolean;
       onShelf: boolean;
+      waiting: boolean;
     },
   ) => {
     const s = row.session;
@@ -2030,6 +2116,7 @@ export function Sidebar({
         foldOnClick={!narrow && s.id === selectedId && !unitShown(row)}
         inProject={inProject}
         onShelf={onShelf}
+        waiting={waiting}
         fromSchedule={knownSchedule(schedules, s) !== undefined}
         project={projectOf.get(s.projectId)}
         // Shown at a unit, the unit's line is the current one, while it
@@ -2048,6 +2135,31 @@ export function Sidebar({
     );
   };
 
+  // oneLine is the row being read under a folded Working: it is the current
+  // one, shown at a session it started too.
+  const oneLine = (row: Row) => {
+    const s = row.session;
+    return (
+      <SessionRow
+        key={s.id}
+        row={row}
+        oneLine
+        open={false}
+        onToggle={() => undefined}
+        project={projectOf.get(s.projectId)}
+        selected
+        onSelect={select}
+        handlers={handlers}
+        actsOpen={actsFor === s.id}
+        onOpenActs={openActs}
+        onRenameAsk={setRenameFor}
+        onHover={s.recap ? card.show : undefined}
+        onLeave={card.hide}
+        describedBy={card.describedBy(s.id)}
+      />
+    );
+  };
+
   // rows is a list cut to its loud rows and the first quiet ones, with
   // "Show N more" below while rows are hidden, "Show less" once expanded.
   const rows = (
@@ -2055,13 +2167,14 @@ export function Sidebar({
     list: readonly Row[],
     inProject = false,
     onShelf = false,
+    waiting = false,
   ) => {
     const cut = cutRows(list, selectedId);
     const expanded = more[key] === true;
     const shown = expanded ? list : cut.shown;
     return (
       <>
-        {shown.map((r) => rowView(r, inProject, onShelf))}
+        {shown.map((r) => rowView(r, inProject, onShelf, waiting))}
         {cut.hidden > 0 && (
           <button
             type="button"
@@ -2116,13 +2229,17 @@ export function Sidebar({
 
   // Working by status, last of the sections and folded until the owner opens
   // it (key working): a working session needs nothing from the owner. Folded,
-  // it hides every row, the one being read too, like any other section.
-  // Without rows it folds nothing, the owner's own fold kept for when rows
-  // are back. A main session that ended unseen while a child works counts in
+  // it shows the one being read alone, in one line: the owner must see where
+  // they are. A main session that ended unseen while a child works counts in
   // the tab's title (attentionCount): folded, the heading says so.
   const workingSection = (list: Row[]) => {
-    const empty = list.length === 0;
-    const open = !empty && !folds.isFolded("working", true);
+    if (list.length === 0) return null;
+    const open = !folds.isFolded("working", true);
+    const read = list.find(
+      (r) =>
+        r.session.id === selectedId ||
+        r.children.some((c) => c.id === selectedId),
+    );
     const unseen = list.filter((r) => sectionOf(r.session) === "done").length;
     return foldable(
       "working",
@@ -2133,7 +2250,6 @@ export function Sidebar({
         count={list.length}
         open={open}
         onToggle={() => folds.toggle("working", true)}
-        disabled={empty}
         hint={
           !open &&
           unseen > 0 && (
@@ -2148,7 +2264,10 @@ export function Sidebar({
           )
         }
       />,
-      <Roll open={open}>{() => rows("working", list)}</Roll>,
+      <>
+        {!open && read && oneLine(read)}
+        <Roll open={open}>{() => rows("working", list)}</Roll>
+      </>,
     );
   };
 
@@ -2259,8 +2378,9 @@ export function Sidebar({
         </>
       );
     }
-    // By status stays as it was without sessions: New session sits right
-    // above, and the centre says "No sessions yet" with its own button.
+    // A section without rows is not there. Without sessions the list is empty:
+    // New session sits right above, and the centre says "No sessions yet" with
+    // its own button.
     const layout = holdInStatus(layoutByStatus(sessions), holds.status);
     return (
       <>
@@ -2272,21 +2392,27 @@ export function Sidebar({
           // Open network questions count in Needs you, one each, as a line
           // of their own above its rows.
           const waiting = id === "needs" ? asks : 0;
-          // Without rows the section shows folded and its heading folds
-          // nothing; the owner's own fold is kept for when rows are back.
-          const empty = list.length === 0 && waiting === 0;
-          const open = !empty && !folds.isFolded(key);
+          if (list.length === 0 && waiting === 0) return null;
+          // Needs you does not fold: what waits must not be put out of sight.
+          const needs = id === "needs";
+          const open = needs || !folds.isFolded(key);
           return foldable(
             key,
-            "",
+            needs ? "sb-needs" : "",
             t(sectionKeys[id]),
-            <FoldHeading
-              label={t(sectionKeys[id])}
-              count={list.length + waiting}
-              open={open}
-              onToggle={() => folds.toggle(key)}
-              disabled={empty}
-            />,
+            needs ? (
+              <h2 className="sb-section-h">
+                <span>{t(sectionKeys[id])}</span>
+                <span className="n">{formatNumber(list.length + waiting)}</span>
+              </h2>
+            ) : (
+              <FoldHeading
+                label={t(sectionKeys[id])}
+                count={list.length}
+                open={open}
+                onToggle={() => folds.toggle(key)}
+              />
+            ),
             <Roll open={open}>
               {() => (
                 <>
@@ -2305,7 +2431,7 @@ export function Sidebar({
                       </span>
                     </button>
                   )}
-                  {rows(key, list)}
+                  {rows(key, list, false, false, needs)}
                 </>
               )}
             </Roll>,

@@ -233,7 +233,11 @@ never hides one. Bringing a session back, pinning it, or a seen mark that
 clears `unseen` stamps `unsettled_at`. The server sets aside by itself, hourly, a session quiet for
 `BACKEND_SESSION_SETTLE_DAYS` days (default 7, 0 off; `sessions.Service.RunSettle`) and announces it. It skips a
 child, one that is pinned, unseen, working, queued or waiting for the owner, one whose `unsettled_at` falls within
-those days, and a parent while a child of it, not archived, is not idle, done or failed. A schedule's run that ends
+those days, and a parent while a child of it, not archived, is not idle, done or failed. The sidebar sets aside too, with
+an Undo: a session the owner leaves for another one, once it is merged, released and deployed as far as its course has
+those steps, seen, and nothing of it waits, runs or is still on offer (`shipped`, `ui/src/sidebar/group.ts`). Once per
+state: one the owner brought back stays until it has worked again. The course's commits ahead of the base do not count
+against it, a rebase merge leaves them there. A schedule's run that ends
 `changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
 unless the owner took it over (`SettleIf`; see "Schedule worker"); a signal's run that ends `changed` sets its
 session aside the same way, and while its project may not release and deploy the target counts on Signals until the

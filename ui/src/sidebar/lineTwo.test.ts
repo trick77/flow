@@ -163,14 +163,35 @@ describe("lineTwo", () => {
       const pulled = row({ course: merge, status: "done", openPulls });
       expect(lineTwo(pulled, false)).toEqual({
         kind: "waiting",
-        status: "course",
-        line: { station: "shipping", step: "merge", say: "waits", pull: 372 },
+        status: "pull",
+        pull: 372,
+        then: [],
       });
-      // A reply that asks may ask about anything: the step waits for nothing.
+      // One word can take on the release and the deploy too.
+      const far: Course = {
+        ...merge,
+        steps: [...merge.steps, { id: "release", state: "pending", round: 1 }],
+        deployable: true,
+      };
+      expect(
+        lineTwo(row({ course: far, status: "done", openPulls }), false),
+      ).toMatchObject({ pull: 372, then: ["release", "deploy"] });
+      // Not for the pull request of an earlier cycle.
+      expect(
+        lineTwo(
+          row({
+            course: far,
+            status: "done",
+            openPulls: [{ repo: "o/a", number: 9 }],
+          }),
+          false,
+        ),
+      ).toMatchObject({ pull: 9, then: [] });
+      // A reply that asks may ask about anything: not its step.
       const asking = row({ course: merge, status: "done", asksOwner: true });
       expect(lineTwo(asking, false)).toEqual({
-        kind: "station",
-        line: { station: "shipping", step: "merge", say: "step" },
+        kind: "waiting",
+        status: "reply",
       });
       // A unit that asks: the course waits on the owner at its step.
       const asks = s({ id: "k", parentId: "s", status: "question" });
@@ -283,7 +304,7 @@ describe("lineTwo", () => {
       });
     });
 
-    it("keeps a question and an approval, takes a plan wait at its plan step", () => {
+    it("keeps the words of a question, an approval and a plan", () => {
       const plan: Course = {
         steps: [
           { id: "plan", state: "running", round: 1 },
@@ -298,12 +319,7 @@ describe("lineTwo", () => {
       ).toEqual({ kind: "waiting", status: "question", text: "x?" });
       expect(
         lineTwo(row({ course: plan, status: "plan", waitingFor: "p" }), false),
-      ).toEqual({
-        kind: "waiting",
-        status: "course",
-        line: { station: "planning", step: "plan", say: "waits" },
-      });
-      // A plan wait at another step keeps its own words.
+      ).toEqual({ kind: "waiting", status: "plan", text: "p" });
       expect(
         lineTwo(row({ course: build, status: "plan", waitingFor: "p" }), false),
       ).toEqual({ kind: "waiting", status: "plan", text: "p" });
@@ -403,6 +419,28 @@ describe("lineTwo", () => {
       spec: r.session,
       superseded: true,
     });
+  });
+
+  it("names an open pull request nothing steers as the merge that waits, a red gate first", () => {
+    const open = {
+      status: "done" as const,
+      openPulls: [{ repo: "o/a", number: 5 }],
+    };
+    const waits = { kind: "waiting", status: "pull", pull: 5, then: [] };
+    expect(lineTwo(row(open), false)).toEqual(waits);
+    const ship = (work: Partial<CourseWork>): Course => ({
+      steps: [{ id: "merge", state: "pending", round: 1 }],
+      pull: { number: 5 },
+      ship: true,
+      work: [{ repo: "o/a", ahead: 1, pushed: true, ...work }],
+    });
+    expect(lineTwo(row({ ...open, course: ship({}) }), false)).toEqual(waits);
+    expect(
+      lineTwo(row({ ...open, course: ship({ gateFailed: true }) }), false),
+    ).toMatchObject({ kind: "work", work: { state: "gateFailed" } });
+    expect(
+      lineTwo(row({ ...open, course: ship({ pushed: false }) }), false),
+    ).toMatchObject({ kind: "work", work: { state: "pullUnpushed" } });
   });
 
   it("names the running child only while folded", () => {

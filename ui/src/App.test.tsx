@@ -316,13 +316,13 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
     expect(screen.getByText(en.shell.emptyHint)).toBeInTheDocument();
-    // By status without sessions: four headings that fold nothing.
+    // By status without sessions: no section, no word about it.
     expect(screen.queryByText(en.sidebar.empty)).not.toBeInTheDocument();
     expect(
-      screen
-        .getAllByRole("button", { expanded: false })
-        .filter((b) => b.getAttribute("aria-disabled") === "true"),
-    ).toHaveLength(4);
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).queryAllByRole("region"),
+    ).toHaveLength(0);
   });
 
   it("starts a session from the sidebar and opens it at once", async () => {
@@ -377,12 +377,14 @@ describe("App", () => {
     ).toBeInTheDocument();
     expect(server.calls).toContain("POST /api/sessions");
     expect(newButton).not.toHaveAttribute("aria-current");
-    // It works: its row stands in Working, folded until opened.
+    // It works: Working is folded, and shows the session being read.
     const list = within(
       screen.getByRole("navigation", { name: en.sidebar.listLabel }),
     );
-    expect(list.queryByRole("button", { name: /Clamp the width/ })).toBeNull();
-    fireEvent.click(list.getByRole("button", { name: /^Working/ }));
+    expect(list.getByRole("button", { name: /^Working/ })).toHaveAttribute(
+      "aria-expanded",
+      "false",
+    );
     expect(
       list.getByRole("button", { name: /Clamp the width/ }),
     ).toHaveAttribute("aria-current", "true");

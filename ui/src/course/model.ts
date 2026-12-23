@@ -4,6 +4,7 @@ import type {
   Course,
   CourseAcceptance,
   CourseCriterion,
+  CourseGoThrough,
   CourseObjection,
   CoursePull,
   CourseRelease,
@@ -374,6 +375,71 @@ export function ownersStep(
   )
     return "deploy";
   return undefined;
+}
+
+// deployOffered: the deploy the owner may ask for though nothing waits on
+// it. The server lists a deploy step only once the session first called the
+// tool: before that, a released cycle has no step left and now() is done.
+// Offered once a merge of the cycle is in and every release is out, while
+// no deploy runs.
+export function deployOffered(
+  c: Course,
+  overtaken?: SessionSummary["overtaken"],
+): boolean {
+  const listed = stepOf(c, "deploy");
+  return (
+    deployOpen(c) &&
+    !refused(c, overtaken) &&
+    (listed === undefined || listed.state === "pending") &&
+    c.deploy?.state !== "running" &&
+    c.steps.some((s) => s.id === "merge" && s.state === "done") &&
+    releasesOut(c)
+  );
+}
+
+// othersOpen: another repository than repo still has its merge or release
+// to come from the owner; the deploy then is not this repository's to offer.
+function othersOpen(c: Course, repo?: string): boolean {
+  if (repo === undefined) return false;
+  return c.steps.some(
+    (s) =>
+      s.repo !== undefined &&
+      s.repo !== repo &&
+      ((s.id === "merge" && (s.state === "pending" || s.state === "refused")) ||
+        (s.id === "release" &&
+          (s.state === "pending" || s.state === "failed"))),
+  );
+}
+
+// selfReleasing: repo's release is cut by its own CI (selfRelease, known
+// before the merge too; ci once it runs), never asked of the owner.
+export function selfReleasing(c: Course, repo?: string): boolean {
+  const rel = stepOf(c, "release", repo);
+  return rel?.selfRelease === true || rel?.state === "ci";
+}
+
+// chainOf is how far the owner's word can go from a wait: the steps still to
+// come of the waiting repository, in order. The release only while it is the
+// owner's to ask (pending, as waitOf asks it; a CI cuts its own), the deploy
+// while open and no other repository's merge or release is still to come
+// (one click must not deploy with another repository unmerged). Empty for a
+// wait that is no merge, release or deploy.
+export function chainOf(
+  c: Course,
+  kind: string,
+  repo?: string,
+): CourseGoThrough[] {
+  if (kind === "deploy") return ["deploy"];
+  if (kind !== "merge" && kind !== "release") return [];
+  const chain: CourseGoThrough[] = kind === "merge" ? ["merge"] : [];
+  if (
+    kind === "release" ||
+    (["pending", "failed"].includes(stepOf(c, "release", repo)?.state ?? "") &&
+      !selfReleasing(c, repo))
+  )
+    chain.push("release");
+  if (deployOpen(c) && !othersOpen(c, repo)) chain.push("deploy");
+  return chain;
 }
 
 // now reads where an orchestrator session's course stands from what Flow

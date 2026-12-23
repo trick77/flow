@@ -67,12 +67,15 @@ function archiveOnLeave(sessionId: string, drop: boolean) {
 // check is an error notice and archives nothing. One notice at a time:
 // an error of a request that ended waits for the notice up to end, it never
 // cuts another one's undo short. An error notice stays until dismissed or
-// replaced by the owner's next action.
+// replaced by the owner's next action. tidy is a mark done nobody asked for
+// (useAutoDone): it never cuts an archive's undo or an error short (false: it
+// did nothing), and its failure is silent, the row is back where it stood.
 export function useSessionActions(
   s: Pick<SessionsState, "sessions" | "patch" | "apply" | "hide" | "unhide">,
 ): {
   pin: (sessionId: string, pinned: boolean) => void;
   settle: (sessionId: string, settled: boolean) => void;
+  tidy: (sessionId: string) => boolean;
   rename: (sessionId: string, title: string) => void;
   archive: (sessionId: string) => void;
   // asking is the archive waiting for the owner's confirm; confirmArchive
@@ -240,6 +243,7 @@ export function useSessionActions(
     fields: SessionPatch,
     update: SessionUpdate,
     by: object | null = null,
+    quiet = false,
   ): SessionPatch | null => {
     const was = latest.current.find((x) => x.id === sessionId);
     if (!was) return null;
@@ -251,7 +255,8 @@ export function useSessionActions(
     patch(sessionId, fields);
     updateSession(sessionId, update).catch((err: unknown) => {
       patch(sessionId, before);
-      report(err, by);
+      if (!quiet) report(err, by);
+      else if (owner.current === by) end();
     });
     return before;
   };
@@ -269,6 +274,7 @@ export function useSessionActions(
     key: "pinned" | "settled",
     on: boolean,
     heading: string,
+    quiet = false,
   ) => {
     void commit();
     const other = key === "pinned" ? "settled" : "pinned";
@@ -276,7 +282,7 @@ export function useSessionActions(
       ? { [key]: true, [other]: false }
       : { [key]: false };
     const by = {};
-    const before = change(sessionId, fields, { [key]: on }, by);
+    const before = change(sessionId, fields, { [key]: on }, by, quiet);
     if (!before) return;
     // Undo sends back every flag the action changed.
     const back: SessionUpdate = {};
@@ -311,6 +317,12 @@ export function useSessionActions(
       settled,
       t(settled ? "noticeSettled" : "noticeUnsettled"),
     );
+
+  const tidy = (sessionId: string) => {
+    if (pending.current !== null || shown.current !== null) return false;
+    flag(sessionId, "settled", true, t("noticeSettled"), true);
+    return true;
+  };
 
   // rename sends the title and shows the one the server kept; it leaves a
   // pending archive and its undo alone.
@@ -452,6 +464,7 @@ export function useSessionActions(
   return {
     pin,
     settle,
+    tidy,
     rename,
     archive,
     asking,

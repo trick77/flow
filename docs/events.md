@@ -331,10 +331,13 @@ and the host logs it only when it differs from the last one logged.
 
 Sidebar sections (UI derivation, mock): Needs you = approval, question, plan; Working = working, queued, or idle/done with
 `backgroundTasks` > 0 (the row says Working, its status word and dot too), shown last and folded until the owner opens
-it (By status only; folded, it shows no row, the one being read neither); Unseen
+it (By status only; folded, it shows the one being read alone, in one line: nothing there is the owner's to do); Unseen
 (id `done`) = done, failed while `unseen`; Seen (id `idle`) = the rest. The spec's "waiting" is `question`/`plan`;
 "needs approval" is `approval`. Two owner flags on the summary sit above the status: `pinned` sessions lead the list in
-their own section, `settled` ones (set aside, not archived) sit in a folded section below it. A child (`parentId`) is
+their own section, `settled` ones (set aside, not archived) sit in a folded section below it. By status a pinned session that
+waits stands in Needs you and goes back to Pinned after. Needs you does not fold, and says how long a row waits and what
+the owner has to do; a row leaves it the moment it is answered, the one being read too. A section without rows is not
+shown. A child (`parentId`) is
 never a row of its own: it is a line folded under its main session, and shown nowhere while that is not listed. The
 main session's status and flags place the group; a child in Needs you or Working raises it to that section and keeps it
 off the `settled` one. A child's `unseen`, `pinned`, `settled`, done and failed count for nothing. A spec stands the
