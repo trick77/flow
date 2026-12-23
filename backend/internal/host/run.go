@@ -33,6 +33,7 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 	fs.StringVar(&paths.Sidecar, "sidecar", "", "sidecar bundle directory (default: beside this binary)")
 	fs.StringVar(&paths.Claude, "claude", layout.ClaudeCLI, "Claude Code executable")
 	fs.StringVar(&paths.Settings, "settings", layout.Settings, "Flow settings layer for Claude Code")
+	fs.StringVar(&paths.AdmitSocket, "admit-socket", layout.FlowdSocket, "socket the sidecar asks for load admission")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
