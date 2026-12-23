@@ -1491,6 +1491,425 @@ describe("Timeline in time", () => {
   });
 });
 
+describe("Timeline of a long log", () => {
+  // How many of these one-line rows jsdom's window takes at first (useTail).
+  const TAIL = 29;
+  afterEach(() => vi.restoreAllMocks());
+  const T = "2026-12-15T06:00:00Z";
+  const texts = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) =>
+      mk(
+        "assistant.text",
+        { blockId: `x${from + i}`, text: `Row ${from + i}` },
+        { seq: from + i },
+      ),
+    );
+  // The owner's word, a row like the texts; its time follows the full stop.
+  const said = (seq: number) =>
+    mk(
+      "message.user",
+      { messageId: `m${seq}`, text: `Row ${seq}.`, origin: "user" },
+      { seq },
+    );
+  // Two sections: the plan's from seq 1, the units' from seq units.
+  const course = (units: number, seq: number) =>
+    mk(
+      "course.updated",
+      {
+        steps: [
+          { id: "plan", state: "done", round: 1 },
+          { id: "units", state: "running", round: 1 },
+        ],
+        spans: [
+          { step: "plan", seq: 1, at: T, end: T },
+          { step: "units", seq: units, at: T },
+        ],
+      } as never,
+      { seq },
+    );
+  const view = (folded: Folded, preview?: Folded) => (
+    <Timeline
+      sessionId="s1"
+      folded={folded}
+      working={false}
+      preview={preview}
+    />
+  );
+  const scrollerOf = (container: HTMLElement) =>
+    container.querySelector(".timeline") as HTMLElement;
+  const logOf = (container: HTMLElement) =>
+    container.querySelector(".tl") as HTMLElement;
+  const filled = (container: HTMLElement) =>
+    waitFor(() => expect(logOf(container)).not.toHaveAttribute("aria-busy"));
+  // The rendered rows in order: a text by its number, a marker, a message.
+  const rowsIn = (container: HTMLElement) =>
+    [...(container.querySelector(".tl")?.children ?? [])].map((el) =>
+      el.matches(".mk") || el.querySelector(".mk")
+        ? "marker"
+        : (/Row \d+/.exec(el.textContent ?? "")?.[0] ?? "other"),
+    );
+  const names = (from: number, to: number) =>
+    Array.from({ length: to - from }, (_, i) => `Row ${from + i}`);
+  // jsdom has no layout: the scroller's sizes are set by hand.
+  function layout(
+    el: HTMLElement,
+    height: { scroll: number; hidden?: boolean },
+  ) {
+    let top = 0;
+    Object.defineProperty(el, "clientHeight", {
+      get: () => (height.hidden ? 0 : 500),
+    });
+    Object.defineProperty(el, "scrollHeight", { get: () => height.scroll });
+    Object.defineProperty(el, "scrollTop", {
+      get: () => top,
+      set: (v: number) => {
+        top = Math.max(0, Math.min(v, height.scroll - 500));
+      },
+    });
+  }
+  const scrollUp = (el: HTMLElement, top: number) => {
+    fireEvent.wheel(el, { deltaY: -120 });
+    el.scrollTop = top;
+    fireEvent.scroll(el);
+  };
+
+  it("has every waiting card in the first commit", async () => {
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t" }),
+        mk(
+          "question.asked",
+          {
+            requestId: "q",
+            questions: [
+              { id: "a", text: "Which?", multiSelect: false, options: [] },
+            ],
+          },
+          { seq: 2, turn: "t" },
+        ),
+        mk(
+          "plan.proposed",
+          { requestId: "p", plan: "The plan" },
+          { seq: 3, turn: "t" },
+        ),
+        mk(
+          "permission.requested",
+          {
+            requestId: "r",
+            tool: "Bash",
+            kind: "command",
+            command: "npm i",
+            mode: "auto",
+            canAlwaysAllow: false,
+          },
+          { seq: 4, turn: "t" },
+        ),
+        ...texts(5, 105),
+        mk("session.status", { status: "approval" }, { seq: 200 }),
+      ]),
+    );
+    const { container } = render(view(folded));
+    // The place each came at is not rendered yet, the card is.
+    expect(container.querySelectorAll(".trace")).toHaveLength(0);
+    expect(screen.queryByText("Row 74")).toBeNull();
+    for (const key of ["question:q", "plan:p", "perm:r"])
+      expect(row(key)).toBeInTheDocument();
+    await filled(container);
+    expect(container.querySelectorAll(".trace")).toHaveLength(3);
+    expect(screen.getByText("Row 5")).toBeInTheDocument();
+  });
+
+  it("cuts inside an open section, then shows both sections whole", async () => {
+    const { container } = render(
+      view(
+        foldEvents(
+          stateOf([
+            ...texts(1, 45),
+            said(45),
+            ...texts(46, 61),
+            course(51, 99),
+          ]),
+        ),
+      ),
+    );
+    const all = ["marker", ...names(1, 51), "marker", ...names(51, 61)];
+    expect(rowsIn(container)).toEqual(all.slice(-TAIL));
+    // Busy until the last row is in: nothing reads the history out.
+    expect(logOf(container)).toHaveAttribute("aria-busy", "true");
+    await filled(container);
+    expect(rowsIn(container)).toEqual(all);
+    for (const mark of container.querySelectorAll(".mk"))
+      expect(mark).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps a folded section folded above the cut", async () => {
+    const { container } = render(
+      view(
+        foldEvents(
+          stateOf([
+            ...texts(1, 51),
+            said(51),
+            ...texts(52, 101),
+            course(51, 199),
+          ]),
+        ),
+      ),
+    );
+    expect(rowsIn(container)).toEqual(names(101 - TAIL, 101));
+    await filled(container);
+    expect(rowsIn(container)).toEqual(["marker", "marker", ...names(51, 101)]);
+    const [plan, units] = container.querySelectorAll(".mk");
+    expect(plan).toHaveAttribute("aria-expanded", "false");
+    expect(units).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("folds sections while the fill runs: by a click, and the one cut", async () => {
+    const events = [
+      ...texts(1, 45),
+      said(45),
+      ...texts(46, 61),
+      course(51, 99),
+    ];
+    const { container, rerender } = render(view(foldEvents(stateOf(events))));
+    // A click in the log ends the following: the fill then needs layout.
+    layout(scrollerOf(container), { scroll: 2400 });
+    // The marker and the units' ten rows are part of the tail.
+    const above = names(51 - (TAIL - 11), 51);
+    expect(rowsIn(container)).toEqual([...above, "marker", ...names(51, 61)]);
+    fireEvent.click(container.querySelector(".mk") as HTMLElement);
+    expect(rowsIn(container)).toEqual([...above, "marker"]);
+    // The owner speaks in the units' section: the plan's, cut, folds away.
+    rerender(view(foldEvents(stateOf([...events, said(100)]))));
+    expect(rowsIn(container)).toEqual(["marker"]);
+    expect(logOf(container)).toHaveAttribute("aria-busy", "true");
+    await filled(container);
+    expect(rowsIn(container)).toEqual(["marker", "marker"]);
+    const [plan, units] = container.querySelectorAll<HTMLElement>(".mk");
+    fireEvent.click(plan);
+    fireEvent.click(units);
+    expect(rowsIn(container)).toEqual([
+      "marker",
+      ...names(1, 51),
+      "marker",
+      ...names(51, 61),
+      "Row 100",
+    ]);
+  });
+
+  it("names a call at work far up without rendering its group at once", async () => {
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m1" }, { seq: 1, turn: "t" }),
+        mk(
+          "tool.started",
+          { toolId: "b", name: "Bash", kind: "bash", command: "make slow" },
+          { seq: 2, turn: "t" },
+        ),
+        ...texts(3, 103),
+      ]),
+    );
+    const { container } = render(
+      <Timeline sessionId="s1" folded={folded} working />,
+    );
+    const working = container.querySelector(".tl > :last-child");
+    expect(working).toHaveTextContent("make slow");
+    expect(container.querySelectorAll(".fold")).toHaveLength(0);
+    await filled(container);
+    expect(container.querySelectorAll(".fold")).toHaveLength(1);
+    expect(container.querySelector(".tl > :last-child")).toBe(working);
+  });
+
+  it("brings a call asked for far up into view", async () => {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(
+      function (this: HTMLElement) {
+        const rect = original.call(this);
+        if (this.dataset.testid !== "tool:u1") return rect;
+        const top = this.closest<HTMLElement>(".timeline")?.scrollTop ?? 0;
+        return { ...rect, top: 700 - top } as DOMRect;
+      },
+    );
+    const folded = foldEvents(
+      stateOf([
+        mk("turn.started", { messageId: "m1" }, { seq: 1, turn: "t" }),
+        mk(
+          "tool.started",
+          {
+            toolId: "u1",
+            name: "Agent",
+            kind: "subagent",
+            description: "Bern",
+          },
+          { seq: 2, turn: "t" },
+        ),
+        ...texts(3, 103),
+        said(103),
+        ...texts(104, 154),
+        course(103, 199),
+      ]),
+    );
+    const at = (ask?: Reveal) => (
+      <RevealContext.Provider value={ask}>
+        {view(folded)}
+      </RevealContext.Provider>
+    );
+    const { container, rerender } = render(at());
+    const el = scrollerOf(container);
+    layout(el, { scroll: 2400 });
+    // Still filling: the call's section is folded and not rendered.
+    rerender(at({ toolId: "u1", n: 1 }));
+    expect(logOf(container)).toHaveAttribute("aria-busy", "true");
+    expect(screen.queryByTestId("tool:u1")).toBeNull();
+    await waitFor(() => expect(el.scrollTop).toBe(660));
+    expect(row("tool:u1")).toHaveClass("shown");
+    await filled(container);
+    expect(el.scrollTop).toBe(660);
+  });
+
+  it("does not follow for a scroll event that comes once a page hides it", async () => {
+    const { container, rerender } = render(
+      view(foldEvents(stateOf(texts(1, 101)))),
+    );
+    await filled(container);
+    const el = scrollerOf(container);
+    const height = { scroll: 2400, hidden: false };
+    layout(el, height);
+    rerender(view(foldEvents(stateOf(texts(1, 101)))));
+    expect(el.scrollTop).toBe(1900);
+    scrollUp(el, 600);
+    height.hidden = true;
+    height.scroll = 0;
+    fireEvent.scroll(el);
+    height.hidden = false;
+    height.scroll = 2400;
+    rerender(view(foldEvents(stateOf(texts(1, 102)))));
+    expect(el.scrollTop).toBe(600);
+  });
+
+  describe("whose preview the whole log replaces", () => {
+    // The preview is busy all along: its first row says it is whole.
+    const wholePreview = (container: HTMLElement, first: string) =>
+      waitFor(() => expect(rowsIn(container)[1]).toBe(first));
+    const call = (id: string, seq: number) => [
+      mk(
+        "tool.started",
+        { toolId: id, name: "Bash", kind: "bash", command: id },
+        { seq, turn: "t" },
+      ),
+      mk(
+        "tool.finished",
+        { toolId: id, status: "ok" },
+        { seq: seq + 1, turn: "t" },
+      ),
+    ];
+    const end = texts(5000, 5050);
+    const reading = foldEvents({
+      ...emptyStream,
+      replayTo: 5049,
+      reading: true,
+    });
+    const preview = foldEvents({ ...stateOf(end), lastSeq: 5049 });
+    const all = foldEvents({
+      ...stateOf([...texts(1, 101), ...end]),
+      caughtUp: true,
+    });
+
+    it("starts with what it showed for a view that follows", async () => {
+      const { container, rerender } = render(view(reading, preview));
+      expect(rowsIn(container).slice(1)).toEqual(names(5050 - TAIL, 5050));
+      await wholePreview(container, "Row 5000");
+      const el = scrollerOf(container);
+      layout(el, { scroll: 2600 });
+      rerender(view(all, preview));
+      expect(rowsIn(container)).toEqual(names(5000, 5050));
+      expect(el.scrollTop).toBe(2100);
+      await filled(container);
+      expect(rowsIn(container)).toEqual([
+        ...names(1, 101),
+        ...names(5000, 5050),
+      ]);
+    });
+
+    it("keeps a group open the owner opened before following again", async () => {
+      const page = [...call("b", 4998), ...end];
+      const { container, rerender } = render(
+        view(reading, foldEvents({ ...stateOf(page), lastSeq: 5049 })),
+      );
+      await wholePreview(container, "other");
+      const el = scrollerOf(container);
+      layout(el, { scroll: 2600 });
+      const group = () => container.querySelector(".fold-btn") as HTMLElement;
+      const opened = group();
+      fireEvent.click(opened);
+      expect(opened).toHaveAttribute("aria-expanded", "true");
+      el.scrollTop = 2100;
+      fireEvent.scroll(el);
+      rerender(
+        view(
+          foldEvents({
+            ...stateOf([...texts(1, 101), ...page]),
+            caughtUp: true,
+          }),
+        ),
+      );
+      expect(el.scrollTop).toBe(2100);
+      await filled(container);
+      expect(screen.getByText("Row 1")).toBeInTheDocument();
+      expect(group()).toBe(opened);
+      expect(opened).toHaveAttribute("aria-expanded", "true");
+    });
+
+    it("keeps the place of an owner who scrolled up", async () => {
+      const { container, rerender } = render(view(reading, preview));
+      await wholePreview(container, "Row 5000");
+      const el = scrollerOf(container);
+      const height = { scroll: 2000 };
+      layout(el, height);
+      rerender(view(reading, preview));
+      expect(el.scrollTop).toBe(1500);
+      scrollUp(el, 600);
+      height.scroll = 2600;
+      rerender(view(all, preview));
+      // All the preview showed, at the same distance from the end; the rest
+      // is still to come.
+      expect(rowsIn(container)).toEqual(names(5000, 5050));
+      expect(el.scrollTop).toBe(1200);
+      expect(logOf(container)).toHaveAttribute("aria-busy", "true");
+      await filled(container);
+      expect(rowsIn(container)).toHaveLength(150);
+    });
+
+    it("keeps it in a group the preview's page began inside", async () => {
+      const turn = mk(
+        "turn.started",
+        { messageId: "m" },
+        { seq: 4990, turn: "t" },
+      );
+      const page = [...call("b", 4998), ...end];
+      const cut = foldEvents({ ...stateOf(page), lastSeq: 5049 });
+      const { container, rerender } = render(view(reading, cut));
+      await wholePreview(container, "other");
+      expect(container.querySelectorAll(".fold")).toHaveLength(1);
+      const el = scrollerOf(container);
+      layout(el, { scroll: 2000 });
+      rerender(view(reading, cut));
+      scrollUp(el, 600);
+      rerender(
+        view(
+          foldEvents({
+            ...stateOf([...texts(1, 101), turn, ...call("a", 4995), ...page]),
+            caughtUp: true,
+          }),
+        ),
+      );
+      expect(container.querySelectorAll(".fold")).toHaveLength(1);
+      expect(screen.queryByText("Row 100")).toBeNull();
+      await filled(container);
+      expect(screen.getByText("Row 1")).toBeInTheDocument();
+    });
+  });
+});
+
 describe("Timeline scrollbar press", () => {
   it("drops its window listeners on unmount and on a next press", () => {
     const add = vi.spyOn(window, "addEventListener");

@@ -59,6 +59,7 @@ import { QuestionCard } from "./QuestionCard";
 import { RevealContext, revealKey, ShownCall, useRevealAsk } from "./reveal";
 import { SecretCard } from "./SecretCard";
 import { SpecPlans } from "./SpecPlans";
+import { useTail, type TailRow } from "./useTail";
 
 // What the question and plan cards need of the session besides its id.
 interface CardContext {
@@ -201,6 +202,22 @@ export const Item = memo(function Item({
       return null;
   }
 });
+
+// weightOf: what rendering the item costs, for the size of a fill step
+// (useTail): the length of a text the Markdown reads, a group's rows.
+function weightOf(item: TimelineItem): number {
+  switch (item.type) {
+    case "text":
+    case "user":
+      return item.text.length;
+    case "plan":
+      return item.request.plan.length;
+    case "fold":
+      return item.rows.length;
+    default:
+      return 1;
+  }
+}
 
 // WaitTrace is where a request that waits on the owner came: one line, the
 // card itself shows last.
@@ -496,6 +513,9 @@ function useFollow(
 
   const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
+    // The event of a scroll made just before a page hid the view: without
+    // layout every place is the bottom.
+    if (el.clientHeight === 0) return;
     if (atBottom(el)) {
       stick.current = true;
       held.current = false;
@@ -653,6 +673,17 @@ function useFollow(
   };
 }
 
+// usePlace remembers the seq of the first row a commit rendered, for the
+// render that swaps the list under the view.
+function usePlace() {
+  const seq = useRef<number | undefined>(undefined);
+  const place = useCallback(() => seq.current, []);
+  const remember = useCallback((at: number | undefined) => {
+    seq.current = at;
+  }, []);
+  return { place, remember };
+}
+
 // WorkState is what the live region says: the state of work, not its steps.
 function workState(
   working: boolean,
@@ -769,6 +800,25 @@ export function Timeline({
   const [previewed, setPreviewed] = useState(false);
   if (previewing && !previewed) setPreviewed(true);
   const visible = shown || previewing || previewed;
+  // The preview and the whole log are two lists: at the swap the rendered rows
+  // start anew (useTail), no later than at the first row the preview showed:
+  // the owner's place is there at once, and no row they saw is mounted anew,
+  // which would close a group they opened.
+  const { place, remember } = usePlace();
+  const [list, setList] = useState<{
+    epoch: number;
+    previewing: boolean;
+    from?: number;
+  }>({ epoch: 0, previewing });
+  let rowsOf = list;
+  if (list.previewing !== previewing) {
+    rowsOf = {
+      epoch: list.epoch + 1,
+      previewing,
+      from: previewing ? undefined : place(),
+    };
+    setList(rowsOf);
+  }
   // Not before the timeline shows: a log read half holds requests long decided.
   const cardsTo = visible ? cardSlot : cardSlot && null;
   const cardsAway = cardsTo != null;
@@ -788,6 +838,7 @@ export function Timeline({
   const ask = useRevealAsk();
   const askKey = ask ? revealKey(ask) : undefined;
   let askFound = false;
+  let askGroup: string | undefined;
   let askSection: string | undefined;
   if (askKey !== undefined) {
     let at: string | undefined;
@@ -795,6 +846,7 @@ export function Timeline({
       if (it.type === "marker") at = it.key;
       else if (it.type === "fold" && it.rows.some((r) => r.key === askKey)) {
         askFound = true;
+        askGroup = it.key;
         askSection = at;
         break;
       }
@@ -812,25 +864,6 @@ export function Timeline({
   // so one the owner folded since does not open again when it mounts anew.
   const [askDone, setAskDone] = useState<number | undefined>(undefined);
   const askN = ask?.n;
-  const askReady =
-    askFound && visible && askOpened === askN && askDone !== askN;
-  useEffect(() => {
-    if (!askReady || askKey === undefined) return;
-    let frame = 0;
-    let tries = 0;
-    const step = () => {
-      const box = content.current;
-      const el = cardAt(box, askKey);
-      if (el && box?.querySelector("[data-rolling]") == null && show(el)) {
-        setAskDone(askN);
-        return;
-      }
-      if (++tries < REVEAL_FRAMES) frame = requestAnimationFrame(step);
-      else setAskDone(askN);
-    };
-    frame = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(frame);
-  }, [askReady, askKey, askN, content, show]);
   const askBelow = ask !== undefined && askDone !== ask.n ? ask : undefined;
   // The first request of the turn that waits now: its card opens at the view's
   // top; a second card arriving moves nothing while the first holds.
@@ -1111,6 +1144,8 @@ export function Timeline({
   const stays = (it: TimelineItem) =>
     it.type === "plan" && ctx.planBelow === true;
   const stream: ReactNode[] = [];
+  // What stream holds, row by row, for the cut below.
+  const rows: TailRow[] = [];
   const asks: TimelineItem[] = [];
   let hidden = false;
   for (const it of items) {
@@ -1128,19 +1163,75 @@ export function Timeline({
           onToggle={() => setOpened((o) => ({ ...o, [it.key]: !open }))}
         />,
       );
+      rows.push({ key: it.key, seq: it.seq, weight: 1 });
     } else if (waitingSet.has(it.key)) {
       asks.push(it);
       // A spec session's plan card is as short as its trace.
-      if (!hidden && !(briefPlans && it.type === "plan"))
-        stream.push(<WaitTrace key={`trace:${it.key}`} item={it} />);
+      if (!hidden && !(briefPlans && it.type === "plan")) {
+        const key = `trace:${it.key}`;
+        stream.push(<WaitTrace key={key} item={it} />);
+        rows.push({ key, seq: it.seq, weight: 1 });
+      }
     } else if (!hidden || it === tail) {
       // The running group is the live line: a fold never hides it.
       stream.push(renderItem(it, isFull(it)));
+      rows.push({ key: it.key, seq: it.seq, weight: weightOf(it) });
     }
   }
+  // Only the last rows render at first, the older ones follow in steps. Those
+  // do not pause short of a call asked for, its section's marker included.
+  const need = askBelow && (askSection ?? askGroup);
+  // The preview's page can begin inside a group the whole log starts earlier:
+  // its first row is then the last one before that seq.
+  const { from } = rowsOf;
+  let fromSeq = from;
+  if (from !== undefined) {
+    let holds = -Infinity;
+    for (const { seq } of rows)
+      if (seq !== undefined && seq <= from) holds = Math.max(holds, seq);
+    if (holds !== -Infinity) fromSeq = holds;
+  }
+  const start = useTail(rows, {
+    scroller,
+    content,
+    active: visible,
+    following,
+    need,
+    epoch: rowsOf.epoch,
+    fromSeq,
+  });
+  useLayoutEffect(() => {
+    if (previewing)
+      remember(rows.slice(start).find((r) => r.seq !== undefined)?.seq);
+  });
+  // The frames are counted once the asked call's group renders: until then
+  // the fill is on its way there.
+  const askReady =
+    askFound &&
+    visible &&
+    askOpened === askN &&
+    askDone !== askN &&
+    !rows.slice(0, start).some((r) => r.key === askGroup);
+  useEffect(() => {
+    if (!askReady || askKey === undefined) return;
+    let frame = 0;
+    let tries = 0;
+    const step = () => {
+      const box = content.current;
+      const el = cardAt(box, askKey);
+      if (el && box?.querySelector("[data-rolling]") == null && show(el)) {
+        setAskDone(askN);
+        return;
+      }
+      if (++tries < REVEAL_FRAMES) frame = requestAnimationFrame(step);
+      else setAskDone(askN);
+    };
+    frame = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(frame);
+  }, [askReady, askKey, askN, content, show]);
   return (
     <div
-      className={visible ? "timeline" : "timeline timeline-pending"}
+      className={`timeline${visible ? "" : " timeline-pending"}`}
       ref={scroller}
       {...handlers}
     >
@@ -1148,14 +1239,15 @@ export function Timeline({
         className={visible ? "tl" : "tl tl-pending"}
         role="log"
         aria-label={t("label")}
-        aria-busy={shown && !previewing ? undefined : true}
+        // The rows a fill brings are history, no news to read out.
+        aria-busy={shown && !previewing && start === 0 ? undefined : true}
         ref={content}
       >
         {previewing && <div className="tl-preview">{t("previewEarlier")}</div>}
         <RevealContext.Provider value={askBelow}>
           <ShownCall.Provider value={askFound ? askKey : undefined}>
             <SandboxWarm.Provider value={sandboxWarm}>
-              {stream}
+              {stream.slice(start)}
               {indicator}
               {cardsTo === undefined ? (
                 asks.map((it) => renderItem(it))
