@@ -343,10 +343,23 @@ otherwise; an open revision raises the build's group like a started session, and
 the build's row to Unseen and keeps it off the `settled` one (a done one already approved is being delivered and
 does not); the folded row shows the revision's status only where its own says no more (idle, a seen done; a failed
 revision also over the build's own done); a built spec or sent revision rests whatever its status says.
-A done session whose last reply asks the owner in plain text (`asksOwner`, the decision model's reading, never set without its key: course.md,
-"Course decisions") stands in Needs you as "Waiting", seen or not, until the owner writes or sets it aside: the
-quiet limit does not. Its background tasks, a busy child and a release in CI go first; an approved spec waits on the
-choice of its build alone. An open revision's reply that asks raises the build's row as its question would.
+
+Beside a status, a row stands in Needs you as "Waiting", seen or not, on evidence only (`waitOn`,
+`ui/src/sidebar/group.ts`, the one place that decides it):
+
+- the last reply ends with a question the decision model reads as one to the owner (`asksOwner`, never set without the
+  model's key: course.md, "Course decisions");
+- a pull request of the session is open on GitHub and no draft (`openPulls`): not merged by the session, asked every
+  minute and at each turn's end, in memory. No answer for ten minutes: not waiting. The idle rule does not set such a
+  session aside; the owner can;
+- Flow refused its merge;
+- its release run failed.
+
+Work that still runs goes first (background tasks, a busy child, a release in CI), but for a refused merge. An approved
+spec waits on the choice of its build alone. An open revision's reply that asks raises the build's row as its question
+would. A step still open is no evidence, nor is anything Flow does not know: until 0.1.371 a steered course at rest at
+a step waited by that alone, and 9 of the 11 waiting rows in 421 sessions (23.12.2026) stood there, at least 5 of them
+finished by their own report. The steps still offer their buttons (merge, release, deploy, the look at a mock).
 
 ## Course
 
