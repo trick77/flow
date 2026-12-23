@@ -1614,13 +1614,49 @@ describe("runModel own calls", () => {
     expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
   });
 
-  it("names the orchestrator's model at no step", () => {
-    const m = build(course(), calls());
-    for (const s of m.steps) expect(s.model).not.toBe("orch-model");
-    for (const key of ["breakdown", "gate", "merge"])
-      expect(at(m, key).model).toBeUndefined();
+  // The server stamps the turn's model on a step the orchestrator does itself.
+  const ownSteps = (): Course => {
+    const c = course();
+    return {
+      ...c,
+      steps: [
+        step("plan", "done", { at: T("13:01"), model: "orch-model" }),
+        ...c.steps.map((s) =>
+          s.id === "code_review" ? { ...s, model: "orch-model" } : s,
+        ),
+      ],
+    };
+  };
+
+  it("names the orchestrator's model at no step it did itself", () => {
+    const m = build(ownSteps(), calls());
+    for (const key of ["plan", "breakdown", "code_review", "gate", "merge"]) {
+      expect(at(m, key).runs).toEqual([]);
+      expect(at(m, key)).not.toHaveProperty("model");
+    }
     expect(at(m, "units").model).toBe("impl-model");
     expect(m.orchestrating.model).toBe("orch-model");
+  });
+
+  it("keeps the orchestrator's model at a step with a run", () => {
+    const m = build(ownSteps(), [
+      turn({
+        seq: 1,
+        startedAt: T("13:20"),
+        endedAt: T("13:26"),
+        costUsd: 3,
+        subagents: [
+          subagent({
+            toolId: "rev",
+            agentType: "code-reviewer",
+            startedAt: T("13:22"),
+            costUsd: 2,
+          }),
+        ],
+      }),
+    ]);
+    expect(at(m, "code_review").runs).toHaveLength(1);
+    expect(at(m, "code_review").model).toBe("orch-model");
   });
 
   it("shows no cost at a step whose reviewer ran in the background", () => {
