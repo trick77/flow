@@ -358,6 +358,44 @@ func TestCourse_recoveredAfterRestart(t *testing.T) {
 	}
 }
 
+// A push in the background whose end the log lacks died with the agent process: after a restart its gate runs no more.
+func TestCourse_recoveredWithABackgroundPush(t *testing.T) {
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Hook: true, Ahead: 1})
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: path, Adapter: f, Push: g.read})
+	gate := func(r *rig) event.CourseState {
+		r.h.mu.Lock()
+		defer r.h.mu.Unlock()
+		steps := r.h.courseNow().Steps
+		i := slices.IndexFunc(steps, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdGate })
+		if i < 0 {
+			t.Fatalf("no gate in %+v", steps)
+		}
+		return steps[i].State
+	}
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "p", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "git push origin flow/demo"})
+	started := draft(event.KindTaskStarted, event.TaskStarted{TaskID: "b1", Kind: event.TaskKindShell, Background: true})
+	started.ParentTool = "p"
+	f.out <- started
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
+	r.waitKind(event.KindToolFinished, 1)
+	waittest.For(t, "the gate running", func() bool { return gate(r) == event.CourseStateRunning })
+	r.stop()
+
+	r2 := startCfg(t, Config{Spec: orchestrator(), LogPath: path, Adapter: newFake(), Push: g.read, Root: r.root})
+	waittest.For(t, "git read after the restart", func() bool {
+		r2.h.mu.Lock()
+		defer r2.h.mu.Unlock()
+		return r2.h.courseGit != nil
+	})
+	if s := gate(r2); s != event.CourseStatePending {
+		t.Fatalf("gate %s after the restart, want pending", s)
+	}
+}
+
 // A course that quotes a secret is logged masked, and read back from the log, as a start does, it is still the last
 // one logged: the same course is not logged again.
 func TestCourse_maskedIsNotLoggedAgain(t *testing.T) {

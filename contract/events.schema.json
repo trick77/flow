@@ -1195,10 +1195,10 @@
       "description": "The cycle's release: the last release command of the session that ended ok. One that only dispatched a workflow has made no release yet: its step tells (ci, failed, done).",
       "required": ["at"],
       "properties": {
-        "at": { "type": "string", "format": "date-time", "description": "When the release command started; with tagged, when the host found the tag." },
+        "at": { "type": "string", "format": "date-time", "description": "When the release command started, or the time of the merge it holds when that is later (the same command merged, or a tag that holds the merge came while it ran); with tagged, when the host found the tag." },
         "tagged": { "type": "boolean", "description": "No release command of the session closed the step: a version tag on origin that holds the merge did (course.tagged)." },
         "run": { "type": "string", "description": "The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command printed; absent when it printed none." },
-        "version": { "type": "string", "description": "The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first held the merge when no release command closed the step; absent when it named none." },
+        "version": { "type": "string", "description": "The version tag on origin found to hold the merge, when it closed the step or came while the release command or its dispatched run ran; else the tag the command named (gh release create <tag>, a pushed tag); absent when there is neither." },
         "repo": { "type": "string", "description": "Its repository (owner/name); set only in course.updated releases." }
       }
     },
@@ -1211,7 +1211,7 @@
         "pr": { "type": "integer", "description": "The merged pull request; absent when no number was seen." },
         "version": { "type": "string", "description": "The released tag; absent when none was seen." },
         "mergedAt": { "type": "string", "format": "date-time", "description": "When the merge command ended ok; absent when unknown." },
-        "releasedAt": { "type": "string", "format": "date-time", "description": "When the release command ran; absent when the cycle was not released." },
+        "releasedAt": { "type": "string", "format": "date-time", "description": "The release's at (CourseRelease); absent when the cycle was not released." },
         "steps": { "type": "array", "items": { "$ref": "#/$defs/CourseStep" }, "description": "The cycle's steps as they stood when it closed; only on the newest entry." },
         "spans": { "type": "array", "items": { "$ref": "#/$defs/CourseSpan" }, "description": "Where its passes began; only on the newest entry, at most 32, the oldest dropped." }
       }
@@ -1264,7 +1264,7 @@
         "head": { "type": "string", "description": "HEAD of the session's first worktree when the course was last read." },
         "ship": { "type": "boolean", "description": "The course of a session without steps of its own (a standard session): only its gate, merge, release and deploy count, new commits after a merge, or in a later turn after a release or deploy without one, open the next cycle; no merge guard." },
         "work": { "type": "array", "items": { "$ref": "#/$defs/CourseWork" }, "description": "Each worktree and clone as the last git read found it, with its gate runs, the course's first repository first; absent before the first read." },
-        "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "The last deploy run this session started in the cycle, while its release is the current one; absent when none." },
+        "deploy": { "$ref": "#/$defs/CourseDeploy", "description": "One target's last run of those the session deployed in the current release: the last found failed, else the last still running, else the last answered; absent when none." },
         "go": { "$ref": "#/$defs/CourseGo", "description": "The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge whose head is not go.head, a later owner's message carries none, a turn that began at or after it ends, or a new cycle opens. For the UI only: the agent's note and the merge guard do not read it." },
         "deployable": { "type": "boolean", "description": "The session is offered the deploy tool and its project has a target on a registered deploy server, as Flow read them when the session's host started; only then is a go through deploy taken. Absent otherwise. The deploy step itself shows only once the session called the tool." }
       }

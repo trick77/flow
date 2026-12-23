@@ -30,14 +30,15 @@ func (f *Fold) nextRound(m mark) bool {
 	if !f.roundOver() {
 		return false
 	}
-	f.openCycle(m, false)
+	f.openCycle(m, false, "")
 	return true
 }
 
 // openCycle begins a new cycle at m: through a new plan after an approval (planned), or through a unit started after
 // the merge (not planned: no plan or plan check in it, the approval stands, no way back is counted: the course did
-// not return to planning). A closing cycle whose merge is done is kept in Earlier first.
-func (f *Fold) openCycle(m mark, planned bool) {
+// not return to planning). A closing cycle whose merge is done is kept in Earlier first. turn is the one whose new
+// commits open the cycle, "" when something else does (staleShells).
+func (f *Fold) openCycle(m mark, planned bool, turn string) {
 	f.closeCycle(m.seq)
 	f.goW = nil // the owner's go was for the closing cycle's steps
 	// The gate the closing cycle kept sits in its Earlier entry now: the new one reads git as before.
@@ -96,6 +97,7 @@ func (f *Fold) openCycle(m mark, planned bool) {
 	f.others = nil // a repository joins the new cycle with its next push, merge or release
 	clear(f.pushRepos)
 	clear(f.pushMarks)
+	f.staleShells(turn, m.at)
 	// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its call or
 	// session: its end still counts. An implementer stays one: a message hands it the new plan's units.
 	f.unitsOpen, f.creates, f.children, f.review = map[string]bool{}, nil, map[string]bool{}, reviewRound{}

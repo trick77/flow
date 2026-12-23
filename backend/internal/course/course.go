@@ -235,14 +235,15 @@ type Fold struct {
 	// gates is the last gate run (check.ran) per repository: the commit it checked, whether it failed and in which
 	// step.
 	gates map[string]gateRun
-	// deployed is the last run of the session's deploy starts the deploy tool reported on (Deploy), dropped with them
-	// (forgetDeploys).
-	deployed *event.CourseDeploy
-	// deployedRun is deployed's run id, deployedBefore the version its target ran before; deployFails counts the runs
-	// of the session's found failed, never reset.
-	deployedRun, deployedBefore string
-	deployFails                 int
-	// deployLate: the tool call just folded only found an earlier failed run healthy (listedHealthy).
+	// deployTargets are the targets the session deployed in this release, the last answered last (deployTold); openStarts
+	// the starts whose answer named no run but may have started one, by their begin; failedRuns the runs found failed.
+	// At most maxDeploys each, dropped with a new release (forgetDeploys). deployFails counts the runs of the session's
+	// found failed, never reset.
+	deployTargets []deployTarget
+	openStarts    []deployCall
+	failedRuns    []string
+	deployFails   int
+	// deployLate: the call's end just folded only found earlier failed runs healthy (listedHealthy).
 	deployLate bool
 	steps      map[event.CourseStepId]*step
 	// planVersion: the plans proposed in this cycle; planWaiting: the last one waits for the owner's answer.
@@ -275,7 +276,6 @@ type Fold struct {
 	ends       map[string]string     // end_session calls running, by tool id: the session each ends
 	deploys    map[string]deployCall // deploy and deploy_status calls running, by tool id
 	deployRuns map[string]deployCall // runs a start call of this session answered first, by run id: that call
-	lostStart  *deployCall           // the last start whose answer named no run (Flow restarted under it), unclaimed
 	runsSeen   map[string]time.Time  // every run id a deploy answer named, by id: when it was first named
 	deploySeen bool                  // the session called deploy or deploy_status, answered or not (deployShown)
 	targetSeen bool                  // a deploy answer proved a target of the project's: never reset (deployShown)
@@ -289,7 +289,7 @@ type Fold struct {
 	gitMoved   bool                  // git may have moved, or a stamp waits for its commit (GitMoved)
 	approvedAt time.Time             // the latest plan approval
 	pushing    map[string]time.Time  // git push calls running (the pre-push gate runs inside), by tool id: start
-	bgPushes   map[string]bool       // git push calls in the background whose end is not logged yet, by tool id
+	shells     []*shell              // main-thread shell calls whose task runs, oldest first (background.go)
 	pushStart  time.Time             // the last push call that ended ok: its start and end
 	pushEnd    time.Time
 	pushRead   bool   // git not read since that push ended (SawGit): the gate shows running meanwhile
@@ -312,7 +312,6 @@ type Fold struct {
 	checkTurn string // the turn the last plan check started in
 	mockRunAt string // the turn of the last implementer run that built a mock round: a further one in it is that round
 	lookWas   step   // mock review before the last built round began its pass: back to it when that round runs on
-	bgGate    int    // the seq of the open gate pass a background push began (0: none)
 
 	spans  []event.CourseSpan // where each pass of a step in this cycle began, by seq
 	seq    int                // the seq of the last event applied
@@ -453,6 +452,7 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 		return // no step of a spec session's course reads git
 	}
 	f.git = slices.Clone(git)
+	f.shellsSawGit(began)
 	f.bindKept(git)
 	if f.headsMoved(git) {
 		f.cycleHeads = nil // a later reset back to the old commit is this cycle's own doing
@@ -496,15 +496,9 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 			f.addSpan(event.CourseStepIdGate, mark{f.seq, began})
 		}
 	}
-	// A push in the background ends in no event: git that says the gate passed ends its pass.
+	// A pass no push call of this session's ends (the one just added) ends where git tells it.
 	if g.State == event.CourseStateDone || g.State == event.CourseStateOff {
 		f.closeSpan(event.CourseStepIdGate, end)
-	}
-	// Git that says it is not passed ends that pass too, when no end of the push was logged before: the gate failed
-	// (or still runs, unseen); the next push begins a pass of its own.
-	if i := f.lastSpan(event.CourseStepIdGate); (g.State == event.CourseStateStale || g.State == event.CourseStatePending) &&
-		f.bgGateOpen() && began.After(f.spans[i].At) {
-		f.closeBgGate(began)
 	}
 	f.pushRead = false
 }
@@ -516,8 +510,11 @@ func (f *Fold) GitUnread() { f.pushRead = false }
 // Recovered tells the fold the log is replayed. A push in it was read long ago, or never will be: none of it is due
 // any more (the gate's own time does not survive a restart; a kept gate carries its push's end through one). The
 // next git read learns the gate as it stands: a pass it finds is no pass of the gate's (no span), only one seen
-// after it.
-func (f *Fold) Recovered() { f.pushRead, f.gateBase = false, true }
+// after it. The agent process that ran the log's background commands is gone, and with it their ends.
+func (f *Fold) Recovered() {
+	f.shellsGone(f.now)
+	f.pushRead, f.gateBase = false, true
+}
 
 // headOf is the HEAD a merge would take: the first worktree with commits of its own, else the first one, else
 // fallback.
@@ -564,7 +561,7 @@ func New() *Fold {
 		deployRuns: map[string]deployCall{}, runsSeen: map[string]time.Time{},
 		ownRuns: map[string]bool{}, images: map[string]string{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
-		pushing: map[string]time.Time{}, backs: map[way]int{}, bgPushes: map[string]bool{},
+		pushing: map[string]time.Time{}, backs: map[way]int{},
 		mergedHeads: map[string]string{}, checked: map[string]string{}, pushRepos: map[string]string{},
 		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}, gates: map[string]gateRun{}}
 	for _, id := range event.CourseStepIdValues {
@@ -720,22 +717,6 @@ func (f *Fold) gateOpen() bool {
 	return i >= 0 && f.spans[i].End == nil
 }
 
-// bgGateOpen: the gate's open pass is one a background push began.
-func (f *Fold) bgGateOpen() bool {
-	i := f.lastSpan(event.CourseStepIdGate)
-	return f.bgGate != 0 && i >= 0 && f.spans[i].End == nil && f.spans[i].Seq == f.bgGate
-}
-
-// closeBgGate ends the gate's pass a background push began, if it is still open: a later push begins its own.
-func (f *Fold) closeBgGate(at time.Time) {
-	if f.bgGateOpen() && len(f.pushing) == 0 {
-		f.closeSpan(event.CourseStepIdGate, at)
-	}
-	if !f.bgGateOpen() {
-		f.bgGate = 0
-	}
-}
-
 // reopenSpan takes the end of a step's latest pass back: it runs on.
 func (f *Fold) reopenSpan(id event.CourseStepId) {
 	if i := f.lastSpan(id); i >= 0 {
@@ -795,7 +776,8 @@ func (f *Fold) resetBefore(at time.Time, ids ...event.CourseStepId) {
 }
 
 // Apply folds one logged event. Only the main thread's events count: a subagent's own calls (ParentTool) are its
-// work inside a step the fold already counts. Only the writes of a run not yet known as unit or mock tell which.
+// work inside a step the fold already counts. Only the writes of a run not yet known as unit or mock tell which, and
+// the task of a main-thread shell call tells when a command in the background ended (shellTask).
 func (f *Fold) Apply(e event.Event) {
 	pre := f.goSnap()
 	f.apply(e)
@@ -806,7 +788,9 @@ func (f *Fold) apply(e event.Event) {
 	f.seq, f.now = int(e.Seq), e.TS
 	defer f.settleSpans(e.TS)
 	if e.ParentTool != "" {
-		f.childEvent(e)
+		if !f.shellTask(e) {
+			f.childEvent(e)
+		}
 		return
 	}
 	p, err := e.Payload()
@@ -863,7 +847,7 @@ func (f *Fold) apply(e event.Event) {
 		}
 		if f.approved {
 			// The course came back to the plan after an approval: a new cycle, from the furthest step it had reached.
-			f.openCycle(mark{f.seq, at}, true)
+			f.openCycle(mark{f.seq, at}, true, "")
 		}
 		// The plan's pass begins with the call that proposed it. A plan still waiting (rejected, not approved) whose
 		// pass began before the latest check pass did (the owner's "check again", a reviewer call after the rejection)
@@ -909,6 +893,7 @@ func (f *Fold) apply(e event.Event) {
 		f.turnModel, f.turnOpen = Model{p.Provider, p.Model}, true
 	case *event.TurnEnded:
 		f.turnOpen = false
+		f.deploysGone()
 		f.acceptanceGone() // a check still open ended with its turn, unanswered
 		clear(f.reviewers)
 		f.reviewsGone(at, func(r openReview) bool { return r.in != "" })
@@ -919,29 +904,13 @@ func (f *Fold) apply(e event.Event) {
 		// A round is whole by its call's end, in the call's turn: one whose tool.finished never came takes no later
 		// child.started.
 		f.creates = slices.DeleteFunc(f.creates, func(c create) bool { return len(c.got) > 0 })
-		// The turn's own calls end with it, whether their tool.finished came or not (a lost turn, a dead adapter). A
-		// push's read still due (pushRead) stays: it may land after the turn's end.
-		if len(f.pushing) > 0 || f.pushRead {
-			f.gitMoved = true
+		lost := p.Outcome == event.TurnOutcomeLost || p.ErrorCode == "adapter_exited"
+		if lost || p.ErrorCode == "provider_exited" {
+			f.shellsGone(at)
 		}
-		if len(f.pushing) > 0 {
-			f.closeSpan(event.CourseStepIdGate, at)
-		}
-		clear(f.pushing)
-		for _, o := range f.others {
-			if len(o.pushing) > 0 {
-				f.gitMoved = true
-			}
-			clear(o.pushing)
-			f.closeRepoSpan(event.CourseStepIdGate, o.repo, at)
-		}
-		clear(f.pushRepos)
-		clear(f.pushMarks)
-		// A push in the background whose end no event told: its pass ends with the turn at the latest.
-		f.closeBgGate(at)
-		clear(f.bgPushes)
+		f.turnShells(at)
 		f.refusedCmd = "" // the refused call ended with its turn
-		if p.Outcome == event.TurnOutcomeLost || p.ErrorCode == "adapter_exited" {
+		if lost {
 			f.unitsGone(at)
 		}
 		// The orchestrator's own mock (a spec session's mock-writer round) is built with the turn that wrote it, also
@@ -953,16 +922,7 @@ func (f *Fold) apply(e event.Event) {
 		f.toolStarted(e, p)
 	case *event.ToolFinished:
 		cmd := f.bash[p.ToolID]
-		merged, shipped := f.anyMerged(), f.shipped()
-		f.deployLate = false
-		f.toolFinished(at, p)
-		if !merged && f.anyMerged() {
-			f.mergeTurn = e.Turn
-		}
-		// A turn that only found an earlier run healthy shipped nothing: its commits open the next cycle.
-		if f.shipped() != shipped && !f.deployLate {
-			f.shipTurn = e.Turn
-		}
+		f.stampedIn(e.Turn, func() { f.toolFinished(at, p) })
 		if path.IsAbs(p.Cwd) {
 			// Where the shell stands after the call: its cwd, moved by the call's own cd segments.
 			f.lastCwd = cwdAfter(p.Cwd, cmd)
@@ -1010,7 +970,7 @@ func (f *Fold) apply(e event.Event) {
 	case *event.CommitsAdded:
 		// A ship course's next cycle is new commits after the merge (an orchestrator's is a unit after it).
 		if f.ship && f.nextShip(p.Repo, p.Head, e.Turn) {
-			f.openCycle(mark{f.seq, at}, false)
+			f.openCycle(mark{f.seq, at}, false, e.Turn)
 			clear(f.mergedHeads) // the closed cycle's: a later merge takes its own
 			f.mergeTurn, f.shipTurn = "", ""
 		}
@@ -1260,6 +1220,7 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		}
 		f.deploys[p.ToolID] = c
 		f.deploySeen = true
+		f.stampDeploy() // a start is out: not done until its answer
 	case toolSkill:
 		f.reviewBegan(p, at, "", f.turnModel)
 	default:
@@ -1288,30 +1249,16 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 			// A push in a repository beside the first runs that one's gate. Where the call runs is told only by its
 			// end (cwd): until then where the shell stood last.
 			if pushes(p.Command) {
-				if !p.Background {
-					f.pushMarks[p.ToolID] = here
-				}
+				f.pushMarks[p.ToolID] = here
 				if o := f.join(f.repoOf(p.Command, "", pushSeg, 0)); o != nil {
 					f.pushRepos[p.ToolID] = o.repo
-					f.pushStarted(o, p.ToolID, here, p.Background)
+					f.pushStarted(o, p.ToolID, here)
 					break
 				}
-			}
-			// A push in the background returns at once: its end is not the gate's (git tells, later). It tries the
-			// failed push again: whether it passes is in no event, so no unit after it counts as mending.
-			if p.Background && pushes(p.Command) {
-				f.pushFailed = false
-				f.bgPushes[p.ToolID] = true
-				f.pushElsewhere()
-			}
-			if !p.Background && pushes(p.Command) {
 				f.pushing[p.ToolID] = at
-			}
-			// The push runs the pre-push gate: a pass of it, unless one runs already.
-			if pushes(p.Command) && !f.gateOpen() {
-				f.addSpan(event.CourseStepIdGate, here)
-				if p.Background {
-					f.bgGate = here.seq
+				// The push runs the pre-push gate: a pass of it, unless one runs already.
+				if !f.gateOpen() {
+					f.addSpan(event.CourseStepIdGate, here)
 				}
 			}
 		}
@@ -1916,10 +1863,9 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 	case f.deploying(p.ToolID):
 		c := f.deploys[p.ToolID]
 		delete(f.deploys, p.ToolID)
-		// Only a run of this session the server's agent reported done stamps: a failed one leaves the step as it was
-		// (pending, or done from an earlier run of this release), a running one has not ended yet. Its pass begins
-		// with the call.
-		f.deployFinished(c, p.Status == event.ToolStatusOk, p.Output, f.startOf(p.ToolID, at), at)
+		// Only runs of this session the server's agent reported done stamp, the last of every target it deployed: a
+		// failed one, or one still running, holds the step. Its pass begins with the call.
+		f.deployFinished(c, p.Status, p.Output, f.startOf(p.ToolID, at), at)
 	case f.roundStarted(p.ToolID):
 		// A plan reviewer's call whose round began: whole now. One that failed ended the sessions made before the
 		// failure: no pass, no answer due.
@@ -1952,136 +1898,195 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		}
 		f.unitEnded(at)
 	default:
-		cmd, ok := f.bash[p.ToolID]
-		delete(f.bash, p.ToolID)
-		if f.spec {
-			break // nothing a spec session's shell runs is a step of its course
+		if end := f.shellReturned(at, p); end != nil {
+			f.shellEnded(at, end, f.git)
 		}
-		if ok && p.Cwd != "" {
-			f.pushMoved(p.ToolID, cmd, p.Cwd)
+	}
+}
+
+// shellEnded takes the end of a shell call's command: the gate a push ran, the merge or release it made. git is what
+// git said about the worktrees the command found.
+func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, git []Git) {
+	cmd, ok := f.bash[p.ToolID]
+	delete(f.bash, p.ToolID)
+	if f.spec {
+		return // nothing a spec session's shell runs is a step of its course
+	}
+	if ok && p.Cwd != "" {
+		f.pushMoved(p.ToolID, cmd, p.Cwd)
+	}
+	delete(f.pushMarks, p.ToolID)
+	if repo, other := f.pushRepos[p.ToolID]; other {
+		delete(f.pushRepos, p.ToolID)
+		if o := f.otherOf(repo); o != nil {
+			f.pushFinished(o, p.ToolID, p.Status == event.ToolStatusOk, at)
 		}
-		delete(f.pushMarks, p.ToolID)
-		if repo, other := f.pushRepos[p.ToolID]; other {
-			delete(f.pushRepos, p.ToolID)
-			if o := f.otherOf(repo); o != nil {
-				f.pushFinished(o, p.ToolID, p.Status == event.ToolStatusOk, at)
-			}
+	}
+	if start, pushing := f.pushing[p.ToolID]; pushing {
+		delete(f.pushing, p.ToolID)
+		// A push the guard refused or the owner stopped ran no gate to its end: only an error is a failed one.
+		refused := ok && cmd == f.refusedCmd
+		f.pushFailed = p.Status == event.ToolStatusError && !refused
+		if refused {
+			f.refusedCmd = ""
 		}
-		if f.bgPushes[p.ToolID] {
-			// A push in the background whose end is logged: its pass ends there, passed or not.
-			delete(f.bgPushes, p.ToolID)
-			f.closeBgGate(at)
+		if p.Status == event.ToolStatusOk {
+			f.pushStart, f.pushEnd, f.pushRead, f.pushedOk = start, at, true, true
+		} else {
+			f.pushedOk = false // a push call that did not end ok: its pass is not the HEAD's
 		}
-		if start, pushing := f.pushing[p.ToolID]; pushing {
-			delete(f.pushing, p.ToolID)
-			// A push the guard refused or the owner stopped ran no gate to its end: only an error is a failed one.
-			refused := ok && cmd == f.refusedCmd
-			f.pushFailed = p.Status == event.ToolStatusError && !refused
-			if refused {
-				f.refusedCmd = ""
-			}
-			if p.Status == event.ToolStatusOk {
-				f.pushStart, f.pushEnd, f.pushRead, f.pushedOk = start, at, true, true
-			} else {
-				f.pushedOk = false // a push call that did not end ok: its pass is not the HEAD's
-			}
-			f.pushEnded(cmd, p)
-			if len(f.pushing) == 0 {
-				f.closeSpan(event.CourseStepIdGate, at)
-			}
+		f.pushEnded(cmd, p)
+		if len(f.pushing) == 0 {
+			f.closeSpan(event.CourseStepIdGate, at)
 		}
-		// A git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; a push or merge through
-		// a wrapper (make push, a script) too.
-		if ok && MovesGit(cmd) {
-			f.gitMoved = true
-		}
-		if !ok || p.Status != event.ToolStatusOk {
-			break
-		}
-		if changesWork(cmd) {
-			f.acceptanceStale()
-		}
-		if pushesAny(cmd) {
-			f.pushFailed = false // a push through a wrapper (make push, a script) passed
-		}
-		m, found := f.merging(cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output, false)
-		// A push says where it went (git's "To <remote>"), wherever its directory: one to a repository not the
-		// session's (cd $TMP/other && git push origin HEAD:master) merges nothing here, nor undoes a release.
-		pushedTo, named := "", false
-		// A repository it does not know yet in a directory of the session is a clone not found yet (course.repo comes
-		// after the call): that push counts where its directory says.
-		if found && m.DefaultPush && !m.PRMerge && f.mainRepo() != "" {
-			if r, ok := PushedTo(p.Output); ok {
-				t, _ := TargetOf(cmp.Or(p.Cwd, f.shellCwd()), cmd, f.mergeSeg(m))
-				switch c := f.canonical(r); {
-				case c != "":
-					pushedTo, named = c, true
-				case !f.inSession(t.Dir):
-					found = false
-				}
-			}
-		}
-		// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
-		if found && (m.PRMerge || m.DefaultPush) {
-			repo := f.repoOf(cmd, p.Cwd, f.mergeSeg(m), m.PR)
-			if named {
-				repo = pushedTo
-			}
-			if o := f.join(repo); o != nil {
-				f.mergedIn(o, m, cmd, f.startOf(p.ToolID, at), at)
-				f.resetBefore(at, event.CourseStepIdDeploy)
-				f.forgetDeploys()
+	}
+	// A git command may have moved HEAD (commit, rebase, reset) or the remote-tracking ref; a push or merge through
+	// a wrapper (make push, a script) too.
+	if ok && MovesGit(cmd) {
+		f.gitMoved = true
+	}
+	if !ok || p.Status != event.ToolStatusOk {
+		return
+	}
+	if changesWork(cmd) {
+		f.acceptanceStale()
+	}
+	if pushesAny(cmd) {
+		f.pushFailed = false // a push through a wrapper (make push, a script) passed
+	}
+	m, found := f.mergingIn(git, cmd, cmp.Or(p.Cwd, f.shellCwd()), p.Output, false)
+	// --auto only turns auto-merge on: the merge has not happened.
+	merges := (m.PRMerge && !m.Auto) || m.DefaultPush
+	// The HEAD a merge took is the one the command found, unless it committed that itself.
+	took := git
+	if changesWork(cmd) {
+		took = f.git
+	}
+	var own *step // the merge step this call stamped
+	// A push says where it went (git's "To <remote>"), wherever its directory: one to a repository not the
+	// session's (cd $TMP/other && git push origin HEAD:master) merges nothing here, nor undoes a release.
+	pushedTo, named := "", false
+	// A repository it does not know yet in a directory of the session is a clone not found yet (course.repo comes
+	// after the call): that push counts where its directory says.
+	if found && m.DefaultPush && !m.PRMerge && f.mainRepo() != "" {
+		if r, ok := PushedTo(p.Output); ok {
+			t, _ := TargetOf(cmp.Or(p.Cwd, f.shellCwd()), cmd, f.mergeSeg(m))
+			switch c := f.canonical(r); {
+			case c != "":
+				pushedTo, named = c, true
+			case !f.inSession(t.Dir):
 				found = false
 			}
 		}
-		// --auto only turns auto-merge on: the merge has not happened.
-		// A merge or release is a pass of its own, from its command's start to its end.
-		if found && ((m.PRMerge && !m.Auto) || m.DefaultPush) {
-			s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
-			s.pr, s.commit = m.PR, "" // from git (SawGit)
-			f.keepGate(m, cmd, period{f.startOf(p.ToolID, at).at, at})
-			f.pullMerged(m, at)
-			f.mergedHeadOf("")
+	}
+	// A merge or release counts for the repository it runs in (repos.go): another one than the first keeps its own.
+	if found && (m.PRMerge || m.DefaultPush) {
+		repo := f.repoOf(cmd, p.Cwd, f.mergeSeg(m), m.PR)
+		if named {
+			repo = pushedTo
 		}
-		// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
-		if found && (m.PRMerge || m.DefaultPush) {
-			if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
-				f.unreleased = true
-			}
-			// A run dispatched before it, still to end or failed, does not hold it either.
-			if r := f.steps[event.CourseStepIdRelease]; dispatchState(r.state) && r.at.Before(at) {
-				f.reset(event.CourseStepIdRelease)
-			}
-			f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
-			f.unrelease()
+		if o := f.join(repo); o != nil {
+			f.mergedIn(o, m, cmd, took, f.startOf(p.ToolID, at), at)
+			f.resetBefore(at, event.CourseStepIdDeploy)
 			f.forgetDeploys()
-		}
-		if id := Rerun(cmd); id != "" {
-			f.rerun(id, f.startOf(p.ToolID, at), at)
-		}
-		if Releasing(cmd) {
-			// A new release is not deployed yet.
-			f.releaseDone(at)
-			start := f.startOf(p.ToolID, at)
-			o := f.join(f.repoOf(cmd, p.Cwd, releaseSeg, 0))
-			// A workflow the command only dispatched releases later, or not: its run decides (RunEnded), or the tag.
-			// Without the run's address nobody could tell how it ended: the command counts, as before.
-			if run := dispatchedRun(p.Output); run != "" && Dispatching(cmd) {
-				if onlyRun(cmd, p.Output) {
-					f.ownRuns[run] = true
-				}
-				f.dispatched(o, run, start, at)
-				break
+			found = false
+			if merges {
+				own = &o.merge
 			}
-			if o != nil {
-				f.releasedIn(o, &event.CourseRelease{At: start.at, Run: runURL.FindString(p.Output),
-					Version: releaseTag(cmd)}, start, at)
-				break
-			}
-			f.unreleased = false
-			f.finishFrom(event.CourseStepIdRelease, start, at)
-			f.released(cmd, p.Output, start.at)
 		}
+	}
+	// A merge or release is a pass of its own, from its command's start to its end.
+	if found && merges {
+		s := f.finishFrom(event.CourseStepIdMerge, f.startOf(p.ToolID, at), at)
+		s.pr, s.commit = m.PR, "" // from git (SawGit)
+		f.keepGate(m, cmd, period{f.startOf(p.ToolID, at).at, at})
+		f.pullMerged(m, at)
+		f.mergedHeadOf("", took)
+		own = s
+	}
+	// A new merge, now or by auto-merge later, is not in the release made before it, nor in its deploy.
+	if found && (m.PRMerge || m.DefaultPush) {
+		if r := f.steps[event.CourseStepIdRelease]; r.state == event.CourseStateDone && r.at.Before(at) {
+			f.unreleased = true
+		}
+		// A run dispatched before it, still to end or failed, does not hold it either.
+		if r := f.steps[event.CourseStepIdRelease]; dispatchState(r.state) && r.at.Before(at) {
+			f.reset(event.CourseStepIdRelease)
+		}
+		f.resetBefore(at, event.CourseStepIdRelease, event.CourseStepIdDeploy)
+		f.unrelease()
+		f.forgetDeploys()
+	}
+	if id := Rerun(cmd); id != "" {
+		f.rerun(id, f.startOf(p.ToolID, at), at)
+	}
+	if Releasing(cmd) {
+		f.releaseEnded(p, cmd, own, at)
+	}
+}
+
+// releaseEnded takes the end of a release command that ended ok: its repository's release, done or, of a workflow it
+// only dispatched, waiting for its run. own is the merge step the same call stamped (nil: none). A merge another call
+// made while the command ran came after the release was cut, unless a tag that holds it closed the release meanwhile.
+func (f *Fold) releaseEnded(p *event.ToolFinished, cmd string, own *step, at time.Time) {
+	start := f.startOf(p.ToolID, at)
+	o := f.join(f.repoOf(cmd, p.Cwd, releaseSeg, 0))
+	merge, s := f.steps[event.CourseStepIdMerge], f.steps[event.CourseStepIdRelease]
+	if o != nil {
+		merge, s = &o.merge, &o.release
+	}
+	// A workflow the command only dispatched releases later, or not: its run decides (RunEnded), or the tag.
+	// Without the run's address nobody could tell how it ended: the command counts, as before.
+	run := ""
+	if Dispatching(cmd) {
+		run = dispatchedRun(p.Output)
+	}
+	tag, since := f.takeTag(o, start.at), at
+	if merge.state == event.CourseStateDone && merge.at.After(start.at) {
+		if merge != own && tag == "" {
+			f.releaseOutdated(o, run != "", start, at)
+			return
+		}
+		start.at = merge.at // never released before the merge it holds
+	}
+	if tag != "" {
+		since = s.at // done since the tag: a deploy begun after it is this release's
+	} else {
+		f.releaseDone(at) // a new release is not deployed yet
+	}
+	if run != "" {
+		if onlyRun(cmd, p.Output) {
+			f.ownRuns[run] = true
+		}
+		f.dispatched(o, run, tag, start, at)
+		return
+	}
+	if o != nil {
+		f.releasedIn(o, &event.CourseRelease{At: start.at, Run: runURL.FindString(p.Output),
+			Version: cmp.Or(tag, releaseTag(cmd))}, start, at)
+		s.at = since
+		return
+	}
+	f.unreleased = false
+	s.state, s.at, s.rounds = event.CourseStateDone, since, max(s.rounds, 1)
+	f.addRepoSpan(event.CourseStepIdRelease, "", start, at)
+	f.released(cmd, p.Output, start.at)
+	if tag != "" {
+		f.sh.release = ofRun(f.sh.release, tag)
+	}
+}
+
+// stampedIn runs a call's end in turn and keeps the turn a ship course's merge, release or deploy came in.
+func (f *Fold) stampedIn(turn string, end func()) {
+	merged, shipped := f.anyMerged(), f.shipped()
+	f.deployLate = false
+	end()
+	if !merged && f.anyMerged() {
+		f.mergeTurn = turn
+	}
+	// A turn that only found an earlier run healthy shipped nothing: its commits open the next cycle.
+	if f.shipped() != shipped && !f.deployLate {
+		f.shipTurn = turn
 	}
 }
 
@@ -2489,12 +2494,12 @@ func (f *Fold) mergedCommit(repo, head, turn string) bool {
 	return h != "" && h == head
 }
 
-// shipped is what the cycle shipped past its merge, as a ship course tells a change of: the release done, the last
-// deploy and its state.
+// shipped is what the cycle shipped past its merge, as a ship course tells a change of: the release done, every
+// target's last run and its state.
 func (f *Fold) shipped() string {
 	s := string(f.steps[event.CourseStepIdRelease].state)
-	if f.deployed != nil {
-		s += " " + f.deployed.Version + " " + string(f.deployed.State)
+	for _, t := range f.deployTargets {
+		s += " " + t.run + " " + t.state
 	}
 	return s
 }
@@ -2506,7 +2511,7 @@ func (f *Fold) nextShip(repo, head, turn string) bool {
 	if f.roundOver() {
 		return !f.mergedCommit(repo, head, turn)
 	}
-	done := f.steps[event.CourseStepIdRelease].state == event.CourseStateDone || f.deployed != nil
+	done := f.steps[event.CourseStepIdRelease].state == event.CourseStateDone || len(f.deployTargets) > 0
 	return done && !f.anyMerged() && turn != f.shipTurn
 }
 
@@ -2538,14 +2543,4 @@ func boolRank(b bool) int {
 		return 1
 	}
 	return 0
-}
-
-// Deploy is the last run of the session's deploy starts the tool reported on (nil: none, or a release, merge or cycle
-// since).
-func (f *Fold) Deploy() *event.CourseDeploy {
-	if f.deployed == nil {
-		return nil
-	}
-	d := *f.deployed
-	return &d
 }

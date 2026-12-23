@@ -969,6 +969,17 @@ function compareAt(a: RunLine, b: RunLine): number {
   return ta - tb;
 }
 
+// checkFirst puts the plan check directly before the plan: a check runs before
+// the plan it belongs to is approved. For the rows only: the step a course
+// stands at (current) goes by the course's own order.
+function checkFirst(steps: readonly CourseStep[]): CourseStep[] {
+  const check = steps.find((s) => s.id === "plan_check");
+  if (!check || !steps.some((s) => s.id === "plan")) return [...steps];
+  return steps.flatMap((s) =>
+    s === check ? [] : s.id === "plan" ? [check, s] : [s],
+  );
+}
+
 // runModel builds the factory view's rows from the session's course, the
 // sessions of the run, the usage ledger and the live subagent tokens. now is
 // the clock for open spans, in ms.
@@ -1010,7 +1021,7 @@ export function runModel(
     ? earlierCost(c, started, usage, boundary)
     : undefined;
 
-  const stepLines: StepLine[] = shownSteps(c).map((s) => {
+  const stepLines: StepLine[] = checkFirst(shownSteps(c)).map((s) => {
     const spans = spansOf(c, s);
     const at = spans[0]?.at ?? s.at;
     const v =

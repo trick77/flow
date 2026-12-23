@@ -126,9 +126,15 @@ func (f *Fold) sawDefault(repo, def string) {
 // guard: the command has not run yet, so a bare push whose branch nobody can tell counts as one of the default. Of one
 // that ran, or was refused, no merge is made up.
 func (f *Fold) merging(command, cwd, output string, guard bool) (Merge, bool) {
+	return f.mergingIn(f.git, command, cwd, output, guard)
+}
+
+// mergingIn is merging with the branches checked out where git says.
+func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Merge, bool) {
 	var m Merge
 	hid := hidden(command)
-	heads := f.headsOf(hid)
+	known := func(name string) bool { return f.knownBranch(git, name) }
+	heads := f.headsOf(git, hid, known)
 	heads.output, heads.guard = output, guard
 	take := func(seg string, t Target, dirs []string) {
 		defs := f.Defaults
@@ -149,8 +155,8 @@ func (f *Fold) merging(command, cwd, output string, guard bool) (Merge, bool) {
 	places, inner := hiddenPlaces(cwd, command, hid)
 	for _, st := range segTargets(cwd, command, func(string) bool { return true }, false) {
 		if w := commandWords(st.seg); len(w) > 1 && w[0] == "git" {
-			if b := branchAfter(w, f.knownBranch); b != "" {
-				heads.on[f.rootOf(st.t.Dir)] = b
+			if b := branchAfter(w, known); b != "" {
+				heads.on[rootOf(git, st.t.Dir)] = b
 			}
 		}
 		take(st.seg, st.t, append([]string{st.t.Dir}, inner...))
@@ -205,18 +211,18 @@ func hiddenPlaces(cwd, command string, hid []string) (places, inner []string) {
 
 // heads tells which branch a bare push of one command sends.
 type heads struct {
-	f      *Fold
+	git    []Git
 	on     map[string]string // by worktree or clone (rootOf), the branch a switch of the command left checked out
 	toAny  bool              // a hidden switch went to a default branch, or to one nobody can tell
 	output string
 	guard  bool
 }
 
-func (f *Fold) headsOf(hid []string) *heads {
-	h := &heads{f: f, on: map[string]string{}}
+func (f *Fold) headsOf(git []Git, hid []string, known func(name string) bool) *heads {
+	h := &heads{git: git, on: map[string]string{}}
 	for _, seg := range hid {
 		if w := commandWords(seg); len(w) > 1 && w[0] == "git" {
-			b := branchAfter(w, f.knownBranch)
+			b := branchAfter(w, known)
 			h.toAny = h.toAny || b == anyBranch || slices.Contains(f.Defaults, b)
 		}
 	}
@@ -231,43 +237,43 @@ func (h *heads) pushesDefault(dir string, defs []string) bool {
 	if h.guard && h.toAny {
 		return true
 	}
-	switch b := h.on[h.f.rootOf(dir)]; {
+	switch b := h.on[rootOf(h.git, dir)]; {
 	case b == anyBranch && h.guard:
 		return true
 	case b != "" && b != anyBranch:
 		return slices.Contains(defs, b)
 	}
-	if g := h.f.headAt(dir); g != nil {
+	if g := headAt(h.git, dir); g != nil {
 		return slices.Contains(defs, g.Branch)
 	}
-	return h.guard || slices.ContainsFunc(h.f.git, func(g Git) bool { return g.Branch != "" && slices.Contains(defs, g.Branch) })
+	return h.guard || slices.ContainsFunc(h.git, func(g Git) bool { return g.Branch != "" && slices.Contains(defs, g.Branch) })
 }
 
 // pushedBranch is git's line for a branch a push updated or made: "   a1..b2  master -> master".
 var pushedBranch = regexp.MustCompile(`(?m)^ [ +*].*\S -> (\S+)`)
 
-// headAt is the worktree or clone that holds dir, the deepest one, as git last said; nil when none does.
-func (f *Fold) headAt(dir string) *Git {
+// headAt is the worktree or clone of git that holds dir, the deepest one; nil when none does.
+func headAt(git []Git, dir string) *Git {
 	var best *Git
-	for i, g := range f.git {
+	for i, g := range git {
 		if g.Dir != "" && (dir == g.Dir || strings.HasPrefix(dir, g.Dir+"/")) && (best == nil || len(g.Dir) > len(best.Dir)) {
-			best = &f.git[i]
+			best = &git[i]
 		}
 	}
 	return best
 }
 
 // rootOf is the directory of headAt, dir itself when no worktree or clone holds it.
-func (f *Fold) rootOf(dir string) string {
-	if g := f.headAt(dir); g != nil {
+func rootOf(git []Git, dir string) string {
+	if g := headAt(git, dir); g != nil {
 		return g.Dir
 	}
 	return dir
 }
 
-// knownBranch: name is a branch for sure: a default one, or one a worktree or clone stands on.
-func (f *Fold) knownBranch(name string) bool {
-	return slices.Contains(f.Defaults, name) || slices.ContainsFunc(f.git, func(g Git) bool { return g.Branch == name })
+// knownBranch: name is a branch for sure: a default one, or one a worktree or clone of git stands on.
+func (f *Fold) knownBranch(git []Git, name string) bool {
+	return slices.Contains(f.Defaults, name) || slices.ContainsFunc(git, func(g Git) bool { return g.Branch == name })
 }
 
 // repoOfTarget is the repository a target acts in (owner/name, the first's included); false when not known.
@@ -547,7 +553,7 @@ type other struct {
 	pull                 *event.CoursePull    // its pull request in the cycle
 	rel                  *event.CourseRelease // its release in the cycle
 	unreleased           bool                 // a merge put its done release back to pending
-	pushing              map[string]time.Time // its foreground push calls running, by tool id: start
+	pushing              map[string]time.Time // its push calls running, by tool id: start
 	pushRead             bool                 // a push of it ended ok and git was not read since
 	pushStart, pushEnd   time.Time            // its last push call that ended ok: its start and end
 	pushedOk             bool                 // its last push call ended ok, nothing committed since (a replay's kept gate)
@@ -821,8 +827,8 @@ func (f *Fold) anyMerged() bool {
 }
 
 // mergedIn takes a merge that ended ok in a repository beside the first: its pass from m, its release back to pending,
-// the HEAD the guard let through as what it merged.
-func (f *Fold) mergedIn(o *other, mg Merge, cmd string, m mark, at time.Time) {
+// the HEAD the guard let through, else git's, as what it merged.
+func (f *Fold) mergedIn(o *other, mg Merge, cmd string, git []Git, m mark, at time.Time) {
 	if o == nil {
 		return
 	}
@@ -830,7 +836,7 @@ func (f *Fold) mergedIn(o *other, mg Merge, cmd string, m mark, at time.Time) {
 		o.merge.state, o.merge.at, o.merge.pr, o.merge.commit = event.CourseStateDone, at, mg.PR, ""
 		o.merge.rounds = max(o.merge.rounds, 1)
 		f.addRepoSpan(event.CourseStepIdMerge, o.repo, m, at)
-		f.mergedHeadOf(o.repo)
+		f.mergedHeadOf(o.repo, git)
 		pushed := period{}
 		if o.pushedOk {
 			pushed = period{o.pushStart, o.pushEnd}
@@ -853,24 +859,57 @@ func dispatchState(s event.CourseState) bool {
 	return s == event.CourseStateCi || s == event.CourseStateFailed
 }
 
-// dispatched takes a release workflow a command started (o nil: the first repository's): the step waits for run in
-// ci, with a pass of its own for the command.
-func (f *Fold) dispatched(o *other, run string, m mark, at time.Time) {
-	rel := &event.CourseRelease{At: m.at, Run: run}
+// releaseOutdated takes a release command of a repository (o nil: the first) that a merge overtook: a pass of the
+// step's, which stays as that merge or a release since left it. Pending, it waits for a release that holds the merge,
+// as when a merge puts a done one back (unreleased), or its run is no longer waited for (dispatched).
+func (f *Fold) releaseOutdated(o *other, dispatched bool, m mark, at time.Time) {
+	s, unreleased, repo := f.steps[event.CourseStepIdRelease], &f.unreleased, ""
 	if o != nil {
-		o.unreleased = false
-		o.release.state, o.release.at = event.CourseStateCi, at
-		o.release.rounds = max(o.release.rounds, 1)
-		f.addRepoSpan(event.CourseStepIdRelease, o.repo, m, at)
-		o.rel = rel
-		return
+		s, unreleased, repo = &o.release, &o.unreleased, o.repo
 	}
-	f.unreleased = false
-	s := f.steps[event.CourseStepIdRelease]
-	s.state, s.at, s.rounds = event.CourseStateCi, at, max(s.rounds, 1)
-	f.addSpan(event.CourseStepIdRelease, m)
-	f.closeSpan(event.CourseStepIdRelease, at)
-	f.sh.release = rel
+	if s.state == event.CourseStatePending && !dispatched {
+		*unreleased = true
+		f.stampDeploy()
+	}
+	s.rounds = max(s.rounds, 1)
+	f.addRepoSpan(event.CourseStepIdRelease, repo, m, at)
+}
+
+// dispatched takes a release workflow a command started (o nil: the first repository's): the step waits for run in
+// ci, with a pass of its own for the command. One whose tag came while the command ran (takeTag) is made already: it
+// stays done, since its command like any dispatched release a tag closes (Tagged).
+func (f *Fold) dispatched(o *other, run, tag string, m mark, at time.Time) {
+	rel, state, since := &event.CourseRelease{At: m.at, Run: run}, event.CourseStateCi, at
+	if tag != "" {
+		rel, state, since = ofRun(rel, tag), event.CourseStateDone, m.at
+	}
+	s, repo := f.steps[event.CourseStepIdRelease], ""
+	if o != nil {
+		s, repo = &o.release, o.repo
+		o.unreleased, o.rel = false, rel
+	} else {
+		f.unreleased, f.sh.release = false, rel
+	}
+	s.state, s.at, s.rounds = state, since, max(s.rounds, 1)
+	f.addRepoSpan(event.CourseStepIdRelease, repo, m, at)
+}
+
+// takeTag is the version tag that closed a repository's release (o nil: the first's) while a release command begun
+// at began ran, "" when none did: that release is the command's, so the tag's own pass goes, for the command's to
+// stand in its place. A tag from before the command belongs to an earlier release.
+func (f *Fold) takeTag(o *other, began time.Time) string {
+	s, rel, repo := f.steps[event.CourseStepIdRelease], f.sh.release, ""
+	if o != nil {
+		s, rel, repo = &o.release, o.rel, o.repo
+	}
+	if s.state != event.CourseStateDone || rel == nil || !rel.Tagged || rel.At.Before(began) {
+		return ""
+	}
+	f.spans = slices.DeleteFunc(f.spans, func(sp event.CourseSpan) bool {
+		return sp.Step == event.CourseStepIdRelease && sp.Repo == repo && sp.At.Equal(rel.At) &&
+			sp.End != nil && sp.End.Equal(rel.At)
+	})
+	return rel.Version
 }
 
 // dispatch is the release step and release of the dispatched run that pick names, of the first repository or
@@ -943,12 +982,11 @@ func (f *Fold) rerun(id string, m mark, at time.Time) {
 		return
 	}
 	s.state, s.at = event.CourseStateCi, at
+	repo := ""
 	if o != nil {
-		f.addRepoSpan(event.CourseStepIdRelease, o.repo, m, at)
-		return
+		repo = o.repo
 	}
-	f.addSpan(event.CourseStepIdRelease, m)
-	f.closeSpan(event.CourseStepIdRelease, at)
+	f.addRepoSpan(event.CourseStepIdRelease, repo, m, at)
 }
 
 // AwaitingRun is the dispatched release runs still to end: the host reads how each ends (RunEnded).
@@ -972,8 +1010,8 @@ func (f *Fold) runsIn(state event.CourseState) []string {
 	return out
 }
 
-// mergedHeadOf keeps what a repository's merge took: the HEAD the guard let through for it, else git's last word.
-func (f *Fold) mergedHeadOf(repo string) {
+// mergedHeadOf keeps what a repository's merge took: the HEAD the guard let through for it, else the one git says.
+func (f *Fold) mergedHeadOf(repo string, git []Git) {
 	key := repo
 	if key == "" {
 		key = f.mainRepo()
@@ -984,7 +1022,7 @@ func (f *Fold) mergedHeadOf(repo string) {
 	h := f.checked[key]
 	delete(f.checked, key) // a later merge is let through on its own
 	if h == "" {
-		if g := ahead(f.gitOf(f.git, repo)); len(g) > 0 {
+		if g := ahead(f.gitOf(git, repo)); len(g) > 0 {
 			h = g[0].Head
 		}
 	}
@@ -1042,10 +1080,8 @@ func (f *Fold) lastRepoSpan(id event.CourseStepId, repo string) int {
 }
 
 // pushStarted takes a push in a repository beside the first: its gate runs.
-func (f *Fold) pushStarted(o *other, tool string, here mark, background bool) {
-	if !background {
-		o.pushing[tool] = here.at
-	}
+func (f *Fold) pushStarted(o *other, tool string, here mark) {
+	o.pushing[tool] = here.at
 	f.openRepoSpan(event.CourseStepIdGate, o.repo, here)
 }
 
@@ -1084,8 +1120,7 @@ func (f *Fold) dropIdle(o *other) {
 }
 
 // pushMoved gives a running push call to the repository its end's cwd places it in, when its start guessed another
-// (where the shell stood last): its running state, and the gate's pass it opened, move over. A push in the
-// background is not moved: its end is not the gate's.
+// (where the shell stood last): its running state, and the gate's pass it opened, move over.
 func (f *Fold) pushMoved(tool, cmd, cwd string) {
 	m, running := f.pushMarks[tool]
 	if !running {
@@ -1120,7 +1155,7 @@ func (f *Fold) pushMoved(tool, cmd, cwd string) {
 	}
 	if o := f.join(repo); o != nil {
 		f.pushRepos[tool] = o.repo
-		f.pushStarted(o, tool, m, false)
+		f.pushStarted(o, tool, m)
 		return
 	}
 	f.pushing[tool] = m.at

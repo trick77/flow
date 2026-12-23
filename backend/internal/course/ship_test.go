@@ -47,7 +47,7 @@ func TestGateLine(t *testing.T) {
 	}
 
 	for name, after := range map[string]func(l *log){
-		"background push": func(l *log) { bgPush(l, "p2") },
+		"background push": func(l *log) { bgPush(l, "p2"); l.taskEnded("p2", event.TaskEndStatusCompleted) },
 		"failing push":    func(l *log) { l.run("p2", "git push", "error: hook failed\n", event.ToolStatusError) },
 		"empty output":    func(l *log) { l.run("p2", "git push", "\n", event.ToolStatusOk) },
 		"not last":        func(l *log) { l.run("p2", "git push && gh pr create --fill", gateOut, event.ToolStatusOk) },

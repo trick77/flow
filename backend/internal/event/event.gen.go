@@ -1688,7 +1688,8 @@ type CoursePull struct {
 // CourseRelease: The cycle's release: the last release command of the session that ended ok. One that only
 // dispatched a workflow has made no release yet: its step tells (ci, failed, done).
 type CourseRelease struct {
-	// When the release command started; with tagged, when the host found the tag.
+	// When the release command started, or the time of the merge it holds when that is later (the same command
+	// merged, or a tag that holds the merge came while it ran); with tagged, when the host found the tag.
 	At time.Time `json:"at"`
 	// No release command of the session closed the step: a version tag on origin that holds the merge did
 	// (course.tagged).
@@ -1696,8 +1697,9 @@ type CourseRelease struct {
 	// The first GitHub Actions run address (https://github.com/<owner>/<repo>/actions/runs/<id>) the command
 	// printed; absent when it printed none.
 	Run string `json:"run,omitempty"`
-	// The tag the command named (gh release create <tag>, a pushed tag), or the version tag on origin that first
-	// held the merge when no release command closed the step; absent when it named none.
+	// The version tag on origin found to hold the merge, when it closed the step or came while the release command
+	// or its dispatched run ran; else the tag the command named (gh release create <tag>, a pushed tag); absent when
+	// there is neither.
 	Version string `json:"version,omitempty"`
 	// Its repository (owner/name); set only in course.updated releases.
 	Repo string `json:"repo,omitempty"`
@@ -1714,7 +1716,7 @@ type CourseEarlier struct {
 	Version string `json:"version,omitempty"`
 	// When the merge command ended ok; absent when unknown.
 	MergedAt *time.Time `json:"mergedAt,omitempty"`
-	// When the release command ran; absent when the cycle was not released.
+	// The release's at (CourseRelease); absent when the cycle was not released.
 	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
 	// The cycle's steps as they stood when it closed; only on the newest entry.
 	Steps []CourseStep `json:"steps,omitempty"`
@@ -1818,7 +1820,8 @@ type CourseUpdated struct {
 	// Each worktree and clone as the last git read found it, with its gate runs, the course's first repository
 	// first; absent before the first read.
 	Work []CourseWork `json:"work,omitempty"`
-	// The last deploy run this session started in the cycle, while its release is the current one; absent when none.
+	// One target's last run of those the session deployed in the current release: the last found failed, else the
+	// last still running, else the last answered; absent when none.
 	Deploy *CourseDeploy `json:"deploy,omitempty"`
 	// The owner's last word to go through a step, stamped with its message's time, while it holds: gone once the
 	// target step is done, a covered step fails (merge refused, deploy failed), commits come in before the merge

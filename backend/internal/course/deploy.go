@@ -1,8 +1,11 @@
 package course
 
 import (
+	"cmp"
 	"encoding/json"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +18,9 @@ const deployDone = "done"
 
 // deployFailed is the state of a run the server's agent reported failed.
 const deployFailed = "failed"
+
+// deployRunning is the state of a run that had not ended when the tool answered.
+const deployRunning = "running"
 
 // deployLine is the first line of a deploy answer about one run, as sessions' runText writes it:
 // deploy <id> <state> <server> <project>/<service>[ <before> -> <after>].
@@ -117,6 +123,22 @@ func provesTarget(c deployCall, output string) bool {
 // carries no marker; a refusal (busy, not deployable, …) started none either.
 const lostAnswer = "(flowd_unreachable)"
 
+// startRefused is in the answer to a start that proves no run began: the codes of a refusal ("code: detail", mcp's
+// relay; sessions' deployErr), its two failures before the agent was asked to start, flowd's bare ones, and what the
+// tool server and Claude Code say of a call that never went out. Any other error proves nothing: "upstream: the deploy
+// server could not be asked" also stands for a start request that timed out after the agent took it.
+var startRefused = regexp.MustCompile(
+	`(?:^|[\s>])(?:conflict|not_found|forbidden|invalid_request|not_implemented): ` +
+		`|no deploy agent answers at that server's URL|the server's token is unreadable|nothing was started` +
+		`|^(?:invalid|unauthorized)$|^The arguments do not fit|^This session cannot start sessions` +
+		`|InputValidationError|^Permission for this action was denied`)
+
+// beganNoRun reports whether a start that ended with this status and answer began no run for sure.
+func beganNoRun(status event.ToolStatus, output string) bool {
+	return status == event.ToolStatusDenied || status == event.ToolStatusError &&
+		!strings.Contains(output, lostAnswer) && startRefused.MatchString(output)
+}
+
 // runLine is a run as the first line of a deploy answer names it; before and after are "" when the line has no
 // versions, "?" when one is not known.
 type runLine struct {
@@ -172,43 +194,69 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 		versions.Same(c.version, r.after)
 }
 
-// listedClaim finds in a list of targets the last run the lost start claims, ended done, its target now running the
-// version the start asked for: after a self deploy the agent cannot know the run's id, the list is all it reads. A
-// failed or rolled back run keeps the old version and claims nothing here. The version is the target's, not the
-// run's: a done run of the same version by someone else, never named to this session, is taken too. Accepted: the
-// step stands for the released version running on the target, and it does.
-func (f *Fold) listedClaim(output string) (runLine, bool) {
-	for _, l := range strings.Split(output, "\n") {
-		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r"))
+// listedClaim finds in the list of targets call c answered the last runs the open starts claim, ended done, their
+// target now running the version the start asked for: after a self deploy the agent cannot know the run's id, the list
+// is all it reads. A failed or rolled back run keeps the old version and claims nothing here. The version is the
+// target's, not the run's: a done run of the same version by someone else, never named to this session, is taken too.
+// Accepted: the step stands for the released version running on the target, and it does.
+func (f *Fold) listedClaim(c deployCall, output string) []runLine {
+	var out []runLine
+	for l := range strings.Lines(output) {
+		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
 		if m == nil || m[6] != deployDone {
 			continue
 		}
 		r := runLine{id: m[5], state: m[6], server: m[1], project: m[2], service: m[3], after: m[4]}
-		if f.claims(*f.lostStart, r) {
-			return r, true
+		if f.claim(c, r) {
+			out = append(out, r)
 		}
 	}
-	return runLine{}, false
+	return out
 }
 
-// listedHealthy ends the session's last run, reported failed, as done when a list of targets shows its target healthy
-// on what the start asked for or on a newer release (versions.Reached), whoever's run is the target's last: the agent
-// gives up on a container slower than its health check allows, or finds a newer version than asked, and nothing ever
-// corrects the run. The version is the one the target runs.
-func (f *Fold) listedHealthy(output string) (runLine, bool) {
-	if f.deployed == nil || f.deployed.State != event.CourseDeployStateFailed {
-		return runLine{}, false
+// claim gives run r, named in the answer of call c, to the open start it can be the run of (claims), the latest of
+// them; false: none. A call begun before the start names only runs that were there before it. A run of the session's
+// already is claimed by no other start.
+func (f *Fold) claim(c deployCall, r runLine) bool {
+	if _, known := f.deployRuns[r.id]; known {
+		return false
 	}
-	asked := f.deployRuns[f.deployedRun].version
+	for i := len(f.openStarts) - 1; i >= 0; i-- {
+		s := f.openStarts[i]
+		if c.at.Before(s.at) || !f.claims(s, r) {
+			continue
+		}
+		f.deployRuns[r.id] = s
+		f.openStarts = slices.Delete(f.openStarts, i, i+1)
+		f.supersede(s, r)
+		return true
+	}
+	return false
+}
+
+// listedHealthy finds in a list of targets those whose last run of the session's was reported failed and that are now
+// healthy on what its start asked for or on a newer release (versions.Reached), whoever's run is the target's last:
+// the agent gives up on a container slower than its health check allows, or finds a newer version than asked, and
+// nothing ever corrects the run. The run is then done, on the version the target runs.
+func (f *Fold) listedHealthy(output string) []runLine {
+	var out []runLine
 	for l := range strings.Lines(output) {
 		m := listedHealth.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
-		if m != nil && m[1] == f.deployed.Server && m[2]+"/"+m[3] == f.deployed.Target &&
-			versions.Reached(asked, f.deployedBefore, m[4]) {
-			return runLine{id: f.deployedRun, state: deployDone, server: m[1], project: m[2], service: m[3],
-				after: m[4]}, true
+		if m == nil {
+			continue
+		}
+		i := slices.IndexFunc(f.deployTargets, func(t deployTarget) bool {
+			return t.state == deployFailed && t.server == m[1] && t.project == m[2] && t.service == m[3]
+		})
+		if i < 0 {
+			continue
+		}
+		if t := f.deployTargets[i]; versions.Reached(f.deployRuns[t.run].version, t.before, m[4]) {
+			out = append(out, runLine{id: t.run, state: deployDone, server: m[1], project: m[2], service: m[3],
+				after: m[4]})
 		}
 	}
-	return runLine{}, false
+	return out
 }
 
 // seeRuns records the runs answer names, in its first line or as targets' last runs, at the begin of the call that
@@ -228,17 +276,21 @@ func (f *Fold) seeRuns(output string, at time.Time) {
 	}
 }
 
-// deployFinished takes a deploy call's end: a start's answer makes its run this session's (from the call's begin);
-// a run of this session reported done stamps the step, its pass from m (the call's start), unless its start began
-// before the release it would deploy, or a merge put the release back to pending and no new one is done. A stale
-// call's answer records nothing but that the project has a target (targetSeen).
+// deployFinished takes a deploy call's end: a start's answer makes its run this session's (from the call's begin) and
+// its target's last; an answer on a run of this session tells how its target stands (deployTold), a pass of the step
+// from m (the call's start) when the run is done. The step follows from the targets (stampDeploy). A stale call's
+// answer records nothing but that the project has a target (targetSeen).
 //
 // A start whose answer names no run may still have started one: Flow deploying itself restarts under the call, the
-// new flowd drops it and the tool answers flowd_unreachable while the run goes on. The next run of its server,
-// target and asked version a later answer reports, no call begun before the start had named, is taken as that
-// start's (claims). A failed run whose target a later list shows healthy on the asked version or a newer
-// one is done (listedHealthy), and stays done: a status query goes on answering failed.
-func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at time.Time) {
+// new flowd drops it and the tool answers flowd_unreachable while the run goes on; the agent may have taken a request
+// Flow got no answer to; an interrupted call's run goes on too. It stays open (openStarts): the next run of its server,
+// target and asked version a later answer reports, no call begun before the start had named, is taken as that start's
+// (claims). One refused started none: what stood before stands.
+//
+// A target's failed run is done once a later list shows the target healthy on the asked version or a newer one
+// (listedHealthy), and stays done: a status query goes on answering failed.
+func (f *Fold) deployFinished(c deployCall, status event.ToolStatus, output string, m mark, at time.Time) {
+	ok := status == event.ToolStatusOk
 	defer f.seeRuns(output, c.at) // after the claim: a run first named in this answer is not one seen before
 	if provesTarget(c, output) {
 		f.targetSeen = true
@@ -249,61 +301,27 @@ func (f *Fold) deployFinished(c deployCall, ok bool, output string, m mark, at t
 	if c.stale {
 		return
 	}
-	// A call begun before the lost start names only runs that were there before it.
-	claiming := f.lostStart != nil && !c.at.Before(f.lostStart.at)
 	r, found := deployRun(output)
-	if !found && !c.start && claiming {
-		r, found = f.listedClaim(output)
-	}
-	if !found && !c.start {
-		r, found = f.listedHealthy(output)
-		f.deployLate = found
-	}
-	if !found {
-		if c.start && strings.Contains(output, lostAnswer) {
-			f.lostStart = &c
-		}
-		return
-	}
-	id, state := r.id, r.state
-	if state == deployFailed && f.deployedRun == id && f.deployed != nil &&
-		f.deployed.State == event.CourseDeployStateDone {
-		return // found healthy since
-	}
-	_, known := f.deployRuns[id]
 	switch {
-	case c.start:
-		if !known {
-			f.deployRuns[id] = c
+	case found && c.start:
+		if _, known := f.deployRuns[r.id]; !known {
+			f.deployRuns[r.id] = c
 		}
-		f.lostStart = nil // a later start answered: the lost one is not looked for any more
-	case !known && claiming && f.claims(*f.lostStart, r):
-		f.deployRuns[id] = *f.lostStart
-		f.lostStart = nil
-	}
-	start, mine := f.deployRuns[id]
-	if mine {
-		f.targetSeen = true // a lost start's run, claimed from a query
-		// The tool writes a version it does not know as "?": the event leaves it out.
-		version := r.after
-		if version == "?" {
-			version = ""
+		f.supersede(c, r)
+		f.deployTold(r, ok, m, at)
+	case found:
+		f.claim(c, r)
+		f.deployTold(r, ok, m, at)
+	case c.start && !beganNoRun(status, output):
+		f.leaveOpen(c)
+	case !c.start:
+		claimed, healthy := f.listedClaim(c, output), f.listedHealthy(output)
+		for _, l := range slices.Concat(claimed, healthy) {
+			f.deployTold(l, ok, m, at)
 		}
-		if state == deployFailed && (f.deployedRun != id || f.deployed == nil ||
-			f.deployed.State != event.CourseDeployStateFailed) {
-			f.deployFails++ // a run found failed now, not a later answer on one that was already
-		}
-		f.deployedRun, f.deployedBefore = id, r.before
-		f.deployed = &event.CourseDeploy{State: event.CourseDeployState(state), Version: version, Server: r.server,
-			Target: r.project + "/" + r.service, At: at}
+		f.deployLate = len(claimed) == 0 && len(healthy) > 0
 	}
-	if !ok || !mine || state != deployDone || f.anyUnreleased() {
-		return
-	}
-	if rel := f.steps[event.CourseStepIdRelease]; rel.state == event.CourseStateDone && !start.at.After(rel.at) {
-		return
-	}
-	f.finishFrom(event.CourseStepIdDeploy, m, at)
+	f.stampDeploy()
 }
 
 // deployShown reports whether the course lists the deploy step: once the session called deploy or deploy_status in a
@@ -328,6 +346,163 @@ func (f *Fold) forgetDeploys() {
 		f.deploys[tool] = c
 	}
 	f.deployRuns = map[string]deployCall{}
-	f.lostStart = nil
-	f.deployed, f.deployedRun, f.deployedBefore = nil, "", ""
+	f.failedRuns, f.openStarts, f.deployTargets = nil, nil, nil
+	f.stampDeploy()
+}
+
+// maxDeploys bounds each list of a release's deploys (deployTargets, openStarts, failedRuns): beyond it the oldest
+// goes, of the targets a done one first, so that forgetting one never makes the step done.
+const maxDeploys = 64
+
+// deployTarget is a target the session deployed in the current release, by the last of its own starts there: that
+// start's run, when the start began, the run's state (deployDone, deployFailed, deployRunning) and when an answer
+// first told it. before: the version the target ran before the run, as its last answer said. counted: the run's pass of
+// the step is recorded.
+type deployTarget struct {
+	server, project, service    string
+	run, state, version, before string
+	began, at                   time.Time
+	counted                     bool
+}
+
+// deployTold takes an answer on run r of the session's (another's changes nothing): its target's state when r is the
+// target's last run, a pass of the step from m when it is done. ok: the call ended ok; one that did not tells no done
+// run.
+func (f *Fold) deployTold(r runLine, ok bool, m mark, at time.Time) {
+	start, mine := f.deployRuns[r.id]
+	if !mine {
+		return
+	}
+	began := start.at
+	f.targetSeen = true // a lost start's run, claimed from a query
+	if r.state == deployFailed && slices.ContainsFunc(f.deployTargets, func(o deployTarget) bool {
+		return o.run == r.id && o.state == deployDone
+	}) {
+		return // found healthy since
+	}
+	if r.state == deployFailed && !slices.Contains(f.failedRuns, r.id) {
+		f.deployFails++ // a run found failed now, not a later answer on one that was already
+		f.failedRuns = append(f.failedRuns, r.id)
+		f.failedRuns = slices.Delete(f.failedRuns, 0, max(len(f.failedRuns)-maxDeploys, 0))
+	}
+	// The tool writes a version it does not know as "?": the event leaves it out.
+	version := r.after
+	if version == "?" {
+		version = ""
+	}
+	state := r.state
+	if state == deployDone && !ok {
+		state = deployRunning
+	}
+	t := deployTarget{server: r.server, project: r.project, service: r.service, run: r.id, state: state,
+		version: version, before: r.before, began: began, at: at}
+	i := slices.IndexFunc(f.deployTargets, func(o deployTarget) bool {
+		return o.run == r.id || o.server == r.server && o.project == r.project && o.service == r.service
+	})
+	if i >= 0 {
+		was := f.deployTargets[i]
+		switch {
+		case was.run != r.id && began.Before(was.began):
+			return // an older run of the target
+		case was.run == r.id && state == deployRunning && was.state != deployRunning:
+			return // answered late: the run has ended
+		case was.run == r.id && state == was.state:
+			t = was // told already: its time stays
+			t.version, t.before = cmp.Or(version, was.version), r.before
+		case was.run == r.id:
+			t.counted = was.counted
+		}
+	}
+	if t.state == deployDone && !t.counted && f.deployCounts(t) {
+		f.steps[event.CourseStepIdDeploy].rounds = max(f.steps[event.CourseStepIdDeploy].rounds, 1)
+		f.addRepoSpan(event.CourseStepIdDeploy, "", m, at)
+		t.counted = true
+	}
+	if i >= 0 && f.deployTargets[i].run == t.run && f.deployTargets[i].state == t.state {
+		f.deployTargets[i] = t
+		return
+	}
+	if i >= 0 {
+		f.deployTargets = slices.Delete(f.deployTargets, i, i+1)
+	}
+	f.deployTargets = append(f.deployTargets, t) // the last answered last
+	if len(f.deployTargets) > maxDeploys {
+		old := max(slices.IndexFunc(f.deployTargets, func(o deployTarget) bool { return o.state == deployDone }), 0)
+		f.deployTargets = slices.Delete(f.deployTargets, old, old+1)
+	}
+}
+
+// deployCounts reports whether a target's run deploys the current release: it began after that release was done, and
+// no merge put the release back to pending with no new one done.
+func (f *Fold) deployCounts(t deployTarget) bool {
+	rel := f.steps[event.CourseStepIdRelease]
+	return !f.anyUnreleased() && (rel.state != event.CourseStateDone || t.began.After(rel.at))
+}
+
+// leaveOpen keeps a start that ended without naming a run, by when the starts began.
+func (f *Fold) leaveOpen(c deployCall) {
+	f.openStarts = append(f.openStarts, c)
+	slices.SortStableFunc(f.openStarts, func(a, b deployCall) int { return a.at.Compare(b.at) })
+	f.openStarts = slices.Delete(f.openStarts, 0, max(len(f.openStarts)-maxDeploys, 0))
+}
+
+// supersede drops the open starts of the target start c was answered for with run r, begun no later than c: the
+// target's last start is c. A start may name its server by id, the answer names it: c's own word matches it too.
+func (f *Fold) supersede(c deployCall, r runLine) {
+	f.openStarts = slices.DeleteFunc(f.openStarts, func(s deployCall) bool {
+		return !s.at.After(c.at) && (s.server == r.server || s.server == c.server) &&
+			(s.project == "" || s.project == r.project) && (s.service == "" || s.service == r.service)
+	})
+}
+
+// deploysGone ends the deploy calls still open with their turn, unanswered: a start's run may go on (openStarts).
+func (f *Fold) deploysGone() {
+	for _, tool := range slices.Sorted(maps.Keys(f.deploys)) {
+		if c := f.deploys[tool]; c.start && !c.stale {
+			f.leaveOpen(c)
+		}
+	}
+	clear(f.deploys)
+	f.stampDeploy()
+}
+
+// stampDeploy derives the deploy step from the release's deploys: done, at the last answer that told a target done,
+// when every target's last run is done and counts for the release (deployCounts), no start is out and none is left
+// open; else pending.
+func (f *Fold) stampDeploy() {
+	done := len(f.deployTargets) > 0 && len(f.openStarts) == 0
+	for _, c := range f.deploys {
+		done = done && (!c.start || c.stale)
+	}
+	var at time.Time
+	for _, t := range f.deployTargets {
+		done = done && t.state == deployDone && f.deployCounts(t)
+		if t.at.After(at) {
+			at = t.at
+		}
+	}
+	if !done {
+		f.reset(event.CourseStepIdDeploy)
+		return
+	}
+	s := f.steps[event.CourseStepIdDeploy]
+	s.state, s.at, s.rounds = event.CourseStateDone, at, max(s.rounds, 1)
+}
+
+// Deploy is the deploy to show of the release's targets: the last found failed, else the last still running, else the
+// last answered (nil: none, or a release, merge or cycle since).
+func (f *Fold) Deploy() *event.CourseDeploy {
+	if len(f.deployTargets) == 0 {
+		return nil
+	}
+	t := f.deployTargets[len(f.deployTargets)-1]
+	for _, state := range []string{deployRunning, deployFailed} { // failed last: it overrules running
+		for _, o := range f.deployTargets {
+			if o.state == state {
+				t = o
+			}
+		}
+	}
+	return &event.CourseDeploy{State: event.CourseDeployState(t.state), Version: t.version, Server: t.server,
+		Target: t.project + "/" + t.service, At: t.at}
 }
