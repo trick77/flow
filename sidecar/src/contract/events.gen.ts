@@ -404,6 +404,16 @@ export interface TurnWork {
 }
 
 /**
+ * Claude only: the model calls measured since the turn's previous turn.work, while the turn runs, for
+ * an estimate of what the turn cost so far. Each measured call is in exactly one turn.work: a
+ * main-thread call once it is complete, a subagent's entry (per top-level call and model) with its
+ * growth since the last one. Measurement; turn.ended.work stays the turn's whole work and replaces it.
+ */
+export interface TurnWorkAdded {
+  work: TurnWork[];
+}
+
+/**
  * How full the session's context window is. tokens: what the latest model call of the main
  * conversation read (its input, cached or not), not the size after its answer: the answer's output
  * joins with the next call. limit: the size at which the provider compacts the conversation or, where
@@ -1642,6 +1652,11 @@ export interface CourseUpdated {
    */
   go?: CourseGo;
   /**
+   * The owner's decisions of the current cycle in log order (each go, each override); at most 64, the
+   * oldest dropped; absent while there is none. For the UI only.
+   */
+  decisions?: CourseOwnerDecision[];
+  /**
    * The session is offered the deploy tool and its project has a target on a registered deploy server,
    * as Flow read them when the session's host started; only then is a go through deploy taken. Absent
    * otherwise. The deploy step itself shows only once the session called the tool.
@@ -1670,6 +1685,25 @@ export interface CourseGo {
   head?: string;
   /** When its message was logged; set by the course, absent on a message. */
   at?: string;
+}
+
+export type CourseOwnerDecisionKind = "go" | "override";
+export const COURSE_OWNER_DECISION_KIND_VALUES: readonly CourseOwnerDecisionKind[] = ["go", "override"];
+
+/**
+ * A decision of the owner's the course keeps for good, unlike go, which holds only while it can still
+ * be carried out.
+ */
+export interface CourseOwnerDecision {
+  kind: CourseOwnerDecisionKind;
+  /** When the owner's message or override was logged. */
+  at: string;
+  /** go only: the step it goes through. */
+  through?: CourseGoThrough;
+  /** The repository (owner/name) it is for; absent: every repository in the cycle. */
+  repo?: string;
+  /** override only: the steps the merge lacked. */
+  missing?: CourseStepId[];
 }
 
 /** The merge guard stopped a command: the steps it lacked for head. */
@@ -1839,6 +1873,7 @@ export interface EventPayloads {
   "message.queued": MessageQueued;
   "message.dequeued": MessageDequeued;
   "turn.started": TurnStarted;
+  "turn.work": TurnWorkAdded;
   "turn.ended": TurnEnded;
   "context.updated": ContextUsage;
   "assistant.text": AssistantText;
@@ -1902,6 +1937,7 @@ export const EVENT_KINDS: readonly EventKind[] = [
   "message.queued",
   "message.dequeued",
   "turn.started",
+  "turn.work",
   "turn.ended",
   "context.updated",
   "assistant.text",

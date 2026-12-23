@@ -496,7 +496,7 @@
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "get": {
         "tags": ["usage"], "operationId": "getSessionUsage", "x-flow-area": "usage", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
-        "summary": "Read the session's usage", "description": "Read from the usage ledger, not from the session's log, so it answers for a stopped sandbox, an archived session and a dropped log. A turn counts once it has ended. An absent cost means the provider reported none, never zero. The sessions it started are listed apart and are not part of totals, as are the other sessions of its spec and build group (linked).",
+        "summary": "Read the session's usage", "description": "Read from the usage ledger, not from the session's log, so it answers for a stopped sandbox, an archived session and a dropped log. A turn counts once it has ended; a running turn's work shows as open, an estimate. An absent cost means the provider reported none, never zero. The sessions it started are listed apart and are not part of totals, as are the other sessions of its spec and build group (linked).",
         "parameters": [{ "name": "turns", "in": "query", "required": false, "description": "Include the per-turn list.", "schema": { "type": "boolean" } }, { "name": "tail", "in": "query", "required": false, "description": "With turns=true: only the last this many ended turns (at most 1000), in seq order; totals stay the session's. invalid_request without turns=true, below 1, above 1000 or not a number.", "schema": { "type": "integer" } }],
         "responses": { "200": { "description": "The usage.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionUsage" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -2245,6 +2245,7 @@
           "deploy": { "$ref": "#/components/schemas/CourseDeploy" },
           "head": { "type": "string" },
           "go": { "$ref": "#/components/schemas/CourseGo" },
+          "decisions": { "type": "array", "items": { "$ref": "#/components/schemas/CourseOwnerDecision" }, "description": "The owner's decisions of the current cycle in log order (each go, each override); at most 64, the oldest dropped; absent while there is none. For the UI only." },
           "deployable": { "type": "boolean" }
         }
       },
@@ -2257,6 +2258,18 @@
           "repo": { "type": "string" },
           "head": { "type": "string" },
           "at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "CourseOwnerDecisionKind": { "type": "string", "enum": ["go", "override"] },
+      "CourseOwnerDecision": {
+        "type": "object", "required": ["kind", "at"],
+        "description": "A decision of the owner's the course keeps for good, unlike go, which holds only while it can still be carried out (contract/events.schema.json, CourseOwnerDecision).",
+        "properties": {
+          "kind": { "$ref": "#/components/schemas/CourseOwnerDecisionKind" },
+          "at": { "type": "string", "format": "date-time", "description": "When the owner's message or override was logged." },
+          "through": { "$ref": "#/components/schemas/CourseGoThrough", "description": "go only: the step it goes through." },
+          "repo": { "type": "string", "description": "The repository (owner/name) it is for; absent: every repository in the cycle." },
+          "missing": { "type": "array", "items": { "$ref": "#/components/schemas/CourseStepId" }, "description": "override only: the steps the merge lacked." }
         }
       },
       "CourseOverride": {
@@ -2699,6 +2712,31 @@
           "costUsd": { "type": "number", "description": "Its share of the turn's cost for its model, split by price-weighted tokens: an estimate of the split, never of the total. Absent: none." }
         }
       },
+      "UsageOpenSubagent": {
+        "type": "object", "description": "One subagent's work in the running turn so far.", "required": ["toolId"],
+        "properties": {
+          "toolId": { "type": "string", "description": "The subagent's top-level tool call." },
+          "costUsd": { "type": "number", "description": "An estimate at list rate. Absent: its model has no list rate." }
+        }
+      },
+      "UsageOpenModel": {
+        "type": "object", "description": "One model's work in the running turn so far.", "required": ["provider", "model"],
+        "properties": {
+          "provider": { "type": "string", "description": "The provider the model runs on." },
+          "model": { "type": "string", "description": "The model's id." },
+          "costUsd": { "type": "number", "description": "An estimate at list rate. Absent: the model has no list rate." }
+        }
+      },
+      "UsageOpen": {
+        "type": "object", "description": "What the session's running turn cost so far, estimated: the measured tokens of its model calls at list rate. Not in totals, models or turns; gone once the turn ends, whose reported cost replaces it.", "required": ["own", "subagents", "models"],
+        "properties": {
+          "turn": { "type": "string", "description": "The open turn's id." },
+          "own": { "type": "array", "items": { "$ref": "#/components/schemas/UsageOwnCall" }, "description": "The main thread's calls so far, by time, each with its estimated cost." },
+          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageOpenSubagent" }, "description": "The subagents that worked in the turn so far." },
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageOpenModel" }, "description": "The models that worked in the turn so far." },
+          "costUsd": { "type": "number", "description": "The sum of the estimates. Absent: none could be priced." }
+        }
+      },
       "UsageTurn": {
         "type": "object", "description": "One ended turn.", "required": ["seq", "turn", "startedAt", "endedAt", "durationMs", "outcome", "provider", "model", "effort", "usage", "models", "subagents"],
         "properties": {
@@ -2756,7 +2794,7 @@
         "enum": ["spec", "revision", "build"]
       },
       "UsageStarted": {
-        "type": "object", "description": "A session this one started, or one of its spec and build group or one such a session started, with at least one ended turn.", "required": ["sessionId", "provider", "archived", "totals", "models"],
+        "type": "object", "description": "A session this one started, or one of its spec and build group or one such a session started, with at least one ended turn or with open work.", "required": ["sessionId", "provider", "archived", "totals", "models"],
         "properties": {
           "sessionId": { "type": "string", "description": "The session's id." },
           "link": { "$ref": "#/components/schemas/UsageLink", "description": "Set on a member of the spec and build group. Absent: a started session." },
@@ -2767,7 +2805,8 @@
           "reviewRole": { "$ref": "#/components/schemas/ReviewRole", "description": "Absent: not a review session, or a deleted one." },
           "archived": { "type": "boolean", "description": "It is archived; false for a deleted one." },
           "totals": { "$ref": "#/components/schemas/UsageTotals", "description": "Its own turns." },
-          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Its models, highest cost first, those without one last." }
+          "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageModel" }, "description": "Its models, highest cost first, those without one last." },
+          "open": { "$ref": "#/components/schemas/UsageOpen", "description": "Its running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured yet." }
         }
       },
       "UsageBaseline": {
@@ -2792,7 +2831,8 @@
           "helpers": { "$ref": "#/components/schemas/UsageHelpers", "description": "The backend's own model calls for the session." },
           "started": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The sessions it started, by their first turn's start." },
           "linked": { "type": "array", "items": { "$ref": "#/components/schemas/UsageStarted" }, "description": "The other sessions of its spec and build group, archived ones too: the build, the spec it was started from and its revisions, by their first turn's start; then the sessions those started, by the same order. Empty: a session of no group, or a spec not built." },
-          "turns": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurn" }, "description": "The ended turns, in seq order. Present only when asked for with turns=true." }
+          "turns": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurn" }, "description": "The ended turns, in seq order. Present only when asked for with turns=true." },
+          "open": { "$ref": "#/components/schemas/UsageOpen", "description": "The running turn's work so far, an estimate. Absent: no turn runs or none of its calls was measured yet." }
         }
       },
       "UsageReport": {
