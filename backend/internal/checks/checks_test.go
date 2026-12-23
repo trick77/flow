@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/store"
 )
@@ -224,6 +225,30 @@ func TestStore(t *testing.T) {
 	(&API{Service: &Service{Store: s}}).ListFlakyTests(rec, req)
 	if rec.Code != http.StatusOK || rec.Body.String() != "[]\n" {
 		t.Fatalf("empty project: %d %q", rec.Code, rec.Body)
+	}
+}
+
+func TestListFlakyTests_redactedViaToken(t *testing.T) {
+	db := newDB(t)
+	observe(t, db, "p1", gate{head: "a", status: event.CheckStatusFail, failed: []string{"TestAuth/ghp_AbC123xyz"}},
+		gate{head: "a", status: event.CheckStatusPass})
+	get := func(ctx context.Context) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/api/projects/p1/flaky-tests", nil)
+		req.SetPathValue("projectId", "p1")
+		(&API{Service: &Service{Store: SQL{DB: db}}}).ListFlakyTests(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	if body := get(t.Context()); !strings.Contains(body, "TestAuth/ghp_AbC123xyz") {
+		t.Errorf("via cookie: %s", body)
+	}
+	if body := get(httpapi.WithToken(t.Context())); strings.Contains(body, "ghp_") ||
+		!strings.Contains(body, "TestAuth/[redacted]") {
+		t.Errorf("via token: %s", body)
 	}
 }
 
