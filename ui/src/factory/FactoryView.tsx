@@ -93,13 +93,15 @@ export function FactoryView({
   const nextWaiting = !sending && (asksOn || failed || now?.mode === "you");
 
   // What the owner can do, never that they are waited on: the pill says that.
-  const task = !nextWaiting
-    ? undefined
-    : asksOn || (now?.why !== "stopped" && !failed)
-      ? t("asks")
-      : step
-        ? t("stoppedAt", { step })
-        : t("stopped");
+  const rests = !sending && now?.mode === "rest";
+  const task =
+    !nextWaiting && !rests
+      ? undefined
+      : asksOn || (!rests && !failed)
+        ? t("asks")
+        : step
+          ? t("stoppedAt", { step })
+          : t("stopped");
 
   // Opened, the page shows the orchestrator's word, once: when the log is
   // read back, unless the owner has scrolled already. Hidden (another page,
@@ -159,7 +161,7 @@ export function FactoryView({
               </p>
             </div>
             <span
-              className={`label-pill sig-pill pill-${status.tone}`}
+              className={`label-pill sig-pill pill-${status.tone ?? "mute"}`}
               role="status"
             >
               {status.label}
@@ -209,7 +211,9 @@ export function FactoryView({
                   <div className="factory-next-slot">{next}</div>
                 ) : task !== undefined ? (
                   <>
-                    <p className="next-line you">{task}</p>
+                    <p className={nextWaiting ? "next-line you" : "next-line"}>
+                      {task}
+                    </p>
                     {/* A request from before the owner's last message has no
                         card at the station: the thread holds it. */}
                     {asksOn && !cards && (

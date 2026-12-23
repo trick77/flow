@@ -369,7 +369,7 @@ describe("WaitLine", () => {
       });
     });
 
-    it("picks less with a click: filled up to it, the sub-line says what waits again", () => {
+    it("picks less with a click: filled up to it, the sub-line says what is offered after", () => {
       const { container } = show(deployable, "merge");
       fireEvent.click(screen.getByRole("radio", { name: "through Release" }));
       expect(chain()).toEqual([
@@ -386,7 +386,7 @@ describe("WaitLine", () => {
         `merges #20, releases${SEP}deploy is offered after`,
       );
       fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
-      expect(sub(container)).toBe(`merges #20${SEP}release waits on you again`);
+      expect(sub(container)).toBe(`merges #20${SEP}release is offered after`);
     });
 
     it("moves the pick with the arrow keys, as a radio group", () => {

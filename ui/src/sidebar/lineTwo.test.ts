@@ -128,18 +128,22 @@ describe("lineTwo", () => {
           through: "deploy",
         },
       });
-      // Waiting on the owner: the wait, no word.
-      expect(lineTwo(row({ course: shipping }), false)).toMatchObject({
-        kind: "waiting",
-        line: { say: "waits" },
+      // At rest nothing carries the word on: the step alone.
+      expect(lineTwo(row({ course: shipping }), false)).toEqual({
+        kind: "station",
+        line: { station: "shipping", step: "merge", say: "step" },
       });
     });
 
-    it("says the course waits on the owner as a wait, a merge with its pull request", () => {
+    it("names the step at rest, says a merge with its pull request open as a wait", () => {
       expect(lineTwo(row({ course: build }), false)).toEqual({
-        kind: "waiting",
-        status: "course",
-        line: { station: "workshop", step: "units", say: "waits" },
+        kind: "station",
+        line: {
+          station: "workshop",
+          step: "units",
+          say: "step",
+          units: { done: 1, total: 2 },
+        },
       });
       const merge: Course = {
         ...build,
@@ -152,9 +156,21 @@ describe("lineTwo", () => {
         pull: { number: 372 },
       };
       expect(lineTwo(row({ course: merge }), false)).toEqual({
+        kind: "station",
+        line: { station: "shipping", step: "merge", say: "step" },
+      });
+      const openPulls = [{ repo: "o/a", number: 372 }];
+      const pulled = row({ course: merge, status: "done", openPulls });
+      expect(lineTwo(pulled, false)).toEqual({
         kind: "waiting",
         status: "course",
         line: { station: "shipping", step: "merge", say: "waits", pull: 372 },
+      });
+      // A reply that asks may ask about anything: the step waits for nothing.
+      const asking = row({ course: merge, status: "done", asksOwner: true });
+      expect(lineTwo(asking, false)).toEqual({
+        kind: "station",
+        line: { station: "shipping", step: "merge", say: "step" },
       });
       // A unit that asks: the course waits on the owner at its step.
       const asks = s({ id: "k", parentId: "s", status: "question" });
@@ -184,8 +200,7 @@ describe("lineTwo", () => {
         steps: refused.steps.slice(0, 3),
       };
       expect(lineTwo(row({ course: missing }), false)).toEqual({
-        kind: "waiting",
-        status: "course",
+        kind: "station",
         line: { station: "inspection", step: "code_review", say: "missing" },
       });
       const stale: Course = {
@@ -200,8 +215,7 @@ describe("lineTwo", () => {
       // The gate is inspected: its stale stamp holds the course at
       // Inspection, not at the merge waiting behind it.
       expect(lineTwo(row({ course: stale }), false)).toEqual({
-        kind: "waiting",
-        status: "course",
+        kind: "station",
         line: { station: "inspection", step: "gate", say: "stale" },
       });
     });
@@ -217,16 +231,15 @@ describe("lineTwo", () => {
       const fixes = [
         { id: "f1", step: "fixes" as const, state: "done" as const, at },
       ];
-      // Nothing pushed yet: the gate waits on the owner's push word.
+      // Nothing pushed yet.
       expect(
         lineTwo(
           row({ course: { steps: steps("pending"), units: fixes } }),
           false,
         ),
       ).toEqual({
-        kind: "waiting",
-        status: "course",
-        line: { station: "inspection", step: "gate", say: "waits" },
+        kind: "station",
+        line: { station: "inspection", step: "gate", say: "step" },
       });
       // The push runs the gate.
       expect(
@@ -242,13 +255,12 @@ describe("lineTwo", () => {
         kind: "station",
         line: { station: "inspection", step: "gate", say: "step" },
       });
-      // Passed: Shipping, the merge waits on the owner.
+      // Passed: Shipping, the merge comes next.
       expect(
         lineTwo(row({ course: { steps: steps("done"), units: fixes } }), false),
       ).toEqual({
-        kind: "waiting",
-        status: "course",
-        line: { station: "shipping", step: "merge", say: "waits" },
+        kind: "station",
+        line: { station: "shipping", step: "merge", say: "step" },
       });
     });
 
@@ -266,8 +278,7 @@ describe("lineTwo", () => {
         ],
       };
       expect(lineTwo(row({ repos: ["flow", "ship"], course }), false)).toEqual({
-        kind: "waiting",
-        status: "course",
+        kind: "station",
         line: { station: "inspection", step: "gate", say: "stale" },
       });
     });
@@ -309,13 +320,12 @@ describe("lineTwo", () => {
         lineTwo(row({ course: talked, kind: "spec", status: "done" }), false),
       ).toEqual({ kind: "none" });
       expect(lineTwo(row({ course: talked }), false)).toEqual({
-        kind: "waiting",
-        status: "course",
+        kind: "station",
         line: { station: "planning", step: "plan", say: "step" },
       });
     });
 
-    it("says a mock to look at and a release next as waits", () => {
+    it("names a mock to look at and a release next, says a failed release as a wait", () => {
       const mock: Course = {
         steps: [
           { id: "mock", state: "done", round: 1 },
@@ -324,9 +334,8 @@ describe("lineTwo", () => {
         ],
       };
       expect(lineTwo(row({ course: mock }, [kid]), false)).toEqual({
-        kind: "waiting",
-        status: "course",
-        line: { station: "planning", step: "mock_review", say: "waits" },
+        kind: "station",
+        line: { station: "planning", step: "mock_review", say: "step" },
       });
       const release: Course = {
         steps: [
@@ -335,9 +344,14 @@ describe("lineTwo", () => {
         ],
       };
       expect(lineTwo(row({ course: release }), false)).toEqual({
+        kind: "station",
+        line: { station: "shipping", step: "release", say: "step" },
+      });
+      release.steps[1].state = "failed";
+      expect(lineTwo(row({ course: release }), false)).toEqual({
         kind: "waiting",
         status: "course",
-        line: { station: "shipping", step: "release", say: "waits" },
+        line: { station: "shipping", step: "release", say: "failed" },
       });
     });
 
@@ -350,7 +364,7 @@ describe("lineTwo", () => {
         ],
       };
       const spec = { course: mock, kind: "spec" as const };
-      expect(lineTwo(row(spec), false)).toMatchObject({ kind: "waiting" });
+      expect(lineTwo(row(spec), false)).toMatchObject({ kind: "station" });
       for (const frozen of [{ builtBy: "b" }, { revisionSentAt: at }])
         expect(lineTwo(row({ ...spec, ...frozen }), false)).toEqual({
           kind: "none",
@@ -376,8 +390,7 @@ describe("lineTwo", () => {
 
   it("names an open spec's station, shows its plan facts once approved", () => {
     expect(lineTwo(row({ course, kind: "spec" }), false)).toMatchObject({
-      kind: "waiting",
-      status: "course",
+      kind: "station",
     });
     const r = row({ course, kind: "spec", specApprovedAt: at, builtBy: "b" });
     expect(lineTwo(r, false)).toEqual({

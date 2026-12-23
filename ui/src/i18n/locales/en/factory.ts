@@ -8,6 +8,7 @@ export const factory = {
   statusWaiting: "waiting on you",
   statusDone: "done",
   statusFailed: "failed",
+  statusRests: "stopped at {{step}}",
   workingThrough: "working, through {{step}}",
   // The Run card. What stands under a row's name is a line of its own and
   // starts with a capital.

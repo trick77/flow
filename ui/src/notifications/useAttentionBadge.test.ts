@@ -117,7 +117,8 @@ describe("attentionCount", () => {
     expect(attentionCount(list)).toBe(needs.length);
   });
 
-  describe("a course stopped before its merge", () => {
+  describe("a pull request open on GitHub", () => {
+    const openPulls = [{ repo: "o/a", number: 7 }];
     const stopped: Course = {
       steps: [
         { id: "units", state: "done", round: 1 },
@@ -130,7 +131,10 @@ describe("attentionCount", () => {
       const shelved = s("idle", false, { course: stopped, settled: true });
       expect(layoutByStatus([shelved]).settled).toHaveLength(1);
       expect(attentionCount([shelved])).toBe(0);
-      const open = s("idle", false, { course: stopped });
+      // Stopped before its merge alone is no wait.
+      const rest = s("done", false, { course: stopped });
+      expect(attentionCount([rest])).toBe(0);
+      const open = { ...rest, openPulls };
       expect(attentionCount([open])).toBe(1);
       // Pinned, it still waits.
       expect(attentionCount([{ ...open, pinned: true }])).toBe(1);
@@ -139,7 +143,8 @@ describe("attentionCount", () => {
     it("counts what Needs you shows in a mixed list, the shelf left out", () => {
       const list = [
         s("idle", false, { id: "shelf", course: stopped, settled: true }),
-        s("idle", false, { id: "waits", course: stopped }),
+        s("done", false, { id: "waits", course: stopped, openPulls }),
+        s("done", false, { id: "rests", course: stopped }),
         s("approval", false, { id: "asks" }),
         s("done", false, { id: "seen", settled: true }),
         s("working", false, { id: "busy" }),

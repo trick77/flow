@@ -114,7 +114,13 @@ import { ChildRequests } from "./ChildRequests";
 import { useDiffPanel } from "./diffPanel";
 import { Header } from "./Header";
 import { Icon } from "./Icon";
-import { now as nowOf, refused, stepKey, type Now } from "../course/model";
+import {
+  now as nowOf,
+  refused,
+  stepKey,
+  waitsAtStep,
+  type Now,
+} from "../course/model";
 import { RefusalCard } from "../course/RefusalCard";
 import { BuildChoice, buildWaits, type BuildWay } from "../course/BuildChoice";
 import { RecapFrame } from "./RecapFrame";
@@ -1487,6 +1493,7 @@ function MainView({
           builtBy: session.builtBy,
           revisionSentAt: session.revisionSentAt,
           asksOwner,
+          openPulls: session.openPulls,
           backgroundTasks: down ? 0 : session.backgroundTasks,
         },
         down ? [] : started,
@@ -1500,6 +1507,7 @@ function MainView({
       session.builtBy,
       session.revisionSentAt,
       asksOwner,
+      session.openPulls,
       session.backgroundTasks,
       started,
       down,
@@ -1575,7 +1583,9 @@ function MainView({
   const wait =
     asked?.kind === "deploy" && (owed.length > 0 || allRun) ? undefined : asked;
   const courseNow =
-    allRun && courseSays?.step?.id === "deploy" ? undefined : courseSays;
+    allRun && courseSays?.mode === "rest" && courseSays.step?.id === "deploy"
+      ? undefined
+      : courseSays;
   // The open plan the wait line decides: its card then shows no buttons.
   // Not while the preview shows: the timeline holds its after slot back.
   const planBelow =
@@ -1585,7 +1595,7 @@ function MainView({
       ? plan
       : undefined;
   const waitsAt =
-    courseNow?.mode === "you" && courseNow.step
+    courseNow?.step && waitsAtStep(courseNow)
       ? stepKey(courseNow.step)
       : undefined;
   const orchestrator = session.role === "orchestrator";
@@ -2085,10 +2095,7 @@ function MainView({
                 next={sideNext}
                 waits={planAsks || courseNow?.mode === "you"}
                 asks={cardAsks}
-                stopped={
-                  status === "failed" ||
-                  (courseNow?.mode === "you" && courseNow.why === "stopped")
-                }
+                stopped={status === "failed" || courseNow?.mode === "rest"}
                 works={sending || (!planAsks && !cardAsks && (running || busy))}
                 talking={talking}
                 bar={compact && viewSwitch}

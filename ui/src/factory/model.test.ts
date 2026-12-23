@@ -2274,7 +2274,7 @@ describe("runModel the owner's decisions", () => {
       at: T("13:09"),
       decision: { kind: "override", missing },
     });
-    expect(waitRow(lines, "release", "stopped")).toBe("decision:go:0");
+    expect(waitRow(lines, "release", "failed")).toBe("decision:go:0");
   });
 
   it("wants no go for a merge let through, still for another repository's", () => {
@@ -2288,7 +2288,7 @@ describe("runModel the owner's decisions", () => {
       "decision:go:0",
       "release",
     ]);
-    expect(waitRow(lines, "merge", "stopped")).toBe("merge");
+    expect(waitRow(lines, "merge", "pull")).toBe("merge");
     // HEAD moved: what was let through is no more.
     expect(keys(ship("refused", "pending", { decisions }))).toEqual([
       "gate",
@@ -2323,16 +2323,19 @@ describe("runModel the owner's decisions", () => {
     ]);
     expect(lines[1].decision?.given).toBe(false);
     expect(lines[1].at).toBeUndefined();
-    expect(waitRow(lines, "merge", "stopped")).toBe("decision:go:0");
+    expect(waitRow(lines, "merge", "pull")).toBe("decision:go:0");
+    expect(waitRow(lines, "merge", "asked")).toBe("decision:go:0");
     // It waits for something else there.
-    expect(waitRow(lines, "gate", "stopped")).toBe("gate");
+    expect(waitRow(lines, "gate", "child")).toBe("gate");
+    // A reply that asks where no decision is due: no row waits.
+    expect(waitRow(lines, "gate", "asked")).toBeUndefined();
     for (const why of ["approval", "question", "child", "plan"] as const)
       expect(waitRow(lines, "merge", why)).toBe("merge");
-    expect(waitRow(lines, undefined, "stopped")).toBeUndefined();
+    expect(waitRow(lines, undefined, "pull")).toBeUndefined();
     // Refused, it is not the go that is missing.
     const refused = rows(ship("refused", "pending"));
     expect(waitRow(refused, "merge", "refused")).toBe("merge");
-    expect(waitRow(refused, "merge", "stopped")).toBe("merge");
+    expect(waitRow(refused, "merge", "pull")).toBe("merge");
   });
 
   it("wants a new go once the last one ended without the merge", () => {
@@ -2352,7 +2355,7 @@ describe("runModel the owner's decisions", () => {
       undefined,
       undefined,
     ]);
-    expect(waitRow(lines, "merge", "stopped")).toBe("decision:go:1");
+    expect(waitRow(lines, "merge", "pull")).toBe("decision:go:1");
   });
 
   it("wants the next go where the one in force stops", () => {
@@ -2410,7 +2413,7 @@ describe("runModel the owner's decisions", () => {
       false,
     ]);
     const look = "decision:mock:mock_review";
-    expect(waitRow(open, "mock_review", "stopped")).toBe(look);
+    expect(waitRow(open, "mock_review", "asked")).toBe(look);
     expect(waitRow(open, "mock_review", "question")).toBe(look);
     expect(waitRow(open, "plan", "plan")).toBe("decision:plan:plan");
     // A question while it is planned.

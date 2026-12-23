@@ -314,7 +314,7 @@ describe("a course over two repositories", () => {
     );
     fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
     expect(container.querySelector(".wl-sub")).toHaveTextContent(
-      "merges #130 in ship · release waits on you again",
+      "merges #130 in ship · release is offered after",
     );
     fireEvent.click(screen.getByRole("button", { name: "Go" }));
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -324,7 +324,7 @@ describe("a course over two repositories", () => {
     });
   });
 
-  it("asks for the deploy once both releases are out, as now() waits there", () => {
+  it("offers the deploy once both releases are out, as now() rests there", () => {
     const c: Course = {
       ...twoRepos("done"),
       steps: twoRepos("done").steps.map((s) =>
@@ -336,7 +336,7 @@ describe("a course over two repositories", () => {
         { status: "idle", course: c, lastActivityAt: "2026-12-12T09:00:00Z" },
         [],
       ),
-    ).toMatchObject({ mode: "you", why: "stopped", step: { id: "deploy" } });
+    ).toMatchObject({ mode: "rest", why: "stopped", step: { id: "deploy" } });
     render(<View c={c} />);
     expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
   });

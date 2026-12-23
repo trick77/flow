@@ -113,8 +113,8 @@ export const course = {
     deployOffer: "Released · deploy when you want",
     deployOfferMerged: "Merged · deploy when you want",
   },
-  // The same in the factory's Next card, whose page says already that it
-  // waits on the owner: the task alone.
+  // The task alone: in the factory's Next card, whose page says already that
+  // it waits on the owner, and for a step that is offered only.
   waitBare: {
     mockReview: "Look at the mock",
     plan: "Approve the plan",
@@ -143,7 +143,7 @@ export const course = {
     deploysTo: "deploys to {{target}}",
     and: ", ",
     // A step the chain holds past the selection.
-    waitsRelease: "release waits on you again",
+    offersRelease: "release is offered after",
     offersDeploy: "deploy is offered after",
     sep: " · ",
     // What Go through Deploy sends: nothing on the server starts a turn when

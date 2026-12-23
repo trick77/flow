@@ -739,14 +739,14 @@ describe("SessionView", () => {
       expect(viewTab("Factory")).toBeChecked();
     });
 
-    it("says once that it waits on the owner, Next says for what", async () => {
+    it("says where it stopped, not that it waits on the owner", async () => {
       const stopped: Course = {
         steps: [{ id: "gate", state: "running", round: 1, at }],
       };
       open(lead(stopped, "wait-once", { status: "idle" }));
       await screen.findByText(/Stopped at Gate/);
       expect(nextCard()).toHaveTextContent(/Stopped at Gate/);
-      expect(screen.getAllByText(/waiting on/i)).toHaveLength(1);
+      expect(screen.queryByText(/waiting on you/i)).toBeNull();
     });
 
     it("does not wait on the owner while a background push runs after the turn", async () => {
@@ -892,7 +892,10 @@ describe("SessionView", () => {
         deployable: true,
         pull: { number: 20 },
       };
-      const s = lead(course, "wait-merge", { status: "idle" });
+      const s = lead(course, "wait-merge", {
+        status: "done",
+        openPulls: [{ repo: "o/loom", number: 20 }],
+      });
       open(s);
       const card = await screen.findByText("Next").then(nextCard);
       expect(await within(card).findByText("Merge next")).toBeInTheDocument();

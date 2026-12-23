@@ -14,7 +14,8 @@ import { moneyText, modelName } from "./Run";
 import type { RunModel } from "./model";
 
 export interface StatusView {
-  tone: "run" | "sun" | "ok" | "err";
+  // None at rest at an open step: neither done nor waiting on anyone.
+  tone?: "run" | "sun" | "ok" | "err";
   label: string;
 }
 
@@ -53,6 +54,8 @@ export function useRunStatus(
       label: step ? t("workingThrough", { step }) : t("statusWorking"),
     };
   }
+  if (now?.mode === "rest" && at)
+    return { label: t("statusRests", { step: at }) };
   return { tone: "ok", label: t("statusDone") };
 }
 
