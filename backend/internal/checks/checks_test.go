@@ -139,7 +139,8 @@ func TestFlaky(t *testing.T) {
 }
 
 // Counts, order (most often red first) and the project's own runs only. Runs counts every run that reached go test
-// from the first red on, also one where it failed on another test only.
+// from the first red on, also one where it failed on another test only; GreenSinceLastRed the green ones after the
+// last red.
 func TestFlaky_countsAndOrder(t *testing.T) {
 	db := newDB(t)
 	fail, pass := event.CheckStatusFail, event.CheckStatusPass
@@ -159,10 +160,10 @@ func TestFlaky_countsAndOrder(t *testing.T) {
 	}
 	a := got[0]
 	if a.Red != 3 || a.Runs != 7 || !a.LastRedAt.Equal(t0.Add(4*time.Minute)) || a.Repo != "o/r" ||
-		a.Step != "go test" || a.Scope != "o/r/p" {
+		a.Step != "go test" || a.Scope != "o/r/p" || a.GreenSinceLastRed != 1 {
 		t.Fatalf("TestA %+v", a)
 	}
-	if b := got[1]; b.Red != 1 || b.Runs != 5 {
+	if b := got[1]; b.Red != 1 || b.Runs != 5 || b.GreenSinceLastRed != 2 {
 		t.Fatalf("TestB %+v", b)
 	}
 }
@@ -313,7 +314,8 @@ func TestRecorder_writesFile(t *testing.T) {
 	feed("p1", 2, gate{head: "a", status: pass})
 	got, _ := sb.fake.FlakyTests("p1-aaaaa1")
 	if !strings.HasPrefix(got, "# Flaky tests of p1\n") ||
-		!strings.Contains(got, "\n## o/r\n\n- `TestX` in `o/r/p`, step `go test`: red in 1 of 2 runs, last 2026-12-12\n") {
+		!strings.Contains(got, "\n## o/r\n\n- `TestX` in `o/r/p`, step `go test`: red in 1 of 2 runs, last 2026-12-12, "+
+			"green runs since: 1\n") {
 		t.Fatalf("file:\n%s", got)
 	}
 	if sb.n != 2 {

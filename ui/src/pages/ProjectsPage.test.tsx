@@ -180,6 +180,7 @@ describe("ProjectsPage", () => {
         red: 3,
         runs: 41,
         lastRedAt: "2026-12-11T14:05:00Z",
+        greenSinceLastRed: 0,
       },
       {
         repo: "trick77/ship",
@@ -188,6 +189,7 @@ describe("ProjectsPage", () => {
         red: 2,
         runs: 9,
         lastRedAt: "2026-12-10T09:00:00Z",
+        greenSinceLastRed: 7,
       },
     ];
     renderPage([project()]);
