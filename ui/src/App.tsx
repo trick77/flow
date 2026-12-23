@@ -457,7 +457,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   if (selected && picked !== selected.id) setPicked(selected.id);
 
   const selectedId = selected?.id;
-  useAutoDone(sessions, selectedId, actions.tidy);
+  // Only a session that shows: the automatic choice behind a page was not read.
+  useAutoDone(
+    sessions,
+    view === "session" ? selectedId : undefined,
+    actions.tidy,
+  );
   // Another session is selected, however it came (the address, a
   // notification): the ask is over, coming back shows the build as it stands.
   if (unitAsk && selectedId !== undefined && unitAsk.sessionId !== selectedId) {

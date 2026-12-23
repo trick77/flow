@@ -68,14 +68,14 @@ function archiveOnLeave(sessionId: string, drop: boolean) {
 // an error of a request that ended waits for the notice up to end, it never
 // cuts another one's undo short. An error notice stays until dismissed or
 // replaced by the owner's next action. tidy is a mark done nobody asked for
-// (useAutoDone): it never cuts an archive's undo or an error short (false: it
-// did nothing), and its failure is silent, the row is back where it stood.
+// (useAutoDone): it does nothing while an archive's undo or an error shows, and
+// its failure is silent, the row is back where it stood.
 export function useSessionActions(
   s: Pick<SessionsState, "sessions" | "patch" | "apply" | "hide" | "unhide">,
 ): {
   pin: (sessionId: string, pinned: boolean) => void;
   settle: (sessionId: string, settled: boolean) => void;
-  tidy: (sessionId: string) => boolean;
+  tidy: (sessionId: string) => void;
   rename: (sessionId: string, title: string) => void;
   archive: (sessionId: string) => void;
   // asking is the archive waiting for the owner's confirm; confirmArchive
@@ -319,9 +319,8 @@ export function useSessionActions(
     );
 
   const tidy = (sessionId: string) => {
-    if (pending.current !== null || shown.current !== null) return false;
+    if (pending.current !== null || shown.current !== null) return;
     flag(sessionId, "settled", true, t("noticeSettled"), true);
-    return true;
   };
 
   // rename sends the title and shows the one the server kept; it leaves a

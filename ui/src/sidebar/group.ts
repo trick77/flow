@@ -332,8 +332,10 @@ export function waitsSince(row: Row): string {
 // shipped: the row's work is out and nothing of it is left for the owner:
 // merged, released and deployed as far as its course has those steps, seen,
 // resting, no question open, no deploy on offer. Leaving it then sets it
-// aside (useAutoDone). Commits ahead of the base say nothing here: a rebase
-// merge leaves them. A pinned row stays: the owner wants it in sight.
+// aside (useAutoDone). A fix made after the merge without a new cycle leaves
+// the steps done: a red gate or commits not pushed say so (pushed ones do
+// not, a rebase merge leaves them ahead of the base). A row stays that the
+// owner wants in sight: pinned, or taken back and idle since.
 export function shipped(row: Row): boolean {
   const s = row.session;
   const c = s.course;
@@ -344,6 +346,10 @@ export function shipped(row: Row): boolean {
   if (waitOn(row) !== undefined || row.children.some(childBusy)) return false;
   // A revision of its spec not sent yet is still talked about.
   if (row.children.some((k) => isSpec(k) && !specFrozen(k))) return false;
+  if (s.reopenedAt && Date.parse(s.reopenedAt) >= Date.parse(s.lastActivityAt))
+    return false;
+  if (c.work?.some((w) => w.gateFailed || (w.ahead > 0 && !w.pushed)))
+    return false;
   if (c.deploy && c.deploy.state !== "done") return false;
   if (deployOffered(c, s.overtaken)) return false;
   return (

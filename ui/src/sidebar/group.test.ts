@@ -955,7 +955,20 @@ describe("a row whose work is out", () => {
       { status: "question" },
       { status: "failed" },
       { kind: "spec" },
+      // The owner took it back, and it has not worked since.
+      { reopenedAt: "2026-12-23T10:00:01Z" },
+      // A fix after the merge.
+      {
+        course: { ...out, work: [{ repo: "o/a", ahead: 1, pushed: false }] },
+      },
+      {
+        course: {
+          ...out,
+          work: [{ repo: "o/a", ahead: 0, pushed: true, gateFailed: true }],
+        },
+      },
     ];
+    expect(shipped(row({ reopenedAt: "2026-12-23T09:00:00Z" }))).toBe(true);
     for (const extra of left)
       expect(shipped(row(extra)), JSON.stringify(extra)).toBe(false);
     const kid = (status: SessionStatus) =>

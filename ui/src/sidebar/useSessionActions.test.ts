@@ -343,11 +343,7 @@ describe("useSessionActions", () => {
 
   it("tidies like a mark done, but never over an archive's undo", async () => {
     const { result, one, sent } = await setup();
-    let did = false;
-    act(() => {
-      did = result.current.actions.tidy("a");
-    });
-    expect(did).toBe(true);
+    act(() => result.current.actions.tidy("a"));
     expect(one("a")).toMatchObject({ settled: true });
     expect(result.current.actions.notice).toMatchObject({
       title: en.noticeSettled,
@@ -363,10 +359,7 @@ describe("useSessionActions", () => {
 
     await archiveNow(result, "b");
     expect(result.current.actions.notice).toMatchObject(archived("b"));
-    act(() => {
-      did = result.current.actions.tidy("a");
-    });
-    expect(did).toBe(false);
+    act(() => result.current.actions.tidy("a"));
     expect(one("a")).toMatchObject({ settled: false });
     expect(result.current.actions.notice).toMatchObject(archived("b"));
     expect(sent("DELETE")).toHaveLength(0);

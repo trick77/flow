@@ -281,6 +281,22 @@ describe("Sidebar", () => {
     expect(props.onCloseDrawer).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps the focus in the drawer when the section that held it goes", () => {
+    const { props, update } = renderSidebar({
+      narrow: true,
+      drawerOpen: true,
+    });
+    screen.getByRole("button", { name: /^Working/ }).focus();
+    update({ sessions: sessions.filter((x) => x.id !== "b1") });
+    expect(screen.queryByRole("button", { name: /^Working/ })).toBeNull();
+    const held = document.activeElement as HTMLElement;
+    expect(screen.getByRole("dialog", { name: en.label })).toContainElement(
+      held,
+    );
+    fireEvent.keyDown(held, { key: "Escape" });
+    expect(props.onCloseDrawer).toHaveBeenCalledTimes(1);
+  });
+
   it("opens the search from its button and from Cmd+K", () => {
     renderSidebar();
     fireEvent.click(screen.getByRole("button", { name: en.search }));

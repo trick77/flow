@@ -387,11 +387,11 @@
 /* Pointed at, the chain fills as far as a pick there would. A change of
    colour only: anything that moves is too playful (owner decision). */
 @media (hover: hover) {
-  .go-chain:hover .go-seg {
+  .go-chain.pointed:hover .go-seg {
     background: var(--go-off, var(--color-raised));
     color: var(--color-muted);
   }
-  .go-chain .go-seg:has(~ .go-seg:hover) {
+  .go-chain.pointed .go-seg:has(~ .go-seg:hover) {
     background: color-mix(
       in srgb,
       var(--color-accent) 55%,
@@ -399,7 +399,7 @@
     );
     color: var(--color-ink-bright);
   }
-  .go-chain .go-seg:hover {
+  .go-chain.pointed .go-seg:hover {
     background: var(--color-accent);
     color: #fff;
   }
