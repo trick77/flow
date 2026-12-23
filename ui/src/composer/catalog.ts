@@ -283,34 +283,22 @@ export function findModel(
 }
 
 // defaultChoice is the model a start begins with, the first an available
-// provider offers of: the project's stored default, the owner's, the
-// remembered one, else the first available provider's default (or its first
-// model). A stored id two agents offer goes to the remembered agent first. A
+// provider offers of: the project's stored default, the owner's, else the
+// first available provider's default (or its first model). Never the model
+// used last: one build on another model must not move the next one there. A
 // stored composition that is not available is skipped. Undefined when no
 // provider is available. eligible narrows every step: one it refuses is
 // skipped, and the last step takes a provider's first eligible model when
 // its default is not.
 export function defaultChoice(
   catalog: AgentCatalog,
-  prefs: StartPrefs,
   stored: StoredDefaults = {},
   eligible: (c: Choice) => boolean = () => true,
 ): Choice | undefined {
-  const ok = (c: Choice | undefined) => (c && eligible(c) ? c : undefined);
-  const storedChoice = (id: string | undefined) => {
-    if (!id) return undefined;
-    return (
-      ok(
-        prefs.provider !== undefined
-          ? findModel(catalog, id, prefs.provider)
-          : undefined,
-      ) ?? ok(findModel(catalog, id))
-    );
-  };
-  const fromStore = storedChoice(stored.project) ?? storedChoice(stored.owner);
-  if (fromStore) return fromStore;
-  const remembered = ok(findModel(catalog, prefs.model, prefs.provider));
-  if (remembered) return remembered;
+  for (const id of [stored.project, stored.owner]) {
+    const c = id ? findModel(catalog, id) : undefined;
+    if (c && eligible(c)) return c;
+  }
   for (const provider of catalog.providers) {
     if (!provider.available) continue;
     const models = [

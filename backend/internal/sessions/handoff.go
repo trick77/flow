@@ -265,7 +265,7 @@ func findAvailableModel(cat apitypes.AgentCatalog, id string,
 	return handoffChoice{}, false
 }
 
-// storedChoice is defaultChoice without the browser's remembered pick: the stored defaults through eligible, else the
+// storedChoice is the New session form's defaultChoice: the stored defaults through eligible, else the
 // first available provider's default or first eligible model.
 func storedChoice(cat apitypes.AgentCatalog, projectDefault, ownerDefault string,
 	eligible func(apitypes.ProviderInfo, apitypes.ModelInfo) bool) (handoffChoice, bool) {

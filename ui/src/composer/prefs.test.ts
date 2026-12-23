@@ -4,19 +4,11 @@ describe("start prefs", () => {
   beforeEach(() => window.localStorage.clear());
 
   it("round-trips through localStorage", () => {
-    savePrefs({
-      projectId: "p1",
-      provider: "opencode",
-      model: "m",
-    });
-    expect(loadPrefs()).toEqual({
-      projectId: "p1",
-      provider: "opencode",
-      model: "m",
-    });
+    savePrefs({ projectId: "p1" });
+    expect(loadPrefs()).toEqual({ projectId: "p1" });
   });
 
-  it("ignores the efforts an earlier version stored", () => {
+  it("ignores the model and efforts an earlier version stored", () => {
     window.localStorage.setItem(
       PREFS_KEY,
       JSON.stringify({
@@ -27,11 +19,7 @@ describe("start prefs", () => {
         modelEfforts: { "claude:m": "max" },
       }),
     );
-    expect(loadPrefs()).toEqual({
-      projectId: "p1",
-      provider: "claude",
-      model: "m",
-    });
+    expect(loadPrefs()).toEqual({ projectId: "p1" });
   });
 
   it("reads nothing from a broken store, and survives one that throws", () => {
@@ -46,6 +34,6 @@ describe("start prefs", () => {
       },
     } as unknown as Storage;
     expect(loadPrefs(broken)).toEqual({});
-    expect(() => savePrefs({ model: "m" }, broken)).not.toThrow();
+    expect(() => savePrefs({ projectId: "p1" }, broken)).not.toThrow();
   });
 });

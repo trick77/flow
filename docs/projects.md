@@ -223,7 +223,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
   an environment file.
 - **Default model** (`defaultModel` on the profile and on a project) is checked for syntax only. The server never
   applies it: `POST /api/sessions` requires `model`. The new-session form alone preselects, in the order project,
-  owner, last used in this browser, catalog default, skipping a value no available provider offers. A spec session
+  owner, catalog default (Claude's is Opus), skipping a value no available provider offers. Never the model used last:
+  one build on Fable must not move the next one there. A spec session
   begins on Fable instead, on Opus once the account's weekly Fable limit is used to 90 % or refuses (read each time the
   form shows; no report counts as room), whatever the stored defaults; a pick by hand stands over it. On an API key,
   which has no such limit, or without that model in the catalog the order above holds. A simple build from a Fable spec

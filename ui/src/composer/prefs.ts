@@ -1,17 +1,13 @@
-import type { Provider } from "../api/types.gen";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 
 // What a new session starts with, as this browser last used it. Only a
 // convenience: storage may be missing, full, blocked or hold anything, and
-// every value is checked against the live lists before it is used. The mode
-// and the effort are not among them: every session starts in plan mode on its
-// model's default effort (values stored by an earlier version are ignored).
+// every value is checked against the live lists before it is used. The model,
+// the mode and the effort are not among them: every session starts on the
+// default model (defaultChoice), in plan mode, on that model's default effort
+// (values stored by an earlier version are ignored).
 export interface StartPrefs {
   projectId?: string;
-  // The model's provider: two agents may offer the same model id. Prefs
-  // stored before it was kept have none; the model then goes by id alone.
-  provider?: Provider;
-  model?: string;
 }
 
 export const PREFS_KEY = STORAGE_KEYS.newSession;
@@ -26,11 +22,8 @@ export function loadPrefs(storage?: Storage): StartPrefs {
   }
   if (!v || typeof v !== "object") return {};
   const o = v as Record<string, unknown>;
-  const str = (x: unknown) => (typeof x === "string" ? x : undefined);
   return {
-    projectId: str(o.projectId),
-    provider: str(o.provider) as Provider | undefined,
-    model: str(o.model),
+    projectId: typeof o.projectId === "string" ? o.projectId : undefined,
   };
 }
 
