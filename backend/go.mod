@@ -23,7 +23,7 @@ require (
 	github.com/mdlayher/socket v0.8.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v6 v6.8.35500 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
-	golang.org/x/crypto v0.61.0 // indirect
+	golang.org/x/crypto v0.62.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 )
