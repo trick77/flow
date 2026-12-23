@@ -586,7 +586,8 @@ describe("SessionView", () => {
       const box = screen.getByLabelText(
         resources.en.composer.orchestratorPlaceholder,
       );
-      expect(box).toHaveFocus();
+      feed(FakeEventSource.forUrl("/api/sessions/factory-focus/events")[0]);
+      await waitFor(() => expect(box).toHaveFocus());
       // To the conversation: the composer. Back: the switch keeps it.
       viewTab("Conversation").focus();
       fireEvent.click(viewTab("Conversation"));
@@ -1659,6 +1660,162 @@ describe("SessionView", () => {
       expect(
         screen.getByText("Deploy step reads the target"),
       ).toBeInTheDocument();
+    });
+  });
+
+  describe("until it is complete", () => {
+    beforeEach(() => vi.spyOn(document, "hasFocus").mockReturnValue(true));
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.mocked(api.getSession).mockReset();
+      vi.mocked(api.markSessionSeen).mockReset();
+      vi.mocked(api.listDeployTargets).mockReset();
+    });
+    // hold keeps a read open until the test answers it.
+    const hold = <T,>() => {
+      let answer: (v: T) => void = () => {};
+      const p = new Promise<T>((res) => (answer = res));
+      return { p, answer: (v: T) => act(async () => answer(v)) };
+    };
+    const detail = {
+      summary: session,
+      dir: "/w",
+      worktrees: [],
+      lastSeq: 1,
+    };
+    const tree = (
+      s: SessionSummary,
+      more: Partial<Parameters<typeof SessionView>[0]> = {},
+    ) => (
+      <SessionView
+        session={s}
+        sandbox={{ state: "warm" }}
+        EventSource={FakeEventSource}
+        {...more}
+      />
+    );
+    const readBack = (id: string) =>
+      act(() => {
+        const es = FakeEventSource.forUrl(`/api/sessions/${id}/events`)[0];
+        es.open();
+        es.emit("flow", older[0]);
+        es.caughtUp(1);
+      });
+    const filling = () => document.querySelector(".session-view.filling");
+
+    it("fills in one step with its last source, then says so", async () => {
+      const reads = hold<Awaited<ReturnType<typeof api.getSession>>>();
+      vi.mocked(api.getSession).mockReturnValue(reads.p);
+      const onReady = vi.fn(() =>
+        // Told in the commit that fills it.
+        expect(filling()).toBeNull(),
+      );
+      render(tree({ ...session, id: "fill" }, { onReady }));
+      expect(filling()).not.toBeNull();
+      readBack("fill");
+      await act(async () => {});
+      expect(filling()).not.toBeNull();
+      expect(onReady).not.toHaveBeenCalled();
+      await reads.answer(detail);
+      expect(filling()).toBeNull();
+      expect(onReady).toHaveBeenCalledTimes(1);
+    });
+
+    it("is complete at once with the sandbox stopped, or as just started", () => {
+      const onReady = vi.fn();
+      const { unmount } = render(
+        tree(
+          { ...session, id: "stopped" },
+          { onReady, sandbox: { state: "stopped" } },
+        ),
+      );
+      expect(filling()).toBeNull();
+      expect(onReady).toHaveBeenCalledTimes(1);
+      unmount();
+      render(tree({ ...session, id: "started" }, { onReady, echo: second }));
+      expect(filling()).toBeNull();
+      expect(onReady).toHaveBeenCalledTimes(2);
+    });
+
+    it("waits for an orchestrator's usage and its release's deploy targets", async () => {
+      const usage = hold<SessionUsage>();
+      const targets = hold<DeployTargets>();
+      vi.mocked(api.getSessionUsage).mockReturnValue(usage.p);
+      vi.mocked(api.listDeployTargets).mockReturnValue(targets.p);
+      vi.mocked(api.getSession).mockResolvedValue(detail);
+      const lead = {
+        ...session,
+        id: "fill-lead",
+        role: "orchestrator",
+        course: {
+          steps: [],
+          release: { repo: "o/noergler", tag: "v0.3.92" },
+        },
+      } as unknown as SessionSummary;
+      const { unmount } = render(tree(lead));
+      readBack("fill-lead");
+      await usage.answer(usageOf());
+      expect(filling()).not.toBeNull();
+      await targets.answer({ targets: [], failed: [] });
+      expect(filling()).toBeNull();
+      unmount();
+
+      // With all of it held, it is complete as it mounts: no answer needed.
+      const never = new Promise<never>(() => {});
+      vi.mocked(api.getSessionUsage).mockReturnValue(never);
+      vi.mocked(api.listDeployTargets).mockReturnValue(never);
+      vi.mocked(api.getSession).mockReturnValue(never);
+      vi.mocked(api.listPreviews).mockReturnValue(never);
+      const onReady = vi.fn();
+      render(tree(lead, { onReady }));
+      expect(filling()).toBeNull();
+      expect(onReady).toHaveBeenCalledTimes(1);
+    });
+
+    it("gives a slow source two seconds, the log five", async () => {
+      vi.mocked(api.getSession).mockReturnValue(new Promise(() => {}));
+      vi.useFakeTimers();
+      const wait = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const { unmount } = render(tree({ ...session, id: "late" }));
+      readBack("late");
+      await wait(1999);
+      expect(filling()).not.toBeNull();
+      await wait(1);
+      expect(filling()).toBeNull();
+      unmount();
+      render(tree({ ...session, id: "capped" }));
+      await wait(4999);
+      expect(filling()).not.toBeNull();
+      await wait(1);
+      expect(filling()).toBeNull();
+    });
+
+    it("on the stage reads all, but is not seen and takes no focus", async () => {
+      vi.mocked(api.getSession).mockResolvedValue(detail);
+      vi.mocked(api.markSessionSeen).mockResolvedValue(undefined);
+      vi.useFakeTimers();
+      const flush = (ms = 0) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const s = { ...session, id: "staged", unseen: true } as SessionSummary;
+      const { container, rerender } = render(tree(s, { staged: true }));
+      expect(container.querySelector(".session-view")).toHaveClass("staged");
+      expect(api.getSession).toHaveBeenCalledWith("staged");
+      expect(api.listPreviews).toHaveBeenCalledWith("staged");
+      readBack("staged");
+      await flush(3000);
+      expect(filling()).toBeNull();
+      expect(api.markSessionSeen).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+      // Shown, it does both.
+      rerender(tree(s));
+      expect(screen.getByRole("textbox")).toHaveFocus();
+      await flush(3000);
+      expect(api.markSessionSeen).toHaveBeenCalledWith("staged", 1);
     });
   });
 

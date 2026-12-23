@@ -147,6 +147,8 @@ export function useTail(
   useLayoutEffect(() => {
     latest.current = { rows, start, urgent, epoch, following };
   });
+  // The part of a pixel above the content (evenOut).
+  const pad = useRef(0);
   const wake = useRef<(() => void) | null>(null);
   const landed = useRef<(() => void) | null>(null);
   // The browser's own scroll anchoring would correct a step a second time. Off
@@ -197,6 +199,18 @@ export function useTail(
     const laidOut = () => el.clientHeight > 0;
     // Nothing could put the view back after a step.
     const blocked = () => !laidOut() && !latest.current.following();
+
+    // evenOut makes a step's growth above a view at the end whole pixels: the
+    // browser rounds the end's scroll position, and the lines in view would
+    // snap by one wherever the content's height gets another fraction.
+    const evenOut = (grew: number) => {
+      const box = content.current;
+      const next = (((pad.current - grew) % 1) + 1) % 1;
+      if (box === null || next === pad.current) return;
+      pad.current = next;
+      box.style.marginTop = `${next}px`;
+      el.scrollTop = el.scrollHeight;
+    };
 
     const fill = () => {
       const now = latest.current;
@@ -261,11 +275,10 @@ export function useTail(
       clearTimeout(land);
       land = undefined;
       const now = latest.current;
-      if (
-        done?.epoch === now.epoch &&
-        done.row.isConnected &&
-        !now.following()
-      ) {
+      const grown = done?.epoch === now.epoch && done.row.isConnected;
+      if (grown && now.following()) {
+        if (done.laidOut && laidOut()) evenOut(gapTo(done.row) - done.gap);
+      } else if (grown) {
         // Hidden or shown since it was measured: nobody knows what it grew.
         // Taken back before the paint, for a later step to bring.
         if (done.laidOut !== laidOut()) {

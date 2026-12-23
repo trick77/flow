@@ -1,8 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, sendMessage, type EventSourceCtor } from "./api";
-import type { AppEvent, Session, SessionStatus } from "./api/types.gen";
+import type {
+  AppEvent,
+  Project,
+  Session,
+  SessionStatus,
+  SessionSummary,
+} from "./api/types.gen";
 import { ChatButton, ChatProvider, useChats } from "./chat";
 import { NewSession, useKnownCatalog } from "./composer";
 import type { SpecPick } from "./composer/NewSession";
@@ -68,6 +83,12 @@ import { useSignalNotice } from "./signals/useSignalNotice";
 import { useSignals } from "./signals/useSignals";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
 import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
+import {
+  cancelWarmView,
+  forgetView,
+  useWarmWaiting,
+  warmView,
+} from "./shell/warm";
 import {
   orderSessions,
   Sidebar,
@@ -135,12 +156,24 @@ function whenIdle(fn: () => void): () => void {
 // The notice slot of a scratch project that could not be made.
 const SCRATCH_SLOT = "scratch-create";
 
+// The longest the page left stays after a click on a session: that one shows
+// then, complete or not.
+const STAGE_MS = 300;
+
+// Center is what is on screen, which lags behind where the owner went (view,
+// selected): the view and the session mounted for it or under it. staged: the
+// session gone to, mounted invisibly until it is complete or STAGE_MS is over.
+interface Center {
+  view: View;
+  sessionId?: string;
+  staged?: string;
+}
+
 // The app: the session sidebar and, in the centre, the selected session, the
 // start of a new one, or one of the pages the account menu opens.
 // EventSource is injectable for tests (jsdom has none).
 export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const { t } = useTranslation("shell");
-  const titleOf = useSessionTitle();
   // The schedules follow the stream useSessions holds.
   const sched = useSchedules();
   // So do the signals an outside scanner pushed to Flow.
@@ -164,12 +197,14 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       return next;
     });
   }, []);
-  // An archived session's sends and failed first message go with it,
-  // whichever tab archived it: from the stream and from our own answers.
+  // An archived session's sends, failed first message and all that was read
+  // of it go with it, whichever tab archived it: from the stream and from our
+  // own answers.
   const forgetRemoved = useCallback(
     (e: AppEvent) => {
       if (e.kind !== "session.removed" || !e.sessionId) return;
       forgetSends(e.sessionId);
+      forgetView(e.sessionId);
       dropDraft(e.sessionId);
     },
     [dropDraft],
@@ -231,6 +266,19 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // A row's pin, mark done and archive, each undoable from the toast.
   const actions = useSessionActions({ sessions, patch, apply, hide, unhide });
+  // The same functions in every render: SessionSlot is memoised.
+  const actionsNow = useRef(actions);
+  useEffect(() => {
+    actionsNow.current = actions;
+  });
+  const confirmArchive = useCallback(
+    () => actionsNow.current.confirmArchive(),
+    [],
+  );
+  const cancelArchive = useCallback(
+    () => actionsNow.current.cancelArchive(),
+    [],
+  );
   // The address the page opened with is where it starts: no first frame on
   // another session. An id the lists do not hold falls to the automatic
   // choice below, and the address is replaced.
@@ -457,10 +505,101 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   if (selected && picked !== selected.id) setPicked(selected.id);
 
   const selectedId = selected?.id;
-  // Only a session that shows: the automatic choice behind a page was not read.
+  const [center, setCenter] = useState<Center>({ view });
+  // The session just started: it shows at once, its first message in it.
+  const [fresh, setFresh] = useState<string>();
+  // mounted is a session as its view needs it: a child with its main session.
+  const mounted = (id: string | undefined) => {
+    const s = find(id);
+    if (!s || !isChild(s)) return s && { session: s };
+    const main = find(s.parentId);
+    return main && { session: s, main };
+  };
+  const base = mounted(center.sessionId);
+  const direct =
+    view !== "session" ||
+    selectedId === undefined ||
+    selectedId === center.sessionId ||
+    selectedId === fresh ||
+    // Nothing on screen to keep.
+    (center.view === "session" && base === undefined);
+  // Set during render: the frame after the click has the stage already.
+  if (direct) {
+    if (
+      center.view !== view ||
+      center.sessionId !== selectedId ||
+      center.staged !== undefined
+    )
+      setCenter({ view, sessionId: selectedId });
+  } else if (center.staged !== selectedId) {
+    setCenter({ ...center, staged: selectedId });
+  }
+  const { view: onPage, staged } = center;
+  // When the owner last picked a session: STAGE_MS counts from there, not
+  // from the end of the work the click started.
+  const pickedAt = useRef(-Infinity);
+  const unstage = useCallback((id: string) => {
+    setCenter((c) =>
+      c.staged === id ? { view: "session", sessionId: id } : c,
+    );
+  }, []);
+  // The drawer closed while a session was on the stage: the focus goes to
+  // that one's menu button once it shows.
+  const menuFocus = useRef(false);
+  useEffect(() => {
+    if (staged === undefined) {
+      // Unless that view put the focus in its composer.
+      if (menuFocus.current && !inComposer()) focusMenu();
+      menuFocus.current = false;
+      return;
+    }
+    const since = performance.now() - pickedAt.current;
+    const timer = setTimeout(
+      () => unstage(staged),
+      since < STAGE_MS ? STAGE_MS - since : STAGE_MS,
+    );
+    // Two composers listen on the window: neither view takes a file now.
+    const refuse = (e: DragEvent) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    window.addEventListener("drop", refuse, true);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("drop", refuse, true);
+    };
+  }, [staged, unstage]);
+  // The session whose view was complete last.
+  const [readyId, setReadyId] = useState<string>();
+  const onReady = useCallback(
+    (id: string) => {
+      setReadyId(id);
+      unstage(id);
+    },
+    [unstage],
+  );
+  // Reading ahead never starts the sandbox: the log lives in it.
+  const warm = sandbox?.state === "warm";
+  const onWarm = useCallback(
+    (s: SessionSummary) => {
+      if (s.id !== center.sessionId && s.id !== staged)
+        warmView(s, { EventSource });
+    },
+    [center.sessionId, staged, EventSource],
+  );
+  useWarmWaiting(ordered, {
+    enabled:
+      warm &&
+      staged === undefined &&
+      (center.view !== "session" || readyId === center.sessionId),
+    shownId: center.sessionId,
+    EventSource,
+  });
+  // Only a session that shows: the automatic choice behind a page was not
+  // read, nor one still on the stage.
   useAutoDone(
     sessions,
-    view === "session" ? selectedId : undefined,
+    center.view === "session" ? center.sessionId : undefined,
     actions.tidy,
   );
   // Another session is selected, however it came (the address, a
@@ -475,43 +614,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       : undefined;
   // Whose address shows: a child's is its main session's.
   const addressId = selected && (selected.parentId || selected.id);
-  // The main session's children, the oldest first: a card must not move while
-  // it is answered.
-  const started = useMemo(
-    () =>
-      sessions
-        .filter((s) => isChild(s) && s.parentId === selectedId)
-        .sort(
-          (a, b) =>
-            Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
-            a.id.localeCompare(b.id),
-        ),
-    [sessions, selectedId],
-  );
-  // The specs and builds around the selected session.
-  const links = useMemo(
-    () => (selected ? specLinks(selected, sessions) : undefined),
-    [selected, sessions],
-  );
   const selectedRef = useRef(selectedId);
   useEffect(() => {
     selectedRef.current = selectedId;
   });
-  const onStatus = useCallback(
-    (status: SessionStatus) => {
-      if (selectedId) setStatus(selectedId, status);
-    },
-    [selectedId, setStatus],
-  );
-  const onSeen = useCallback(() => {
-    if (selectedId) setSeen(selectedId);
-  }, [selectedId, setSeen]);
-  const onUpdated = useCallback(
-    (fields: SessionPatch) => {
-      if (selectedId) patch(selectedId, fields);
-    },
-    [selectedId, patch],
-  );
   const [grouping, setGrouping] = useGrouping(profileRev);
   // The rail (collapsed sidebar) is this browser's choice, wide screens only.
   const [rail, setRailState] = useState(
@@ -554,16 +660,15 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     setDrawerOpen(false);
     requestAnimationFrame(() => {
       // The view the drawer led to put the focus in its composer: it stays.
-      const at = document.activeElement;
-      if (at instanceof HTMLTextAreaElement && at.closest(".main")) return;
+      if (inComposer()) return;
       const el = opener.current;
       if (el?.isConnected && el.offsetParent !== null) {
-        el.focus();
+        // The view still standing for the session picked takes none.
+        if (el.closest("[inert]")) menuFocus.current = true;
+        else el.focus();
         return;
       }
-      document
-        .querySelector<HTMLElement>(".view:not([hidden]) .menu-btn")
-        ?.focus();
+      focusMenu();
     });
   }, []);
 
@@ -574,7 +679,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // Picking a session in the sidebar shows it, from any page.
   const onSelect = useCallback((id: string) => {
     cancelTarget.current();
+    pickedAt.current = performance.now();
     setUnitAsk(undefined);
+    setFresh(undefined);
     // The first message's echo is for the handover right after creating:
     // a later visit mounts the session from its stream like any other.
     setEchoFor((e) => (e === undefined || e.sessionId === id ? e : undefined));
@@ -660,17 +767,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       setView("new");
     },
     [],
-  );
-  // A spec session's Build step, and a built spec's revise: New session
-  // on its project, this spec picked.
-  const selectedProject = selected?.projectId;
-  const onBuild = useCallback(
-    (id: string, way: BuildWay) => startNew(selectedProject, { id, as: way }),
-    [startNew, selectedProject],
-  );
-  const onRevise = useCallback(
-    (id: string) => startNew(selectedProject, { id, as: "revise" }),
-    [startNew, selectedProject],
   );
   // A new empty project, with New session on it. The project is listed in
   // the same render as the pick: New session falls back to another project
@@ -898,7 +994,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       // brings it.
       if (echo) setEchoFor({ sessionId: s.summary.id, echo });
       if (draft) sendFirst(s.summary.id, draft);
-      if (viewRef.current === "new") onSelect(s.summary.id);
+      if (viewRef.current === "new") {
+        onSelect(s.summary.id);
+        setFresh(s.summary.id);
+      }
       if (s.summary.specId) setUnfoldId(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
@@ -967,7 +1066,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   ]);
 
   const back = selected ? () => navigate("session") : undefined;
-  const project = projects.find((p) => p.id === selected?.projectId);
   // Open main sessions per project, for the Projects page's refusal of a
   // delete: a child goes with its main session.
   const openSessions = useMemo(() => {
@@ -1054,6 +1152,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onSettle={actions.settle}
             onRename={actions.rename}
             onArchive={actions.archive}
+            onWarm={warm ? onWarm : undefined}
+            onWarmCancel={warm ? cancelWarmView : undefined}
           />
         </ErrorBoundary>
         {/* The row actions' notice is one slot of the app's stack; the
@@ -1070,239 +1170,237 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
           <div className="scrim" aria-hidden="true" onClick={closeDrawer} />
         )}
         <main className="main">
-          {/* Each view has its own boundary: one that cannot render keeps
+          {/* What is left stands without taking input while a session is on
+            the stage. */}
+          <StageSlot left={staged !== undefined}>
+            {/* Each view has its own boundary: one that cannot render keeps
             its header (menu button), the rest of the app stays. */}
-          {newOpened && (
-            <ViewBoundary resetKey={newKey} hidden={view !== "new"}>
-              <NewSession
-                key={newKey}
-                hidden={view !== "new"}
-                profileRev={profileRev}
-                projects={projects}
-                projectsLoaded={loaded}
-                projectsError={projectsError ?? error}
-                currentProjectId={selected?.projectId}
-                pick={newFor}
-                sessions={sessions}
-                specPick={newSpec}
-                onCreated={onCreated}
-                onAnswerLost={reload}
-                onOpenSettings={openSettings}
-                onOpenProjects={() => navigate("projects")}
-                onNewScratch={newScratch}
-                onBusy={onBusy}
-              />
-            </ViewBoundary>
-          )}
-          {view === "projects" && (
-            <ViewBoundary>
-              <ProjectsPage
-                projects={projects}
-                openSessions={openSessions}
-                lastActivity={lastActivity}
-                loaded={loaded}
-                error={projectsError ?? error}
-                onEvent={apply}
-                sandbox={sandbox}
-                onBack={back}
-              />
-            </ViewBoundary>
-          )}
-          {view === "settings" && (
-            <ViewBoundary>
-              <SettingsPage
-                sandbox={sandbox}
-                onBack={back}
-                tab={settingsTab}
-                onTab={setSettingsTab}
-                alerts={settingsAlerts}
-                connectionsRev={connectionsRev}
-                profileRev={profileRev}
-                egressWaiting={egressAsks.asks.length}
-                egressUnseen={unseenHosts}
-                onOpenNetwork={() => navigate("network")}
-              />
-            </ViewBoundary>
-          )}
-          {view === "network" && (
-            <ViewBoundary>
-              <NetworkPage
-                projects={projects}
-                rev={`${egressAsks.asks.length}:${egressAsks.described}:${unseenHosts}`}
-                onSettings={() => openSettings("sandbox")}
-                onBack={back}
-              />
-            </ViewBoundary>
-          )}
-          {view === "archived" && (
-            <ViewBoundary>
-              <ArchivedPage
-                key={archivedOpen.n}
-                initialQuery={archivedOpen.query}
-                focusId={archivedOpen.id}
-                projects={projects}
-                schedules={sched.schedules}
-                rev={removedRev + flushedRev}
-                onBack={back}
-              />
-            </ViewBoundary>
-          )}
-          {view === "schedules" && (
-            <ViewBoundary resetKey={scheduleId ?? ""}>
-              {scheduleId === null ? (
-                <SchedulesPage
-                  schedules={sched.schedules}
-                  loaded={sched.loaded}
-                  error={sched.error}
+            {newOpened && (
+              <ViewBoundary resetKey={newKey} hidden={onPage !== "new"}>
+                <NewSession
+                  key={newKey}
+                  hidden={onPage !== "new"}
+                  profileRev={profileRev}
                   projects={projects}
+                  projectsLoaded={loaded}
+                  projectsError={projectsError ?? error}
+                  currentProjectId={selected?.projectId}
+                  pick={newFor}
                   sessions={sessions}
-                  catalog={catalog}
-                  onApply={sched.apply}
-                  onRetry={() => void sched.reload()}
-                  onOpen={openSchedules}
+                  specPick={newSpec}
+                  onCreated={onCreated}
+                  onAnswerLost={reload}
+                  onOpenSettings={openSettings}
+                  onOpenProjects={() => navigate("projects")}
+                  onNewScratch={newScratch}
+                  onBusy={onBusy}
+                />
+              </ViewBoundary>
+            )}
+            {onPage === "projects" && (
+              <ViewBoundary>
+                <ProjectsPage
+                  projects={projects}
+                  openSessions={openSessions}
+                  lastActivity={lastActivity}
+                  loaded={loaded}
+                  error={projectsError ?? error}
+                  onEvent={apply}
+                  sandbox={sandbox}
                   onBack={back}
                 />
-              ) : (
-                <ScheduleDetailPage
-                  key={scheduleId}
-                  scheduleId={scheduleId}
+              </ViewBoundary>
+            )}
+            {onPage === "settings" && (
+              <ViewBoundary>
+                <SettingsPage
+                  sandbox={sandbox}
+                  onBack={back}
+                  tab={settingsTab}
+                  onTab={setSettingsTab}
+                  alerts={settingsAlerts}
+                  connectionsRev={connectionsRev}
+                  profileRev={profileRev}
+                  egressWaiting={egressAsks.asks.length}
+                  egressUnseen={unseenHosts}
+                  onOpenNetwork={() => navigate("network")}
+                />
+              </ViewBoundary>
+            )}
+            {onPage === "network" && (
+              <ViewBoundary>
+                <NetworkPage
+                  projects={projects}
+                  rev={`${egressAsks.asks.length}:${egressAsks.described}:${unseenHosts}`}
+                  onSettings={() => openSettings("sandbox")}
+                  onBack={back}
+                />
+              </ViewBoundary>
+            )}
+            {onPage === "archived" && (
+              <ViewBoundary>
+                <ArchivedPage
+                  key={archivedOpen.n}
+                  initialQuery={archivedOpen.query}
+                  focusId={archivedOpen.id}
+                  projects={projects}
                   schedules={sched.schedules}
-                  loaded={sched.loaded}
-                  error={sched.error}
-                  projects={projects}
-                  sessions={sessions}
-                  catalog={catalog}
-                  onApply={sched.apply}
-                  onRetry={() => void sched.reload()}
-                  onList={() => openSchedules()}
-                  onOpenSession={onSelect}
-                  onOpenArchived={(id) => openArchived({ id })}
+                  rev={removedRev + flushedRev}
                   onBack={back}
                 />
-              )}
-            </ViewBoundary>
-          )}
-          {view === "signals" && (
-            <ViewBoundary resetKey={signalId ?? ""}>
-              {signalId === null ? (
-                <SignalsPage
-                  signals={sig.signals}
-                  loaded={sig.loaded}
-                  error={sig.error}
-                  projects={projects}
-                  onReload={() => void sig.reload()}
-                  onOpen={openSignals}
-                  onOpenSession={onSelect}
-                  onBack={back}
-                />
-              ) : (
-                <SignalDetailPage
-                  key={signalId}
-                  signalId={signalId}
-                  signals={sig.signals}
-                  loaded={sig.loaded}
-                  error={sig.error}
-                  projects={projects}
-                  onReload={() => void sig.reload()}
-                  onList={() => openSignals()}
-                  onOpenSession={onSelect}
-                  onBack={back}
-                />
-              )}
-            </ViewBoundary>
-          )}
-          {view === "logs" && (
-            <ViewBoundary>
-              <LogPage projects={projects} logRev={logRev} onBack={back} />
-            </ViewBoundary>
-          )}
-          {view === "usage" && (
-            <ViewBoundary>
-              <UsagePage onBack={back} />
-            </ViewBoundary>
-          )}
-          {view === "system" && (
-            <ViewBoundary>
-              <SystemPage onBack={back} />
-            </ViewBoundary>
-          )}
-          {/* The session stays mounted under a page: its draft, terminal and
-            stream survive a look at Projects or Settings. */}
-          {selected ? (
-            <ViewBoundary
-              name={t("session")}
-              resetKey={selected.id}
-              hidden={view !== "session"}
-              // An archive from the sidebar asks here: a view that cannot
-              // render still asks, so its session can still be archived.
-              extra={
-                actions.asking?.sessionId === selected.id && (
-                  <ArchiveConfirm
-                    title={titleOf(selected)}
-                    check={actions.asking.check}
-                    noRepos={selected.repos.length === 0}
-                    onConfirm={actions.confirmArchive}
-                    onCancel={actions.cancelArchive}
+              </ViewBoundary>
+            )}
+            {onPage === "schedules" && (
+              <ViewBoundary resetKey={scheduleId ?? ""}>
+                {scheduleId === null ? (
+                  <SchedulesPage
+                    schedules={sched.schedules}
+                    loaded={sched.loaded}
+                    error={sched.error}
+                    projects={projects}
+                    sessions={sessions}
+                    catalog={catalog}
+                    onApply={sched.apply}
+                    onRetry={() => void sched.reload()}
+                    onOpen={openSchedules}
+                    onBack={back}
                   />
-                )
-              }
-            >
-              <RevealContext.Provider value={shownAsk}>
-                <OpenUnit.Provider value={onUnit}>
-                  <OpenSession.Provider value={onSelect}>
-                    <MainSession.Provider value={mainOf}>
-                      <SessionByShort.Provider value={byShort}>
-                        <ListedSession.Provider value={listedSession}>
-                          <SessionView
-                            key={selected.id}
-                            session={selected}
-                            main={isChild(selected) ? main : undefined}
-                            sessions={sessions}
-                            started={started}
-                            links={links}
-                            onBuild={onBuild}
-                            onRevise={onRevise}
-                            sandbox={sandbox}
-                            projectName={project?.name}
-                            projectScratch={
-                              project !== undefined && isScratch(project)
+                ) : (
+                  <ScheduleDetailPage
+                    key={scheduleId}
+                    scheduleId={scheduleId}
+                    schedules={sched.schedules}
+                    loaded={sched.loaded}
+                    error={sched.error}
+                    projects={projects}
+                    sessions={sessions}
+                    catalog={catalog}
+                    onApply={sched.apply}
+                    onRetry={() => void sched.reload()}
+                    onList={() => openSchedules()}
+                    onOpenSession={onSelect}
+                    onOpenArchived={(id) => openArchived({ id })}
+                    onBack={back}
+                  />
+                )}
+              </ViewBoundary>
+            )}
+            {onPage === "signals" && (
+              <ViewBoundary resetKey={signalId ?? ""}>
+                {signalId === null ? (
+                  <SignalsPage
+                    signals={sig.signals}
+                    loaded={sig.loaded}
+                    error={sig.error}
+                    projects={projects}
+                    onReload={() => void sig.reload()}
+                    onOpen={openSignals}
+                    onOpenSession={onSelect}
+                    onBack={back}
+                  />
+                ) : (
+                  <SignalDetailPage
+                    key={signalId}
+                    signalId={signalId}
+                    signals={sig.signals}
+                    loaded={sig.loaded}
+                    error={sig.error}
+                    projects={projects}
+                    onReload={() => void sig.reload()}
+                    onList={() => openSignals()}
+                    onOpenSession={onSelect}
+                    onBack={back}
+                  />
+                )}
+              </ViewBoundary>
+            )}
+            {onPage === "logs" && (
+              <ViewBoundary>
+                <LogPage projects={projects} logRev={logRev} onBack={back} />
+              </ViewBoundary>
+            )}
+            {onPage === "usage" && (
+              <ViewBoundary>
+                <UsagePage onBack={back} />
+              </ViewBoundary>
+            )}
+            {onPage === "system" && (
+              <ViewBoundary>
+                <SystemPage onBack={back} />
+              </ViewBoundary>
+            )}
+          </StageSlot>
+          {/* The session stays mounted under a page: its draft, terminal and
+            stream survive a look at Projects or Settings. One on the stage
+            stands beside the one it takes over from, by its id: taking over
+            mounts nothing anew. */}
+          <OpenUnit.Provider value={onUnit}>
+            <OpenSession.Provider value={onSelect}>
+              <MainSession.Provider value={mainOf}>
+                <SessionByShort.Provider value={byShort}>
+                  <ListedSession.Provider value={listedSession}>
+                    {[base, mounted(staged)].map(
+                      (at) =>
+                        at && (
+                          <StageSlot
+                            key={at.session.id}
+                            left={
+                              staged !== undefined && at.session.id !== staged
                             }
-                            catalog={catalog}
-                            EventSource={EventSource}
-                            onStatus={onStatus}
-                            onSeen={onSeen}
-                            onUpdated={onUpdated}
-                            archiveAsk={
-                              actions.asking?.sessionId === selected.id
-                                ? actions.asking.check
-                                : undefined
-                            }
-                            onConfirmArchive={actions.confirmArchive}
-                            onCancelArchive={actions.cancelArchive}
-                            hidden={view !== "session"}
-                            echo={
-                              echoFor?.sessionId === selected.id
-                                ? echoFor.echo
-                                : undefined
-                            }
-                            draft={drafts[selected.id]}
-                            onDraftTaken={() => dropDraft(selected.id)}
-                            firstPending={firstPending.has(selected.id)}
-                            previewAsk={
-                              previewAsk?.sessionId === selected.id
-                                ? previewAsk.ask
-                                : undefined
-                            }
-                            onPreviewAskDone={onPreviewAskDone}
-                          />
-                        </ListedSession.Provider>
-                      </SessionByShort.Provider>
-                    </MainSession.Provider>
-                  </OpenSession.Provider>
-                </OpenUnit.Provider>
-              </RevealContext.Provider>
-            </ViewBoundary>
-          ) : view !== "session" ? null : (
+                          >
+                            <SessionSlot
+                              session={at.session}
+                              main={at.main}
+                              sessions={sessions}
+                              projects={projects}
+                              staged={at.session.id === staged}
+                              hidden={
+                                at.session.id !== staged && onPage !== "session"
+                              }
+                              reveal={
+                                at.session.id === selectedId
+                                  ? shownAsk
+                                  : undefined
+                              }
+                              asking={
+                                actions.asking?.sessionId === at.session.id
+                                  ? actions.asking
+                                  : undefined
+                              }
+                              onConfirmArchive={confirmArchive}
+                              onCancelArchive={cancelArchive}
+                              startNew={startNew}
+                              setStatus={setStatus}
+                              setSeen={setSeen}
+                              patch={patch}
+                              dropDraft={dropDraft}
+                              onReady={onReady}
+                              sandbox={sandbox}
+                              catalog={catalog}
+                              EventSource={EventSource}
+                              echo={
+                                echoFor?.sessionId === at.session.id
+                                  ? echoFor.echo
+                                  : undefined
+                              }
+                              draft={drafts[at.session.id]}
+                              firstPending={firstPending.has(at.session.id)}
+                              previewAsk={
+                                previewAsk?.sessionId === at.session.id
+                                  ? previewAsk.ask
+                                  : undefined
+                              }
+                              onPreviewAskDone={onPreviewAskDone}
+                            />
+                          </StageSlot>
+                        ),
+                    )}
+                  </ListedSession.Provider>
+                </SessionByShort.Provider>
+              </MainSession.Provider>
+            </OpenSession.Provider>
+          </OpenUnit.Provider>
+          {base || onPage !== "session" ? null : (
             <section className="view" aria-label={t("session")}>
               <header className="hdr">
                 <MenuButton />
@@ -1342,6 +1440,187 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
       {tree}
     </ChatProvider>
   );
+}
+
+// SessionSlot is the place of one mounted session in the centre, with all that
+// goes by its id: while another one takes over, two of them stand. Memoised:
+// the one left is not rendered again for the stage, in the very commits the
+// owner waits for.
+const SessionSlot = memo(function SessionSlot({
+  session,
+  sessions,
+  projects,
+  staged,
+  hidden,
+  reveal,
+  asking,
+  startNew,
+  setStatus,
+  setSeen,
+  patch,
+  dropDraft,
+  onReady,
+  ...view
+}: {
+  session: SessionSummary;
+  sessions: SessionSummary[];
+  projects: readonly Project[];
+  staged: boolean;
+  hidden: boolean;
+  reveal: Reveal | undefined;
+  // This session's archive asks.
+  asking: ReturnType<typeof useSessionActions>["asking"] | undefined;
+  onConfirmArchive: () => void;
+  onCancelArchive: () => void;
+  startNew: (projectId?: string, spec?: Omit<SpecPick, "seq">) => void;
+  setStatus: (id: string, status: SessionStatus) => void;
+  setSeen: (id: string) => void;
+  patch: (id: string, fields: SessionPatch) => void;
+  dropDraft: (id: string) => void;
+  onReady: (id: string) => void;
+} & Pick<
+  Parameters<typeof SessionView>[0],
+  | "main"
+  | "sandbox"
+  | "catalog"
+  | "EventSource"
+  | "echo"
+  | "draft"
+  | "firstPending"
+  | "previewAsk"
+  | "onPreviewAskDone"
+>) {
+  const { t } = useTranslation("shell");
+  const titleOf = useSessionTitle();
+  const { id, projectId } = session;
+  // The main session's children, the oldest first: a card must not move while
+  // it is answered.
+  const started = useMemo(
+    () =>
+      sessions
+        .filter((s) => isChild(s) && s.parentId === id)
+        .sort(
+          (a, b) =>
+            Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+            a.id.localeCompare(b.id),
+        ),
+    [sessions, id],
+  );
+  // The specs and builds around the session.
+  const links = useMemo(
+    () => specLinks(session, sessions),
+    [session, sessions],
+  );
+  // Never shown, it reports no status: the app's stream has it too.
+  const shown = useRef(false);
+  useLayoutEffect(() => {
+    if (!staged) shown.current = true;
+  }, [staged]);
+  const onStatus = useCallback(
+    (status: SessionStatus) => {
+      if (shown.current) setStatus(id, status);
+    },
+    [id, setStatus],
+  );
+  const onFilled = useCallback(() => onReady(id), [id, onReady]);
+  const onDraftTaken = useCallback(() => dropDraft(id), [id, dropDraft]);
+  const onSeen = useCallback(() => setSeen(id), [id, setSeen]);
+  const onUpdated = useCallback(
+    (fields: SessionPatch) => patch(id, fields),
+    [id, patch],
+  );
+  // A spec session's Build step, and a built spec's revise: New session
+  // on its project, this spec picked.
+  const onBuild = useCallback(
+    (spec: string, way: BuildWay) => startNew(projectId, { id: spec, as: way }),
+    [startNew, projectId],
+  );
+  const onRevise = useCallback(
+    (spec: string) => startNew(projectId, { id: spec, as: "revise" }),
+    [startNew, projectId],
+  );
+  const project = projects.find((p) => p.id === projectId);
+  return (
+    <ViewBoundary
+      name={t("session")}
+      hidden={hidden || staged}
+      // An archive from the sidebar asks here: a view that cannot
+      // render still asks, so its session can still be archived.
+      extra={
+        asking && (
+          <ArchiveConfirm
+            title={titleOf(session)}
+            check={asking.check}
+            noRepos={session.repos.length === 0}
+            onConfirm={view.onConfirmArchive}
+            onCancel={view.onCancelArchive}
+          />
+        )
+      }
+    >
+      <RevealContext.Provider value={reveal}>
+        <SessionView
+          {...view}
+          session={session}
+          sessions={sessions}
+          started={started}
+          links={links}
+          onBuild={onBuild}
+          onRevise={onRevise}
+          projectName={project?.name}
+          projectScratch={project !== undefined && isScratch(project)}
+          onStatus={onStatus}
+          onSeen={onSeen}
+          onUpdated={onUpdated}
+          archiveAsk={asking?.check}
+          hidden={hidden}
+          staged={staged}
+          onReady={onFilled}
+          onDraftTaken={onDraftTaken}
+        />
+      </RevealContext.Provider>
+    </ViewBoundary>
+  );
+});
+
+// StageSlot holds what stands in the centre, without a box of its own. left:
+// another session is on the stage, this takes no input. Told after the commit,
+// still before the paint: it costs a style pass over all of it, for nothing
+// when the stage ends in that very commit.
+function StageSlot({ left, children }: { left: boolean; children: ReactNode }) {
+  const slot = useRef<HTMLDivElement>(null);
+  const [told, setTold] = useState(false);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setTold(left);
+  }, [left]);
+  const inert = left && told;
+  useEffect(() => {
+    // Inert content keeps no focus; not every browser takes it away.
+    const at = document.activeElement;
+    if (inert && at instanceof HTMLElement && slot.current?.contains(at))
+      at.blur();
+  }, [inert]);
+  return (
+    <div ref={slot} className="stage-slot" inert={inert}>
+      {children}
+    </div>
+  );
+}
+
+// inComposer: the focus is in a text box of the centre that takes input.
+function inComposer(): boolean {
+  const at = document.activeElement;
+  return (
+    at instanceof HTMLTextAreaElement &&
+    at.closest(".main") !== null &&
+    at.closest("[inert]") === null
+  );
+}
+
+// focusMenu puts the focus on the shown view's menu button.
+function focusMenu(): void {
+  document.querySelector<HTMLElement>(".view:not([hidden]) .menu-btn")?.focus();
 }
 
 // readPreviewQuery reads ?preview=<host label>&to=<path>: the session's

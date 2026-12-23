@@ -814,6 +814,55 @@ describe("FactoryView", () => {
     }
   });
 
+  it("brings the word into view before the paint, once what moves in is there", () => {
+    const seen = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = seen;
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockReturnValue(600);
+    try {
+      const slot = <div className="moved" />;
+      const { container, rerender } = render(view({ asks: true, cards: slot }));
+      rerender(view({ asks: true, cards: slot, ready: true }));
+      expect(seen).not.toHaveBeenCalled();
+      container
+        .querySelector(".word .moved")!
+        .append(document.createElement("p"));
+      // No observer, no frame: the commit itself places it.
+      rerender(view({ asks: true, cards: slot, ready: true }));
+      expect(seen.mock.contexts).toEqual([word()]);
+      expect(seen).toHaveBeenCalledWith({
+        block: "nearest",
+        behavior: "instant",
+      });
+    } finally {
+      Element.prototype.scrollIntoView = before;
+      height.mockRestore();
+    }
+  });
+
+  it("leaves the page where the owner scrolled it", () => {
+    const seen = vi.fn();
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = seen;
+    const height = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockReturnValue(600);
+    try {
+      const { container, rerender } = render(view());
+      container.querySelector(".page")!.scrollTop = 40;
+      rerender(view({ ready: true }));
+      expect(seen).not.toHaveBeenCalled();
+      // The same commit places a page at its top.
+      render(view({ ready: true }));
+      expect(seen).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = before;
+      height.mockRestore();
+    }
+  });
+
   it("keeps a card at its station while it waits, then follows the run", () => {
     const cards = <div>Question card</div>;
     const { rerender } = render(view({ asks: true, cards }));

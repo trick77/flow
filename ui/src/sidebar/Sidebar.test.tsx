@@ -2169,3 +2169,94 @@ describe("Sidebar recap card", () => {
     expect(card()).toBeNull();
   });
 });
+
+describe("Sidebar: what opens a session is heard of", () => {
+  const kid = s({
+    id: "kid",
+    title: "Kid",
+    parentId: "seen",
+    status: "working",
+  });
+  const withKid = [...sessions, kid];
+  const warmer = () => ({ onWarm: vi.fn(), onWarmCancel: vi.fn() });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+  const told = (fn: ReturnType<typeof vi.fn>) =>
+    fn.mock.calls.map(([x]) => (typeof x === "string" ? x : x.id));
+  const rowOf = () => screen.getByRole("button", { name: /Tidy seen/ });
+  const kidRow = () =>
+    document.querySelector<HTMLElement>(`[data-session="kid"] > button`)!;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    window.localStorage.clear();
+  });
+
+  const places: [string, () => HTMLElement, string, object][] = [
+    ["a row", rowOf, "seen", {}],
+    ["a child's row", kidRow, "kid", { grouping: "project" }],
+    ["a rail tile", rowOf, "seen", { rail: true }],
+  ];
+  it.each(places)(
+    "tells of %s the pointer rests on, and that it left",
+    (_, find, id, over) => {
+      const on = warmer();
+      renderSidebar({ sessions: withKid, selectedId: "kid", ...on, ...over });
+      const el = find();
+      fireEvent.mouseEnter(el);
+      wait(59);
+      fireEvent.mouseLeave(el);
+      wait(1000);
+      expect(on.onWarm).not.toHaveBeenCalled();
+      expect(on.onWarmCancel).not.toHaveBeenCalled();
+      fireEvent.mouseEnter(el);
+      wait(60);
+      expect(told(on.onWarm)).toEqual([id]);
+      fireEvent.mouseLeave(el);
+      expect(told(on.onWarmCancel)).toEqual([id]);
+    },
+  );
+
+  it.each(places)("tells of %s pressed at once", (_, find, id, over) => {
+    const on = warmer();
+    renderSidebar({ sessions: withKid, selectedId: "kid", ...on, ...over });
+    fireEvent.mouseEnter(find());
+    fireEvent.pointerDown(find());
+    expect(told(on.onWarm)).toEqual([id]);
+    // The rest it began is over with it.
+    wait(1000);
+    expect(on.onWarm).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells of a row the keyboard came to, not of a focus given back", () => {
+    const on = warmer();
+    renderSidebar({ selectedId: "seen", ...on });
+    const el = rowOf();
+    const matches = vi.spyOn(el, "matches").mockReturnValue(false);
+    fireEvent.focus(el);
+    wait(1000);
+    expect(on.onWarm).not.toHaveBeenCalled();
+    matches.mockReturnValue(true);
+    fireEvent.focus(el);
+    wait(60);
+    expect(told(on.onWarm)).toEqual(["seen"]);
+    fireEvent.blur(el);
+    expect(told(on.onWarmCancel)).toEqual(["seen"]);
+  });
+
+  it("tells nobody without a listener, one that comes hears the next", () => {
+    const { update } = renderSidebar({ selectedId: "seen" });
+    fireEvent.pointerDown(rowOf());
+    fireEvent.mouseEnter(rowOf());
+    wait(1000);
+    fireEvent.mouseLeave(rowOf());
+    const on = warmer();
+    update(on);
+    expect(on.onWarmCancel).not.toHaveBeenCalled();
+    fireEvent.pointerDown(rowOf());
+    expect(told(on.onWarm)).toEqual(["seen"]);
+  });
+});

@@ -371,6 +371,18 @@ describe("useTail", () => {
       expect(set).not.toHaveBeenCalled();
     });
 
+    it("grows by whole pixels above a view that follows the end", () => {
+      const { el } = mount({ rows: make(0, 200), following: () => true });
+      // A step grows by 800.4 px.
+      layout(el, 300, { rowPx: 20.01, whole: true });
+      const content = el.firstElementChild as HTMLElement;
+      const pad = () => parseFloat(content.style.marginTop);
+      step();
+      expect(800.4 + pad()).toBeCloseTo(801, 5);
+      step();
+      expect(1600.8 + pad()).toBeCloseTo(1601, 5);
+    });
+
     it("pauses while the owner scrolls and goes on once they rest", () => {
       const { el, keys } = mount({ rows: make(0, 200) });
       const { scrollTo } = layout(el, 500);

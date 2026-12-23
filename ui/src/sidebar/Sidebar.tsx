@@ -1,4 +1,7 @@
 import {
+  createContext,
+  useCallback,
+  useContext,
   useEffect,
   useId,
   useMemo,
@@ -392,6 +395,70 @@ function RenameDialog({
 // window switch, after a click): only that arms the recap card.
 const keyFocus = (el: HTMLElement) => el.matches(":focus-visible");
 
+// How long the pointer (or the focus) rests on what opens a session before the
+// session is read ahead: a pointer crossing the list asks for nothing.
+const WARM_DELAY = 60;
+
+// Warmer hears of what opens a session: the pointer or the focus came to it
+// (enter), left it, or it is pressed.
+interface Warmer {
+  enter: (s: SessionSummary, el: HTMLElement) => void;
+  leave: (id: string) => void;
+  press: (s: SessionSummary) => void;
+}
+
+const NO_WARMER: Warmer = { enter() {}, leave() {}, press() {} };
+const Warm = createContext<Warmer>(NO_WARMER);
+
+// useWarmer tells of the sessions to read ahead (onWarm) and of those left
+// again (onCancel).
+function useWarmer(
+  onWarm: ((s: SessionSummary) => void) | undefined,
+  onCancel: ((sessionId: string) => void) | undefined,
+): Warmer {
+  const told = useRef({ onWarm, onCancel });
+  useEffect(() => {
+    told.current = { onWarm, onCancel };
+  });
+  // By session: the timer of one rested on, "warm" once told.
+  const at = useRef(new Map<string, ReturnType<typeof setTimeout> | "warm">());
+  const drop = useCallback((id: string) => {
+    const was = at.current.get(id);
+    at.current.delete(id);
+    if (was !== "warm") clearTimeout(was);
+    return was;
+  }, []);
+  useEffect(() => {
+    const held = at.current;
+    return () => [...held.keys()].forEach(drop);
+  }, [drop]);
+  return useMemo(
+    () => ({
+      enter: (s, el) => {
+        if (at.current.has(s.id)) return;
+        const timer = setTimeout(() => {
+          at.current.delete(s.id);
+          // The row left the list while the timer ran.
+          if (!el.isConnected || !told.current.onWarm) return;
+          at.current.set(s.id, "warm");
+          told.current.onWarm(s);
+        }, WARM_DELAY);
+        at.current.set(s.id, timer);
+      },
+      leave: (id) => {
+        if (drop(id) === "warm") told.current.onCancel?.(id);
+      },
+      press: (s) => {
+        drop(s.id);
+        if (!told.current.onWarm) return;
+        at.current.set(s.id, "warm");
+        told.current.onWarm(s);
+      },
+    }),
+    [drop],
+  );
+}
+
 // LiveLead is a running session's last line: what its turn does (the helper
 // model's few words, once there are some) and how long it has run (on the
 // sidebar's minute clock), what is queued behind it, its background tasks.
@@ -704,6 +771,15 @@ function SessionRow({
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const { session } = row;
+  const warm = useContext(Warm);
+  const enter = (el: HTMLElement) => {
+    warm.enter(session, el);
+    onHover?.(session, el);
+  };
+  const leave = () => {
+    warm.leave(session.id);
+    onLeave?.();
+  };
   const name = project?.name ?? "";
   const rest = onShelf || specFrozen(session);
   // An open revision's unseen end counts as the build's own; its status is
@@ -837,12 +913,13 @@ function SessionRow({
           onSelect(session.id);
           if (hasKids && foldOnClick) onToggle();
         }}
-        onMouseEnter={(e) => onHover?.(session, e.currentTarget)}
+        onPointerDown={() => warm.press(session)}
+        onMouseEnter={(e) => enter(e.currentTarget)}
         onFocus={(e) => {
-          if (keyFocus(e.currentTarget)) onHover?.(session, e.currentTarget);
+          if (keyFocus(e.currentTarget)) enter(e.currentTarget);
         }}
-        onMouseLeave={() => onLeave?.()}
-        onBlur={() => onLeave?.()}
+        onMouseLeave={leave}
+        onBlur={leave}
       >
         {oneLine ? (
           <>
@@ -996,6 +1073,7 @@ function ChildRow({
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
   const facts = useSpecFacts({ lead: true });
+  const warm = useContext(Warm);
   const spec = isSpec(session);
   const rest = spec && specFrozen(session);
   const acts = spec && !rest ? handlers : undefined;
@@ -1020,6 +1098,13 @@ function ChildRow({
         type="button"
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(session.id)}
+        onPointerDown={() => warm.press(session)}
+        onMouseEnter={(e) => warm.enter(session, e.currentTarget)}
+        onFocus={(e) => {
+          if (keyFocus(e.currentTarget)) warm.enter(session, e.currentTarget);
+        }}
+        onMouseLeave={() => warm.leave(session.id)}
+        onBlur={() => warm.leave(session.id)}
       >
         <span className={rest || ended ? "s-title quiet" : "s-title"}>
           {spec ? (
@@ -1499,6 +1584,7 @@ function RailList({
 }) {
   const { t } = useTranslation("sidebar");
   const titleOf = useSessionTitle();
+  const warm = useContext(Warm);
   // The selected session shows when it is on the shelf too, after the others.
   const ordered = orderRows(sessions, hold);
   const onShelf = shelved(sessions);
@@ -1516,6 +1602,14 @@ function RailList({
           status,
           unseen: s.unseen || shownEnded(r) !== undefined,
         });
+        const enter = (el: HTMLElement) => {
+          warm.enter(s, el);
+          card.show(s, el, name);
+        };
+        const leave = () => {
+          warm.leave(s.id);
+          card.hide();
+        };
         return (
           <button
             key={s.id}
@@ -1533,13 +1627,13 @@ function RailList({
             }
             aria-describedby={card.describedBy(s.id)}
             onClick={() => onSelect(s.id)}
-            onMouseEnter={(e) => card.show(s, e.currentTarget, name)}
+            onPointerDown={() => warm.press(s)}
+            onMouseEnter={(e) => enter(e.currentTarget)}
             onFocus={(e) => {
-              if (keyFocus(e.currentTarget))
-                card.show(s, e.currentTarget, name);
+              if (keyFocus(e.currentTarget)) enter(e.currentTarget);
             }}
-            onMouseLeave={card.hide}
-            onBlur={card.hide}
+            onMouseLeave={leave}
+            onBlur={leave}
           >
             <ProjectBadge project={projects.get(s.projectId)} name={name} />
             {!idle && (
@@ -1574,7 +1668,7 @@ const focusable = (el: HTMLElement) => el.closest(".roll[inert]") === null;
 // Collapsed (rail) it is a column of icons. On narrow screens it is a drawer
 // (drawerOpen), a modal dialog while open. Cmd+K or Ctrl+K opens the search
 // from anywhere.
-export function Sidebar({
+function SidebarBody({
   sessions,
   hidden = noSessions,
   projects,
@@ -2731,5 +2825,23 @@ export function Sidebar({
       )}
       {card.card}
     </aside>
+  );
+}
+
+// Sidebar is the list with what opens a session heard of. onWarm: the owner is
+// about to open the session (the pointer rests on what opens it, the focus
+// came to it, it is pressed); onWarmCancel: they left it again after that.
+export function Sidebar({
+  onWarm,
+  onWarmCancel,
+  ...body
+}: Parameters<typeof SidebarBody>[0] & {
+  onWarm?: (s: SessionSummary) => void;
+  onWarmCancel?: (sessionId: string) => void;
+}) {
+  return (
+    <Warm.Provider value={useWarmer(onWarm, onWarmCancel)}>
+      <SidebarBody {...body} />
+    </Warm.Provider>
   );
 }
