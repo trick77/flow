@@ -146,6 +146,22 @@ func (s *Service) settleBuilt(ctx context.Context, id string) {
 	}
 }
 
+// unsettleUnbuilt brings spec session id back to the list once its failed build is gone: while that one's host was
+// starting, which can take minutes, the spec counted as built and the idle rule or the owner may have set it aside.
+func (s *Service) unsettleUnbuilt(ctx context.Context, id string) {
+	se, err := s.Store.Get(ctx, id)
+	if err == nil && (se.SettledAt == nil || se.ArchivedAt != nil || !specReady(se)) {
+		return
+	}
+	if err == nil {
+		settled := false
+		err = s.Store.Update(ctx, id, Patch{Settled: &settled})
+	}
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		s.Log.Warn("bringing back a spec whose build failed to start", "session", id, "err", err)
+	}
+}
+
 // setAside sets spec session id, built or a revision sent to its build (settleSent), aside (the Done shelf), as the
 // owner's "mark done" does: the owner works on in its build session, the spec is finished work in the list. A pinned
 // spec too, which clears its pin: frozen, it is a line under its build, with no action to unpin it. Set aside, it is

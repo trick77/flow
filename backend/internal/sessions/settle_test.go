@@ -8,6 +8,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 const day = 24 * time.Hour
@@ -135,6 +136,31 @@ func TestSettle_readySpec(t *testing.T) {
 	builtRow(t, r, spec)
 	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 || !settledRow(t, r, spec) {
 		t.Errorf("built: settled %d, %v", n, err)
+	}
+}
+
+// A build that fails to start gives back the spec the idle rule set aside while it was starting.
+func TestSettle_failedBuildGivesTheSpecBack(t *testing.T) {
+	r := newRig(t)
+	now := time.Now()
+	r.svc.Now = func() time.Time { return now }
+	r.svc.SettleAfter = 7 * day
+	spec := approvedSpec(t, r, "p1")
+	quietSince(t, r, spec, now.Add(-30*day), "done")
+	r.sb.err = apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, "")
+	r.sb.ensuring, r.sb.proceed = make(chan struct{}), make(chan struct{})
+	code := make(chan int, 1)
+	go func() { code <- create(t, r, buildBody(spec, "b1")).Code }()
+	waittest.Recv(t, "the bring-up", r.sb.ensuring)
+	if n, err := r.svc.SettleIdle(t.Context()); err != nil || n != 1 {
+		t.Errorf("settled %d while the build starts, %v", n, err)
+	}
+	close(r.sb.proceed)
+	if c := waittest.Recv(t, "the create's answer", code); c != http.StatusServiceUnavailable {
+		t.Errorf("create: %d", c)
+	}
+	if se := row(t, r, spec); se.BuiltBy != nil || se.SettledAt != nil {
+		t.Errorf("spec after the failed build: built by %v, settled at %v", se.BuiltBy, se.SettledAt)
 	}
 }
 

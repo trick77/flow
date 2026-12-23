@@ -550,7 +550,9 @@ func TestMigration0103_readySpecsBack(t *testing.T) {
 	add("ready", "spec", at, nil, nil, nil)
 	add("open", "spec", nil, nil, nil, nil)
 	add("built", "spec", at, nil, nil, nil)
-	add("build", "build", nil, "built", nil, at) // archived alone: its spec was built all the same
+	add("build", "build", nil, "built", nil, nil)
+	add("rebuild", "spec", at, nil, nil, nil)
+	add("old-build", "build", nil, "rebuild", nil, at) // archived alone: a new build may be made
 	add("revision", "spec", at, nil, "build", nil)
 	_ = db.Close()
 	db, err := Open(t.Context(), path)
@@ -563,7 +565,7 @@ func TestMigration0103_readySpecsBack(t *testing.T) {
 		WHERE settled_at IS NULL`).Scan(&got); err != nil {
 		t.Fatal(err)
 	}
-	if got != "ready" {
+	if got != "ready rebuild" {
 		t.Errorf("back in the list: %s", got)
 	}
 }
