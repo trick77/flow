@@ -544,7 +544,8 @@ export function Composer({
       .finally(() => setSending(false));
   };
 
-  const drop = useAttachDrop(canAttach, addFiles);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const drop = useAttachDrop(dockRef, canAttach, addFiles);
   const attachPicker = useAttachPicker(addFiles);
 
   // A first message that failed is loaded once per draft, at mount or when
@@ -586,7 +587,6 @@ export function Composer({
   // As in the Claude Code CLI: plan and auto back and forth. Nothing to
   // switch to: false. A press while a switch is under way is taken, not
   // passed on as focus movement.
-  const dockRef = useRef<HTMLDivElement>(null);
   const toggleMode = () => {
     const next =
       kind !== "spec" &&
@@ -666,7 +666,7 @@ export function Composer({
       {!bash && (
         <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
       )}
-      <form className={boxClass} onSubmit={onSubmit} {...drop.dropHandlers}>
+      <form className={boxClass} onSubmit={onSubmit}>
         {bash && (
           <span className="bash-chip" aria-hidden="true">
             !
@@ -780,7 +780,7 @@ export function Composer({
         </div>
       </form>
       {provider && model && mode && (
-        <div className="comp-under" {...drop.dropHandlers}>
+        <div className="comp-under">
           <SessionPickers
             provider={provider}
             role={role}

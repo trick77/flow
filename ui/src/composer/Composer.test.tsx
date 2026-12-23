@@ -743,6 +743,28 @@ describe("Composer attachments", () => {
     fireEvent.change(picker(container)!, { target: { files } });
   const thumbs = () =>
     screen.queryAllByRole("img").map((img) => img.getAttribute("alt"));
+  const dropOnWindow = (files: File[]) =>
+    fireEvent.drop(document.body, {
+      dataTransfer: { types: ["Files"], files, dropEffect: "none" },
+    });
+
+  it("attaches files dropped outside the composer", async () => {
+    render(<Composer sessionId="s1" running={false} />);
+    expect(dropOnWindow([png("a.png")])).toBe(false);
+    await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+  });
+
+  it("takes no dropped files in bash mode", () => {
+    render(<Composer sessionId="s1" running={false} />);
+    fireEvent.change(screen.getByLabelText(c.placeholder), {
+      target: { value: "!" },
+    });
+    // Not prevented: left to the window's guard.
+    expect(dropOnWindow([png("a.png")])).toBe(true);
+    // An attached file is decoded at once.
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(thumbs()).toEqual([]);
+  });
 
   it("uploads the images in order, then sends the message referencing them", async () => {
     const a = png("a.png");

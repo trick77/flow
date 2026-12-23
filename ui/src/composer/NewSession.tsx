@@ -239,7 +239,8 @@ export function NewSession({
     clear(ATTACH_SLOT);
     attach.remove(id);
   };
-  const drop = useAttachDrop(!busy, addFiles);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+  const drop = useAttachDrop(textarea, !busy, addFiles);
   const attachPicker = useAttachPicker(addFiles);
   // The setup last sent with draftId: the server knows a start by its client
   // id alone, so another setup (model, spec, repositories, ...) needs another
@@ -296,7 +297,6 @@ export function NewSession({
       setPicks((n) => n + 1);
     }
   }
-  const textarea = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     if (picks > 0) textarea.current?.focus({ preventScroll: true });
   }, [picks]);
@@ -907,7 +907,6 @@ export function NewSession({
           className={idea ? "composer idea" : "composer"}
           onSubmit={onSubmit}
           aria-label={t("newTitle")}
-          {...drop.dropHandlers}
         >
           {startsFrom && !pending && (
             <SpecChip
@@ -994,7 +993,7 @@ export function NewSession({
             {t("specNoModel")}
           </p>
         ) : (
-          <div className="comp-under" {...drop.dropHandlers}>
+          <div className="comp-under">
             <Picker
               label={modelName}
               note={modelNote}
