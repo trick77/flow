@@ -1,5 +1,5 @@
-// An orchestrator session's course: one stamp per step, from what Flow saw,
-// and the merge guard. Owned by the course area.
+// An orchestrator session's course: its steps, from what Flow saw, and the
+// merge guard. Owned by the course area.
 export const course = {
   // A step's marker in the stream.
   mark: {
@@ -24,10 +24,8 @@ export const course = {
     inspection: "Inspection",
     shipping: "Shipping",
   },
-  // A step's stamp; a done marker prints its time, one without a time
-  // this word.
+  // The word beside a step that is not done.
   stamp: {
-    done: "done",
     pending: "not yet",
     running: "running",
     you: "you",
@@ -272,7 +270,7 @@ export const course = {
   state: {
     pending: "not yet",
     running: "Running",
-    done: "Stamped",
+    done: "Done",
     stale: "Stale",
     missing: "Missing",
     refused: "Refused",
@@ -378,19 +376,19 @@ export const course = {
     specApproved: "approved",
   },
   // The refusal card.
-  cardTitle_one: "Merge refused: {{count}} stamp missing for {{head}}",
-  cardTitle_other: "Merge refused: {{count}} stamps missing for {{head}}",
+  cardTitle_one: "Merge refused: {{count}} check missing for {{head}}",
+  cardTitle_other: "Merge refused: {{count}} checks missing for {{head}}",
   // With several repositories: the one the refused merge was in.
   cardTitleIn_one:
-    "Merge in {{repo}} refused: {{count}} stamp missing for {{head}}",
+    "Merge in {{repo}} refused: {{count}} check missing for {{head}}",
   cardTitleIn_other:
-    "Merge in {{repo}} refused: {{count}} stamps missing for {{head}}",
-  cardTitleInNoHead_one: "Merge in {{repo}} refused: {{count}} stamp missing",
+    "Merge in {{repo}} refused: {{count}} checks missing for {{head}}",
+  cardTitleInNoHead_one: "Merge in {{repo}} refused: {{count}} check missing",
   cardTitleInNoHead_other:
-    "Merge in {{repo}} refused: {{count}} stamps missing",
+    "Merge in {{repo}} refused: {{count}} checks missing",
   missingGateIn: "Gate: not passed on {{repo}}'s HEAD",
   cardBody:
-    "Flow stopped the agent's merge and told it what is missing. It waits for the stamps or your pass.",
+    "Flow stopped the agent's merge and told it what is missing. It waits for the checks or your pass.",
   missingReview: "Code review: none ran after the last unit",
   missingGate: "Gate: not passed on {{head}}",
   haveReview: "Code review ran on {{commit}}",
@@ -399,7 +397,7 @@ export const course = {
   askPush: "Ask for a new push",
   override: "Merge anyway, once for {{head}}",
   overrideFine:
-    "Your pass holds for {{head}} only and stays on the stamp. A new commit needs the stamps again.",
+    "Your pass holds for {{head}} only and stays on record. A new commit needs the checks again.",
   overrideFailed: "The pass did not reach the session. Try again.",
   messageFailed: "The message did not go out. Say it yourself in the chat.",
   // What the card's buttons send to the orchestrator.

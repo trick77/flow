@@ -378,7 +378,7 @@ describe("a course over two repositories", () => {
     };
     render(<Card c={c} />);
     expect(
-      screen.getByText("Merge in ship refused: 1 stamp missing for bbbbbbb"),
+      screen.getByText("Merge in ship refused: 1 check missing for bbbbbbb"),
     ).toBeInTheDocument();
     expect(screen.getByText("Gate: not passed on bbbbbbb")).toBeInTheDocument();
     fireEvent.click(
@@ -406,7 +406,7 @@ describe("a course over two repositories", () => {
     };
     render(<Card c={c} />);
     expect(
-      screen.getByText("Merge in ship refused: 1 stamp missing"),
+      screen.getByText("Merge in ship refused: 1 check missing"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Gate: not passed on ship's HEAD"),

@@ -338,7 +338,7 @@ describe("RefusalCard", () => {
       />,
     );
     expect(
-      screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
+      screen.getByText("Merge refused: 1 check missing for 4f2a9c1"),
     ).toBeInTheDocument();
   });
 
@@ -348,7 +348,7 @@ describe("RefusalCard", () => {
     });
     render(<Card course={refusedCourse} />);
     expect(
-      screen.getByText("Merge refused: 1 stamp missing for 4f2a9c1"),
+      screen.getByText("Merge refused: 1 check missing for 4f2a9c1"),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: "Ask for the code review" }),

@@ -1049,7 +1049,7 @@ describe("SessionView", () => {
       };
       const s = lead(course, "wait-refused", { status: "idle" });
       open(s);
-      const card = await screen.findByText(/Merge refused: 1 stamp missing/);
+      const card = await screen.findByText(/Merge refused: 1 check missing/);
       expect(nextCard()).toContainElement(card);
       expect(
         within(nextCard()).getByRole("button", {
