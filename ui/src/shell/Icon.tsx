@@ -212,6 +212,13 @@ const paths = {
       <path d="M4 12l8 4 8-4M4 16l8 4 8-4" />
     </>
   ),
+  // A project's ideas.
+  bulb: (
+    <>
+      <path d="M9.5 17.5v-1.6c0-.9-.5-1.6-1.2-2.2a6 6 0 1 1 7.4 0c-.7.6-1.2 1.3-1.2 2.2v1.6" />
+      <path d="M9.5 17.5h5M10.5 20.5h3" />
+    </>
+  ),
   // A spec session.
   sheet: (
     <>

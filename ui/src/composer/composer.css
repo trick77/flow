@@ -703,24 +703,48 @@ button.picker[aria-disabled="true"]:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* The project's ideas under the new session's box: one line each, the day
-   it was kept first; its actions show on hover or focus, always on touch. */
+/* The project's ideas under the new session's box, as a card: each idea with
+   the day it was kept below, the done ones behind the card's footer. An
+   idea's actions show on hover or focus, always on touch. No overflow:
+   hidden, it would clip the focus rings: the header and the last row round
+   their own corners. Isolated: the rows' layers stay under the box, which
+   sticks to the bottom of a short page. */
 .ideas {
   flex: 0 0 auto;
   width: 100%;
   max-width: 776px;
-  padding: 8px 0 24px;
+  margin: 8px 0 24px;
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  background: var(--color-card);
+  isolation: isolate;
 }
 .ideas-h {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   margin: 0;
-  padding: 0 8px 6px;
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  border-radius: 13px 13px 0 0;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
   line-height: 1rem;
-  font-weight: 400;
+  font-weight: 500;
+}
+.ideas-badge {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+}
+.ideas-badge svg.i {
+  width: 14px;
+  height: 14px;
 }
 .ideas-n {
   display: inline-grid;
@@ -733,11 +757,20 @@ button.picker[aria-disabled="true"]:hover {
   color: var(--color-muted);
   font-size: 0.6875rem;
   line-height: 1;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
 }
+/* Short of room the hint gives way, not the title. */
 .ideas-hint {
+  flex: 0 1000 auto;
+  min-width: 0;
   margin-left: auto;
+  overflow: hidden;
   color: var(--color-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .idea-list {
   margin: 0;
@@ -746,32 +779,38 @@ button.picker[aria-disabled="true"]:hover {
 }
 .idea-row {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 12px;
-  min-height: 40px;
-  padding: 7px 8px;
-  border-top: 1px solid var(--color-border-faint);
-  border-radius: 8px;
+  padding: 10px 14px;
 }
-.idea-list > .idea-row:first-child {
-  border-top-color: transparent;
+.idea-row + .idea-row,
+.idea-fold + .idea-list,
+.idea-list + .idea-fold {
+  border-top: 1px solid var(--color-border);
+}
+.idea-list:last-child > .idea-row:last-child {
+  border-radius: 0 0 13px 13px;
 }
 .idea-row:hover,
 .idea-row:focus-within {
-  background: var(--color-card);
+  background: var(--color-raised);
+}
+.idea-main {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
 }
 .idea-when {
-  flex: 0 0 76px;
-  padding-top: 2px;
+  margin-top: 2px;
   color: var(--color-muted-2);
   font-size: 0.75rem;
-  line-height: 1.375rem;
+  line-height: 1.1rem;
   font-variant-numeric: tabular-nums;
 }
 .idea-text {
-  flex: 1 1 auto;
   min-width: 0;
-  padding-top: 2px;
   color: var(--color-ink-dim);
   font-size: 0.9375rem;
   line-height: 1.375rem;
@@ -783,27 +822,38 @@ button.picker[aria-disabled="true"]:hover {
   color: var(--color-muted);
   text-decoration: line-through;
 }
-/* The take button, then the actions shown on hover. */
+/* The actions shown on hover, then the take button. */
 .idea-end {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
 }
 .idea-take.btn.sm {
+  flex: 0 0 auto;
   height: 26px;
   padding: 0 10px;
 }
+/* Muted until its row is pointed at or focused; the one of the spec in the
+   box is a state and stays as it is. */
+.idea-row:not(:hover, :focus-within) .idea-take:not([aria-pressed="true"]) {
+  border-color: var(--color-border);
+  color: var(--color-muted);
+}
+/* Hidden by opacity alone: Tab still reaches them, which shows them. */
 .idea-acts {
   display: flex;
   gap: 2px;
   flex: 0 0 auto;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.12s;
 }
 .idea-row:hover .idea-acts,
 .idea-row:focus-within .idea-acts {
   opacity: 1;
+  pointer-events: auto;
 }
 .idea-acts .icon-btn {
   width: 26px;
@@ -816,7 +866,7 @@ button.picker[aria-disabled="true"]:hover {
 /* Two classes: the page's :focus-visible ring loads later and would add a
    second frame around the field's own. */
 .idea-row .idea-edit {
-  flex: 1 1 auto;
+  width: 100%;
   min-width: 0;
   min-height: 26px;
   max-height: 220px;
@@ -836,47 +886,90 @@ button.picker[aria-disabled="true"]:hover {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-top: 6px;
-  padding: 4px 8px;
-  border-radius: 6px;
+  width: 100%;
+  padding: 10px 14px;
   color: var(--color-muted);
   font-size: 0.75rem;
   line-height: 1rem;
   font-variant-numeric: tabular-nums;
 }
 .idea-fold:hover {
-  color: var(--color-muted);
+  background: var(--color-raised);
+}
+/* The ring inside the footer, along the card's corners. */
+.idea-fold:focus-visible {
+  border-radius: 0;
+  outline-offset: -2px;
+}
+.idea-fold:last-child {
+  border-radius: 0 0 13px 13px;
 }
 .idea-fold svg.i {
   width: 12px;
   height: 12px;
 }
+@media (hover: hover) and (width > 520px) {
+  /* An open idea's actions lie over the end of its text, beside the button,
+     and take no room: nothing moves when they show. The text's column
+     reaches as far as they do, its lines end a little earlier. */
+  .idea-row:not(.done) .idea-main {
+    margin-right: -6px;
+    padding-right: 6px;
+  }
+  .idea-row:not(.done) .idea-acts {
+    position: absolute;
+    top: 50%;
+    right: calc(100% + 6px);
+    border-radius: 6px;
+    background: var(--color-raised);
+    /* Covers the letters the box would cut in half, not toward the button. */
+    box-shadow: -4px 0 2px 4px var(--color-raised);
+    transform: translateY(-50%);
+  }
+  /* The ring goes around the idea with its day, above the actions: around
+     the text alone they would cover a part of it. */
+  .idea-row:not(.done) .idea-text:focus-visible {
+    outline: none;
+  }
+  .idea-main:has(.idea-text:focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0 -4px -4px;
+    z-index: 1;
+    border: 2px solid var(--color-accent-strong);
+    border-radius: 6px;
+    pointer-events: none;
+  }
+}
 @media (hover: none) {
   .idea-acts {
     opacity: 1;
+    pointer-events: auto;
   }
   .ideas-hint {
     display: none;
   }
 }
 @media (max-width: 520px) {
-  /* The day and the actions on one line, the text below at full width. */
+  /* The text at full width, below it the day and the actions. */
   .idea-row {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 2px 8px;
+    gap: 6px 8px;
   }
-  .idea-when {
-    padding-top: 0;
+  .idea-main {
+    display: contents;
   }
   .idea-text,
   .idea-edit {
-    grid-area: 2 / 1 / auto / -1;
-    padding-top: 0;
+    grid-area: 1 / 1 / auto / -1;
+  }
+  .idea-when {
+    grid-area: 2 / 1;
+    margin-top: 0;
   }
   .idea-end {
-    grid-area: 1 / 2;
+    grid-area: 2 / 2;
   }
   .idea-tag-rest,
   .idea-tag > [aria-hidden] {
@@ -884,23 +977,18 @@ button.picker[aria-disabled="true"]:hover {
   }
 }
 
-/* The project's ready specs, above its ideas and laid out as they are: the
-   plan's icon, title and facts, the button that puts one into the box. The
-   one in the box keeps the spec's tint. */
+/* The project's ready specs, a card above its ideas' and laid out as it is:
+   the plan's title and facts, the button that puts one into the box. The one
+   in the box keeps the spec's tint. */
 .ideas.spec-shelf {
-  padding-bottom: 8px;
+  margin-bottom: 8px;
 }
-.spec-row {
-  align-items: center;
+.spec-shelf .ideas-badge {
+  background: var(--color-rain-tint);
+  color: var(--color-rain);
 }
 .spec-row.on {
   background: var(--color-rain-tint);
-}
-.spec-row-ic.i {
-  flex: 0 0 auto;
-  width: 15px;
-  height: 15px;
-  color: var(--color-rain);
 }
 .spec-row-tx {
   display: flex;
@@ -922,12 +1010,10 @@ button.picker[aria-disabled="true"]:hover {
   line-height: 1.1rem;
   font-variant-numeric: tabular-nums;
 }
-.spec-row .idea-take {
-  flex: 0 0 auto;
-}
 @media (max-width: 520px) {
   .idea-row.spec-row {
     display: flex;
+    gap: 12px;
   }
 }
 
@@ -1034,7 +1120,7 @@ button.picker[aria-disabled="true"]:hover {
 }
 /* The specs or ideas below are another group, not a row of the composer. */
 .new-start__dock + .ideas {
-  padding-top: 18px;
+  margin-top: 18px;
 }
 .new-start__comp {
   width: 100%;
