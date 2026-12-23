@@ -343,8 +343,8 @@ not add up to the turn's. A turn's tokens are, per kind, the larger of its per-m
 Claude turn's own usage leaves subagents out, and the rows can be incomplete. The figure is approximate: a turn
 without per-model rows counts without its subagents, and after a turn that ended without model usage the next turn's
 rows count that turn's main-loop tokens again. The per-turn list comes only on request (`?turns=true`). `tail=N` cuts
-it to the last N turns; the totals stay the session's. The factory view shows what each step cost, the orchestrator's
-own work too, so a measured turn (one with `work`) splits its cost over its main thread's calls (`own`) and its
+it to the last N turns; the totals stay the session's. The factory view shows what each run and each role
+cost, so a measured turn (one with `work`) splits its cost over its main thread's calls (`own`) and its
 subagents. The pots are the provider's reported cost per model, together never above the turn's; price-weighted tokens
 only move the split within a pot. What a model's reported tokens weigh beyond the calls seen goes to the turn's forked
 skills on that model, else to nobody (a lost turn's spend lands in the next reported one). A background subagent's part

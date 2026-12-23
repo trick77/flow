@@ -354,24 +354,27 @@ describe("FactoryView", () => {
     for (const el of amounts) expect(el).not.toHaveTextContent("–");
   });
 
-  it("lists the orchestrator's own share first among a step's runs", () => {
+  it("names the orchestrator at no step: runs alone under one, no figures without", () => {
     const run = builtRun();
-    run.steps[2].own = { usd: 0.42, atLeast: false };
-    run.steps[2].cost = { usd: 2.5, atLeast: false };
-    // Alone, the step's own row says it all.
-    run.steps[3].own = { usd: 0.11, atLeast: false };
-    run.steps[3].cost = { usd: 0.11, atLeast: false };
+    // As the server sends a gate: no model runs it.
+    run.steps[3] = stepLine(step("gate", "done"), { at: at(13, 42) });
     render(view({ run }));
     const units = stepRow("Build");
-    const first = units.querySelector(".subs > li") as HTMLElement;
-    expect(first).toHaveClass("kid", "run");
-    expect(within(first).getByText("Orchestrator")).toBeInTheDocument();
-    expect(figures(first)).toEqual(["", "Fable 5.2", "$0.42"]);
-    expect(within(first).queryByRole("button")).toBeNull();
-    expect(figures(units).slice(1)).toEqual(["Sonnet 5.5", "$2.50"]);
-    const gate = stepRow("Gate");
-    expect(figures(gate).slice(1)).toEqual(["Sonnet 5.5", "$0.11"]);
-    expect(within(gate).queryByText("Orchestrator")).toBeNull();
+    expect(units.querySelector("details")).toHaveAttribute("open");
+    const rows = [...units.querySelectorAll<HTMLElement>(".subs > li")];
+    expect(rows.map((r) => r.querySelector(".kid-id")?.textContent)).toEqual([
+      "U1",
+      "U2",
+      "U3",
+      "U4",
+    ]);
+    expect(figures(units).slice(1)).toEqual(["Sonnet 5.5", "$2.08"]);
+    // The latest word, which names its speaker, stands beside the lines.
+    const lines = [...document.querySelectorAll(".tline .tl-line")];
+    expect(lines.length).toBeGreaterThan(rows.length);
+    for (const line of lines)
+      expect(line).not.toHaveTextContent("Orchestrator");
+    expect(figures(stepRow("Gate"))).toEqual(["", "", ""]);
   });
 
   it("shows each step's time, fact, duration, model and cost, no cost where none is known", () => {
@@ -580,7 +583,9 @@ describe("FactoryView", () => {
     const { rerender } = render(view());
     expect(screen.getByText("Orchestrating")).toBeInTheDocument();
     expect(
-      screen.getByText("Coordination and your requests, outside the steps"),
+      screen.getByText(
+        "The orchestrator's own work in and between the steps, and your requests",
+      ),
     ).toBeInTheDocument();
     const own = screen.getByText("Orchestrating").closest(".sumrow");
     expect(figures(own as HTMLElement)).toEqual(["", "Fable 5.2", "$0.54"]);
@@ -1286,9 +1291,12 @@ describe("FactoryView", () => {
       expect(go).toHaveClass("coming");
       expect(within(go).getByText("not yet")).toHaveClass("sr-only");
       expect(go.querySelector(".tl-time")).toBeEmptyDOMElement();
-      expect(stepRow("Breakdown")).toHaveTextContent("≈$0.42");
       expect(stepRow("Build")).toHaveTextContent("≈$2.10");
-      expect(stepRow("Code review")).toHaveTextContent("≈$0.35");
+      for (const name of ["Breakdown", "Code review", "Gate"])
+        expect(figures(stepRow(name)).slice(1)).toEqual(["", ""]);
+      expect(
+        screen.getByText("Orchestrating").closest(".sumrow"),
+      ).toHaveTextContent("≈$0.95");
       expect(stepRow("Plan").querySelector(".tl-cost")).toHaveTextContent(
         /^\$1\.40$/,
       );

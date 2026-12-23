@@ -1595,37 +1595,35 @@ describe("runModel own calls", () => {
     }),
   ];
 
-  it("books each at the step it worked for, the rest to the orchestrating", () => {
+  it("leaves them all in the orchestrating, a step costs what its runs did", () => {
     const m = build(course(), calls());
-    const booked = Object.fromEntries(
-      stepsOf(m).map((s) => [s.key, [s.own?.usd, s.cost?.usd]]),
+    const costs = Object.fromEntries(
+      stepsOf(m).map((s) => [s.key, s.cost?.usd]),
     );
-    const near = (n: number) => expect.closeTo(n, 10);
-    expect(booked).toEqual({
-      spec: [undefined, undefined],
-      breakdown: [near(0.5), near(0.5)],
-      units: [near(0.25), near(3.25)],
-      code_review: [undefined, undefined],
-      // The call that read the review, and one while the fix ran.
-      fixes: [near(0.85), near(1.85)],
-      // The span begun last, not the fixes around it.
-      gate: [near(0.2), near(0.2)],
-      merge: [near(1.5), near(1.5)],
-      release: [undefined, undefined],
+    expect(costs).toEqual({
+      spec: undefined,
+      breakdown: undefined,
+      units: 3,
+      code_review: undefined,
+      fixes: 1,
+      gate: undefined,
+      merge: undefined,
+      release: undefined,
     });
-    expect(m.orchestrating.cost?.usd).toBeCloseTo(12.6 - 7.3, 10);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(12.6 - 4, 10);
     expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
   });
 
-  it("names the orchestrator's model where nobody else worked", () => {
+  it("names the orchestrator's model at no step", () => {
     const m = build(course(), calls());
+    for (const s of m.steps) expect(s.model).not.toBe("orch-model");
     for (const key of ["breakdown", "gate", "merge"])
-      expect(at(m, key).model).toBe("orch-model");
+      expect(at(m, key).model).toBeUndefined();
     expect(at(m, "units").model).toBe("impl-model");
-    expect(at(m, "release").model).toBeUndefined();
+    expect(m.orchestrating.model).toBe("orch-model");
   });
 
-  it("names the orchestrator's model at a step whose reviewer ran in the background", () => {
+  it("shows no cost at a step whose reviewer ran in the background", () => {
     const review = (background: boolean) =>
       build(course(), [
         turn({
@@ -1645,39 +1643,44 @@ describe("runModel own calls", () => {
           own: [own(T("13:23"), 0.05)],
         }),
       ]);
-    const alone = at(review(true), "code_review");
+    const m = review(true);
+    const alone = at(m, "code_review");
     expect(alone.runs).toEqual([]);
-    expect(alone.cost?.usd).toBeCloseTo(0.05, 10);
-    expect(alone.model).toBe("orch-model");
-    expect(at(review(false), "code_review").model).toBe("review-model");
+    expect(alone.cost).toBeUndefined();
+    expect(alone.model).toBe("review-model");
+    expect(m.orchestrating.cost?.usd).toBe(3);
+    const measured = review(false);
+    expect(at(measured, "code_review").cost?.usd).toBe(2);
+    expect(at(measured, "code_review").model).toBe("review-model");
+    expect(measured.orchestrating.cost?.usd).toBe(1);
   });
 
-  it("changes nothing for a turn that was not measured", () => {
+  it("reads the same for a turn that was not measured", () => {
     const turns = calls().map((t) => {
       delete t.own;
       return t;
     });
-    const m = build(course(), turns);
-    expect(m.steps.some((s) => s.own)).toBe(false);
-    expect(at(m, "gate").cost).toBeUndefined();
-    expect(at(m, "gate").model).toBeUndefined();
-    expect(at(m, "units").cost?.usd).toBe(3);
+    expect(build(course(), turns)).toEqual(build(course(), calls()));
   });
 
-  it("leaves a plain zero when every call has its step", () => {
+  it("leaves a plain zero when the runs cost all of it", () => {
     const m = build(course(), [
       turn({
         seq: 1,
         startedAt: T("13:10"),
-        endedAt: T("13:20"),
+        endedAt: T("13:30"),
         costUsd: 0.3,
-        own: [own(T("13:11"), 0.1), own(T("13:29"), 0.2)],
+        subagents: [
+          subagent({ toolId: "impl", startedAt: T("13:10"), costUsd: 0.1 }),
+          subagent({ toolId: "fix", startedAt: T("13:27"), costUsd: 0.2 }),
+        ],
+        own: [],
       }),
     ]);
     expect(m.orchestrating.cost).toEqual({ usd: 0, atLeast: false });
   });
 
-  it("books nothing at or before the earlier cycles' boundary", () => {
+  it("counts a turn that ended by the earlier cycles' boundary there, whole", () => {
     const c = course();
     c.earlier = [{ seq: 1, releasedAt: T("13:12") }];
     const m = build(c, [
@@ -1697,9 +1700,9 @@ describe("runModel own calls", () => {
         own: [own(T("13:12"), 0.4), own(T("13:14"), 0.3)],
       }),
     ]);
-    expect(at(m, "units").own?.usd).toBeCloseTo(0.3, 10);
+    expect(at(m, "units").cost).toBeUndefined();
     expect(m.earlier?.cost?.usd).toBe(1);
-    expect(m.orchestrating.cost?.usd).toBeCloseTo(0.4, 10);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(0.7, 10);
     expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
   });
 
@@ -1726,8 +1729,8 @@ describe("runModel own calls", () => {
     );
     const units = at(m, "units");
     expect(units.runs.map((r) => [r.id, r.cost?.usd])).toEqual([["u1", 2]]);
-    expect(units.own?.usd).toBeCloseTo(0.75, 10);
-    expect(units.cost?.usd).toBeCloseTo(2.75, 10);
+    expect(units.cost?.usd).toBe(2);
+    expect(m.orchestrating.cost?.usd).toBe(1);
     expect(m.total?.usd).toBe(3);
     expect(sum(m)).toBeCloseTo(3, 10);
   });
@@ -1874,15 +1877,14 @@ describe("runModel the running turn", () => {
     ],
   });
 
-  it("books its work where the ended turn's lands, as an estimate until then", () => {
+  it("splits it as the ended turn's, as an estimate until then", () => {
     const m = build(running);
     const after = build(ended);
-    expect(costs(m)).toEqual([
-      ["breakdown", 0.5],
-      ["units", 3.25],
-      ["code_review", expect.closeTo(0.85, 10)],
-    ]);
+    expect(costs(m)).toEqual([["units", 3]]);
+    expect(m.orchestrating.cost?.usd).toBe(2);
     expect(costs(after)).toEqual(costs(m));
+    expect(after.orchestrating.cost?.usd).toBe(2);
+    for (const x of [m, after]) expect(sumOf(x)).toBe(x.total?.usd);
 
     const all = (x: RunModel) => [
       ...x.steps.flatMap((s) => (s.cost ? [s.cost] : [])),
@@ -1890,7 +1892,7 @@ describe("runModel the running turn", () => {
       x.orchestrating.cost,
       x.total,
     ];
-    expect(all(m)).toHaveLength(7);
+    expect(all(m)).toHaveLength(5);
     for (const cost of all(m)) expect(cost).toHaveProperty("estimate", true);
     for (const cost of all(after)) expect(cost).not.toHaveProperty("estimate");
   });
@@ -1910,8 +1912,10 @@ describe("runModel the running turn", () => {
     expect(m.total?.usd).toBe(money(usage).total);
     expect(sumOf(m)).toBeCloseTo(5.6, 10);
     // No part of it is of the running turn.
-    expect(at(m, "units").cost).toEqual({ usd: 3.25, atLeast: false });
-    expect(at(m, "code_review").cost?.estimate).toBe(true);
+    expect(at(m, "units").cost).toEqual({ usd: 3, atLeast: false });
+    expect(at(m, "code_review").cost).toBeUndefined();
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(2.6, 10);
+    expect(m.orchestrating.cost?.estimate).toBe(true);
   });
 
   it("shows a running subagent's share beside its tokens", () => {

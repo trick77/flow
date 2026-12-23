@@ -11,7 +11,6 @@ import type {
   Provider,
   SessionSummary,
   SessionUsage,
-  UsageOwnCall,
   UsageStarted,
   UsageSubagent,
   UsageTurn,
@@ -145,10 +144,8 @@ export interface StepLine {
   units?: { done: number; total: number };
   passes: PassLine[];
   runs: RunLine[];
-  // The runs' costs and own together.
+  // The runs' costs together: the orchestrator's own are in the orchestrating.
   cost?: Money;
-  // The orchestrator's own model calls that worked for the step.
-  own?: Money;
   // A mock of the spec session, its cost is in the Plan line's amount.
   costInPlan?: boolean;
   // A step of the spec's planning (withPlanning): it ran in the spec session,
@@ -678,43 +675,6 @@ function stepAtStart(
   return undefined;
 }
 
-// stepOfCall is the step an own model call of the orchestrator at t worked
-// for: the one running then, the last begun of several.
-function stepOfCall(
-  c: Course,
-  steps: readonly StepLine[],
-  t: number,
-): StepLine | undefined {
-  let found: { line: StepLine; from: number } | undefined;
-  for (const line of steps) {
-    for (const sp of spansOf(c, line.step)) {
-      const from = Date.parse(sp.at);
-      if (contains(sp, t) && (!found || from > found.from))
-        found = { line, from };
-    }
-  }
-  return found?.line;
-}
-
-// stepAfter is the step that begins next after t, by until at the latest: the
-// call that reads a review and starts the fix belongs to the fix.
-function stepAfter(
-  c: Course,
-  steps: readonly StepLine[],
-  t: number,
-  until: number,
-): StepLine | undefined {
-  let found: { line: StepLine; from: number } | undefined;
-  for (const line of steps) {
-    for (const sp of spansOf(c, line.step)) {
-      const from = Date.parse(sp.at);
-      if (from > t && from <= until && (!found || from < found.from))
-        found = { line, from };
-    }
-  }
-  return found?.line;
-}
-
 // reviewLine is the code review a code-reviewer's run from..to overlaps. The
 // course begins the step at the Skill call inside the subagent, seconds after
 // the subagent's own start: the span containing that start misses it.
@@ -1217,10 +1177,6 @@ function checkFirst(steps: readonly CourseStep[]): CourseStep[] {
   );
 }
 
-// isOwners: the step is a decision of the owner's (a mock's review, the spec
-// approved), shown as one: no work is booked at it.
-const isOwners = (id: CourseStepId) => id === "mock_review" || id === "spec";
-
 const DECIDES: Record<Decision["kind"], CourseStepId> = {
   mock: "mock_review",
   plan: "plan",
@@ -1620,38 +1576,6 @@ export function runModel(
       line.runs.push(...followUps(spansOf(c, line.step), line, now));
   }
 
-  // The orchestrator's own calls, each at the step it worked for; one that
-  // fits none stays in the orchestrating. An earlier cycle's turn is in
-  // earlierCost whole, a call before the boundary is no step's of this cycle.
-  // The running turn's stand where they will once it has ended.
-  const worked = stepLines.filter((l) => !isOwners(l.step.id));
-  const book = (
-    calls: readonly UsageOwnCall[],
-    ended: number,
-    est: boolean,
-  ) => {
-    for (const call of calls) {
-      const t = Date.parse(call.at);
-      if (call.costUsd === undefined || Number.isNaN(t)) continue;
-      if (boundary !== undefined && t <= boundary) continue;
-      const line =
-        stepOfCall(c, worked, t) ??
-        breakdownAt(call.at) ??
-        stepAfter(c, worked, t, ended);
-      if (!line) continue;
-      line.own = sumCosts([
-        ...(line.own ? [line.own] : []),
-        est ? openCost(call.costUsd) : { usd: call.costUsd, atLeast: false },
-      ]);
-    }
-  };
-  for (const turn of usage?.turns ?? []) {
-    const ended = Date.parse(turn.endedAt);
-    if (boundary !== undefined && ended <= boundary) continue;
-    book(turn.own ?? [], ended, false);
-  }
-  book(usage?.open?.own ?? [], now, true);
-
   if (breakdown) {
     const spec = stepLines.findIndex((l) => l.step.id === "spec");
     stepLines.splice(spec + 1, 0, breakdown);
@@ -1660,14 +1584,9 @@ export function runModel(
   for (const line of stepLines) {
     line.runs.sort(compareAt);
     const cost = sumCosts(
-      [...line.runs.map((r) => r.cost), line.own].filter(
-        (m) => m !== undefined,
-      ),
+      line.runs.map((r) => r.cost).filter((m) => m !== undefined),
     );
     if (cost !== undefined) line.cost = cost;
-    // Its cost is the orchestrator's alone: the row names that model, not the
-    // step's (a review's, whose reviewer ran in the background).
-    if (line.own && line.runs.length === 0) line.model = session.model;
   }
 
   const total = totalMoney(usage);
@@ -1681,7 +1600,7 @@ export function runModel(
     const subtracted = [...stepCosts, ...(ear !== undefined ? [ear] : [])];
     const rest = buildCost.usd - subtracted.reduce((n, c) => n + c.usd, 0);
     orchestratingCost = {
-      // Every call at a step leaves the sums' rounding error, shown as $-0.00.
+      // All spent in runs leaves the sums' rounding error, shown as $-0.00.
       usd: Math.abs(rest) < 1e-9 ? 0 : rest,
       atLeast: buildCost.atLeast || subtracted.some((c) => c.atLeast),
       ...((buildCost.estimate || subtracted.some((c) => c.estimate)) && {
