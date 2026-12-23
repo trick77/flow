@@ -57,7 +57,9 @@ A host on a Claude credential the owner replaced since (credentials.md) is stopp
 report of a started session, which then
 starts it on the new one with resume; without that, each message would push the idle stop out and keep a session at
 the old account's limit. An open turn keeps the host, and so do scheduled work, background tasks and bash-mode runs,
-except when the last turn failed: then they go with it. The session's secrets stay. An interrupt, a reply or a setting does not restart the host.
+except when the provider refused that credential (limit, sign-in, billing) and has not answered since
+(`credentialFailed`): then they go with it. The session's secrets stay. An interrupt, a reply or a setting does not
+restart the host.
 
 **Janitor.** The sandbox is long-lived and fills its disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing

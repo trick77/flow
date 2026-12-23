@@ -546,6 +546,9 @@ type SessionState struct {
 	// CredentialStale: the running host was started with another Claude credential than the one flowd holds now for
 	// the session's mode, with Hello. It keeps the old one until it stops. False when flowd holds none.
 	CredentialStale bool `json:"credentialStale,omitempty"`
+	// CredentialFailed: with CredentialStale, the provider refused that credential (its account's limit, its sign-in
+	// or its billing) and has not answered the running host since. False when the log does not say.
+	CredentialFailed bool `json:"credentialFailed,omitempty"`
 }
 
 // SessionHistory heads an archived session's history file: what Flow's database holds of it and flowd does not know.

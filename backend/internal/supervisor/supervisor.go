@@ -144,6 +144,24 @@ type sessionLog struct {
 	// userRuns are the toolIds of the owner's bash-mode runs since the last host start that have no final
 	// tool.finished yet (still running, or detached); made on first use.
 	userRuns map[string]bool
+	// refused: the provider's last word to this host was that it refuses the credential. Only an answer of the
+	// provider ends it, not a turn that ended without one (interrupted, Claude Code gone).
+	refused bool
+}
+
+// credentialErrors are the SDK's assistant errors (SDKAssistantMessageError) that lie in the Claude credential or its
+// account and that the sidecar reports as a plain provider_error notice, the error in its params.
+var credentialErrors = []string{"account_on_hold", "verification_required", "billing_error"}
+
+// refusesCredential reports whether a notice says the provider refused the session's credential: its limit, its
+// sign-in or its account. Told from the notices, not from the ended turn's error code: that one stays an earlier
+// error's after the agent went on, and says nothing of the refusal when Claude Code exits or reports it as a status only.
+func refusesCredential(n event.Notice) bool {
+	switch n.Code {
+	case "rate_limited", "auth_required":
+		return true
+	}
+	return slices.Contains(credentialErrors, n.Params["error"])
 }
 
 // advance reads the log on from where the last read ended; callers hold l.mu. A host start (session.started,
@@ -160,9 +178,31 @@ func (l *sessionLog) advance() error {
 			}
 		case event.KindSessionStarted, event.KindSessionResumed:
 			clear(l.userRuns)
+			l.refused = false // the new host may run on another credential
+		case event.KindAssistantText, event.KindAssistantThinking:
+			// An answer to the main conversation. Claude Code words an API error as one too: a refusal's notice
+			// follows its text and sets refused again, another error's (overloaded) leaves it ended.
+			if e.ParentTool == "" {
+				l.refused = false
+			}
+		case event.KindNotice:
+			var p event.Notice
+			if json.Unmarshal(e.Data, &p) == nil && refusesCredential(p) {
+				l.refused = true
+			}
+		case event.KindTurnEnded:
+			var p event.TurnEnded
+			if json.Unmarshal(e.Data, &p) == nil && p.Outcome == event.TurnOutcomeCompleted {
+				l.refused = false
+			}
 		case event.KindToolStarted:
 			var p event.ToolStarted
-			if json.Unmarshal(e.Data, &p) == nil && p.Origin == event.ToolOriginUser {
+			ok := json.Unmarshal(e.Data, &p) == nil
+			// A subagent's call counts only between turns: within one it may stem from an answer before the refusal.
+			if ok && p.Origin != event.ToolOriginUser && (e.ParentTool == "" || e.Turn == "") {
+				l.refused = false
+			}
+			if ok && p.Origin == event.ToolOriginUser {
 				if l.userRuns == nil {
 					l.userRuns = map[string]bool{}
 				}
@@ -1482,16 +1522,23 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 		st.CredentialStale = s.credentialStale(id, sp.Session)
 		if h.UserRuns != nil {
 			st.UserRuns = *h.UserRuns
-			return st, nil
+			if !st.CredentialStale {
+				return st, nil
+			}
 		}
-		// A host from before does not count its runs: its log does, read on as below. Best effort: the host runs, so
-		// the state stands whatever the read says.
+		// The log says how the last turn failed, and counts the runs of a host from before, which does not itself: read
+		// on as below. Best effort: the host runs, so the state stands whatever the read says.
 		if l, err := s.logReader(id); err == nil {
 			l.mu.Lock()
-			if err := l.advance(); err != nil {
-				s.o.Log.Warn("counting a host's shell runs from its log", "session", id, "err", err)
+			err := l.advance()
+			if err != nil {
+				s.o.Log.Warn("reading a running host's log", "session", id, "err", err)
 			}
-			st.UserRuns = len(l.userRuns)
+			if h.UserRuns == nil {
+				st.UserRuns = len(l.userRuns)
+			}
+			// A log not read to its end does not say how the last turn ended.
+			st.CredentialFailed = st.CredentialStale && err == nil && l.refused
 			l.mu.Unlock()
 		}
 		return st, nil

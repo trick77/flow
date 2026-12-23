@@ -91,7 +91,8 @@ func TestRefreshCredential_currentKept(t *testing.T) {
 }
 
 // An open turn, by the row or by the host, background tasks, scheduled work and bash-mode runs keep the host on its
-// old credential; after a failed turn only the open turn does.
+// old credential, also after a turn that failed on something else; after one that failed on the credential only the
+// open turn does.
 func TestRefreshCredential_keeps(t *testing.T) {
 	one := 1
 	for _, tc := range []struct {
@@ -122,7 +123,7 @@ func TestRefreshCredential_keeps(t *testing.T) {
 		for _, failed := range []bool{false, true} {
 			name := tc.name
 			if failed {
-				name += " after a failed turn"
+				name += " after a turn failed on the credential"
 			}
 			t.Run(name, func(t *testing.T) {
 				r, _ := idleRig(t)
@@ -159,7 +160,7 @@ func TestRefreshCredential_onlyMessages(t *testing.T) {
 	}
 }
 
-// failedAPI reports every session's last turn as failed when failed is set.
+// failedAPI reports every session's last turn as failed, on its credential when failed is set.
 type failedAPI struct {
 	flowdproto.API
 	failed bool
@@ -167,9 +168,7 @@ type failedAPI struct {
 
 func (f failedAPI) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
 	st, err := f.API.Session(ctx, id)
-	if f.failed {
-		st.Status = event.SessionStatusFailed
-	}
+	st.Status, st.CredentialFailed = event.SessionStatusFailed, f.failed
 	return st, err
 }
 
