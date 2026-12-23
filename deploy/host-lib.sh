@@ -82,6 +82,9 @@ IMAGE_UNIT=flow-sandbox-image.service
 IMAGE_UNIT_FILE=/etc/systemd/system/$IMAGE_UNIT
 IMAGE_TIMER=flow-sandbox-image.timer
 IMAGE_TIMER_FILE=/etc/systemd/system/$IMAGE_TIMER
+# What the timer's build runs: root's copies of these scripts, which no pull changes.
+IMAGE_LIB=/usr/local/lib/flow
+IMAGE_LIB_FILES="sandbox-image.sh host-lib.sh"
 DROPIN=/etc/systemd/system/incus.service.d/flow-order.conf
 MANIFEST=$STATE_DIR/manifest
 BASELINE=$STATE_DIR/baseline
