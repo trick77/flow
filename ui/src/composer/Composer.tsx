@@ -613,7 +613,9 @@ export function Composer({
     if (slash.onKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      send(e.altKey);
+      // Held: the Enter that opened this view (the box takes the focus
+      // then) must not send the draft standing in it.
+      if (!e.repeat) send(e.altKey);
       return;
     }
     if (

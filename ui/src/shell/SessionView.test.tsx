@@ -568,6 +568,37 @@ describe("SessionView", () => {
       expect(screen.getByText("Run")).not.toBeVisible();
     });
 
+    it("puts the focus in the composer when it shows and on the way to the conversation", async () => {
+      const s = lead({ steps }, "factory-focus");
+      const tree = (hidden: boolean) => (
+        <SessionView
+          session={s}
+          sessions={[s]}
+          projectName="flow"
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+          hidden={hidden}
+        />
+      );
+      const { rerender } = render(tree(false));
+      await screen.findByText("Run");
+      const box = screen.getByLabelText(
+        resources.en.composer.orchestratorPlaceholder,
+      );
+      expect(box).toHaveFocus();
+      // To the conversation: the composer. Back: the switch keeps it.
+      viewTab("Conversation").focus();
+      fireEvent.click(viewTab("Conversation"));
+      expect(box).toHaveFocus();
+      viewTab("Factory").focus();
+      fireEvent.click(viewTab("Factory"));
+      expect(viewTab("Factory")).toHaveFocus();
+      // Under a page and back.
+      rerender(tree(true));
+      rerender(tree(false));
+      expect(box).toHaveFocus();
+    });
+
     it("asks for an answer once all is through and the last reply asks, not while its tasks run", async () => {
       const through = [{ id: "merge", state: "done", round: 1 } as const];
       const asks = (backgroundTasks: number) =>

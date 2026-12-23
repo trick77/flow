@@ -61,6 +61,7 @@ import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
 import { SpecChip, SpecShelf } from "./SpecShelf";
+import { useComposerBox, useComposerFocus } from "./useComposerFocus";
 import { useShiftTabToggle } from "./useShiftTabToggle";
 import { WhoDoes } from "./WhoDoes";
 import type { BuildWay } from "../course/BuildChoice";
@@ -239,7 +240,7 @@ export function NewSession({
     clear(ATTACH_SLOT);
     attach.remove(id);
   };
-  const textarea = useRef<HTMLTextAreaElement>(null);
+  const [textarea, boxRef, boxed] = useComposerBox();
   const drop = useAttachDrop(textarea, !busy, addFiles);
   const attachPicker = useAttachPicker(addFiles);
   // The setup last sent with draftId: the server knows a start by its client
@@ -299,7 +300,10 @@ export function NewSession({
   }
   useEffect(() => {
     if (picks > 0) textarea.current?.focus({ preventScroll: true });
-  }, [picks]);
+  }, [picks, textarea]);
+  // Each time it shows, too. The box comes only with a project and the
+  // catalog: the focus waits for it.
+  useComposerFocus(textarea, hidden || !boxed ? undefined : "shown");
   // The form's failures go with it.
   useOwnedSlots(START_SLOT, ATTACH_SLOT);
 
@@ -721,7 +725,9 @@ export function NewSession({
     if (slash.onKeyDown(e)) return;
     if (e.key === "Enter" && !e.shiftKey && !isComposingKey(e)) {
       e.preventDefault();
-      start();
+      // Held: the Enter that opened this view (the box takes the focus
+      // then) must not start the draft standing in it.
+      if (!e.repeat) start();
       return;
     }
     if (
@@ -922,7 +928,7 @@ export function NewSession({
             {placeholder}
           </label>
           <textarea
-            ref={textarea}
+            ref={boxRef}
             id={inputId}
             rows={2}
             // A sent start empties the field but keeps it read-only: no
