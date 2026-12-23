@@ -43,6 +43,11 @@ func (a *API) ListSessions(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
+	if q.Get("course") == "false" {
+		for i := range out.Items {
+			out.Items[i].Course = nil
+		}
+	}
 	httpapi.WriteReader(w, r, out)
 }
 

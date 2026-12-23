@@ -925,6 +925,13 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     }
     return n;
   }, [sessions, hidden]);
+  const lastActivity = useMemo(() => {
+    const at: Record<string, string> = {};
+    for (const s of sessions)
+      if (s.lastActivityAt > (at[s.projectId] ?? ""))
+        at[s.projectId] = s.lastActivityAt;
+    return at;
+  }, [sessions]);
   const appClass = [
     "app",
     rail && !narrow ? "rail" : "",
@@ -1038,6 +1045,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               <ProjectsPage
                 projects={projects}
                 openSessions={openSessions}
+                lastActivity={lastActivity}
                 loaded={loaded}
                 error={projectsError ?? error}
                 onEvent={apply}
@@ -1079,6 +1087,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                 initialQuery={archivedOpen.query}
                 focusId={archivedOpen.id}
                 projects={projects}
+                schedules={sched.schedules}
                 rev={removedRev + flushedRev}
                 onBack={back}
               />

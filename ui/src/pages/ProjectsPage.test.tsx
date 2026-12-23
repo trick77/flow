@@ -147,6 +147,10 @@ const failedSetup: ProjectSetup = {
   ],
 };
 
+// edit opens a card's settings.
+const edit = (name = "apps") =>
+  fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
+
 function renderPage(projects: Project[], sandbox?: Sandbox) {
   const events: Answer[] = [];
   const onBack = vi.fn();
@@ -259,11 +263,34 @@ describe("ProjectsPage", () => {
     ).toBeNull();
   });
 
+  it("says how a project stands", () => {
+    render(
+      <ProjectsPage
+        projects={[project({ repos: project().repos.slice(0, 1) })]}
+        openSessions={{ p1: 3 }}
+        lastActivity={{ p1: "2026-12-20T10:00:00Z" }}
+        loaded
+        error={null}
+        onEvent={() => {}}
+      />,
+    );
+    const apps = within(screen.getByRole("article", { name: "apps" }));
+    expect(apps.getByText("trick77/toolkit")).toBeInTheDocument();
+    expect(apps.getByText(en.openCount).nextSibling).toHaveTextContent("3");
+    expect(
+      apps.getByText(en.lastActivity).nextSibling?.firstChild,
+    ).toHaveAttribute("datetime", "2026-12-20T10:00:00Z");
+  });
+
   it("lists projects with their repositories", () => {
     const { onBack } = renderPage([project()]);
     expect(screen.getByRole("heading", { name: en.title })).toBeInTheDocument();
     const apps = screen.getByRole("article", { name: "apps" });
     expect(within(apps).getByText("2 repositories")).toBeInTheDocument();
+    // The settings are behind Edit.
+    expect(within(apps).queryByText("trick77/toolkit")).toBeNull();
+    expect(within(apps).queryByRole("button", { name: en.delete })).toBeNull();
+    edit();
     expect(within(apps).getByText("trick77/toolkit")).toBeInTheDocument();
     // A done setup says nothing.
     expect(within(apps).queryByRole("status")).toBeNull();
@@ -326,6 +353,7 @@ describe("ProjectsPage", () => {
         scratch,
       ]);
       expect(cards()).toEqual(["alpha", "gamma", "beta"]);
+      edit("beta");
       await act(async () => {
         fireEvent.click(
           screen.getByRole("button", { name: "Edit the repositories of beta" }),
@@ -387,6 +415,7 @@ describe("ProjectsPage", () => {
       ],
     );
     const { events } = renderPage([project()]);
+    edit();
     fireEvent.click(screen.getByRole("button", { name: en.delete }));
     expect(screen.getByRole("alertdialog")).toHaveTextContent("Delete apps?");
     // The network rule the project asked for first goes with it.
@@ -407,6 +436,7 @@ describe("ProjectsPage", () => {
     const editor = () =>
       screen.getByRole("group", { name: "Repositories in apps" });
     const openEditor = async () => {
+      edit();
       await act(async () => {
         fireEvent.click(
           screen.getByRole("button", { name: "Edit the repositories of apps" }),
@@ -559,6 +589,7 @@ describe("ProjectsPage", () => {
     const renamed = project({ name: "tools", kind: "standard" });
     const calls = serve([json(200, renamed)]);
     const { events } = renderPage([project({ kind: "standard" })]);
+    edit();
     fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
     const input = screen.getByRole("textbox", { name: "New name of apps" });
     fireEvent.change(input, { target: { value: "  tools " } });
@@ -589,6 +620,7 @@ describe("ProjectsPage", () => {
     await act(async () => {
       events = renderPage([project()]).events;
     });
+    await act(async () => edit());
     await act(async () => {
       fireEvent.change(select(), { target: { value: "opus" } });
     });
@@ -638,6 +670,7 @@ describe("ProjectsPage", () => {
     it("ticks the servers active in the project", async () => {
       mcpServers = [server("m1", "github"), server("m2", "docs")];
       renderPage([project({ mcpServerIds: ["m2"] })]);
+      edit();
       await screen.findByRole("group", { name: "MCP servers in apps" });
       expect(box("github")).not.toBeChecked();
       expect(box("docs")).toBeChecked();
@@ -648,6 +681,7 @@ describe("ProjectsPage", () => {
 
     it("points to Settings when none is defined", async () => {
       renderPage([project()]);
+      edit();
       expect(
         await screen.findByText(resources.en.mcp.projectEmpty),
       ).toBeInTheDocument();
@@ -657,6 +691,7 @@ describe("ProjectsPage", () => {
       mcpServers = [server("m1", "github"), server("m2", "docs")];
       const calls = serve([json(204), json(204)]);
       renderPage([project({ mcpServerIds: ["m2"] })]);
+      edit();
       await screen.findByRole("group", { name: "MCP servers in apps" });
       await act(async () => {
         fireEvent.click(box("github"));
@@ -679,6 +714,7 @@ describe("ProjectsPage", () => {
       const pending: ((r: Response) => void)[] = [];
       const calls = serve([], [], pending);
       renderPage([project()]);
+      edit();
       await screen.findByRole("group", { name: "MCP servers in apps" });
       await act(async () => {
         fireEvent.click(box("github"));
@@ -702,6 +738,7 @@ describe("ProjectsPage", () => {
       mcpServers = [server("m1", "github")];
       serve([json(503, { code: "sandbox_unavailable" })]);
       renderPage([project()]);
+      edit();
       await screen.findByRole("group", { name: "MCP servers in apps" });
       await act(async () => {
         fireEvent.click(box("github"));

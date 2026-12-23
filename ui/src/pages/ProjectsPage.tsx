@@ -36,6 +36,7 @@ import { formatDate, formatNumber, LOCALE } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";
+import { RelativeTime } from "../sidebar/RelativeTime";
 import { isScratch } from "../sidebar/scratch";
 import type { Answer } from "../sidebar/useSessions";
 import { AddProject, useGitHubSource } from "./AddProject";
@@ -61,6 +62,7 @@ import { SetupLog } from "./SetupLog";
 export function ProjectsPage({
   projects,
   openSessions = {},
+  lastActivity = {},
   loaded,
   error,
   onEvent,
@@ -70,6 +72,8 @@ export function ProjectsPage({
   projects: Project[];
   // openSessions counts the sessions not archived per project id.
   openSessions?: Record<string, number>;
+  // lastActivity is when one of them was last active, per project id.
+  lastActivity?: Record<string, string>;
   loaded: boolean;
   error: ErrorCode | null;
   onEvent: (e: Answer) => void;
@@ -89,6 +93,7 @@ export function ProjectsPage({
       key={p.id}
       project={p}
       open={openSessions[p.id] ?? 0}
+      activeAt={lastActivity[p.id]}
       onEvent={onEvent}
       sandbox={sandbox}
       mcpServers={mcpServers}
@@ -251,15 +256,16 @@ function ColorPicker({
   );
 }
 
-// ProjectCard is one project: its repositories, its setup state and what can
-// be done with it now. Delete asks first. The name is renamed in place, the
-// repositories edited in place, the default model and the badge colour
-// picked in the facts. A failed setup shows which repositories failed, their
+// ProjectCard is one project: how it stands (open sessions, flaky tests, what
+// runs of it), its setup state, and behind Edit what is set once: the name,
+// the repositories, the default model, the badge colour, the MCP servers and
+// Delete, which asks first. A failed setup shows which repositories failed, their
 // setup log and a retry; a running one its setup log as it grows and, while
 // the sandbox works on one of its repositories, the step it runs.
 function ProjectCard({
   project,
   open,
+  activeAt,
   onEvent,
   sandbox,
   mcpServers,
@@ -267,6 +273,7 @@ function ProjectCard({
 }: {
   project: Project;
   open: number;
+  activeAt?: string;
   onEvent: (e: Answer) => void;
   sandbox?: Sandbox;
   mcpServers: McpListed;
@@ -302,6 +309,13 @@ function ProjectCard({
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
   const [editingRepos, setEditingRepos] = useState(false);
+  // editing: the card shows its settings, else how the project stands.
+  const [editing, setEditing] = useState(false);
+  const toggleEdit = () => {
+    setEditing((e) => !e);
+    setRenaming(false);
+    setEditingRepos(false);
+  };
   // The step the sandbox runs for this project (another project may hold
   // the same repository): a checkout runs while no repository's setup is
   // running yet, so the setup state does not gate it.
@@ -467,13 +481,15 @@ function ProjectCard({
           <div className="repo">
             {project.repos.length === 0
               ? "\u{a0}"
-              : t("repoCount", {
-                  count: project.repos.length,
-                  n: formatNumber(project.repos.length),
-                })}
+              : project.repos.length === 1
+                ? project.repos[0].fullName
+                : t("repoCount", {
+                    count: project.repos.length,
+                    n: formatNumber(project.repos.length),
+                  })}
           </div>
         </div>
-        {!renaming && (
+        {editing && !renaming && (
           <button
             type="button"
             className="btn sm ghost"
@@ -495,7 +511,7 @@ function ProjectCard({
           </span>
         )}
       </div>
-      {renaming && (
+      {editing && renaming && (
         <RenameForm
           project={project}
           onDone={(p, was) => {
@@ -511,60 +527,77 @@ function ProjectCard({
           }}
         />
       )}
-      {editingRepos ? (
-        <RepoEditor
-          project={project}
-          onEvent={onEvent}
-          onDone={() => setEditingRepos(false)}
-        />
-      ) : (
-        <div className="prepos-row">
-          {project.repos.length === 0 ? (
-            <p className="prepos prepos-empty">{t("reposEmpty")}</p>
+      {editing && (
+        <>
+          {editingRepos ? (
+            <RepoEditor
+              project={project}
+              onEvent={onEvent}
+              onDone={() => setEditingRepos(false)}
+            />
           ) : (
-            <ul
-              className="prepos"
-              aria-label={t("reposIn", { name: project.name })}
-            >
-              {project.repos.map((r) => (
-                <li key={r.id} className="chip">
-                  <Icon name="repo" />
-                  <span className="mono">{r.fullName}</span>
-                </li>
-              ))}
-            </ul>
+            <div className="prepos-row">
+              {project.repos.length === 0 ? (
+                <p className="prepos prepos-empty">{t("reposEmpty")}</p>
+              ) : (
+                <ul
+                  className="prepos"
+                  aria-label={t("reposIn", { name: project.name })}
+                >
+                  {project.repos.map((r) => (
+                    <li key={r.id} className="chip">
+                      <Icon name="repo" />
+                      <span className="mono">{r.fullName}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                className="btn sm ghost"
+                aria-label={t("reposEdit", { name: project.name })}
+                title={t("reposEdit", { name: project.name })}
+                onClick={() => setEditingRepos(true)}
+              >
+                <Icon name="edit" />
+              </button>
+            </div>
           )}
-          <button
-            type="button"
-            className="btn sm ghost"
-            aria-label={t("reposEdit", { name: project.name })}
-            title={t("reposEdit", { name: project.name })}
-            onClick={() => setEditingRepos(true)}
-          >
-            <Icon name="edit" />
-          </button>
-        </div>
+          <dl>
+            <dt>{t("created")}</dt>
+            <dd>{formatDate(new Date(project.createdAt))}</dd>
+            <dt>{t("defaultModel")}</dt>
+            <dd className="pcard-model">
+              <DefaultModelSelect
+                aria-label={t("defaultModelLabel", { name: project.name })}
+                noneLabel={t("defaultModelNone")}
+                value={wantedModel ?? project.defaultModel}
+                onChange={chooseModel}
+              />
+            </dd>
+            <dt>{t("colorLabel")}</dt>
+            <dd className="pcard-color">
+              <ColorPicker
+                project={project}
+                value={shownColor}
+                onChange={chooseColor}
+              />
+            </dd>
+          </dl>
+          <ProjectMcpServers project={project} listed={mcpServers} />
+        </>
       )}
       <dl>
-        <dt>{t("created")}</dt>
-        <dd>{formatDate(new Date(project.createdAt))}</dd>
-        <dt>{t("defaultModel")}</dt>
-        <dd className="pcard-model">
-          <DefaultModelSelect
-            aria-label={t("defaultModelLabel", { name: project.name })}
-            noneLabel={t("defaultModelNone")}
-            value={wantedModel ?? project.defaultModel}
-            onChange={chooseModel}
-          />
-        </dd>
-        <dt>{t("colorLabel")}</dt>
-        <dd className="pcard-color">
-          <ColorPicker
-            project={project}
-            value={shownColor}
-            onChange={chooseColor}
-          />
-        </dd>
+        <dt>{t("openCount")}</dt>
+        <dd>{formatNumber(open)}</dd>
+        {activeAt !== undefined && (
+          <>
+            <dt>{t("lastActivity")}</dt>
+            <dd>
+              <RelativeTime at={activeAt} />
+            </dd>
+          </>
+        )}
         <dt>{t("flaky")}</dt>
         <dd className="pcard-flaky">
           <FlakyValue
@@ -582,7 +615,6 @@ function ProjectCard({
           name={project.name}
         />
       )}
-      <ProjectMcpServers project={project} listed={mcpServers} />
       <ProjectDeploys projectId={project.id} deploys={deploys} />
 
       {setupFailed && (
@@ -643,12 +675,26 @@ function ProjectCard({
           <button
             type="button"
             className="btn sm ghost"
-            disabled={sending}
-            onClick={() => setConfirm(true)}
+            aria-expanded={editing}
+            aria-label={t(editing ? "editDoneOf" : "editOf", {
+              name: project.name,
+            })}
+            onClick={toggleEdit}
           >
-            <Icon name="trash" />
-            {t("delete")}
+            <Icon name={editing ? "check" : "edit"} />
+            {t(editing ? "editDone" : "edit")}
           </button>
+          {editing && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={sending}
+              onClick={() => setConfirm(true)}
+            >
+              <Icon name="trash" />
+              {t("delete")}
+            </button>
+          )}
         </div>
       )}
     </article>

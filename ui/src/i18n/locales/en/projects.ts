@@ -139,6 +139,13 @@ export const projects = {
   // While a setup runs the log follows it; a failed read is tried again.
   setupLogNewerFailed: "Newer lines could not be read.",
   delete: "Delete",
+  // The card's settings, folded away: it shows how the project stands.
+  edit: "Edit",
+  editOf: "Edit {{name}}",
+  editDone: "Done",
+  editDoneOf: "Done editing {{name}}",
+  openCount: "Open sessions",
+  lastActivity: "Last activity",
   // Renaming from the card's header.
   rename: "Rename {{name}}",
   renameLabel: "New name of {{name}}",
@@ -165,6 +172,15 @@ export const projects = {
   archivedFilter: "Filter by title, project, branch or recap",
   archivedFilterLabel: "Filter archived sessions",
   archivedShown: "{{shown}} of {{n}}",
+  // Whose sessions the list holds: started by the owner, or by a schedule or
+  // a signal.
+  archivedOrigin: "Started by",
+  archivedOwn: "Own",
+  archivedAuto: "Automatic",
+  archivedAll: "All",
+  // A schedule's sessions that follow each other, folded into one row.
+  archivedRuns_one: "{{n}} session",
+  archivedRuns_other: "{{n}} sessions",
   archivedNoMatch: "No archived session matches.",
   archivedMore: "More",
   archivedLess: "Less",

@@ -273,7 +273,7 @@
       "get": {
         "tags": ["sessions"], "operationId": "listSessions", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
         "summary": "Sessions", "description": "Everything the sidebar shows, archived sessions left out; with archived=true only the archived ones, without those another session started (parentId).",
-        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions no other session started, instead of the sidebar's.", "schema": { "type": "boolean" } }],
+        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }, { "name": "archived", "in": "query", "required": false, "description": "Only archived sessions no other session started, instead of the sidebar's.", "schema": { "type": "boolean" } }, { "name": "course", "in": "query", "required": false, "description": "false leaves every session's course out: two thirds of the archive's answer, for a list that shows none.", "schema": { "type": "boolean" } }],
         "responses": { "200": { "description": "The sessions.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionList" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       },
       "post": {
