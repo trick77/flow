@@ -30,8 +30,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
-  padding-left: max(16px, env(safe-area-inset-left, 0px));
-  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-left: max(var(--page-x), env(safe-area-inset-left, 0px));
+  padding-right: max(var(--page-x), env(safe-area-inset-right, 0px));
 }
 .page-in {
   max-width: 920px;
