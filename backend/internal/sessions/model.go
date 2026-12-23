@@ -102,6 +102,8 @@ type Session struct {
 	SettledAt *time.Time
 	// UnsettledAt is when the owner last brought the session back or pinned it.
 	UnsettledAt *time.Time
+	// ReopenedAt is when the owner last took the session back from where it was set aside.
+	ReopenedAt *time.Time
 	// ClientID is the clientId of the message the session was created with ("" without one): a repeated create with
 	// it answers this session.
 	ClientID string

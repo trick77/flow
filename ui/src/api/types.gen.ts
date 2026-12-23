@@ -1352,6 +1352,8 @@ export interface SessionSummary {
    * main list, not archived. A session another one started cannot be.
    */
   settled?: boolean;
+  /** When the owner last took the session back from where it was set aside. Absent: never. */
+  reopenedAt?: string;
   /** The session's host has prompts scheduled to run later: its last schedule.updated had items. */
   scheduled?: boolean;
   /** The schedule that started the session. Absent: none did, or that schedule or its run is gone. */

@@ -22,7 +22,7 @@ var _ Store = SQL{}
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, owner_ask_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, queued_ids, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
-	pinned, settled_at, unsettled_at, client_id, schedule_target_id, signal_target_id, owner_wrote, created_at, updated_at,
+	pinned, settled_at, unsettled_at, reopened_at, client_id, schedule_target_id, signal_target_id, owner_wrote, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
 	(SELECT t.id FROM signal_targets t WHERE t.id = sessions.signal_target_id),
 	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
@@ -30,14 +30,14 @@ const cols = `id, project_id, parent_id, name, title, title_source, title_pendin
 
 func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	var s Session
-	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, clientID, target, signalTarget,
+	var parent, worksIn, recapAt, recapPending, turn, archived, ended, settled, unsettled, reopened, clientID, target, signalTarget,
 		schedule, signal, specApproved, specID, builtBy, revisionOf, revisionSent, queued sql.NullString
 	var statusAt, activity, created, updated string
 	err := sc.Scan(&s.ID, &s.ProjectID, &parent, &s.Name, &s.Title, &s.TitleSource, &s.TitlePending, &s.Provider, &s.ClaudeAuth,
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
 		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.OwnerAskSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &clientID, &target, &signalTarget, &s.OwnerWrote, &created, &updated, &schedule, &signal,
+		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &reopened, &clientID, &target, &signalTarget, &s.OwnerWrote, &created, &updated, &schedule, &signal,
 		&builtBy)
 	if queued.Valid && json.Unmarshal([]byte(queued.String), &s.QueuedIDs) != nil {
 		s.QueuedIDs = nil // not known: read from the log again
@@ -72,6 +72,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 	s.RecapPendingAt = store.ParseNull(recapPending)
 	s.TurnStartedAt, s.ArchivedAt, s.EndedAt = store.ParseNull(turn), store.ParseNull(archived), store.ParseNull(ended)
 	s.SettledAt, s.UnsettledAt = store.ParseNull(settled), store.ParseNull(unsettled)
+	s.ReopenedAt = store.ParseNull(reopened)
 	s.StatusAt, s.LastActivityAt = store.Parse(statusAt), store.Parse(activity)
 	s.CreatedAt, s.UpdatedAt = store.Parse(created), store.Parse(updated)
 	return s, err
@@ -340,11 +341,13 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	if p.Title != "" {
 		q, args = q+`, title = ?, title_source = 'owner', title_pending = 0`, append(args, p.Title)
 	}
-	// Pinning and setting aside exclude each other; last_activity_at stays, as for the title.
+	// Pinning and setting aside exclude each other; last_activity_at stays, as for the title. SET reads the row as it
+	// was: only one set aside is taken back.
+	const reopened = `, reopened_at = CASE WHEN settled_at IS NOT NULL THEN ? ELSE reopened_at END`
 	switch {
 	case p.Pinned == nil:
 	case *p.Pinned:
-		q, args = q+`, pinned = 1, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
+		q, args = q+`, pinned = 1, settled_at = NULL, unsettled_at = ?`+reopened, append(args, args[0], args[0])
 	default:
 		q, args = q+`, pinned = 0, unsettled_at = ?`, append(args, args[0])
 	}
@@ -359,7 +362,7 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 			AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
 				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))`
 	default:
-		q, args = q+`, settled_at = NULL, unsettled_at = ?`, append(args, args[0])
+		q, args = q+`, settled_at = NULL, unsettled_at = ?`+reopened, append(args, args[0], args[0])
 	}
 	res, err := s.DB.ExecContext(ctx, q+where, append(args, id)...)
 	if err == nil && p.Settled != nil && *p.Settled {

@@ -72,10 +72,14 @@ func TestUpdateSession_flags(t *testing.T) {
 		body             string
 		pinned, settled  bool
 		unsettledWritten bool
+		reopened         bool // only one that was set aside is taken back
 	}{
-		{`{"pinned":true}`, true, false, true},
-		{`{"settled":true}`, false, true, false},
-		{`{"settled":false}`, false, false, true},
+		{`{"pinned":true}`, true, false, true, false},
+		{`{"settled":true}`, false, true, false, false},
+		{`{"settled":false}`, false, false, true, true},
+		{`{"settled":false}`, false, false, true, false},
+		{`{"settled":true}`, false, true, false, false},
+		{`{"pinned":true}`, true, false, true, true},
 	} {
 		before, _ := r.svc.Store.Get(t.Context(), id)
 		time.Sleep(2 * time.Millisecond) // a later unsettled_at than the last write
@@ -93,6 +97,10 @@ func TestUpdateSession_flags(t *testing.T) {
 		moved := se.UnsettledAt != nil && (before.UnsettledAt == nil || se.UnsettledAt.After(*before.UnsettledAt))
 		if moved != c.unsettledWritten {
 			t.Errorf("%s: unsettled_at %v -> %v", c.body, before.UnsettledAt, se.UnsettledAt)
+		}
+		back := se.ReopenedAt != nil && (before.ReopenedAt == nil || se.ReopenedAt.After(*before.ReopenedAt))
+		if back != c.reopened || (s.Summary.ReopenedAt == nil) != (se.ReopenedAt == nil) {
+			t.Errorf("%s: reopened_at %v -> %v, answer %v", c.body, before.ReopenedAt, se.ReopenedAt, s.Summary.ReopenedAt)
 		}
 		if !se.LastActivityAt.Equal(before.LastActivityAt) {
 			t.Errorf("%s: last activity moved", c.body)
