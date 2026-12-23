@@ -50,6 +50,7 @@ import type {
   Thinking,
   TimelineItem,
 } from "./fold";
+import { Icon } from "../shell/Icon";
 import { Moved } from "./Moved";
 import { PermissionCard } from "./PermissionCard";
 import { plainItems } from "./plain";
@@ -246,6 +247,13 @@ export function atBottom(el: HTMLElement): boolean {
   return el.scrollHeight - el.scrollTop - el.clientHeight <= BOTTOM_PX;
 }
 
+// Further than this from the end, the jump button shows.
+const JUMP_PX = 48;
+
+function nearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight <= JUMP_PX;
+}
+
 // quoted: a value as a quoted CSS attribute selector string.
 function quoted(value: string): string {
   return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -394,13 +402,21 @@ function useFollow(
   // A rest asked for while the view had no layout (hidden under a page).
   const pending = useRef(false);
   const lastTop = useRef(0);
+  // The view stands away from the end: the jump button shows. Never without
+  // layout (hidden under a page).
+  const [away, setAway] = useState(false);
+  const mark = useCallback(() => {
+    const el = scroller.current;
+    if (el) setAway(el.clientHeight !== 0 && !nearBottom(el));
+  }, []);
 
   const follow = useCallback(() => {
     const el = scroller.current;
     if (!el) return;
     if (stick.current) el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
-  }, []);
+    mark();
+  }, [mark]);
   // pin follows again from the bottom, whatever input came before.
   const pin = useCallback(() => {
     stick.current = true;
@@ -409,36 +425,46 @@ function useFollow(
     pending.current = false;
     follow();
   }, [follow]);
+  // jump is the owner's own way to the end (the arrow): as a scroll of
+  // theirs, it lets go of a resting card for good.
+  const jump = useCallback(() => {
+    untouched.current = false;
+    pin();
+  }, [pin]);
   // rest puts a card's start at the view's top, but never below the end: a
   // card that fits leaves the view at the bottom and keeps following.
-  const rest = useCallback((el: HTMLElement, entry: WaitingEntry) => {
-    const sc = scroller.current;
-    if (!sc) return;
-    // No layout (hidden under a page): rest once the view shows again.
-    if (sc.clientHeight === 0) {
-      pending.current = true;
-      return;
-    }
-    const top =
-      el.getBoundingClientRect().top -
-      sc.getBoundingClientRect().top +
-      sc.scrollTop;
-    const max = sc.scrollHeight - sc.clientHeight;
-    const target = Math.min(Math.max(0, top - CARD_TOP_PX), max);
-    sc.scrollTop = target;
-    lastTop.current = sc.scrollTop;
-    pending.current = false;
-    untouched.current = true;
-    if (Math.abs(max - target) > BOTTOM_PX) {
-      stick.current = false;
-      held.current = true;
-      heldCardRef.current = entry;
-    } else {
-      stick.current = true;
-      held.current = false;
-      heldCardRef.current = undefined;
-    }
-  }, []);
+  const rest = useCallback(
+    (el: HTMLElement, entry: WaitingEntry) => {
+      const sc = scroller.current;
+      if (!sc) return;
+      // No layout (hidden under a page): rest once the view shows again.
+      if (sc.clientHeight === 0) {
+        pending.current = true;
+        return;
+      }
+      const top =
+        el.getBoundingClientRect().top -
+        sc.getBoundingClientRect().top +
+        sc.scrollTop;
+      const max = sc.scrollHeight - sc.clientHeight;
+      const target = Math.min(Math.max(0, top - CARD_TOP_PX), max);
+      sc.scrollTop = target;
+      lastTop.current = sc.scrollTop;
+      mark();
+      pending.current = false;
+      untouched.current = true;
+      if (Math.abs(max - target) > BOTTOM_PX) {
+        stick.current = false;
+        held.current = true;
+        heldCardRef.current = entry;
+      } else {
+        stick.current = true;
+        held.current = false;
+        heldCardRef.current = undefined;
+      }
+    },
+    [mark],
+  );
   // restore applies a rest asked for without layout once there is one: the
   // first waiting card's start (or the end when no card waits).
   const restore = useCallback(() => {
@@ -454,23 +480,27 @@ function useFollow(
   // show puts a row the owner asked for at the view's top and leaves the view
   // there, as their own scroll would: nothing holds it, it follows again only
   // from the bottom. False without layout (hidden under a page).
-  const show = useCallback((el: HTMLElement): boolean => {
-    const sc = scroller.current;
-    if (!sc || sc.clientHeight === 0) return false;
-    const top =
-      el.getBoundingClientRect().top -
-      sc.getBoundingClientRect().top +
-      sc.scrollTop;
-    const max = sc.scrollHeight - sc.clientHeight;
-    sc.scrollTop = Math.min(Math.max(0, top - CARD_TOP_PX), max);
-    lastTop.current = sc.scrollTop;
-    stick.current = atBottom(sc);
-    held.current = false;
-    heldCardRef.current = undefined;
-    untouched.current = false;
-    pending.current = false;
-    return true;
-  }, []);
+  const show = useCallback(
+    (el: HTMLElement): boolean => {
+      const sc = scroller.current;
+      if (!sc || sc.clientHeight === 0) return false;
+      const top =
+        el.getBoundingClientRect().top -
+        sc.getBoundingClientRect().top +
+        sc.scrollTop;
+      const max = sc.scrollHeight - sc.clientHeight;
+      sc.scrollTop = Math.min(Math.max(0, top - CARD_TOP_PX), max);
+      lastTop.current = sc.scrollTop;
+      mark();
+      stick.current = atBottom(sc);
+      held.current = false;
+      heldCardRef.current = undefined;
+      untouched.current = false;
+      pending.current = false;
+      return true;
+    },
+    [mark],
+  );
   const following = useCallback(() => stick.current, []);
   const heldCard = useCallback(() => heldCardRef.current, []);
   const untouchedSinceRest = useCallback(() => untouched.current, []);
@@ -511,20 +541,24 @@ function useFollow(
     return () => ro.disconnect();
   }, [follow, hasDock, restore, evaluate]);
 
-  const onScroll = useCallback((e: UIEvent<HTMLDivElement>) => {
-    const el = e.currentTarget;
-    // The event of a scroll made just before a page hid the view: without
-    // layout every place is the bottom.
-    if (el.clientHeight === 0) return;
-    if (atBottom(el)) {
-      stick.current = true;
-      held.current = false;
-      heldCardRef.current = undefined;
-    } else if (el.scrollTop < lastTop.current) {
-      stick.current = false;
-    }
-    lastTop.current = el.scrollTop;
-  }, []);
+  const onScroll = useCallback(
+    (e: UIEvent<HTMLDivElement>) => {
+      const el = e.currentTarget;
+      // The event of a scroll made just before a page hid the view: without
+      // layout every place is the bottom.
+      if (el.clientHeight === 0) return;
+      if (atBottom(el)) {
+        stick.current = true;
+        held.current = false;
+        heldCardRef.current = undefined;
+      } else if (el.scrollTop < lastTop.current) {
+        stick.current = false;
+      }
+      lastTop.current = el.scrollTop;
+      mark();
+    },
+    [mark],
+  );
 
   const onClickCapture = useCallback((e: MouseEvent<HTMLDivElement>) => {
     const target = e.target as Element;
@@ -644,16 +678,22 @@ function useFollow(
 
   // keepFromEnd puts the view this far above the content's end, following
   // nothing: an owner's place kept across a swap of what the view shows.
-  const keepFromEnd = useCallback((fromEnd: number) => {
-    const el = scroller.current;
-    if (!el) return;
-    el.scrollTop = el.scrollHeight - fromEnd;
-    lastTop.current = el.scrollTop;
-  }, []);
+  const keepFromEnd = useCallback(
+    (fromEnd: number) => {
+      const el = scroller.current;
+      if (!el) return;
+      el.scrollTop = el.scrollHeight - fromEnd;
+      lastTop.current = el.scrollTop;
+      mark();
+    },
+    [mark],
+  );
   return {
     scroller,
     content,
     dock,
+    away,
+    jump,
     pin,
     rest,
     show,
@@ -780,6 +820,8 @@ export function Timeline({
     scroller,
     content,
     dock: dockRef,
+    away,
+    jump,
     pin,
     rest,
     show,
@@ -1229,6 +1271,23 @@ export function Timeline({
     frame = requestAnimationFrame(step);
     return () => cancelAnimationFrame(frame);
   }, [askReady, askKey, askN, content, show]);
+  // Away from the end, an arrow leads back there: above the composer, in the
+  // dock when the timeline holds one, else at the scroller's lower edge.
+  const arrow = visible && away && (
+    <div className="tl-jump-at">
+      <button
+        type="button"
+        className="tl-jump"
+        aria-label={t("jumpToLatest")}
+        title={t("jumpToLatest")}
+        // The focus stays where it is: in the composer, as a rule.
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={jump}
+      >
+        <Icon name="arrowDown" />
+      </button>
+    </div>
+  );
   return (
     <div
       className={`timeline${visible ? "" : " timeline-pending"}`}
@@ -1277,10 +1336,13 @@ export function Timeline({
       <div className="sr" role="status" aria-live="polite">
         {next.moved && state && t(`workState.${state}`)}
       </div>
-      {dock != null && (
+      {dock != null ? (
         <div className="dock" ref={dockRef}>
+          {arrow}
           {dock}
         </div>
+      ) : (
+        arrow
       )}
     </div>
   );

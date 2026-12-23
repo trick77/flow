@@ -8,6 +8,8 @@ export const timeline = {
   label: "Conversation",
   // Above a long session's last turns, shown while the rest loads.
   previewEarlier: "Loading earlier turns…",
+  // The arrow above the composer while the view stands away from the end.
+  jumpToLatest: "Jump to latest",
   // Where a request that waits on the owner came: the card itself shows
   // last, above the composer.
   trace: {
