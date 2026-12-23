@@ -2,7 +2,8 @@
 # Every pinned version of the sandbox base image, one place: a bump edits only this file (the few unpinned tools
 # are named below). Per architecture
 # (Debian's names: amd64, arm64) the SHA-256 of each download; the upstream publishes it unless noted.
-# Sourced on the host, in the builder and in every sandbox (/usr/local/share/flow/versions.sh).
+# Sourced in the builder and in every sandbox (/usr/local/share/flow/versions.sh). The host only reads SOURCE_IMAGE
+# and the versions of Go, Node, Claude Code and OpenCode (sandbox-image.sh, pin): plain NAME=value lines, set once.
 
 # Base system: Incus' Debian 13 image (systemd), refreshed upstream daily.
 SOURCE_IMAGE=images:debian/13

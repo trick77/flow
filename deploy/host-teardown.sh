@@ -145,6 +145,13 @@ if recorded "unit $IMAGE_UNIT" && [ -f "$IMAGE_UNIT_FILE" ]; then
 	run rm -f "$IMAGE_UNIT_FILE"
 	run systemctl daemon-reload
 fi
+for f in $IMAGE_LIB_FILES; do
+	if recorded "file $IMAGE_LIB/$f" && [ -f "$IMAGE_LIB/$f" ]; then
+		log "removing $IMAGE_LIB/$f"
+		run rm -f "$IMAGE_LIB/$f"
+	fi
+done
+[ ! -d "$IMAGE_LIB" ] || run rmdir "$IMAGE_LIB" || true
 
 reload=0
 for p in $POLICIES $POLICY_EGRESS; do

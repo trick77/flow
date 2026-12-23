@@ -8,8 +8,8 @@
 # fingerprint of images:debian/13: new upstream daily, it would force a publish every day (base-image content that
 # changes without a package version change waits for the next real change). FORCE=1 publishes anyway. An unchanged
 # run logs `unchanged (manifest …), nothing published` and leaves the alias and its fingerprint, so no sandbox
-# rebuild follows. host-setup.sh installs the timer flow-sandbox-image.timer (daily, 04:00) that runs this with
-# PULL=1; a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock, taken
+# rebuild follows. host-setup.sh installs the timer flow-sandbox-image.timer (daily, 04:00) that runs
+# root's copy of this script (FLOW_CHECKOUT below); a run by hand skips an unchanged image too. One build at a time (/run/flow-sandbox-image.lock, taken
 # before the pull): a second run stops with `another build is running`. mikefarah's yq (v4) on the host reads the
 # published key (Debian's own yq prints it with quotes). Downloads come from the cache
 # volume flow-image-cache in the pool (made by the first run; what changed is fetched again, the rest is reused); to
@@ -60,44 +60,113 @@ flock -n 9 || die "another build is running"
 # no pull may let the key claim a script that did not build this image.
 script_sha="$(sha256sum "$0" | cut -c1-64)"
 
-# Build from the upstream's state, not from the last pull: pull first (fast-forward only), and when that moved HEAD
-# run the new script from the start (sh reads a script while running it, the rest of this one may have changed).
-# The pull runs as the checkout's owner: their git credentials and config, files stay theirs, and root in a foreign
-# checkout trips git's safe.directory. PULL=0 builds what is checked out; a copy that is no checkout is built as is.
+# Build from the upstream's state, not from the last pull: pull first (fast-forward only). PULL=0 builds what is
+# checked out; a copy that is no checkout is built as is.
+#
+# Under the timer (FLOW_CHECKOUT, set by host-setup.sh's unit) this is root's copy in /usr/local/lib/flow, and nothing
+# the pull brought runs on the host: whoever can push to the tracked branch, the sandbox's agents among them, would
+# have root here otherwise. The image/ files come out of the pulled commit, never from their path (a pushed symlink
+# would carry a host file into the image), and run in the builder alone. A build script changed upstream waits for
+# the next host-setup.sh; until then this one goes on building.
+#
+# By hand the owner runs the checkout's own script: when the pull moved HEAD, the new one from the start (sh reads a
+# script while running it, the rest of this one may have changed).
+FLOW_CHECKOUT="${FLOW_CHECKOUT:-}"
+repo="${FLOW_CHECKOUT:-$(cd "$DIR/.." && pwd)}"
+owner="$(stat -c %U "$repo")"
+# as_owner CMD...: runs CMD as the checkout's owner: their git credentials and config, files stay theirs, and root in
+# a foreign checkout trips git's safe.directory. HOME from the passwd database on both branches: a root system service
+# has none, and git under the timer would then read no ~/.gitconfig while a run by hand reads root's. Without fd 9: a
+# pull may leave git's maintenance running in the background, which would hold the lock past the pull, and the re-exec
+# below would be refused as a second build.
+as_owner() {
+	if [ "$owner" = "$(id -un)" ]; then
+		HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
+	else
+		runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
+	fi
+}
+# A unit of an earlier host-setup.sh runs the checkout's script without FLOW_CHECKOUT: stopped here, before the pull.
+[ -n "$FLOW_CHECKOUT" ] || ! grep -q "/$IMAGE_UNIT\$" /proc/self/cgroup ||
+	die "$IMAGE_UNIT is an earlier setup's and would run pulled code as root: run deploy/host-setup.sh again, with the settings of its last run"
 if [ "${PULL:-1}" = 1 ] && [ -z "${SANDBOX_IMAGE_PULLED:-}" ]; then
-	repo="$(cd "$DIR/.." && pwd)"
 	if [ -e "$repo/.git" ]; then
-		owner="$(stat -c %U "$repo")"
-		as_owner() {
-			# HOME from the passwd database on both branches: a root system service has none, and git under the
-			# timer would then read no ~/.gitconfig while a run by hand reads root's.
-			# Without fd 9: a pull may leave git's maintenance running in the background, which would hold the lock
-			# past the pull, and the re-exec below would be refused as a second build.
-			if [ "$owner" = "$(id -un)" ]; then
-				HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
-			else
-				runuser -u "$owner" -- env HOME="$(getent passwd "$owner" | cut -d: -f6)" "$@" 9>&-
-			fi
-		}
 		before="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
 		log "pulling $repo as $owner"
 		as_owner git -C "$repo" pull --ff-only </dev/null ||
 			die "git pull failed in $repo: fix the checkout, or PULL=0 to build what is checked out"
 		after="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
 		if [ "$before" != "$after" ]; then
-			log "updated to $(printf '%.12s' "$after"): starting the new script"
-			SANDBOX_IMAGE_PULLED=1 exec sh "$0" "$@"
+			log "updated to $(printf '%.12s' "$after")"
+			[ -n "$FLOW_CHECKOUT" ] || SANDBOX_IMAGE_PULLED=1 exec sh "$0" "$@"
 		fi
 	else
 		log "$repo is no git checkout: building what is there"
 	fi
 fi
 
+image_dir="$repo/deploy/image"
+made_image_dir=""
+unit=""
+manifest=""
+made_builder=""
+# The builder never outlives the script: not after success, not after a failure or an interrupt.
+cleanup() {
+	[ -z "$unit" ] || rm -f "$unit"
+	[ -z "$manifest" ] || rm -f "$manifest"
+	if [ -n "$made_image_dir" ]; then
+		rm -f "$made_image_dir/versions.sh" "$made_image_dir/provision.sh" "$made_image_dir/check.sh"
+		rmdir "$made_image_dir" || true
+	fi
+	[ -z "$made_builder" ] || incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+if [ -n "$FLOW_CHECKOUT" ] && [ -e "$repo/.git" ]; then
+	commit="$(as_owner git -C "$repo" rev-parse HEAD </dev/null)" || die "git rev-parse failed in $repo"
+	made_image_dir="$(mktemp -d /tmp/flow-image-src.XXXXXX)"
+	image_dir="$made_image_dir"
+	for f in versions.sh provision.sh check.sh; do
+		case "$(as_owner git -C "$repo" ls-tree "$commit" "deploy/image/$f" </dev/null)" in
+		"100644 blob "* | "100755 blob "*) ;;
+		*) die "deploy/image/$f is no regular file in $commit" ;;
+		esac
+		as_owner git -C "$repo" show "$commit:deploy/image/$f" </dev/null >"$image_dir/$f" ||
+			die "deploy/image/$f could not be read from $commit"
+	done
+	for f in sandbox-image.sh host-lib.sh; do
+		as_owner git -C "$repo" show "$commit:deploy/$f" </dev/null 2>/dev/null | cmp -s - "$DIR/$f" ||
+			warn "deploy/$f changed upstream: building with the installed one; read what changed under deploy/ (diff $DIR/$f $repo/deploy/$f), then run deploy/host-setup.sh to take the new one"
+	done
+elif [ -z "$FLOW_CHECKOUT" ]; then
+	# The key covers this script: the timer's next build with another one publishes over what this run publishes.
+	for f in $IMAGE_LIB_FILES; do
+		[ ! -f "$IMAGE_LIB/$f" ] || cmp -s "$IMAGE_LIB/$f" "$DIR/$f" ||
+			warn "the timer builds with another $f ($IMAGE_LIB/$f) and will replace this image: run deploy/host-setup.sh to install this one"
+	done
+fi
+
 for f in versions.sh provision.sh check.sh; do
-	[ -f "$DIR/image/$f" ] || die "$DIR/image/$f missing"
+	[ -f "$image_dir/$f" ] || die "$image_dir/$f missing"
 done
-# shellcheck source=deploy/image/versions.sh
-. "$DIR/image/versions.sh"
+# pin NAME PATTERN: the value versions.sh gives NAME. Read, never sourced: the file comes with the pull and must not
+# run on the host.
+pin() {
+	v="$(sed -n "s/^$1=//p" "$image_dir/versions.sh")"
+	case "$v" in
+	*"
+"*) die "versions.sh sets $1 more than once" ;;
+	esac
+	printf '%s\n' "$v" | LC_ALL=C grep -Eqx "$2" || die "versions.sh: $1 is missing or no plain value"
+	printf '%s' "$v"
+}
+SOURCE_IMAGE="$(pin SOURCE_IMAGE 'images:[a-z0-9][a-z0-9./-]*')"
+GO_VERSION="$(pin GO_VERSION '[0-9][0-9A-Za-z.+-]*')"
+NODE_VERSION="$(pin NODE_VERSION '[0-9][0-9A-Za-z.+-]*')"
+CLAUDE_VERSION="$(pin CLAUDE_VERSION '[0-9][0-9A-Za-z.+-]*')"
+OPENCODE_VERSION="$(pin OPENCODE_VERSION '[0-9][0-9A-Za-z.+-]*')"
 
 ALIAS="${ALIAS:-${BACKEND_SANDBOX_IMAGE:-flow-base}}"
 SOURCE="${SOURCE:-$SOURCE_IMAGE}"
@@ -125,16 +194,9 @@ yq --version 2>/dev/null | grep -q mikefarah ||
 started="$(date +%s)"
 unit="$(mktemp /tmp/flow-image-net.XXXXXX)"
 manifest="$(mktemp /tmp/flow-image-manifest.XXXXXX)"
-# The builder never outlives the script: not after success, not after a failure or an interrupt.
-cleanup() {
-	rm -f "$unit" "$manifest"
-	incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
-}
-trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 # A builder left by a killed run (SIGKILL skips the trap).
+made_builder=1
 incus delete --force "$BUILDER" </dev/null >/dev/null 2>&1 || true
 log "creating $BUILDER from $SOURCE at $BUILDER_ADDRESS"
 incus init -q "$SOURCE" "$BUILDER" --storage "$POOL" --no-profiles </dev/null
@@ -180,7 +242,7 @@ done
 log "provisioning (image/provision.sh)"
 incus exec "$BUILDER" -- install -d -m 0755 "$SHARE" </dev/null
 for f in versions.sh provision.sh check.sh; do
-	incus file push -q --uid 0 --gid 0 --mode 0644 "$DIR/image/$f" "$BUILDER$SHARE/$f" </dev/null
+	incus file push -q --uid 0 --gid 0 --mode 0644 "$image_dir/$f" "$BUILDER$SHARE/$f" </dev/null
 done
 incus exec "$BUILDER" -- sh "$SHARE/provision.sh" </dev/null
 incus exec "$BUILDER" -- rm -f "$SHARE/provision.sh" </dev/null

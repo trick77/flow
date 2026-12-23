@@ -135,7 +135,7 @@ a while the first time; later runs fetch only what changed from the download cac
 `flow-image-cache` in the pool (`incus storage volume delete <pool> flow-image-cache` empties it).
 
 host-setup.sh installs the timer `flow-sandbox-image.timer`: daily at 04:00 host time (up to 30 min random delay,
-caught up after downtime) it runs the script with `PULL=1`, from the checkout host-setup.sh ran from, and with the
+caught up after downtime) it pulls the checkout host-setup.sh ran from and builds its `deploy/image/`, with the
 settings host-setup.sh ran with (the ones the build uses go into the unit): after changing them, run host-setup.sh
 again with the same variables. Every run builds (minutes, most of it from the download cache) but publishes only
 when the content manifest differs from the published image's; the key is the image property `user.flow.manifest`.
@@ -156,9 +156,18 @@ the daily build off with `systemctl disable --now flow-sandbox-image.timer`; hos
 disabled, `systemctl enable --now flow-sandbox-image.timer` turns it on again. The timer's pull needs no TTY and no
 agent: an https remote of the public repository needs no credentials, an ssh remote with a passphrase key fails.
 mikefarah's yq (v4) is needed on the host (it reads the published key; Debian's own yq prints it with quotes and
-would publish every run). Trust: the timer runs the checkout's scripts as root after pulling them, so whoever can
-write the checkout or push to its tracked branch has root on the host; keep the checkout owned by an account you
-trust that far.
+would publish every run).
+
+Trust: nothing the timer pulls runs on the host. The build runs root's copies of `sandbox-image.sh` and
+`host-lib.sh` in `/usr/local/lib/flow`, made by host-setup.sh; from the pulled commit it takes only `deploy/image/`,
+which runs in the builder, an unprivileged container like the sandbox. Why: the sandbox's agents hold a GitHub token
+that can push to the tracked branch, and a push would be root on the host otherwise. New pins in `versions.sh`
+arrive by themselves; uncommitted changes in the checkout do not (a copy that is no git checkout is built as is). A
+changed `sandbox-image.sh` or `host-lib.sh` is
+named in the journal and waits for the next `host-setup.sh`, the installed one goes on building. A run by hand, of
+host-setup.sh too, does run the checkout's own scripts as root: look at what changed under `deploy/` first. A host
+set up before the copies existed needs `host-setup.sh` once more, with the settings of its last run: until then its
+timer pulls this version once and then refuses to build.
 
 After a publish the running sandbox gets the new image by itself: it rebuilds onto it within minutes, once nothing
 works (the auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker

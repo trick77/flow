@@ -59,7 +59,8 @@
 #      certificate and key, Incus' server certificate) belongs to $CERT_OWNER, the uid Flow's container runs as and
 #      reads them with through a read-only mount; set again on every run.
 #   7. The daily sandbox base image build (docs/deploy.md, "Sandbox base image"): the service $IMAGE_UNIT runs
-#      deploy/sandbox-image.sh with PULL=1 from this checkout, the timer $IMAGE_TIMER starts it daily (04:00 plus
+#      root's copy of deploy/sandbox-image.sh in $IMAGE_LIB, made here; it pulls this checkout and takes only the
+#      image's own files from it, which run in the builder. The timer $IMAGE_TIMER starts it daily (04:00 plus
 #      up to 30 min random delay, caught up after downtime). Only the timer is enabled here: a build takes minutes
 #      and is never started by this setup. sandbox-image.sh reads the published manifest key with yq, so yq must be
 #      on the host.
@@ -115,7 +116,7 @@ for name in BACKEND_SANDBOX_BRIDGE BACKEND_SANDBOX_SUBNET BACKEND_SANDBOX_RANGE 
 		IMAGE_SETTINGS="$IMAGE_SETTINGS $name"
 	fi
 done
-# The checkout this runs from: the image build runs its deploy/sandbox-image.sh with the same deploy/image/.
+# The checkout this runs from: the image build pulls it and takes deploy/image/ out of the pulled commit.
 CHECKOUT="$(cd "$(dirname "$0")/.." && pwd)"
 # shellcheck source=deploy/host-lib.sh
 . "$(dirname "$0")/host-lib.sh"
@@ -133,14 +134,13 @@ done
 
 check_settings
 manifest_settings
-# The image build's unit (section 7) carries this run's settings and runs the checkout's script: refused here, next
-# to the preflight and before anything changes (the header promises it). systemd takes ExecStart's path and an
-# Environment= value as typed (splits at whitespace, expands % and $, quotes with " and \), so a path or value
+# The image build's unit (section 7) carries this run's settings and the checkout's path: refused here, next to the
+# preflight and before anything changes (the header promises it). systemd takes an Environment= value as typed (splits at whitespace, expands % and $, quotes with " and \), so a path or value
 # holding whitespace, ", \, % or $ would arrive mangled in the build. The resolvers go in whitespace-stripped
 # (sandbox-image.sh takes them so), every other value as it is.
 env_unsafe() { printf '%s' "$1" | LC_ALL=C grep -qz '[[:space:]"\\%$]'; }
 if env_unsafe "$CHECKOUT"; then
-	die "$CHECKOUT holds whitespace, %, \$, \" or \\: systemd would mangle it in ExecStart; move the checkout elsewhere"
+	die "$CHECKOUT holds whitespace, %, \$, \" or \\: systemd would mangle it on an Environment= line; move the checkout elsewhere"
 fi
 env_text=""
 value="" # assigned by the eval below (shellcheck cannot follow that)
@@ -594,10 +594,18 @@ fi
 
 # 7. The sandbox base image: its build as a service the timer starts (docs/deploy.md, "Sandbox base image"). No
 # [Install] on the service (the timer starts it) and no start or restart here: a build takes minutes and nothing
-# waits for it. The path is the checkout's, absolute: systemd runs it without this script's working directory.
+# waits for it. It runs root's copies, never the checkout's scripts: the build pulls the checkout first, and whoever
+# can push to its branch (the sandbox's agents can) would have root on the host. Each run of this setup renews them.
 # TimeoutStartSec: a build has no start timeout by default, one stalled download would hold sandbox-image.sh's
 # build lock for ever; 2h ends it with SIGTERM, which runs the script's trap (it deletes the builder). The
 # settings lines in it ($env_text) were built and refused with the preflight above, before anything changed.
+for f in $IMAGE_LIB_FILES; do
+	if ! cmp -s "$CHECKOUT/deploy/$f" "$IMAGE_LIB/$f"; then
+		log "installing $IMAGE_LIB/$f"
+		record "file $IMAGE_LIB/$f"
+		run install -D -o root -g root -m 0644 "$CHECKOUT/deploy/$f" "$IMAGE_LIB/$f"
+	fi
+done
 image_unit_text="[Unit]
 Description=Flow: build and publish the sandbox base image (deploy/sandbox-image.sh)
 Wants=network-online.target
@@ -606,8 +614,9 @@ After=network-online.target incus.service docker.service
 [Service]
 Type=oneshot
 TimeoutStartSec=2h
-Environment=PULL=1$env_text
-ExecStart=/bin/sh $CHECKOUT/deploy/sandbox-image.sh"
+Environment=PULL=1
+Environment=FLOW_CHECKOUT=$CHECKOUT$env_text
+ExecStart=/bin/sh $IMAGE_LIB/sandbox-image.sh"
 # A setting the existing unit carried and this one no longer does (the owner's variable went away, or a carried
 # name was dropped): said out loud, else the daily build falls back to its default unnoticed.
 if [ -f "$IMAGE_UNIT_FILE" ]; then
