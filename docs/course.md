@@ -170,8 +170,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   planning cost stands at its steps and is part of the total: the reviewers at the plan check, the rest of the spec
   group (the spec sessions, reviewers without a line) at the plan, since one conversation writes mock and plan and
   its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it at the build's
-  spec step; the view's costs are the cost popover's, one reading for both. A started session links to the one that
-  started it.
+  spec step; the view's costs are the cost popover's, one reading for both. A build step's cost is its runs plus the
+  orchestrator's own model calls that began while it ran, in the breakdown's time, or before it in the same turn; the
+  rest is "Orchestrating". Why: every finished step must say what it cost (owner's rule). A step with no known cost (a
+  turn without measured calls) shows none. A started session links to the one that started it.
   The sidebar row of a steered course says the station and the step it stands at, its wait on the owner as a wait.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the

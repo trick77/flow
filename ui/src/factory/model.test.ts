@@ -8,6 +8,7 @@ import type {
   SessionUsage,
   TokenUsage,
   UsageModel,
+  UsageOwnCall,
   UsageStarted,
   UsageSubagent,
   UsageTotals,
@@ -1415,6 +1416,283 @@ describe("runModel costs", () => {
       expect(s.cost).toBeUndefined();
       for (const r of s.runs) expect(r.cost).toBeUndefined();
     }
+  });
+});
+
+describe("runModel own calls", () => {
+  const own = (at: string, costUsd?: number): UsageOwnCall => ({
+    at,
+    model: "orch-model",
+    ...(costUsd !== undefined && { costUsd }),
+  });
+  const build = (
+    course: Course,
+    turns: UsageTurn[],
+    more: {
+      started?: SessionSummary[];
+      usage?: UsageStarted[];
+      live?: LiveAgent[];
+    } = {},
+  ) =>
+    runModel(
+      ses({ id: "orch", role: "orchestrator", status: "working", course }),
+      more.started ?? [],
+      usageOf({
+        totals: totals({
+          costUsd: turns.reduce((n, t) => n + (t.costUsd ?? 0), 0),
+        }),
+        turns,
+        started: more.usage ?? [],
+      }),
+      new Map((more.live ?? []).map((a) => [a.toolId, a])),
+      NOW,
+    );
+  type Built = ReturnType<typeof build>;
+  const at = (m: Built, key: string) => m.steps.find((s) => s.key === key)!;
+  const sum = (m: Built) =>
+    m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0) +
+    m.orchestrating.cost!.usd +
+    (m.earlier?.cost?.usd ?? 0);
+
+  // Spec 13:00, units 13:10-13:20, review 13:22-13:25, fixes 13:27-13:30, a
+  // gate inside the fixes, merge 13:40.
+  const course = (): Course => ({
+    steps: [
+      step("spec", "done", { at: T("13:00") }),
+      step("units", "done", { model: "impl-model" }),
+      step("code_review", "done", { model: "review-model" }),
+      step("fixes", "done", { model: "impl-model" }),
+      step("gate", "done"),
+      step("merge", "done"),
+      step("release", "pending"),
+    ],
+    spans: [
+      span("units", 1, T("13:10"), T("13:20")),
+      span("code_review", 2, T("13:22"), T("13:25")),
+      span("fixes", 3, T("13:27"), T("13:32")),
+      span("gate", 4, T("13:29"), T("13:31")),
+      span("merge", 5, T("13:40"), T("13:42")),
+    ],
+    units: [
+      unit({ id: "impl", step: "units", at: T("13:10"), ms: 600_000 }),
+      unit({ id: "fix", step: "fixes", at: T("13:27"), ms: 60_000 }),
+    ],
+  });
+  const calls = () => [
+    turn({
+      seq: 1,
+      startedAt: T("13:00"),
+      endedAt: T("13:34"),
+      costUsd: 10,
+      subagents: [
+        subagent({ toolId: "impl", startedAt: T("13:10"), costUsd: 3 }),
+        subagent({ toolId: "fix", startedAt: T("13:27"), costUsd: 1 }),
+      ],
+      own: [
+        own(T("13:02"), 0.5),
+        own(T("13:12"), 0.25),
+        own(T("13:26"), 0.75),
+        own(T("13:28"), 0.1),
+        own(T("13:30"), 0.2),
+        // Its share is unknown.
+        own(T("13:30")),
+        // After the last step of the turn: the merge begins in another one.
+        own(T("13:33"), 0.4),
+      ],
+    }),
+    turn({
+      seq: 2,
+      startedAt: T("13:39"),
+      endedAt: T("13:43"),
+      costUsd: 2,
+      own: [own(T("13:41"), 1.5)],
+    }),
+    // The owner's question.
+    turn({
+      seq: 3,
+      startedAt: T("13:50"),
+      endedAt: T("13:51"),
+      costUsd: 0.6,
+      own: [own(T("13:50"), 0.6)],
+    }),
+  ];
+
+  it("books each at the step it worked for, the rest to the orchestrating", () => {
+    const m = build(course(), calls());
+    const booked = Object.fromEntries(
+      m.steps.map((s) => [s.key, [s.own?.usd, s.cost?.usd]]),
+    );
+    const near = (n: number) => expect.closeTo(n, 10);
+    expect(booked).toEqual({
+      spec: [undefined, undefined],
+      breakdown: [near(0.5), near(0.5)],
+      units: [near(0.25), near(3.25)],
+      code_review: [undefined, undefined],
+      // The call that read the review, and one while the fix ran.
+      fixes: [near(0.85), near(1.85)],
+      // The span begun last, not the fixes around it.
+      gate: [near(0.2), near(0.2)],
+      merge: [near(1.5), near(1.5)],
+      release: [undefined, undefined],
+    });
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(12.6 - 7.3, 10);
+    expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
+  });
+
+  it("names the orchestrator's model where nobody else worked", () => {
+    const m = build(course(), calls());
+    for (const key of ["breakdown", "gate", "merge"])
+      expect(at(m, key).model).toBe("orch-model");
+    expect(at(m, "units").model).toBe("impl-model");
+    expect(at(m, "release").model).toBeUndefined();
+  });
+
+  it("changes nothing for a turn that was not measured", () => {
+    const turns = calls().map((t) => {
+      delete t.own;
+      return t;
+    });
+    const m = build(course(), turns);
+    expect(m.steps.some((s) => s.own)).toBe(false);
+    expect(at(m, "gate").cost).toBeUndefined();
+    expect(at(m, "gate").model).toBeUndefined();
+    expect(at(m, "units").cost?.usd).toBe(3);
+  });
+
+  it("leaves a plain zero when every call has its step", () => {
+    const m = build(course(), [
+      turn({
+        seq: 1,
+        startedAt: T("13:10"),
+        endedAt: T("13:20"),
+        costUsd: 0.3,
+        own: [own(T("13:11"), 0.1), own(T("13:29"), 0.2)],
+      }),
+    ]);
+    expect(m.orchestrating.cost).toEqual({ usd: 0, atLeast: false });
+  });
+
+  it("books nothing at or before the earlier cycles' boundary", () => {
+    const c = course();
+    c.earlier = [{ seq: 1, releasedAt: T("13:12") }];
+    const m = build(c, [
+      turn({
+        seq: 1,
+        startedAt: T("13:09"),
+        endedAt: T("13:12"),
+        costUsd: 1,
+        own: [own(T("13:11"), 1)],
+      }),
+      // It ends in this cycle but began before it.
+      turn({
+        seq: 2,
+        startedAt: T("13:11"),
+        endedAt: T("13:15"),
+        costUsd: 0.7,
+        own: [own(T("13:12"), 0.4), own(T("13:14"), 0.3)],
+      }),
+    ]);
+    expect(at(m, "units").own?.usd).toBeCloseTo(0.3, 10);
+    expect(m.earlier?.cost?.usd).toBe(1);
+    expect(m.orchestrating.cost?.usd).toBeCloseTo(0.4, 10);
+    expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
+  });
+
+  it("counts a unit session's cost once beside the calls in its span", () => {
+    const c = course();
+    c.units = [
+      unit({ id: "u1", step: "units", at: T("13:10"), session: true }),
+    ];
+    const m = build(
+      c,
+      [
+        turn({
+          seq: 1,
+          startedAt: T("13:05"),
+          endedAt: T("13:20"),
+          costUsd: 1,
+          own: [own(T("13:10"), 0.4), own(T("13:15"), 0.35)],
+        }),
+      ],
+      {
+        started: [ses({ id: "u1", parentId: "orch", status: "done" })],
+        usage: [startedUsage("u1", { totals: totals({ costUsd: 2 }) })],
+      },
+    );
+    const units = at(m, "units");
+    expect(units.runs.map((r) => [r.id, r.cost?.usd])).toEqual([["u1", 2]]);
+    expect(units.own?.usd).toBeCloseTo(0.75, 10);
+    expect(units.cost?.usd).toBeCloseTo(2.75, 10);
+    expect(m.total?.usd).toBe(3);
+    expect(sum(m)).toBeCloseTo(3, 10);
+  });
+
+  describe("a code-reviewer begun before its step", () => {
+    const review = "2026-12-19T13:21:58Z";
+    const reviewer = (startedAt: string) =>
+      turn({
+        seq: 1,
+        startedAt: T("13:00"),
+        endedAt: T("13:26"),
+        costUsd: 4,
+        subagents: [
+          subagent({
+            toolId: "rev",
+            agentType: "code-reviewer",
+            startedAt,
+            durationMs: 180_000,
+            costUsd: 2.5,
+          }),
+        ],
+      });
+    const steps = (spans: CourseSpan[]): Course => ({
+      steps: [
+        step("spec", "done", { at: T("13:00") }),
+        step("units", spans.length > 1 ? "running" : "pending"),
+        step("code_review", "done"),
+      ],
+      spans,
+    });
+    const reviewed = span("code_review", 2, T("13:22"), T("13:25"));
+
+    it.each([
+      ["in no span", course()],
+      [
+        "in an open units span",
+        steps([span("units", 1, T("13:10")), reviewed]),
+      ],
+      ["in the breakdown", steps([reviewed])],
+    ])("stands at the review: %s", (_, c) => {
+      const m = build(c, [reviewer(review)]);
+      const line = at(m, "code_review");
+      expect(line.runs.map((r) => r.id)).toEqual(["rev"]);
+      expect(line.cost?.usd).toBe(2.5);
+      expect(
+        m.steps.flatMap((s) => s.runs).filter((r) => r.id === "rev"),
+      ).toHaveLength(1);
+      expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
+    });
+
+    it("goes by its start when it overlaps no review", () => {
+      const m = build(course(), [reviewer(T("13:11"))]);
+      expect(at(m, "units").runs.map((r) => r.id)).toContain("rev");
+      expect(at(m, "code_review").runs).toEqual([]);
+    });
+
+    it("stands there while it still runs", () => {
+      const c = steps([
+        span("units", 1, T("13:10")),
+        span("code_review", 2, T("13:22")),
+      ]);
+      const live = [
+        { toolId: "rev", agentType: "code-reviewer", startedAt: review },
+      ];
+      const m = build(c, [], { live });
+      expect(at(m, "code_review").runs).toMatchObject([
+        { id: "rev", state: "running" },
+      ]);
+      expect(at(m, "units").runs).toEqual([]);
+    });
   });
 });
 
