@@ -101,4 +101,46 @@ describe("SignalDetailPage", () => {
     expect(second.getByText("–")).toHaveClass("img");
     expect(second.getByText("1.2.3")).toHaveClass("run");
   });
+
+  it("explains each vulnerability once, below its rows, as soon as Radar has", async () => {
+    const before = signal({
+      id: "sig1",
+      findings: [
+        finding({ vulnId: "CVE-1", package: "p" }),
+        finding({ vulnId: "CVE-2", package: "q" }),
+        finding({ vulnId: "CVE-1", package: "r" }),
+      ],
+    });
+    const plain = "The parser can be tricked.";
+    routeFetch({
+      "GET /api/signals/sig1": [
+        json(200, detail(before)),
+        json(200, detail(before, undefined, [{ vulnId: "CVE-1", plain }])),
+      ],
+    });
+    const page = (s: Signal) => (
+      <SignalDetailPage
+        signalId="sig1"
+        signals={[s]}
+        loaded
+        error={null}
+        projects={projects}
+        onReload={vi.fn()}
+        onList={vi.fn()}
+        onOpenSession={vi.fn()}
+      />
+    );
+    const { rerender } = render(page(before));
+    await screen.findByText("1 delivery");
+    expect(bodyRows()).toHaveLength(3);
+
+    // The stream's signal.updated replaces the list's entry.
+    rerender(page({ ...before }));
+    expect(await screen.findByText(plain)).toBeInTheDocument();
+    const rows = bodyRows();
+    expect(rows).toHaveLength(4);
+    ["CVE-1", "CVE-1", plain, "CVE-2"].forEach((text, i) =>
+      expect(rows[i]).toHaveTextContent(text),
+    );
+  });
 });

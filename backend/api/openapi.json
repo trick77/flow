@@ -2437,10 +2437,19 @@
           "payload": { "type": "string", "description": "The raw body as a string." }
         }
       },
+      "SignalText": {
+        "type": "object", "description": "Radar's explanation of one vulnerability, written by its language model.",
+        "required": ["vulnId", "plain"],
+        "properties": {
+          "vulnId": { "type": "string" },
+          "plain": { "type": "string" }
+        }
+      },
       "SignalDetail": {
-        "type": "object", "required": ["signal", "deliveries"],
+        "type": "object", "required": ["signal", "texts", "deliveries"],
         "properties": {
           "signal": { "$ref": "#/components/schemas/Signal" },
+          "texts": { "type": "array", "items": { "$ref": "#/components/schemas/SignalText" }, "description": "Radar's explanations of the vulnerabilities among its findings; one Radar has not explained yet is missing." },
           "deliveries": { "type": "array", "items": { "$ref": "#/components/schemas/SignalDelivery" }, "description": "The pushes its findings came with." }
         }
       },
@@ -2511,7 +2520,17 @@
         "required": ["schema", "findings"],
         "properties": {
           "schema": { "type": "integer", "format": "int64", "description": "The body's format; must be 1." },
-          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/RadarFinding" } }
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/RadarFinding" } },
+          "texts": { "type": "array", "items": { "$ref": "#/components/schemas/RadarText" }, "description": "Radar's explanations of vulnerabilities it pushed, sent once they are written: usually in a push of their own, without findings." }
+        }
+      },
+      "RadarText": {
+        "type": "object", "description": "Radar's explanation of one vulnerability, as its hook sends it.",
+        "required": ["vuln_id", "plain", "written_at"],
+        "properties": {
+          "vuln_id": { "type": "string", "description": "The id its findings were pushed under." },
+          "plain": { "type": "string", "description": "What is broken and what an attacker gains, in a few plain sentences a language model wrote." },
+          "written_at": { "type": "string", "format": "date-time", "description": "When it was written: an older text never replaces a newer one." }
         }
       },
       "AppEventKind": {

@@ -52,11 +52,26 @@ function prettyJson(payload: string): string {
 // hotTriggers are the ones that say the fix is due at once.
 const hot = (trigger: string) => trigger === "kev" || trigger === "exploit";
 
+// byVulnerability groups the rows by their vulnerability, in the order it
+// first comes up: one that sits in several packages is explained once.
+function byVulnerability(
+  rows: readonly FoldedFinding[],
+): [string, FoldedFinding[]][] {
+  const groups = new Map<string, FoldedFinding[]>();
+  for (const f of rows) {
+    const g = groups.get(f.vulnId);
+    if (g) g.push(f);
+    else groups.set(f.vulnId, [f]);
+  }
+  return [...groups];
+}
+
 // SignalDetailPage is one signal's own page: what Radar found in the
-// repository, the run Flow started for it with its five steps, what it ended
-// as, and the payloads the push came with. The state follows the app's list
-// (the stream's signal.updated frames); the payloads are read when the page
-// opens.
+// repository and how it explains each vulnerability, the run Flow started for
+// it with its five steps, what it ended as, and the payloads the push came
+// with. The state follows the app's list (the stream's signal.updated
+// frames); the explanations and payloads are read when the page opens and
+// again with every such change, since Radar's explanations arrive late.
 export function SignalDetailPage({
   signalId,
   signals,
@@ -87,6 +102,10 @@ export function SignalDetailPage({
   const [busy, setBusy] = useState(false);
   const [ackError, setAckError] = useState<ErrorCode | null>(null);
 
+  // The list's entry is the stream's: what it holds is the newest state. A
+  // change replaces the entry, which reads the detail again.
+  const listed = signals.find((x) => x.id === signalId);
+
   useEffect(() => {
     // A reload keeps what shows until its answer; only the newest answer
     // counts.
@@ -105,10 +124,9 @@ export function SignalDetailPage({
     return () => {
       current = false;
     };
-  }, [signalId, rev]);
+  }, [signalId, rev, listed]);
 
-  // The list's entry is the stream's: what it holds is the newest state.
-  const s = signals.find((x) => x.id === signalId) ?? detail?.signal;
+  const s = listed ?? detail?.signal;
   const up = (
     <button type="button" className="sig-back" onClick={onList}>
       <Icon name="back" />
@@ -230,7 +248,7 @@ function Detail({
             {t("highestLevel")} {top && <LevelChip level={top.level} />}
           </span>
         </div>
-        <div className="tbl">
+        <div className="tbl sig-findings">
           <table>
             <thead>
               <tr>
@@ -243,11 +261,25 @@ function Detail({
                 <th>{t("colAffected")}</th>
               </tr>
             </thead>
-            <tbody>
-              {folded.map((f) => (
-                <FindingRow key={f.key} finding={f} />
-              ))}
-            </tbody>
+            {byVulnerability(folded).map(([vulnId, rows]) => {
+              const plain = detail?.texts.find(
+                (x) => x.vulnId === vulnId,
+              )?.plain;
+              return (
+                <tbody key={vulnId}>
+                  {rows.map((f) => (
+                    <FindingRow key={f.key} finding={f} />
+                  ))}
+                  {plain && (
+                    <tr className="why">
+                      <td colSpan={7}>
+                        <p title={t("plainSource")}>{plain}</p>
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              );
+            })}
           </table>
         </div>
       </div>

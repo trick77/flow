@@ -255,7 +255,8 @@ func (s *Service) List(ctx context.Context, filter string) ([]apitypes.Signal, e
 	return out, nil
 }
 
-// Get is one signal with the deliveries its findings came with (oldest first); ErrNotFound for none.
+// Get is one signal with Radar's explanations of its vulnerabilities and the deliveries its findings came with
+// (oldest first); ErrNotFound for none.
 func (s *Service) Get(ctx context.Context, id string) (apitypes.SignalDetail, error) {
 	t, err := s.Store.Target(ctx, id)
 	if err != nil {
@@ -265,12 +266,20 @@ func (s *Service) Get(ctx context.Context, id string) (apitypes.SignalDetail, er
 	if err != nil {
 		return apitypes.SignalDetail{}, err
 	}
+	ts, err := s.Store.Texts(ctx, id)
+	if err != nil {
+		return apitypes.SignalDetail{}, err
+	}
 	ds, err := s.Store.Deliveries(ctx, id)
 	if err != nil {
 		return apitypes.SignalDetail{}, err
 	}
 	out := apitypes.SignalDetail{Signal: s.view(ctx, t, findings[id]),
+		Texts:      make([]apitypes.SignalText, 0, len(ts)),
 		Deliveries: make([]apitypes.SignalDelivery, 0, len(ds))}
+	for _, x := range ts {
+		out.Texts = append(out.Texts, apitypes.SignalText{VulnID: x.VulnID, Plain: x.Plain})
+	}
 	for _, d := range ds {
 		// The delivery's id is the pusher's, its Idempotency-Key: what the raw payload came in under.
 		out.Deliveries = append(out.Deliveries, apitypes.SignalDelivery{ID: d.IdempotencyKey,

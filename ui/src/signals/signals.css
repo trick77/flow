@@ -399,6 +399,28 @@
   font-size: 0.75rem;
   white-space: nowrap;
 }
+/* One vulnerability is one block: lines only between blocks. Its explanation
+   keeps to the card's width while a wide table scrolls under it. */
+.sig-findings {
+  container-type: inline-size;
+}
+.box-card .sig-findings tbody tr:not(:first-child) td {
+  border-top: 0;
+  padding-top: 0;
+}
+.box-card .sig-findings .why td {
+  padding-bottom: 13px;
+  white-space: normal;
+}
+.sig-findings .why p {
+  position: sticky;
+  left: 14px;
+  width: min(76ch, 100cqi - 28px);
+  margin: 0;
+  color: var(--color-ink-dim);
+  line-height: 1.5;
+  overflow-wrap: break-word;
+}
 
 /* The run and its summary, side by side. */
 .d-grid {

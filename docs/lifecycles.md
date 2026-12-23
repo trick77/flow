@@ -567,6 +567,13 @@ the same key again is answered `202` and changes nothing (`signal_deliveries.ide
 does nothing on conflict). A store error stays a 5xx: Radar retries every non-2xx for 72 hours, and a `202` would
 take the push as stored. The raw body is kept with the delivery for the detail page.
 
+A push may also carry `texts`: Radar's explanation of a vulnerability (`vuln_id`, `plain`, `written_at`). Radar's
+language model writes it after the findings went out, so it usually comes in a push of its own with no findings,
+which makes no target and starts no session. Flow checks it as it does a finding's strings (`plain` 1000 characters
+at most) and keeps one per vulnerability (`signal_texts`; an older `written_at` never replaces a newer one, since a
+retried push can arrive after its successor). The detail page shows it under its vulnerability, in every signal that
+names it. It never goes into the prompt: a model wrote it from third-party advisories.
+
 One push may name several repositories; its findings group by repository (compared case-insensitively, the first
 spelling kept) and per repository they land in one target, in one transaction under a lock that lets one push in at
 a time (`signal_settings.last_delivery_at` follows every push):
@@ -629,7 +636,7 @@ of those facts, or its session's waiting or archived state, moves, and says noth
 signal can lose its fact. A target needs the owner and counts on Signals while it is unacknowledged: `failed`,
 `unreported`, `unmatched`, and `changed` without release and deploy (the owner's to take further); acknowledge
 clears it (`POST /api/signals/{id}/acknowledge`). Retention 90 days: finished targets go with their findings, and
-pushes older than that with no finding left. Every change the page shows is published as `signal.updated` with the
+pushes and explanations older than that with no finding left. Every change the page shows is published as `signal.updated` with the
 signal as the API answers it (`signal.removed` for a pruned one); read and publish are one step under a lock, as
 schedule events are.
 
@@ -676,7 +683,7 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   and with it the count on Signals). One that cannot be
   decided is tried once per pass, five tries in all, and then flips the same way, as a schedule's archive does.
 - *Prune.* Once a day (first with the first pass): targets finished more than 90 days ago go with their findings
-  (`signal.removed` per signal) and pushes older than that with no finding left.
+  (`signal.removed` per signal) and pushes and explanations older than that with no finding left.
 
 **System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one

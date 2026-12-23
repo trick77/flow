@@ -110,7 +110,7 @@ against targeted escapes.
 | Claude login, transcripts, OpenCode data, caches | home volume |
 | Push subscriptions | Flow SQLite, table `push_subscriptions` |
 | Schedules, their runs and targets (the agent's report included) | Flow SQLite (`schedules`, `schedule_projects`, `schedule_runs`, `schedule_run_targets`); nothing in memory but the day of the last prune |
-| Signals, the pushes they came in and their findings (the agent's report and the deploy Flow saw included) | Flow SQLite (`signal_settings`, `signal_projects`, `signal_deliveries`, `signal_targets`, `signal_findings`); nothing in memory but the day of the last prune |
+| Signals, the pushes they came in, their findings and Radar's explanations of them (the agent's report and the deploy Flow saw included) | Flow SQLite (`signal_settings`, `signal_projects`, `signal_deliveries`, `signal_targets`, `signal_findings`, `signal_texts`); nothing in memory but the day of the last prune |
 | Presence (a Flow tab in front) | Flow memory only |
 | Central MCP servers, their headers (sensitive ones sealed), where each is active | Flow SQLite (`mcp_servers`, `mcp_server_headers`, `project_mcp_servers`); opened values in flowd's memory (the push) and the session's env file (tmpfs) |
 | A central MCP server's last reported status | Flow memory only (empty after a restart until a session reports) |

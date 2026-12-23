@@ -5,6 +5,7 @@ import type {
   SignalFinding,
   SignalProject,
   SignalSettings,
+  SignalText,
   SignalToken,
 } from "../api/types.gen";
 
@@ -69,7 +70,8 @@ export const delivery = (
 export const detail = (
   s: Signal,
   deliveries: SignalDelivery[] = [delivery()],
-): SignalDetail => ({ signal: s, deliveries });
+  texts: SignalText[] = [],
+): SignalDetail => ({ signal: s, texts, deliveries });
 
 export const signalProject = (
   over: Partial<SignalProject> = {},

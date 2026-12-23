@@ -26,6 +26,8 @@ const (
 	// findingMax is how long one of a finding's strings may be; urlMax its url (it carries the most).
 	findingMax = 300
 	urlMax     = 2000
+	// textMax is how long Radar's explanation of a vulnerability may be (Radar clips its own at 600).
+	textMax = 1000
 	// triggerMax is how many triggers one finding may name.
 	triggerMax = 20
 	// tokenPrefixLen is how much of a made token is kept, to tell tokens apart.
@@ -68,7 +70,25 @@ func checkFinding(f apitypes.RadarFinding) error {
 	return nil
 }
 
-// checkString refuses a finding string with a control character (0x00-0x1f, 0x7f) or more than max characters.
+// checkText refuses an explanation before it is stored, by the rules of a finding's strings; one that names no
+// vulnerability, says nothing or does not say when it was written (it would lose to any other) is refused too.
+func checkText(t apitypes.RadarText) error {
+	if t.VulnID == "" {
+		return apitypes.Invalid("vuln_id")
+	}
+	if t.Plain == "" {
+		return apitypes.Invalid("plain")
+	}
+	if t.WrittenAt.IsZero() {
+		return apitypes.Invalid("written_at")
+	}
+	if err := checkString("vuln_id", t.VulnID, findingMax); err != nil {
+		return err
+	}
+	return checkString("plain", t.Plain, textMax)
+}
+
+// checkString refuses a string with a control character (0x00-0x1f, 0x7f) or more than max characters.
 func checkString(field, v string, max int) error {
 	n := 0
 	for _, r := range v {
@@ -172,6 +192,12 @@ func (a *API) ReceiveRadarSignal(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, f := range push.Findings {
 		if err := checkFinding(f); err != nil {
+			httpapi.WriteError(w, err)
+			return
+		}
+	}
+	for _, t := range push.Texts {
+		if err := checkText(t); err != nil {
 			httpapi.WriteError(w, err)
 			return
 		}
