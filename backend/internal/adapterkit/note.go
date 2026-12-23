@@ -9,13 +9,16 @@ package adapterkit
 // instead of a search tool whose description would cost on every request; the project's flaky tests lie there too
 // (layout.FlakyTestsFile, written by the checks area), read when the owner asks to fix them, again without a tool.
 // The egress sentence: Flow's proxy refuses a host no rule names with a 403 (or a reset on the intercepted path); the agent
-// should say so instead of working around it.
+// should say so instead of working around it. The last one: internal/land, a command and no tool, so it costs one
+// sentence and both providers run it alike.
 const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
 	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
 	"`preview` and share its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
 	"parent directory: an untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past " +
 	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +
-	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow."
+	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow." +
+	" Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
+	"sessions on the same files land one after another."
 
 // DeployRule is when a session with the deploy tool deploys, the same whatever the provider: an orchestrator's role
 // text carries it as one of its rules, any other session gets it beside FlowNote while it has the tool.

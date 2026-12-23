@@ -179,6 +179,9 @@ const (
 		"work. What is `not_met` and holds goes out as ONE brief; committed, the check runs once more, never a third time. " +
 		"`changed`, `not_checked` and extras: change nothing for them, name them to the owner when you call the work done. " +
 		"The check never holds a push or merge: failed twice → go on and say so."
+	// landRules: agents rebased between the green gate and the owner's word, "to be safe", and gated again each time.
+	landRules = "- Gate green, waiting for the owner's merge word: no rebase because the default branch moved. " +
+		"`flowd land` rebases and gates again when it has to.\n"
 	deployRules = "- " + adapterkit.DeployRule + "\n"
 	// wrapUpRules is the owner's fixed last answer of a finished task: short release notes, the decisions the
 	// orchestrator took on its own and what is left, no wall of text. The acceptance check's leftovers go to Open, so
@@ -232,6 +235,7 @@ const sessionsWork = "- Implementation: a session you start with `create_session
 	"then a new one with the same brief. " +
 	"Two failed fixes on the same defect: stop and tell the user. Work done: no session you started is left open.\n" +
 	reviewRules +
+	landRules +
 	deployRules +
 	wrapUpRules +
 	orchestratorOutro
@@ -259,6 +263,7 @@ const subagentsWork = "- Implementation: the `implementer` subagent writes code.
 	"`wait_for_sessions` only for a result this turn needs. Its work merged or pushed → `end_session`; that is refused while " +
 	"it holds work no remote has.\n" +
 	reviewRules +
+	landRules +
 	deployRules +
 	wrapUpRules +
 	orchestratorOutro
