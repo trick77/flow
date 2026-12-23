@@ -268,6 +268,56 @@ func TestUsage_subagentShares(t *testing.T) {
 	}
 }
 
+// A turn with work rows answers its own calls and splits by them; one without keeps the estimate and has no own.
+func TestUsage_measuredTurn(t *testing.T) {
+	r := newRig(t)
+	r.session(t, "s1", "claude", "api_key")
+	for i, turn := range []string{"t1", "t2"} {
+		seq := int64(i+1) * 10
+		r.turn(t, metering.Turn{SessionID: "s1", Seq: seq, Turn: turn, Provider: "claude", Model: "claude-opus-5-5",
+			CostUSD: usd(1)})
+		r.model(t, metering.TurnModel{SessionID: "s1", Seq: seq, Turn: turn, Provider: "claude",
+			Model: "claude-opus-5-5", InputTokens: 1000, CostUSD: usd(1)})
+		x := metering.Subagent{ID: "c-" + turn, SessionID: "s1", ProjectID: "p1", Seq: seq - 1, Turn: turn,
+			ToolID: "c-" + turn, AgentType: "explore", StartedAt: t0, EndedAt: t0, DurationMs: 100,
+			Tokens: intp(100), Status: "ok"}
+		if err := r.meter.RecordSubagent(t.Context(), x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, w := range []metering.TurnWork{
+		{InputTokens: 100},
+		{ParentTool: "c-t2", InputTokens: 300},
+		{OutputTokens: 20},
+		{ParentTool: "skill", UnseenMs: 5},
+	} {
+		w.ID, w.SessionID, w.ProjectID, w.Seq, w.Idx, w.Turn = "w"+string(rune('0'+i)), "s1", "p1", 20, int64(i), "t2"
+		w.At, w.EndedAt, w.Model = t0.Add(time.Duration(i)*time.Second), t0, "claude-opus-5-5"
+		if err := r.meter.RecordTurnWork(t.Context(), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	u := r.get(t, "s1")
+	if len(u.Turns) != 2 || len(u.Turns[0].Subagents) != 1 || len(u.Turns[1].Subagents) != 1 {
+		t.Fatalf("turns %+v", u.Turns)
+	}
+	before, measured := u.Turns[0], u.Turns[1]
+	if before.Own != nil {
+		t.Errorf("own calls of a turn not measured: %+v", before.Own)
+	}
+	sameShares(t, "estimate", []*float64{before.Subagents[0].CostUSD}, []*float64{usd(0.1)})
+	sameShares(t, "measured", []*float64{measured.Subagents[0].CostUSD}, []*float64{usd(0.3)})
+	var costs []*float64
+	for i, o := range measured.Own {
+		costs = append(costs, o.CostUSD)
+		if want := t0.Add(time.Duration([]int{0, 2, 3}[min(i, 2)]) * time.Second); !o.At.Equal(want) ||
+			o.Model != "claude-opus-5-5" {
+			t.Errorf("own call %d: %+v, want at %v", i, o, want)
+		}
+	}
+	sameShares(t, "own", costs, []*float64{usd(0.1), usd(0.1), usd(0.5)})
+}
+
 // An orchestrator's roles name their models: a search on Sonnet costs what Sonnet did, though it read more tokens than
 // the review on Opus. One no role names runs on Opus too (the host's policy) and shares that, not the orchestrator's.
 func TestUsage_subagentShares_orchestrator(t *testing.T) {

@@ -29,6 +29,8 @@ type Ledger interface {
 	TurnModels(ctx context.Context, sessionID string) ([]metering.TurnModel, error)
 	// TurnStartModels are the model each of the session's turns started on, by turn id.
 	TurnStartModels(ctx context.Context, sessionID string) (map[string]string, error)
+	// TurnWork are the measured model calls of the session's turns, by seq and idx.
+	TurnWork(ctx context.Context, sessionID string) ([]metering.TurnWork, error)
 	// Subagents are the session's finished subagent calls, in seq order.
 	Subagents(ctx context.Context, sessionID string) ([]metering.Subagent, error)
 	// Helpers adds up the backend's own model calls for the session: in is the prompts with their cache, cost is nil
@@ -177,7 +179,11 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		if err != nil {
 			return none, err
 		}
-		ans.Turns = turnList(listed, models, subagents, starts, a.Sessions.SubagentModels(se))
+		work, err := a.Ledger.TurnWork(ctx, se.ID)
+		if err != nil {
+			return none, err
+		}
+		ans.Turns = turnList(listed, models, work, subagents, starts, a.Sessions.SubagentModels(se))
 	}
 	return ans, nil
 }
@@ -389,18 +395,25 @@ func costDescending(x, y *float64) int {
 	return cmp.Compare(*y, *x)
 }
 
-// turnList gives each turn its model rows, by seq (both come from its turn.ended), and its subagent calls, by turn
-// id (a call's seq is its own tool.finished); a call without one belongs to none.
-func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []metering.Subagent,
-	starts map[string]string, ranOn func(agentType, sessionModel string) string) []apitypes.UsageTurn {
+// turnList gives each turn its model and work rows, by seq (all come from its turn.ended), and its subagent calls, by
+// turn id (a call's seq is its own tool.finished); a call without one belongs to none. A turn with work rows was
+// measured: its cost is split by them (workShares), any other's by estimate (turnShares).
+func turnList(turns []metering.Turn, models []metering.TurnModel, work []metering.TurnWork,
+	subagents []metering.Subagent, starts map[string]string,
+	ranOn func(agentType, sessionModel string) string) []apitypes.UsageTurn {
+	workOf := map[int64][]metering.TurnWork{}
+	for _, w := range work {
+		workOf[w.Seq] = append(workOf[w.Seq], w)
+	}
 	modelsOf, rowsOf := map[int64][]apitypes.UsageTurnModel{}, map[int64][]metering.TurnModel{}
 	for _, m := range models {
 		modelsOf[m.Seq] = append(modelsOf[m.Seq], apitypes.UsageTurnModel{Model: m.Model, Usage: modelTokens(m),
 			CostUSD: m.CostUSD})
 		rowsOf[m.Seq] = append(rowsOf[m.Seq], m)
 	}
-	subagentsOf := map[string][]metering.Subagent{}
+	subagentsOf, launched := map[string][]metering.Subagent{}, map[string]bool{}
 	for _, x := range subagents {
+		launched[x.ToolID] = true
 		if x.Turn == "" {
 			continue
 		}
@@ -410,11 +423,17 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 	out := []apitypes.UsageTurn{}
 	for _, t := range turns {
 		subs := subagentsOf[t.Turn]
-		startModel := starts[t.Turn]
-		if startModel == "" {
-			startModel = t.Model
+		var own []apitypes.UsageOwnCall
+		var shares []*float64
+		if measured := workOf[t.Seq]; len(measured) > 0 {
+			own, shares = workShares(t, rowsOf[t.Seq], measured, subs, launched)
+		} else {
+			startModel := starts[t.Turn]
+			if startModel == "" {
+				startModel = t.Model
+			}
+			shares = turnShares(t, startModel, rowsOf[t.Seq], subs, ranOn)
 		}
-		shares := turnShares(t, startModel, rowsOf[t.Seq], subs, ranOn)
 		listed := make([]apitypes.UsageSubagent, 0, len(subs))
 		for i, x := range subs {
 			u := apitypes.UsageSubagent{ToolID: x.ToolID, AgentType: x.AgentType, Background: x.Background,
@@ -430,7 +449,7 @@ func turnList(turns []metering.Turn, models []metering.TurnModel, subagents []me
 		u := apitypes.UsageTurn{Seq: t.Seq, Turn: t.Turn, StartedAt: t.StartedAt, EndedAt: t.EndedAt,
 			DurationMs: t.DurationMs, Outcome: t.Outcome, ErrorCode: t.ErrorCode, Provider: t.Provider, Model: t.Model,
 			Effort: t.Effort, Usage: turnTokens(t, tokens), CostUSD: t.CostUSD,
-			Models: modelsOf[t.Seq], Subagents: listed}
+			Models: modelsOf[t.Seq], Subagents: listed, Own: own}
 		if t.ContextTokens != nil {
 			u.Context = &apitypes.UsageContext{Tokens: *t.ContextTokens}
 			if t.ContextLimit != nil {

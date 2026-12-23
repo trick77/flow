@@ -81,6 +81,135 @@ func turnShares(t metering.Turn, startModel string, models []metering.TurnModel,
 	return out
 }
 
+// Price ratios to a model's input price, from Anthropic's price list as of 2026-12-23. They only move the split between
+// entries of one model, never a total: every pot is a cost the provider reported.
+const (
+	outputRatio       = 5
+	cacheWriteRatio   = 1.25
+	cacheWrite1hRatio = 2
+	// otherReadRatio is the cache read ratio of a family cacheReadRatios does not list.
+	otherReadRatio = 0.1
+)
+
+// cacheReadRatios are the cache read ratios by Claude family.
+var cacheReadRatios = map[string]float64{
+	apitypes.ModelFable:  0.025,
+	apitypes.ModelOpus:   0.05,
+	apitypes.ModelSonnet: 0.05,
+}
+
+// priceWeight is what the tokens cost in input tokens of their model; write1h is the part of write that went to the
+// 1-hour cache.
+func priceWeight(model string, input, output, read, write, write1h float64) float64 {
+	readRatio, ok := cacheReadRatios[apitypes.ClaudeFamily(model)]
+	if !ok {
+		readRatio = otherReadRatio
+	}
+	return input + output*outputRatio + (write-write1h)*cacheWriteRatio + write1h*cacheWrite1hRatio + read*readRatio
+}
+
+func workWeight(w metering.TurnWork) float64 {
+	return priceWeight(w.Model, float64(w.InputTokens), float64(w.OutputTokens), float64(w.CacheReadTokens),
+		float64(w.CacheWriteTokens), float64(w.CacheWrite1hTokens))
+}
+
+// workShares splits a measured turn's cost over its work entries: the main thread's own calls, by time, and one share
+// per subagent row, keyed by the row's index in subs (nil: none). Each model row's cost is a pot of its own, clamped to
+// what the turn's cost leaves, which only the entries on that model share (potShares); without model rows the turn's
+// cost is one pot over all entries. launched are the tool ids of all the session's subagent rows: an entry under a tool
+// call that is none of them is a skill the main thread forked, an own call. A background subagent's part counts in the
+// weights and is given to nobody, in the turn that launched it and in a later one it ran on into.
+func workShares(t metering.Turn, models []metering.TurnModel, work []metering.TurnWork, subs []metering.Subagent,
+	launched map[string]bool) (own []apitypes.UsageOwnCall, shares []*float64) {
+	costs := make([]*float64, len(work))
+	if t.CostUSD != nil && *t.CostUSD > 0 {
+		left := *t.CostUSD
+		if len(models) == 0 {
+			all := make([]int, len(work))
+			for i := range work {
+				all[i] = i
+			}
+			potShares(left, nil, work, all, costs)
+		}
+		entries := make([][]int, len(models))
+		for i, w := range work {
+			if m := modelRow(models, w.Model); m >= 0 {
+				entries[m] = append(entries[m], i)
+			}
+		}
+		for i := range models {
+			if models[i].CostUSD == nil {
+				continue
+			}
+			pot := min(max(*models[i].CostUSD, 0), left)
+			left -= pot
+			potShares(pot, &models[i], work, entries[i], costs)
+		}
+	}
+	shares = make([]*float64, len(subs))
+	for i, w := range work {
+		if w.ParentTool == "" || !launched[w.ParentTool] {
+			own = append(own, apitypes.UsageOwnCall{At: w.At, Model: w.Model, CostUSD: costs[i]})
+			continue
+		}
+		row := slices.IndexFunc(subs, func(s metering.Subagent) bool { return s.ToolID == w.ParentTool })
+		if row >= 0 && !subs[row].Background {
+			shares[row] = addCost(shares[row], costs[i])
+		}
+	}
+	slices.SortStableFunc(own, func(x, y apitypes.UsageOwnCall) int { return x.At.Compare(y.At) })
+	return own, shares
+}
+
+// modelRow is the index of the row an entry on model belongs to: the same id, else the first of the same family; -1:
+// none.
+func modelRow(models []metering.TurnModel, model string) int {
+	if i := slices.IndexFunc(models, func(m metering.TurnModel) bool { return m.Model == model }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(models, func(m metering.TurnModel) bool { return apitypes.SameModel(model, m.Model) })
+}
+
+// potShares splits pot over the work entries (indexes into work), writing to costs: by price weight, and the entries
+// whose calls the stream did not carry take, by how long they ran, what the model row's tokens weigh beyond the seen
+// ones. Without a row nothing tells what is beyond them.
+func potShares(pot float64, row *metering.TurnModel, work []metering.TurnWork, entries []int, costs []*float64) {
+	if pot <= 0 {
+		return
+	}
+	var seen, unseenMs, write, write1h float64
+	for _, i := range entries {
+		if w := work[i]; w.UnseenMs > 0 {
+			unseenMs += float64(w.UnseenMs)
+		} else {
+			seen += workWeight(w)
+			write += float64(w.CacheWriteTokens)
+			write1h += float64(w.CacheWrite1hTokens)
+		}
+	}
+	rest := 0.0
+	if unseenMs > 0 && row != nil {
+		// The row does not say which cache its writes went to: the seen entries' mix stands in.
+		rowWrite, rowWrite1h := float64(row.CacheWriteTokens), 0.0
+		if write > 0 {
+			rowWrite1h = rowWrite * write1h / write
+		}
+		rest = max(0, priceWeight(row.Model, float64(row.InputTokens), float64(row.OutputTokens),
+			float64(row.CacheReadTokens), rowWrite, rowWrite1h)-seen)
+	}
+	total := seen + rest
+	if total <= 0 {
+		return
+	}
+	for _, i := range entries {
+		share := pot * workWeight(work[i]) / total
+		if work[i].UnseenMs > 0 {
+			share = pot * rest / total * float64(work[i].UnseenMs) / unseenMs
+		}
+		costs[i] = &share
+	}
+}
+
 // shareWeights weights the subagents of takes by their tokens, or all of them by duration when one has no token count;
 // 0 for the others. total is the weights' sum.
 func shareWeights(subs []metering.Subagent, takes func(metering.Subagent) bool) (weights []float64, total float64) {

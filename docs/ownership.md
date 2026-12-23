@@ -100,6 +100,7 @@ the sessions service (one per server):
 | subagent calls: `metering_subagent_starts` (type and background from the `tool.started` fields) and `metering_subagents` (times, duration, status, background copied from the start) | the follower | a `tool.started` of kind `subagent`, and the `tool.finished` that closes it |
 | `metering_commits` (the commits the turn added, ahead of the base ref) | the follower | `commits.added`, written by the host at a turn's end |
 | `metering_turn_models` (one row per model that worked in the turn; the same model's entries summed into one) | the follower | a `turn.ended` with `models` |
+| `metering_turn_work` (one row per entry of `turn.ended.work`) | the follower | a `turn.ended` with `work` |
 | `RecordLimit` (`metering_limits`) | the follower (`Observe`), from Claude's `rate_limit_event` passthrough and its `rate_limit_warning` / `rate_limited` notices | a limit window changed |
 | `RecordCounter` `flow_restart` | `cmd/flow` | every server start |
 
