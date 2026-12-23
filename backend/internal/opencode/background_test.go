@@ -625,6 +625,40 @@ func TestTaskStopWokenSubagent(t *testing.T) {
 	}
 }
 
+// The owner's stop of a subagent that had ended, its end frame not here yet, stops nothing: the row ends completed and
+// the run that reports its result is shown, not stopped.
+func TestTaskStopEndedSubagent(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.active = false
+	f.childEnded = map[string]bool{shellChild: true}
+	r := breakRig(t, opts{serve: f})
+	interrupts := f.interruptCount()
+	r.taskStop("i1", shellChild)
+	// The adapter's loop is in the call from here on: it takes the frames below only once the stop is handled.
+	waitFor(t, "the subagent's interrupt", func() bool { return len(f.childInterrupts()) == 1 })
+	childEnds(f, shellChild, "msg_result")
+	reportRun(f, "msg_result", "msg_report", "the report")
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if n := blockCount(evs, "msg_report:0"); n != 1 {
+		t.Errorf("the report logged %d times, want once", n)
+	}
+	if n := f.interruptCount(); n != interrupts {
+		t.Errorf("%d interrupts of the parent, want none", n-interrupts)
+	}
+	if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != "completed" {
+		t.Errorf("the subagent's task.ended %+v, want one, completed", ends)
+	}
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("turn.ended %+v, want completed", te)
+	}
+	for _, nt := range notices(t, evs) {
+		if nt.Code == "interrupt_failed" {
+			t.Errorf("notice %+v", nt)
+		}
+	}
+}
+
 // Two background shells of an idle subagent end in one break and each result woke it for a round of its own: both
 // rounds are shown and counted once, whichever shell's id sorts first, as the shells are asked about in that order.
 func TestSubagentShellsWakeTwoRounds(t *testing.T) {
