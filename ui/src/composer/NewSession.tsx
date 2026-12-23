@@ -1077,8 +1077,7 @@ export function NewSession({
             {t("compositionNone")}
           </p>
         ) : (
-          catalog &&
-          choice && <WhoDoes catalog={catalog} choice={choice} spec={spec} />
+          catalog && choice && <WhoDoes catalog={catalog} choice={choice} />
         )}
         {lost && (
           <p className="comp-note" role="status">
