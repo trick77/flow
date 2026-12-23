@@ -23,6 +23,8 @@ import type {
 } from "../timeline/fold";
 import {
   latest,
+  releaseNotes,
+  workSeq,
   liveAgents,
   passRows,
   roleCosts,
@@ -1872,5 +1874,120 @@ describe("latest", () => {
         userItem({ text: "second", ts: T("13:58") }),
       ]),
     ).toEqual({ you: { text: "second", ts: T("13:58") } });
+  });
+
+  describe("the wrap-up", () => {
+    const notes =
+      "**Release notes**\n- faster\n\n**Decisions**\nnone\n\n**Open**\nnone";
+    const at = (seq: number, item: TimelineItem): TimelineItem => ({
+      ...item,
+      seq,
+      ...(item.type === "text" && !item.live && { endsTurn: true }),
+    });
+    const asked = [
+      at(1, userItem({ text: "merge", ts: T("13:00") })),
+      at(2, textItem(`Deployed.\n\n${notes}`, T("13:10"))),
+      at(3, userItem({ text: "important?", ts: T("13:20") })),
+    ];
+    const kept = { text: notes, ts: T("13:10") };
+
+    it("stays through later questions and their answers", () => {
+      expect(latest(asked).wrapUp).toEqual(kept);
+      expect(latest(asked).said).toBeUndefined();
+      const more = [
+        ...asked,
+        at(4, textItem("No.", T("13:21"))),
+        at(5, userItem({ text: "sure?", ts: T("13:30") })),
+        at(5, textItem("The release notes st")),
+      ];
+      expect(latest(more).wrapUp).toEqual(kept);
+      expect(latest(more).said).toEqual({ text: "The release notes st" });
+    });
+
+    it("is not shown twice, and gives way to a newer one", () => {
+      expect(latest(asked.slice(0, 2)).wrapUp).toBeUndefined();
+      const newer = [
+        ...asked,
+        at(4, textItem("## Release notes (0.1.2)\n- new", T("13:40"))),
+      ];
+      expect(latest(newer).wrapUp).toBeUndefined();
+      expect(
+        latest([...newer, at(5, userItem({ text: "ok", ts: T("13:50") }))])
+          .wrapUp,
+      ).toEqual({ text: "## Release notes (0.1.2)\n- new", ts: T("13:40") });
+    });
+
+    it("is no draft written on the way", () => {
+      const draft = textItem("**Release notes**\n- draft", T("13:30"));
+      const failed = [
+        ...asked,
+        { ...draft, seq: 4 },
+        at(5, textItem("The deploy failed.", T("13:31"))),
+      ];
+      expect(latest(failed).wrapUp).toEqual(kept);
+    });
+
+    it("goes once new work begins, not with a plan proposed", () => {
+      const span = (step: CourseSpan["step"], seq: number): CourseSpan => ({
+        step,
+        seq,
+        at: T("13:30"),
+      });
+      const since = (c: Partial<Course>) =>
+        latest(asked, workSeq({ steps: [], ...c })).wrapUp;
+      expect(latest(asked, workSeq(undefined)).wrapUp).toEqual(kept);
+      const earlier = [{ seq: 4, spans: [span("units", 1)] }];
+      expect(since({ earlier, spans: [span("plan", 4)] })).toEqual(kept);
+      expect(since({ spans: [span("deploy", 4)] })).toEqual(kept);
+      // Without a merge before it, the last cycle is not among the earlier.
+      expect(since({ spans: [span("units", 4)] })).toBeUndefined();
+      // Of the cycle before the last: the last one wrote none.
+      expect(
+        since({
+          earlier: [{ seq: 6, spans: [span("units", 4)] }],
+          spans: [span("plan", 6)],
+        }),
+      ).toBeUndefined();
+    });
+
+    it.each([
+      "**Release notes**",
+      "**Release notes:**",
+      "**Release notes**:",
+      "**Release Notes** (0.1.351, läuft auf `flow/flow`)",
+      "**Release notes (0.1.351)**",
+      "**Release notes 0.1.351**",
+      "### Release notes",
+      "## **Release notes**",
+      "**Release-Notes**",
+      "**Release notes:** none",
+      "**Release notes** · 0.1.351",
+      "**Release notes – 0.1.351**",
+      "1. **Release notes**",
+    ])("begins at the title %s", (title) => {
+      expect(releaseNotes(`Done.\n\n${title}\n- one`)).toBe(`${title}\n- one`);
+    });
+
+    it.each([
+      "The release notes are above.",
+      "**Release notes** are above.",
+      "**Release notes are missing**",
+      "Release notes",
+      "```md\n## Release notes\n```",
+      "````md\n```\n## Release notes\n```\n````",
+    ])("does not begin at %j", (text) => {
+      expect(releaseNotes(text)).toBeUndefined();
+    });
+
+    it.each([
+      "```sh\nls\n```",
+      "```ls```",
+      "- ```sh\n  make deploy\n  ```",
+      "~~~\nls\n~~~",
+    ])("begins after the closed code %j", (code) => {
+      expect(releaseNotes(`${code}\n\n**Release notes**\n- one`)).toBe(
+        "**Release notes**\n- one",
+      );
+    });
   });
 });

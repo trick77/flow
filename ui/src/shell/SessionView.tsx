@@ -38,6 +38,7 @@ import { SharedUsage, useTurnEnded } from "../composer/usagePopup";
 import {
   FactoryView,
   latest,
+  workSeq,
   liveAgents,
   moneyText,
   planningOf,
@@ -924,7 +925,11 @@ function FactoryHost({
       },
     };
   });
-  const latestView = useMemo(() => latest(shown.items), [shown.items]);
+  const worked = workSeq(session.course);
+  const latestView = useMemo(
+    () => latest(shown.items, worked),
+    [shown.items, worked],
+  );
   // The composer's cost popover opens over the Summary's cost.
   const { state, refresh } = read.reading;
   const shared = useMemo(
