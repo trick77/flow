@@ -264,7 +264,8 @@ one shared sandbox cost the most.
 | 19.12. | The same build: the first review found 9 defects (settings missing in the timer unit, a switched-off timer turned on again by setup, no start timeout, a lock held for good). Fix round 1 refused settings setup had accepted before, and only after the host was already changed. Review 10 findings, follow-up 8; the last fixes and a missing manifest line shipped unreviewed | Round 2 narrowed the refusals and moved them first | #450 |
 | 19.12. | A deploy swaps only Flow's image; the timer and host scripts need a root run by hand, and each script change publishes and rebuilds the sandbox once | Known, by design | #450, #452 |
 | 19.12. | Extra gate rounds again: a commit subject of 77 characters; lint and format left out by the review-fix round (two commits); master moved under 3 shared files | Rebase and gate again | #438, #456 |
-| 19./20.12. | Push gate at 6m2s, 6m50s, 7m35s, 8m24s, 9m18s, 9m46s and once over the 10 min push timeout; AGENTS.md still says about 4 min, and an agent quoted that to the owner | Open | #438, #441, #444, #450, #467 |
+| 19./20.12. | Push gate at 6m2s, 6m50s, 7m35s, 8m24s, 9m18s, 9m46s and once over the 10 min push timeout; AGENTS.md still says about 4 min, and an agent quoted that to the owner | Corrected on 23.12. | #438, #441, #444, #450, #467 |
+| 23.12. | Every one of these collisions was answered with "rebase and gate again", so nobody saw the pattern: parallel sessions on the same files race for the merge, and each merge makes the others' gates worthless. One pull request went through three gates after the go. The owner had to point it out | Sessions on the same files land one after another (`flowd land`) | #533 |
 
 **From now on:**
 
@@ -277,6 +278,7 @@ one shared sandbox cost the most.
 - A change that needs something on the host installs or checks it itself; done is the first run on the host.
 - A fix that tightens validation keeps accepting what was accepted before.
 - Measure the gate again when its time drifts, and size the push timeout from the measurement.
+- The same workaround noted a third time is a defect: look for its cause.
 
 ## 4. Provider adapters and turns
 

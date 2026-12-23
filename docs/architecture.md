@@ -29,7 +29,7 @@ browser ──HTTPS──▶ Flow (container: API, UI, SQLite, preview proxy)
                      │  HTTP/1.1 + SSE + WebSocket over Docker's bridge flowbr0, Flow always dials
                      ▼
 sandbox (Incus system container `flow-sandbox`, one for all projects)
-  flowd.service (root) ─── /run/flow/flowd.sock ◀── flowd git-credential, flowd mcp, the agents' shell hooks (admit)
+  flowd.service (root) ─── /run/flow/flowd.sock ◀── flowd git-credential, flowd mcp, flowd land, the agents' shell hooks (admit)
     │ systemd-run, systemctl, unix sockets
     ├─ flow-session-<id>.service  (user flow)  flowd host ─┬─ stdio ─▶ node sidecar ─▶ claude CLI
     │                                                      └─ HTTP ──▶ flow-opencode.service (opencode serve)

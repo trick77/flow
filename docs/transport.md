@@ -156,7 +156,11 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   it; the host logs `gate.queued`/`gate.started`, the row reads "Waiting for free capacity (place n)", metering
   records the wait (`check_queue`). One path for both providers and subagents, nothing in the hooks: interim lines on
   the admit connection were rejected, they would need a second path for OpenCode, whose plugin can write no Flow
-  event. Claude (`sidecar/src/admit.ts`, socket
+  event. `flowd land` (course.md, "Landing") is light and teaches nothing, or one that waits for its turn would keep the
+  others from running; it asks for its push itself (`admit` of a `git push` under its call's id). It learns that id with
+  op `land` by its pull request and clone (flowd keeps the admitted calls that land one), which gives up the slot of
+  what ran before it in that call (`git push && flowd land 7`), then tells its place with it, which
+  reaches the host as a `gate.update` with `landing`; with `failed` when it merged nothing, which a pipe would hide. Claude (`sidecar/src/admit.ts`, socket
   from the start spec's `admitSocket`): the Bash matcher has `timeout: 3600` and the hook gives up itself at 11 min,
   since Claude Code 2.1.337 aborts a hook without a matcher timeout at 600 s and then blocks the call; an interrupt,
   any error or a bad answer lets the call run at once, and it never changes the input. The answer says whether the
