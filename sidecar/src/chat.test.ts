@@ -245,6 +245,9 @@ describe("chatPermission", () => {
       chatPermission(CHAT, "Write", { file_path: join(CHAT, "link.svg") }),
     ).toMatchObject({ behavior: "deny" });
     expect(chatWrite(CHAT, join(CHAT, "self"))).toBe(false);
+    // A link to nothing yet: the write would make its target.
+    symlinkSync(join(out, "new.svg"), join(CHAT, "new.svg"));
+    expect(chatWrite(CHAT, join(CHAT, "new.svg"))).toBe(false);
   });
 
   it("denies every other tool at once, no request of any kind", () => {

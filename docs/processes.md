@@ -113,7 +113,8 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   untracked, and a push gate that tests the working tree refuses the push until it is moved away (mocks were written
   into the spec session's worktree and copied into the build's: every build lost a push to it). The flow note names
   it; an agent whose working directory is a worktree gets it as an additional directory (`noteDirs`,
-  `scratchBeside`), else a write there asks the owner; the files preview serves it as any file of the session
+  `scratchBeside`), else a write there asks the owner. In plan mode Claude Code asks for a write there all the same: the
+  sidecar allows a spec session's lead its Write and Edit there (`scratchWrite`), but not in `mock/` or to `spec.md`. The files preview serves it as any file of the session
   directory (`/.scratch/…`); the archive check counts nothing in it (nobody's work: an unbuilt spec session's mock goes
   with the archive unasked); the Review panel and `files.changed` do not show it (they read worktrees). A file or link the agent
   put at that name fails no start, the session then has none. A works-in session's start makes none in the
@@ -230,8 +231,9 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   line's `rolePrompt` and `agents` (`claude.SpecRole`, `host/claude/roles.go`) and `specSession`; no subagent policy,
   the session runs on one model. Role text, kept by the model or not: plan mode and `ExitPlanMode` as any session; a
   UI mock only when the owner asks or the plan cannot be judged without it; once its run ended, its preview address in
-  the answer and a question dialog about it, the plan only after the answer; never commit, push, merge, tag or open a
-  PR; before a plan's first `ExitPlanMode` one review round (one `create_session`, `role: plan-reviewer`, then
+  the answer and a question dialog about it, the plan only after the answer; what the build must wait for goes in a
+  section `## Precondition` (the build checks it first and builds nothing while it is not met; role text only: the
+  owner decided against Flow holding the start back); never commit, push, merge, tag or open a PR; before a plan's first `ExitPlanMode` one review round (one `create_session`, `role: plan-reviewer`, then
   `wait_for_sessions` with every session it names), its brief the owner's request and answers word for word and the
   whole plan, each reviewer's objections judged one by one (one raised twice counts once), those that hold worked in
   with no further check; one answer stands when another reviewer failed, which gets one retry; a further check only
@@ -250,7 +252,10 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   value taken). A write outside the session's directories still asks the owner; the role text sends the mock to `.scratch/mock`, in the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
-  (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). With it an `ExitPlanMode`
+  (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). What only
+  names such a command (a quoted search pattern, a heredoc's body) is none, in a line of commands known to take text
+  as data (`QUOTING`: grep, git commit, python …); a line with any other command (a shell, `ssh`, `flock` …) or one that
+  does not read to its end is split at quoted separators too. With it an `ExitPlanMode`
   without a plan check in the cycle and Claude Code's `SendMessage` are denied (course.md, "Course and merge guard"). Its tool server is a
   standard session's, `deploy`, `deploy_status` and their rule included, for the prompt cache alone: a fork that is no orchestrator must
   start with the same tool list and system prompt, one tool less loses the whole cache (measured). The control request
