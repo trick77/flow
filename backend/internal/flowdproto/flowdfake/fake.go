@@ -424,7 +424,7 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 	if started {
 		// As flowd: a host starts from the release flowd runs.
 		h.state.Hello, h.state.PeerMessages, h.state.Release = true, true, f.hello.Release
-		h.state.UserRuns = 0
+		h.state.UserRuns, h.state.CredentialStale = 0, false
 	}
 	h.released = false // the start claims the session directory again
 	f.notify()
@@ -474,6 +474,16 @@ func (f *Fake) SetUserRuns(id string, n int) {
 	}
 }
 
+// SetCredentialStale marks the running host as started with a Claude credential replaced since; a stop or the next
+// start clears it. An unknown session is left alone.
+func (f *Fake) SetCredentialStale(id string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if h, ok := f.sessions[id]; ok {
+		h.state.CredentialStale = true
+	}
+}
+
 // Seed puts a stopped session with the log events as it is (gaps and all) and lastSeq as Session reports it, for a
 // log flowd wrote before.
 func (f *Fake) Seed(id string, events []event.Event, lastSeq int64) {
@@ -501,6 +511,15 @@ func (f *Fake) Spec(id string) (flowdproto.SessionSpec, bool) {
 // request stays open (keepLate). An archive (remove) expires it, and one an earlier stop left open when a host runs
 // to be told: with none running nobody writes to the log, and the request stays open in it.
 func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
+	return f.stopSession(id, remove, false)
+}
+
+// StopForRestart implements flowdproto.API: StopSession that keeps the session's secrets.
+func (f *Fake) StopForRestart(_ context.Context, id string) error {
+	return f.stopSession(id, false, true)
+}
+
+func (f *Fake) stopSession(id string, remove, keepSecrets bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	h, ok := f.sessions[id]
@@ -516,8 +535,10 @@ func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 		f.setStatus(h, event.SessionStatusDone)
 	}
 	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
-	h.state.UserRuns = 0
-	f.dropSecrets(id)
+	h.state.UserRuns, h.state.CredentialStale = 0, false
+	if !keepSecrets {
+		f.dropSecrets(id)
+	}
 	f.pruneAttachments(id)
 	if remove {
 		// flowd drops it before the leftovers' cleanup, so a failing one has dropped it too.

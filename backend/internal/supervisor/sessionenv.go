@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"slices"
 	"strings"
 
 	"github.com/trick77/flow/internal/event"
@@ -39,12 +41,9 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 	e := s.envSet
 	s.mu.Unlock()
 	vars := [][2]string{}
-	switch name := claude.CredentialVar(sp.ClaudeAuth); {
-	case sp.Provider != event.ProviderClaude || sp.Replay:
-	case name == claude.OAuthTokenVar && e.ClaudeOAuthToken != "":
-		vars = append(vars, [2]string{name, e.ClaudeOAuthToken})
-	case name == claude.APIKeyVar && e.AnthropicAPIKey != "":
-		vars = append(vars, [2]string{name, e.AnthropicAPIKey})
+	switch name, value := claudeCredential(sp, e); {
+	case value != "":
+		vars = append(vars, [2]string{name, value})
 	case name != "":
 		s.o.Log.Warn("no credential for the session's Claude mode", "session", sp.ID, "claudeAuth", sp.ClaudeAuth)
 	}
@@ -86,6 +85,40 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 	}
 	path := s.p(rel)
 	return path, writeRootFile(path, b.String(), 0o600)
+}
+
+// claudeCredential is the variable of the session's Claude mode and its value in e: value "" when e holds none, both
+// "" for a session that takes none (another provider, a replay, subscription_login).
+func claudeCredential(sp flowdproto.SessionSpec, e flowdproto.Env) (name, value string) {
+	if sp.Provider != event.ProviderClaude || sp.Replay {
+		return "", ""
+	}
+	switch name = claude.CredentialVar(sp.ClaudeAuth); name {
+	case claude.OAuthTokenVar:
+		value = e.ClaudeOAuthToken
+	case claude.APIKeyVar:
+		value = e.AnthropicAPIKey
+	}
+	return name, value
+}
+
+// credentialStale reports whether the session's environment file, written at its host's start, lacks the Claude
+// credential flowd holds now for its mode. Read from the file, not remembered, so it holds across a flowd restart.
+// False while flowd holds none (before the first push, or the owner deleted it: a restart would only sign the session
+// out) and when the file cannot be read. id is the caller's, not the spec's: spec.json lies where the agent can write.
+func (s *Supervisor) credentialStale(id string, sp flowdproto.SessionSpec) bool {
+	s.mu.Lock()
+	e := s.envSet
+	s.mu.Unlock()
+	name, value := claudeCredential(sp, e)
+	if value == "" {
+		return false
+	}
+	b, err := os.ReadFile(s.p(layout.SessionEnvFile(id)))
+	if err != nil {
+		return false
+	}
+	return !slices.Contains(strings.Split(string(b), "\n"), name+"="+envQuote(value))
 }
 
 // mcpHeaders is flowdproto.MCPHeadersVar's value: the held headers of the servers the spec names, nothing of any

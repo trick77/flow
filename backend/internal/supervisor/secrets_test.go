@@ -229,3 +229,29 @@ func TestStopSession_removesSecrets(t *testing.T) {
 		}
 	}
 }
+
+// A stop for a restart ends the host and keeps the session's secrets for the next one.
+func TestStopForRestart_keepsSecrets(t *testing.T) {
+	t.Parallel()
+	r, _ := secretRig(t)
+	ctx := context.Background()
+	file := filepath.Join(r.root, layout.SecretFile("s1", "db"))
+	if err := r.api.PutSecret(ctx, "s1", "token", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("v"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopForRestart(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := r.api.Session(ctx, "s1"); err != nil || st.Unit == flowdproto.UnitActive {
+		t.Errorf("host after the stop: %s, %v", st.Unit, err)
+	}
+	if b, err := os.ReadFile(file); err != nil || string(b) != "v" {
+		t.Errorf("secret after the stop: %q, %v", b, err)
+	}
+	if err := r.api.StopForRestart(ctx, "../x"); err == nil {
+		t.Error("took an id that is no name")
+	}
+}

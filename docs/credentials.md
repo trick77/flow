@@ -63,8 +63,10 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   [env-vars](https://code.claude.com/docs/en/env-vars)). So flowd also removes the cloud-provider variables and
   `ANTHROPIC_AUTH_TOKEN` from host environments. An `apiKeyHelper` in the user settings on the home volume would win
   over a subscription token; the config sync links `CLAUDE.md` and the skills directory, never writes settings, so
-  only the owner puts one there. Neither secret rotates; a replaced one reaches a session at
-  its next host start.
+  only the owner puts one there. Neither secret rotates. A replaced one reaches a session at
+  its next host start, and the next message brings that about: flowd compares the environment file with the set it
+  holds (`SessionState.credentialStale`, never the value), and Flow stops a quiet host on an old one before it sends
+  (lifecycles.md, Session idle).
 - OpenCode provider keys: the keys are Flow's switch for the sandbox's `opencode serve` unit (transient,
   `flow-opencode.service`): flowd starts it while `providers.env` holds one and stops it without. Both files are
   written at every environment push; `opencode.env` beside the keys holds the unit's HTTP password (flowd's own, made
@@ -96,7 +98,8 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   (`/run/flow/secrets/<id>/<name>`, the request's `input.name`) when it accepts the server's `permission.reply`
   `allow_once` with `provided`, replacing an earlier secret of that name only then, and removes it when the request
   ends any other way (deny, expiry, interrupt, a newer request). The host runs as the agent user, whose directories
-  these are. Every session stop (stop or archive) removes the session's directory. No log line, error text or event
+  these are. Every session stop (stop or archive) removes the session's directory, except the one that restarts the host on a
+  replaced Claude credential (`?restart=true`): the new host reads the secrets again. No log line, error text or event
   of Flow's own path carries the value; refusals name the length. Every session of a sandbox runs as the same user:
   this keeps a value off disk and out of logs, it does not separate sessions from each other.
   An agent can still print a value by mistake (`env`, `cat` of the secret's file), so the host masks content events

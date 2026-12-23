@@ -63,7 +63,8 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   the spec names is kept. Flow's session spec carries `renamedFrom` too, so a spec flowd lost or set aside rebuilds it. The spec is the agent's file, so `renamedFrom` is its word too: a forged one gets flowd to
   delete no more than the agent's own git could (a `flow/` branch not checked out elsewhere). A new session meeting a
   leftover branch of its name resets it to the fresh base when it has no commits of its own, and is refused when it
-  has some. Session ids that are no `layout.ValidName` are refused before they become paths.
+  has some. Session ids that are no `layout.ValidName` are refused before they become paths. `?restart=true` (never
+  with remove) is the stop before a restart on a replaced Claude credential: the session's secrets stay.
 - **Session end:** `POST /v1/sessions/{id}/end` is a stop for good that keeps every file (`end_session`): terminals
   closed, an open plan or question expired, OpenCode session dropped, processes and containers of the session's own directory
   ended, since they would hold their ports until the owner archives, days later. Worktrees, branch, directory, claim
