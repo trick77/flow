@@ -8,17 +8,21 @@ import (
 	"log/slog"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/eventlog"
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 // propUnits records the systemd properties each unit was started with.
@@ -350,4 +354,152 @@ func TestCredentialStale(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the log says of the credential: refused from the provider's refusal until its next answer, on the host that
+// runs now.
+func TestSessionLog_refused(t *testing.T) {
+	t.Parallel()
+	refusal := func(code, err string) event.Event {
+		return ev(t, event.KindNotice, event.Notice{Code: code, Level: event.NoticeLevelError,
+			Params: map[string]string{"error": err}}, "")
+	}
+	ended := func(o event.TurnOutcome, code string) event.Event {
+		return ev(t, event.KindTurnEnded, event.TurnEnded{Outcome: o, ErrorCode: code}, "")
+	}
+	tool := func(origin event.ToolOrigin, parent string) event.Event {
+		return ev(t, event.KindToolStarted, event.ToolStarted{ToolID: "x", Name: "Bash", Origin: origin}, parent)
+	}
+	started := ev(t, event.KindTurnStarted, event.TurnStarted{Model: "m"}, "")
+	text := ev(t, event.KindAssistantText, event.AssistantText{Text: "You've hit your limit"}, "")
+	subText := ev(t, event.KindAssistantText, event.AssistantText{Text: "found it"}, "t-sub")
+	between := tool("", "t-sub") // a background subagent's call with no turn open
+	between.Turn = "-"
+	failed, interrupted := event.TurnOutcomeError, event.TurnOutcomeInterrupted
+	for _, tc := range []struct {
+		name string
+		evs  []event.Event
+		want bool
+	}{
+		{"limit", []event.Event{started, refusal("rate_limited", ""), text, refusal("rate_limited", "rate_limit"),
+			ended(failed, "rate_limit")}, true},
+		{"sign-in told by the status only", []event.Event{started, refusal("auth_required", "expired"),
+			ended(failed, "provider_error")}, true},
+		{"billing", []event.Event{started, refusal("provider_error", "billing_error"),
+			ended(failed, "billing_error")}, true},
+		{"the agent's process gone after it", []event.Event{started, refusal("auth_required", "authentication_failed"),
+			ended(failed, "provider_exited")}, true},
+		{"bash-mode run and a subagent's tool after it", []event.Event{started, refusal("rate_limited", ""),
+			tool(event.ToolOriginUser, ""), tool("", "t-sub"), ended(failed, "rate_limit")}, true},
+		{"the agent went on", []event.Event{started, refusal("rate_limited", ""), tool("", ""),
+			ended(failed, "rate_limit")}, false},
+		{"refused, then overloaded", []event.Event{started, refusal("rate_limited", ""), text,
+			refusal("provider_error", "overloaded"), ended(failed, "overloaded")}, false},
+		{"an interrupted turn after it", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),
+			started, ended(event.TurnOutcomeInterrupted, "")}, true},
+		{"a turn interrupted at work after it", []event.Event{started, refusal("rate_limited", ""),
+			ended(failed, "rate_limit"), started, tool("", ""), ended(event.TurnOutcomeInterrupted, "")}, false},
+		{"overloaded", []event.Event{started, refusal("provider_error", "overloaded"), ended(failed, "overloaded")}, false},
+		{"max turns", []event.Event{started, ended(failed, "max_turns")}, false},
+		{"interrupted while refused", []event.Event{started, refusal("rate_limited", ""), ended(interrupted, "")}, true},
+		{"a text answer interrupted after it", []event.Event{started, refusal("rate_limited", ""),
+			ended(failed, "rate_limit"), started, text, ended(interrupted, "")}, false},
+		{"a subagent goes on between turns", []event.Event{started, refusal("rate_limited", ""),
+			ended(failed, "rate_limit"), between}, false},
+		{"a turn that never got to the provider after it", []event.Event{started, refusal("auth_required", ""),
+			ended(failed, "authentication_failed"), started, ended(failed, "provider_exited")}, true},
+		{"a subagent's own error and text after it", []event.Event{started, refusal("rate_limited", "rate_limit"), subText,
+			refusal("provider_error", "overloaded"), ended(failed, "rate_limit")}, true},
+		{"answered on overage, then the process gone", []event.Event{started, refusal("rate_limited", ""), text,
+			ended(failed, "provider_exited")}, false},
+		{"the next turn went through", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),
+			started, ended(event.TurnOutcomeCompleted, "")}, false},
+		{"a new host since", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),
+			ev(t, event.KindSessionResumed, event.SessionResumed{Reason: event.ResumeReasonMessage}, "")}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			w, _, err := eventlog.Open(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range tc.evs {
+				n, err := event.New("s1", e.Kind, time.Now(), e.Data)
+				if err != nil {
+					t.Fatal(err)
+				}
+				n.ParentTool = e.ParentTool
+				if n.Turn = "t-1"; e.Turn != "" {
+					n.Turn = ""
+				}
+				if _, err := w.Append(n); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.Close(); err != nil {
+				t.Fatal(err)
+			}
+			l := &sessionLog{r: eventlog.NewReader(path)}
+			if err := l.advance(); err != nil {
+				t.Fatal(err)
+			}
+			if l.refused != tc.want {
+				t.Errorf("refused: %v, want %v", l.refused, tc.want)
+			}
+		})
+	}
+}
+
+// Session passes the log's word on only for a host on a replaced credential.
+func TestSession_credentialFailed(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	s := New(Options{Version: "test", Root: r.root, Units: r.units, Run: ExecRunner{}, Exe: "flowd",
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler)})
+	if err := s.PutEnv(ctx, flowdproto.Env{Revision: 10, ClaudeOAuthToken: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := sessionSpec("s1", "demo")
+	spec.Replay, spec.ClaudeAuth = false, event.ClaudeAuthSubscriptionToken
+	if _, err := s.EnsureSession(ctx, spec); err != nil {
+		t.Fatal(err)
+	}
+	// check waits for an answer of the host's own: a slow hello is answered from the log, which knows neither.
+	check := func(stale, failed bool) {
+		t.Helper()
+		var st flowdproto.SessionState
+		waittest.For(t, "the host's hello", func() bool {
+			var err error
+			if st, err = s.Session(ctx, "s1"); err != nil {
+				t.Fatal(err)
+			}
+			return st.Hello
+		})
+		if st.CredentialStale != stale || st.CredentialFailed != failed {
+			t.Errorf("stale %v, failed %v, want %v, %v", st.CredentialStale, st.CredentialFailed, stale, failed)
+		}
+	}
+	l, err := s.logReader("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The running host holds its log's lock: the turn is put into the reader, past the host's start.
+	l.mu.Lock()
+	err = l.advance()
+	l.refused = true
+	l.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
+	if err := s.PutEnv(ctx, flowdproto.Env{Revision: 11, ClaudeOAuthToken: "new"}); err != nil {
+		t.Fatal(err)
+	}
+	check(true, true)
+	l.mu.Lock()
+	l.refused = false
+	l.mu.Unlock()
+	check(true, false)
 }

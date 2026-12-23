@@ -19,8 +19,9 @@ const restartUndoWait = 30 * time.Second
 // the idle stop out: without this a session at its account's limit stays there however often the key is changed.
 //
 // An open turn keeps its host, the next message after it asks again. Background tasks, scheduled work and the owner's
-// bash-mode runs die with the host, so they keep it as in upgradeStopOne, unless the last turn failed: a session that
-// cannot run on the old credential is not held to it by a dev server. The session's secrets outlive the restart.
+// bash-mode runs die with the host, so they keep it as in upgradeStopOne, unless the provider refuses the
+// old credential (CredentialFailed): a session that cannot run on it is not held to it by a dev server. The session's
+// secrets outlive the restart.
 //
 // Only before the first try of a message, never on a retry: the host may have taken the message whose answer was
 // lost. A failure is logged and the message goes to the host as it is. The caller calls the returned func with how the
@@ -47,7 +48,7 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 	if !st.CredentialStale || !st.Hello || st.Busy {
 		return func(error) {}
 	}
-	if st.Status != event.SessionStatusFailed {
+	if !st.CredentialFailed {
 		// The row and the schedules follow the log: behind the host's, they may lack work the last turn just started.
 		_, known := s.schedule(id)
 		if se.LastSeq < st.LastSeq || !known || s.scheduleKeeps(id) || se.BackgroundTasks > 0 || st.UserRuns > 0 {
