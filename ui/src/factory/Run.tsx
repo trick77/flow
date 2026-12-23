@@ -483,9 +483,14 @@ function StepRow({
     models > 1
       ? tf("models", { count: models })
       : modelName(catalog, st.model, st.step.provider);
-  // What a planning step of the spec session's own cost is in no figure of
-  // this page: no dash for it.
-  const amount = st.planning && !st.cost ? undefined : moneyText(st.cost);
+  // A planning step without a cost of its own is in no figure of this page: no
+  // dash for it. A mock's cost stands in the Plan line's amount, and says so.
+  const amount =
+    st.costInPlan && !st.cost
+      ? tf("costIn", { step: name("plan") })
+      : st.planning && !st.cost
+        ? undefined
+        : moneyText(st.cost);
   const byPass = (n: number) =>
     reviewers
       .flatMap((r) =>
@@ -723,19 +728,6 @@ export function Run({
             </div>
           </div>
         </div>
-        {run.planningCost && (
-          <div className="sumrow">
-            <div className="tl-body">
-              <div className="tl-line">
-                <div className="tl-step">
-                  {t("planning")}
-                  <div className="s">{t("planningHint")}</div>
-                </div>
-                <span className="tl-plain">{moneyText(run.planningCost)}</span>
-              </div>
-            </div>
-          </div>
-        )}
         {earlier && earlierLabel && (
           <details className="earlier">
             <summary className="sumrow">

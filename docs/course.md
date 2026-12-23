@@ -154,9 +154,12 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   spec step, with each reviewer's model and objections. After the spec step the view puts a Breakdown of its own, no
   step of the course: from the spec to the first step that begins, while the orchestrator reads and splits the work
   and the units are still pending. A check that read an older version ("stale") holds nothing
-  up, after the approval either; a plan approved though its reviewers could not be started reads "missing". What the
-  planning cost is a figure of its own and part of the total: the view's costs are the cost popover's, one
-  reading for both. A started session links to the one that started it.
+  up, after the approval either; a plan approved though its reviewers could not be started reads "missing". The
+  planning cost stands at its steps and is part of the total: the reviewers at the plan check, the rest of the spec
+  group (the spec sessions, reviewers without a line) at the plan, since one conversation writes mock and plan and
+  its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it at the build's
+  spec step; the view's costs are the cost popover's, one reading for both. A started session links to the one that
+  started it.
   The sidebar row of a steered course says the station and the step it stands at, its wait on the owner as a wait.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the

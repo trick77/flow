@@ -111,6 +111,8 @@ export interface StepLine {
   passes: PassLine[];
   runs: RunLine[];
   cost?: Money;
+  // A mock of the spec session, its cost is in the Plan line's amount.
+  costInPlan?: boolean;
   // A step of the spec's planning (withPlanning): it ran in the spec session,
   // whose course its fact reads.
   planning?: boolean;
@@ -131,11 +133,9 @@ export interface StepLine {
 // passes and runs, the orchestration outside them, earlier cycles, the total,
 // and the cost broken down by model. total and byModel are the cost popover's
 // figures (composer/usage.ts), never sums of their own: the two stand side by
-// side. planningCost is the part of the total the spec sessions and their
-// reviewers cost.
+// side.
 export interface RunModel {
   steps: StepLine[];
-  planningCost?: Money;
   orchestrating: { model: string; cost?: Money };
   earlier?: { cycles: number; cost?: Money };
   total?: Money;

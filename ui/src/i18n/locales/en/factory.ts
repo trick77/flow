@@ -30,8 +30,8 @@ export const factory = {
   followUp: "Follow-up by message",
   orchestrating: "Orchestrating",
   orchestratingHint: "Coordination and your requests, outside the steps",
-  planning: "Planning",
-  planningHint: "In the spec session",
+  // A mock's cost is in the plan's amount.
+  costIn: "cost in {{step}}",
   total: "Total",
   specStarts: "Approved, this build starts here",
   models_one: "{{count}} model",

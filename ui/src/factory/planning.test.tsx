@@ -70,6 +70,43 @@ const reviewer = (id: string, model: string, at: string) =>
     endedAt: T("13:59"),
   });
 
+const totals = (costUsd: number, unreportedTurns = 0) => ({
+  turns: 1,
+  unreportedTurns,
+  durationMs: 1,
+  usage: {
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  },
+  costUsd,
+});
+
+const of = (sessionId: string, costUsd: number, unreportedTurns = 0) => ({
+  sessionId,
+  provider: "claude" as const,
+  model: "opus",
+  archived: false,
+  totals: totals(costUsd, unreportedTurns),
+  models: [],
+});
+
+const usageOf = (...linked: ReturnType<typeof of>[]) =>
+  ({
+    totals: totals(7),
+    models: [],
+    turns: [],
+    subagents: [],
+    started: [],
+    linked,
+  }) as unknown as SessionUsage;
+
+// sumOf is what the steps and the orchestrating cost together.
+const sumOf = (run: RunModel) =>
+  run.steps.reduce((n, l) => n + (l.cost?.usd ?? 0), 0) +
+  (run.orchestrating.cost?.usd ?? 0);
+
 const catalog: AgentCatalog = {
   providers: [
     {
@@ -182,7 +219,6 @@ describe("a build's planning", () => {
       NOW,
     );
     expect(run.steps.map((s) => s.key)).toEqual(["spec", "breakdown", "units"]);
-    expect(run.planningCost).toBeUndefined();
   });
 
   it("names each reviewer's model with what it raised, none included", () => {
@@ -405,45 +441,62 @@ describe("a build's planning", () => {
     expect(line?.ms).toBeUndefined();
   });
 
-  it("has a cost of its own, part of the total, the foot adding up to it", () => {
-    const totals = (costUsd: number) => ({
-      turns: 1,
-      unreportedTurns: 0,
-      durationMs: 1,
-      usage: {
-        inputTokens: 0,
-        outputTokens: 0,
-        cacheReadTokens: 0,
-        cacheWriteTokens: 0,
-      },
-      costUsd,
-    });
-    const of = (sessionId: string, costUsd: number) => ({
-      sessionId,
-      provider: "claude" as const,
-      model: "opus",
-      archived: false,
-      totals: totals(costUsd),
-      models: [],
-    });
-    const usage = {
-      totals: totals(7),
-      models: [],
-      turns: [],
-      subagents: [],
-      started: [],
-      linked: [of("spec", 2), of("r1", 0.5)],
-    } as unknown as SessionUsage;
+  it("puts the planning cost at its steps, the rows adding up to the total", () => {
     const run = planned(
       { steps: [plan, check("done", { read: 1 })] },
       [reviewer("r1", "ds", T("13:31"))],
-      usage,
+      usageOf(of("spec", 2), of("r1", 0.5)),
     );
-    expect(run.total?.usd).toBe(9.5);
-    expect(run.planningCost?.usd).toBe(2.5);
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost?.usd).toBe(2);
+    expect(run.steps.find((s) => s.key === "spec:plan_check")?.cost?.usd).toBe(
+      0.5,
+    );
     expect(run.orchestrating.cost?.usd).toBe(7);
-    expect(run.steps[0].cost?.usd).toBe(0.5);
+    expect(run.total?.usd).toBe(9.5);
+    expect(sumOf(run)).toBe(run.total?.usd);
     show(run);
-    expect(screen.getByText("In the spec session")).toBeInTheDocument();
+    expect(screen.queryByText("In the spec session")).toBeNull();
+    expect(screen.queryByText("Planning")).toBeNull();
+  });
+
+  it("puts the cost on the build's spec step without a spec session listed", () => {
+    const usage = usageOf(of("spec", 2), of("r1", 0.5));
+    const run = withPlanning(
+      runModel(build, [], usage, new Map(), NOW),
+      planningOf(build, [build]),
+      [build],
+      usage,
+      NOW,
+    );
+    expect(run.steps.find((s) => s.key === "spec")?.cost?.usd).toBe(2.5);
+    expect(sumOf(run)).toBe(run.total?.usd);
+  });
+
+  it("holds a reviewer's cost with no line in the plan's amount", () => {
+    const run = planned(
+      { steps: [plan, check("done", { read: 1 })] },
+      [],
+      usageOf(of("spec", 2), of("r1", 0.5)),
+    );
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost?.usd).toBe(2.5);
+    expect(sumOf(run)).toBe(run.total?.usd);
+  });
+
+  it("marks the plan's amount a lower bound with unreported turns", () => {
+    const run = planned({ steps: [plan] }, [], usageOf(of("spec", 2, 1)));
+    const cost = run.steps.find((s) => s.key === "spec:plan")?.cost;
+    expect(cost?.usd).toBe(2);
+    expect(cost?.atLeast).toBe(true);
+    const at = run.steps.findIndex((s) => s.key === "spec:plan");
+    expect(row(show(run), at)).toHaveTextContent("≥");
+  });
+
+  it("says a mock's cost is in the plan's amount", () => {
+    const course = {
+      steps: [step("mock", "done", { at: T("13:10") }), plan],
+    };
+    const run = planned(course, [], usageOf(of("spec", 2)));
+    expect(row(show(run), 0)).toHaveTextContent("cost in Plan");
+    expect(show(planned(course))).not.toHaveTextContent("cost in Plan");
   });
 });
