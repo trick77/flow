@@ -1,4 +1,4 @@
-// The run the README's animation shows, written down once as a timetable: every
+// The run the README's animations show, written down once as a timetable: every
 // scene is a moment in it, and states, durations and costs follow from that
 // moment. Typed against the API, so a contract change breaks the type check
 // here and not the next recording.
@@ -275,8 +275,9 @@ export interface Scene {
   now: number;
   hold: number;
   session: "spec" | "build";
-  // The button the pointer rests on.
+  // The button the pointer rests on, or the text it clicked.
   point?: string;
+  click?: string;
   api: Record<string, unknown>;
   events: TypedEvent[];
 }
@@ -707,6 +708,21 @@ function specEvents(now: number): TypedEvent[] {
       "t1",
     );
   if (was("14:05")) add("14:05", "session.status", { status: "plan" }, "t1");
+  if (was(APPROVED)) {
+    add(
+      APPROVED,
+      "plan.resolved",
+      { requestId: "plan2", decision: "approved" },
+      "t1",
+    );
+    add(
+      APPROVED,
+      "turn.ended",
+      { outcome: "completed", durationMs: 1000 },
+      "t1",
+    );
+    add(APPROVED, "session.status", { status: "done" });
+  }
   return events;
 }
 
@@ -751,7 +767,7 @@ function scene(
   time: string,
   hold: number,
   session: Scene["session"],
-  point?: string,
+  pointer: Pick<Scene, "point" | "click"> = {},
 ): Scene {
   const now = ms(time);
   const events = session === "spec" ? specEvents(now) : buildEvents(now);
@@ -763,7 +779,7 @@ function scene(
     now,
     hold,
     session,
-    ...(point && { point }),
+    ...pointer,
     events,
     api: {
       "/api/auth/session": { signedIn: true, mode: "dev", name: "dev" },
@@ -776,10 +792,10 @@ function scene(
   };
 }
 
-export const scenes: Scene[] = [
+const run: Scene[] = [
   scene("plan-check", "13:59", 1800, "spec"),
   scene("objections", "14:00:20", 2600, "spec"),
-  scene("plan-v2", "14:06", 2600, "spec", "Approve"),
+  scene("plan-v2", "14:06", 2600, "spec", { point: "Approve" }),
   scene("breakdown", "14:12:40", 1200, "build"),
   scene("build", "14:14", 1300, "build"),
   scene("build-half", "14:18", 1300, "build"),
@@ -787,9 +803,26 @@ export const scenes: Scene[] = [
   scene("fix", "14:27", 1600, "build"),
   scene("acceptance", "14:31", 1300, "build"),
   scene("gate", "14:35", 1300, "build"),
-  scene("your-go", "14:39", 3000, "build", "Go"),
+  scene("your-go", "14:39", 3000, "build", { point: "Go" }),
   scene("merge", "14:41:30", 900, "build"),
   scene("release", "14:44", 900, "build"),
   scene("deploy", "14:45:30", 900, "build"),
   scene("shipped", "14:47", 4000, "build"),
+];
+
+const spec: Scene[] = [
+  scene("reading", "13:59", 2200, "spec"),
+  scene("objections", "14:00:10", 2000, "spec"),
+  scene("why", "14:00:20", 3800, "spec", {
+    click: "silently returns every todo",
+  }),
+  scene("version-2", "14:04:30", 3200, "spec"),
+  scene("approve", "14:06", 2600, "spec", { point: "Approve" }),
+  scene("approved", "14:09", 3600, "spec", { point: "Start build" }),
+];
+
+// The recordings by file name (docs/images/<name>.webp), and how high each is.
+export const recordings = [
+  { name: "run", height: 900, scenes: run },
+  { name: "spec", height: 740, scenes: spec },
 ];
