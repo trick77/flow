@@ -339,6 +339,17 @@ describe("UsageButton", () => {
     const dialog = open();
     const hero = () => dialog.querySelector(".usage-hero-n");
     await waitFor(() => expect(hero()).toHaveTextContent(/^≈\$0\.40$/));
+    expect(screen.getByText(en.usageRunningEstimate)).toBeInTheDocument();
+    expect(screen.queryByText(en.usageRunningTurn)).toBeNull();
+    cleanup();
+
+    // Its model has no list rate.
+    const { costUsd: _, ...unpriced } = so(0);
+    show(json(200, { ...standard, open: unpriced }), true, work);
+    open();
+    await screen.findByText("$12.50");
+    expect(screen.getByText(en.usageRunningTurn)).toBeInTheDocument();
+    expect(screen.queryByText(en.usageRunningEstimate)).toBeNull();
     cleanup();
 
     const child = {

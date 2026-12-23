@@ -218,11 +218,13 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   the turn ends.
 - The factory view has a row for each decision of the owner's without which the process does not go on: a mock accepted,
   a plan approved, a go (`course.updated` `decisions`: it stays after the go ended), a merge let through (once given
-  only). A row is given (with its time), waiting ("Waiting on you") or coming, and has no cost: no model works there.
+  only). A row is given (with its time), waiting ("Waiting on you", only while that very word is asked: a question, a
+  permission or a refused merge waits at the step's own row) or coming, and has no cost: no model works there.
   Why: the owner wants to see where a human decision is needed. The build's spec step and the mock review are no step
   rows there, their decisions stand in their place; the plan's row says "Proposed", the decision row after it that it
-  was approved. The go still to give stands before the merge; a release or deploy that wants a further word waits at its
-  own row.
+  was approved. The go still to give stands before the first of merge, release and deploy that the go in force does not
+  reach: a go that ended without its merge keeps its row and a new one is wanted. A merge let through wants none, nor
+  does a step under way or a release the CI cuts.
 - The owner's go: one control sends "go through merge / release / deploy" as a message whose `go` the course keeps
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the
   agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can

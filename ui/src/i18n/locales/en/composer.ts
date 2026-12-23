@@ -601,7 +601,9 @@ export const composer = {
   usageRunningTools_other: "{{n}} tool calls",
   // Only the subagents report tokens while the turn runs.
   usageRunningTokens: "≥ {{n}} tokens in subagents",
-  usageRunningTurn:
+  usageRunningTurn: "Its cost comes when it ends.",
+  // Its model has a list rate.
+  usageRunningEstimate:
     "Its cost so far is an estimate; the reported one comes when it ends.",
   // A turn ended and no read brought it, here and in the context popover.
   usageStale: "The last turn may still be missing here.",

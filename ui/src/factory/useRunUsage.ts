@@ -35,8 +35,8 @@ export interface RunWork {
 // own turn end (useUsageRead with its retries) and whenever a started session
 // leaves status "working"; for the running turn's estimate also once a step
 // changes its state, a subagent call ends, and every POLL_MS while the session
-// works. A failed read keeps the last figures, marks them stale and failed;
-// the next trigger reads again.
+// or one it started works. A failed read keeps the last figures, marks them
+// stale and failed; the next trigger reads again.
 export function useRunUsage(
   sessionId: string,
   ends: number,
@@ -83,11 +83,12 @@ export function useRunUsage(
     if (was.steps !== steps || ended) refresh();
   }, [steps, live, refresh]);
 
+  const polls = working || started.some((s) => s.status === "working");
   useEffect(() => {
-    if (!working) return;
+    if (!polls) return;
     const timer = setInterval(refresh, POLL_MS);
     return () => clearInterval(timer);
-  }, [working, refresh]);
+  }, [polls, refresh]);
 
   if (state.state === "loading") {
     return { reading, stale: false, failed: false };
