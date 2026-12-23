@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -475,6 +476,22 @@ func (s SQL) Findings(ctx context.Context, targetIDs []string) (map[string][]Fin
 	return out, err
 }
 
+// Texts are Radar's explanations of the vulnerabilities among a target's findings, one per vulnerability.
+func (s SQL) Texts(ctx context.Context, targetID string) ([]Text, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT x.vuln_id, x.plain, x.written_at, x.received_at FROM signal_texts x
+		WHERE x.vuln_id IN (SELECT f.vuln_id FROM signal_findings f WHERE f.target_id = ?) ORDER BY x.vuln_id`,
+		targetID)
+	return collect(rows, err, scanText)
+}
+
+func scanText(sc interface{ Scan(...any) error }) (Text, error) {
+	var x Text
+	var written, received string
+	err := sc.Scan(&x.VulnID, &x.Plain, &written, &received)
+	x.WrittenAt, x.ReceivedAt = store.Parse(written), store.Parse(received)
+	return x, err
+}
+
 // Deliveries are the pushes a target's findings came with, oldest first.
 func (s SQL) Deliveries(ctx context.Context, targetID string) ([]Delivery, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.idempotency_key, d.received_at, d.payload
@@ -503,15 +520,16 @@ type IngestResult struct {
 	Stored bool
 	// NewUnmatched are the targets made for a repository no project holds (finished at once, no session).
 	NewUnmatched []Target
-	// Touched is every target the push reached: the ones its findings joined and the ones made for it.
+	// Touched is every target the push reached: the ones its findings joined, the ones made for it and the ones that
+	// name a vulnerability it explains.
 	Touched []string
 }
 
 // Ingest stores one push in a single transaction: the delivery (a key Flow has seen stores nothing and changes
-// nothing), the targets its findings fold into and the findings themselves, then the time of the last delivery.
-// lookup resolves a repository to the project that holds it (projects.Store.ByRepoFullName), asked of a repository
-// with no pending target of its own; ok false makes an unmatched target.
-func (s SQL) Ingest(ctx context.Context, key string, raw []byte, at time.Time, groups []IngestGroup,
+// nothing), the targets its findings fold into and the findings themselves, the explanations, then the time of the
+// last delivery. lookup resolves a repository to the project that holds it (projects.Store.ByRepoFullName), asked of
+// a repository with no pending target of its own; ok false makes an unmatched target.
+func (s SQL) Ingest(ctx context.Context, key string, raw []byte, at time.Time, groups []IngestGroup, texts []Text,
 	lookup func(ctx context.Context, fullName string) (projectID, projectName string, ok bool, err error)) (
 	IngestResult, error) {
 	var out IngestResult
@@ -555,11 +573,43 @@ func (s SQL) Ingest(ctx context.Context, key string, raw []byte, at time.Time, g
 			}
 		}
 	}
+	for _, x := range texts {
+		ids, err := ingestText(ctx, tx, x, at)
+		if err != nil {
+			return out, err
+		}
+		for _, id := range ids {
+			if !slices.Contains(out.Touched, id) {
+				out.Touched = append(out.Touched, id)
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `UPDATE signal_settings SET last_delivery_at = ? WHERE id = 1`,
 		store.Format(at)); err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
+}
+
+// ingestText keeps an explanation unless a newer one is there (a retried delivery can arrive after its successor):
+// the ids of the targets that show it, none when nothing changed.
+func ingestText(ctx context.Context, tx *sql.Tx, x Text, at time.Time) ([]string, error) {
+	ok, err := changed(tx.ExecContext(ctx, `INSERT INTO signal_texts (vuln_id, plain, written_at, received_at)
+		VALUES (?, ?, ?, ?) ON CONFLICT (vuln_id) DO UPDATE SET plain = excluded.plain,
+			written_at = excluded.written_at, received_at = excluded.received_at
+		WHERE excluded.written_at >= signal_texts.written_at`, x.VulnID, x.Plain, store.Format(x.WrittenAt),
+		store.Format(at)))
+	if err != nil || !ok {
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT target_id FROM signal_findings WHERE vuln_id = ?`, x.VulnID)
+	return collect(rows, err, scanID)
+}
+
+func scanID(sc interface{ Scan(...any) error }) (string, error) {
+	var id string
+	err := sc.Scan(&id)
+	return id, err
 }
 
 // ingestTarget is the target a repository's findings fold into: the one already waiting for its session, else a
@@ -598,7 +648,7 @@ func ingestTarget(ctx context.Context, tx *sql.Tx, repo string, at time.Time,
 }
 
 // Prune drops the targets that finished more than keep before now, with their findings and the sessions' marks,
-// and the deliveries older than that with no finding left: the ids of the targets it dropped.
+// and the deliveries and explanations older than that with no finding left: the ids of the targets it dropped.
 func (s SQL) Prune(ctx context.Context, now time.Time, keep time.Duration) ([]string, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -607,15 +657,17 @@ func (s SQL) Prune(ctx context.Context, now time.Time, keep time.Duration) ([]st
 	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, `DELETE FROM signal_targets WHERE finished_at IS NOT NULL AND finished_at < ?
 		RETURNING id`, store.Format(now.Add(-keep)))
-	ids, err := collect(rows, err, func(sc interface{ Scan(...any) error }) (string, error) {
-		var id string
-		return id, sc.Scan(&id)
-	})
+	ids, err := collect(rows, err, scanID)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM signal_deliveries WHERE received_at < ?
 		AND NOT EXISTS (SELECT 1 FROM signal_findings f WHERE f.delivery_id = signal_deliveries.id)`,
+		store.Format(now.Add(-keep))); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM signal_texts WHERE received_at < ?
+		AND NOT EXISTS (SELECT 1 FROM signal_findings f WHERE f.vuln_id = signal_texts.vuln_id)`,
 		store.Format(now.Add(-keep))); err != nil {
 		return nil, err
 	}

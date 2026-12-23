@@ -2,7 +2,7 @@
 
 # Database schema
 
-53 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+54 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -1385,6 +1385,7 @@ Indexes:
 
 - `signal_findings_delivery` (`delivery_id`)
 - `signal_findings_target` (`target_id`)
+- `signal_findings_vuln` (`vuln_id`)
 
 ## signal_projects
 
@@ -1478,6 +1479,19 @@ Checks:
 - `CHECK (ship IN (0, 1))`
 - `CHECK (reported_outcome IN ('', 'changed', 'nothing'))`
 - `CHECK (archive_pending IN (0, 1))`
+
+## signal_texts
+
+Go types:
+
+- `signals.Text` (internal/signals): Text is Radar's explanation of one vulnerability, for the detail page only: a language model wrote it from third-party advisories, so it never goes into a session's prompt. Kept per vulnerability, not per finding: Radar writes it after it pushed the findings, and one text serves every signal that names the vulnerability.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `vuln_id` | TEXT | no |  | 1 |
+| `plain` | TEXT | no |  |  |
+| `written_at` | TEXT | no |  |  |
+| `received_at` | TEXT | no |  |  |
 
 ## system_samples
 
@@ -2161,6 +2175,12 @@ erDiagram
         TEXT acknowledged_at
         INTEGER archive_pending
         INTEGER archive_tries
+    }
+    signal_texts {
+        TEXT vuln_id PK
+        TEXT plain
+        TEXT written_at
+        TEXT received_at
     }
     system_samples {
         TEXT at PK

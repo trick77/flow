@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -285,6 +286,55 @@ func TestAPI_settings(t *testing.T) {
 	st = into[apitypes.SignalSettings](t, r.do("GET", "/api/signals/settings", ""), http.StatusOK)
 	if !st.HasToken || st.TokenPrefix != tok.TokenPrefix || strings.Contains(r.do("GET", "/api/signals/settings", "").Body.String(), tok.Token) {
 		t.Errorf("settings after the token: %+v", st)
+	}
+}
+
+// Radar's explanation comes in a push of its own, after the findings: it makes no signal, publishes the one that names
+// its vulnerability and shows in that one's detail. A text Flow would not show as it is refuses the push.
+func TestAPI_texts(t *testing.T) {
+	r := newAPIRig(t)
+	tok := into[apitypes.SignalToken](t, r.do("POST", "/api/signals/settings/token", ""), http.StatusOK)
+	r.do("PUT", "/api/signals/settings", `{"enabled":true}`)
+	if w := r.hook(tok.Token, "k1", pushBody); w.Code != http.StatusAccepted {
+		t.Fatalf("push: %d %s", w.Code, w.Body)
+	}
+	r.took()
+	texts := func(key, text string) *httptest.ResponseRecorder {
+		return r.hook(tok.Token, key, `{"schema":1,"findings":[],"texts":[`+text+`]}`)
+	}
+	const at = `"written_at":"2026-12-20T10:00:00Z"`
+	if w := texts("k2", `{"vuln_id":"CVE-1","plain":"The parser can be tricked.",`+at+`}`); w.Code !=
+		http.StatusAccepted {
+		t.Fatalf("texts: %d %s", w.Code, w.Body)
+	}
+	list := r.signals()
+	if len(list) != 2 {
+		t.Fatalf("%d signals after the texts, want the 2 of the findings", len(list))
+	}
+	events := r.took()
+	if len(events) != 1 || events[0].Signal == nil || events[0].Signal.Findings[0].VulnID != "CVE-1" {
+		t.Errorf("events %+v, want the signal that names CVE-1", events)
+	}
+	for _, s := range list {
+		d := into[apitypes.SignalDetail](t, r.do("GET", "/api/signals/"+s.ID, ""), http.StatusOK)
+		want := []apitypes.SignalText{}
+		if d.Signal.Repo == "trick77/toolkit" {
+			want = append(want, apitypes.SignalText{VulnID: "CVE-1", Plain: "The parser can be tricked."})
+		}
+		if !slices.Equal(d.Texts, want) || d.Texts == nil {
+			t.Errorf("texts of %s: %+v, want %+v", d.Signal.Repo, d.Texts, want)
+		}
+	}
+	for _, tc := range []struct{ name, text, field string }{
+		{"no id", `{"plain":"x",` + at + `}`, "vuln_id"},
+		{"no text", `{"vuln_id":"CVE-1",` + at + `}`, "plain"},
+		{"a newline", `{"vuln_id":"CVE-1","plain":"a\nb",` + at + `}`, "plain"},
+		{"too long", `{"vuln_id":"CVE-1","plain":"` + strings.Repeat("x", 1001) + `",` + at + `}`, "plain"},
+		{"no time", `{"vuln_id":"CVE-1","plain":"x"}`, "written_at"},
+		{"a broken time", `{"vuln_id":"CVE-1","plain":"x","written_at":"yesterday"}`, "body"},
+	} {
+		refusedWith(t, tc.name, texts(tc.name, tc.text), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest,
+			tc.field)
 	}
 }
 

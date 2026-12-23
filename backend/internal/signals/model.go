@@ -101,3 +101,16 @@ type Finding struct {
 	Running    string
 	URL        string
 }
+
+// Text is Radar's explanation of one vulnerability, for the detail page only: a language model wrote it from
+// third-party advisories, so it never goes into a session's prompt. Kept per vulnerability, not per finding: Radar
+// writes it after it pushed the findings, and one text serves every signal that names the vulnerability.
+//
+// Table: signal_texts
+type Text struct {
+	VulnID string
+	Plain  string
+	// WrittenAt is when Radar wrote it, ReceivedAt when it arrived.
+	WrittenAt  time.Time
+	ReceivedAt time.Time
+}

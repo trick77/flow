@@ -94,6 +94,7 @@ export const signals = {
   colVersion: "Version → fixed in",
   colAffected: "Affected",
   openInRadar: "Open in Radar",
+  plainSource: "Written by Radar's language model",
   run: "Run",
   runNote: "One session, Opus",
   summary: "Summary",

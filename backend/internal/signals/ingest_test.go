@@ -162,6 +162,54 @@ func TestIngest_serialised(t *testing.T) {
 	})
 }
 
+// An explanation may come before its finding, a newer one replaces it and an older one arriving late does not. It goes
+// 90 days after it came, but not while a finding still names its vulnerability.
+func TestIngest_texts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newWorkerRig(t)
+		written := time.Now()
+		explain := func(key, vuln, plain string, at time.Time) {
+			t.Helper()
+			if err := r.svc.Ingest(t.Context(), key, []byte(`{"schema":1}`), apitypes.RadarPush{Schema: 1,
+				Texts: []apitypes.RadarText{{VulnID: vuln, Plain: plain, WrittenAt: at}}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		explain("t1", "CVE-1", "first", written)
+		explain("t2", "CVE-9", "of no finding", written)
+		if n := len(r.published()); n != 0 {
+			t.Errorf("%d signals published before there is one", n)
+		}
+		r.push("k1", finding("trick77/toolkit", "CVE-1"))
+		one := r.only("trick77/toolkit")
+		shows := func(want string) {
+			t.Helper()
+			if got := r.signal(t, one.ID).Texts; len(got) != 1 || got[0].VulnID != "CVE-1" || got[0].Plain != want {
+				t.Errorf("texts %+v, want %q", got, want)
+			}
+		}
+		shows("first")
+		explain("t3", "CVE-1", "second", written.Add(time.Hour))
+		shows("second")
+		r.published()
+		explain("t4", "CVE-1", "late", written.Add(time.Minute))
+		shows("second")
+		if n := len(r.published()); n != 0 {
+			t.Errorf("%d signals published for a text that changed nothing", n)
+		}
+		r.advance(KeepFor + time.Hour)
+		if _, err := r.st.Prune(t.Context(), time.Now(), KeepFor); err != nil {
+			t.Fatal(err)
+		}
+		shows("second")
+		var n int
+		if err := r.st.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM signal_texts`).Scan(&n); err != nil ||
+			n != 1 {
+			t.Errorf("%d texts kept, %v; want only the one a finding names", n, err)
+		}
+	})
+}
+
 // The last delivery's time follows every push.
 func TestIngest_lastDelivery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

@@ -2266,9 +2266,17 @@ type SignalDelivery struct {
 	Payload string `json:"payload"`
 }
 
+// SignalText: Radar's explanation of one vulnerability, written by its language model.
+type SignalText struct {
+	VulnID string `json:"vulnId"`
+	Plain  string `json:"plain"`
+}
+
 // SignalDetail is part of the contract.
 type SignalDetail struct {
 	Signal Signal `json:"signal"`
+	// Radar's explanations of the vulnerabilities among its findings; one Radar has not explained yet is missing.
+	Texts []SignalText `json:"texts"`
 	// The pushes its findings came with.
 	Deliveries []SignalDelivery `json:"deliveries"`
 }
@@ -2343,6 +2351,19 @@ type RadarPush struct {
 	// The body's format; must be 1.
 	Schema   int64          `json:"schema"`
 	Findings []RadarFinding `json:"findings"`
+	// Radar's explanations of vulnerabilities it pushed, sent once they are written: usually in a push of their own,
+	// without findings.
+	Texts []RadarText `json:"texts,omitempty"`
+}
+
+// RadarText: Radar's explanation of one vulnerability, as its hook sends it.
+type RadarText struct {
+	// The id its findings were pushed under.
+	VulnID string `json:"vuln_id"`
+	// What is broken and what an attacker gains, in a few plain sentences a language model wrote.
+	Plain string `json:"plain"`
+	// When it was written: an older text never replaces a newer one.
+	WrittenAt time.Time `json:"written_at"`
 }
 
 // AppEventKind is part of the contract.

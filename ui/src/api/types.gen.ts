@@ -1967,8 +1967,19 @@ export interface SignalDelivery {
   payload: string;
 }
 
+/** Radar's explanation of one vulnerability, written by its language model. */
+export interface SignalText {
+  vulnId: string;
+  plain: string;
+}
+
 export interface SignalDetail {
   signal: Signal;
+  /**
+   * Radar's explanations of the vulnerabilities among its findings; one Radar has not explained yet is
+   * missing.
+   */
+  texts: SignalText[];
   /** The pushes its findings came with. */
   deliveries: SignalDelivery[];
 }
@@ -2041,6 +2052,21 @@ export interface RadarPush {
   /** The body's format; must be 1. */
   schema: number;
   findings: RadarFinding[];
+  /**
+   * Radar's explanations of vulnerabilities it pushed, sent once they are written: usually in a push of
+   * their own, without findings.
+   */
+  texts?: RadarText[];
+}
+
+/** Radar's explanation of one vulnerability, as its hook sends it. */
+export interface RadarText {
+  /** The id its findings were pushed under. */
+  vuln_id: string;
+  /** What is broken and what an attacker gains, in a few plain sentences a language model wrote. */
+  plain: string;
+  /** When it was written: an older text never replaces a newer one. */
+  written_at: string;
 }
 
 export type AppEventKind = "session.updated" | "session.removed" | "project.updated" | "project.removed" | "sandbox.updated" | "connections.updated" | "profile.updated" | "log.recorded" | "schedule.updated" | "schedule.removed" | "signal.updated" | "signal.removed" | "egress.asked" | "egress.settled" | "egress.described" | "egress.unseen" | "chats.updated";
