@@ -1621,6 +1621,11 @@ export interface CourseUpdated {
    */
   releases?: CourseRelease[];
   /**
+   * Every pull request the session created, across its cycles and repositories, oldest first, merged or
+   * not (GitHub knows); at most 32, the oldest dropped; absent while there is none.
+   */
+  opened?: PullRequestRef[];
+  /**
    * The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent
    * while there is none.
    */

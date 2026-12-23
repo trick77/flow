@@ -391,7 +391,9 @@ export function now(
     | "revisionSentAt"
     | "asksOwner"
   > &
-    Partial<Pick<SessionSummary, "backgroundTasks" | "openPulls">>,
+    Partial<
+      Pick<SessionSummary, "backgroundTasks" | "openPulls" | "overtaken">
+    >,
   started: readonly Pick<SessionSummary, "status" | "turnStartedAt">[],
 ): Now | undefined {
   const c = session.course;
@@ -414,7 +416,7 @@ export function now(
       ? { mode: "machine", why: "gate", step: gate, since: gate.at }
       : { mode: "work", why: "working", step, since: session.turnStartedAt };
   }
-  if (refused(c))
+  if (refused(c) && !session.overtaken?.merge)
     return {
       mode: "you",
       why: "refused",
@@ -458,7 +460,7 @@ export function now(
     const failed = c.steps.find(
       (s) => s.id === "release" && s.state === "failed",
     );
-    if (failed)
+    if (failed && !session.overtaken?.release)
       return { mode: "you", why: "failed", step: failed, since: idle };
     const pull = session.openPulls?.[0];
     if (pull)

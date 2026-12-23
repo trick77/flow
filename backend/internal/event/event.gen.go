@@ -1848,6 +1848,9 @@ type CourseUpdated struct {
 	// The cycle's release per repository, each with its repo, in step order; only while more than one repository is
 	// in the cycle (release is then the first repository's).
 	Releases []CourseRelease `json:"releases,omitempty"`
+	// Every pull request the session created, across its cycles and repositories, oldest first, merged or not
+	// (GitHub knows); at most 32, the oldest dropped; absent while there is none.
+	Opened []PullRequestRef `json:"opened,omitempty"`
 	// The finished cycles before the current one, oldest first; at most 8, the oldest dropped; absent while there is
 	// none.
 	Earlier []CourseEarlier `json:"earlier,omitempty"`

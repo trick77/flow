@@ -26,6 +26,31 @@ func (l *log) worktree(branch, base string) *log {
 		BaseRef: base})
 }
 
+// Every pull request the session created stays known with its repository: a stack's lower one, one of a repository the
+// session does not hold, one of an earlier cycle; a second end of the same create adds none.
+func TestOpened(t *testing.T) {
+	l := builtLog(t)
+	if got := l.f.Opened(); got != nil {
+		t.Fatalf("before any: %v", got)
+	}
+	l.created("c1", "gh pr create --fill", 7).created("c2", "gh pr create --fill --base flow/a", 8).
+		created("c3", "gh pr create --fill", 8).bash("m", "gh pr merge 8", event.ToolStatusOk)
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c4", Name: "Bash", Kind: event.ToolKindBash,
+		Command: "gh pr create -R other/b --fill"})
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "c4", Status: event.ToolStatusOk,
+		Result: &event.ToolResult{PullRequest: &event.PullRequestRef{Repo: "other/b", Number: 12}}})
+	want := []event.PullRequestRef{{Repo: "o/r", Number: 7}, {Repo: "o/r", Number: 8}, {Repo: "other/b", Number: 12}}
+	if got := l.f.Opened(); !reflect.DeepEqual(got, want) {
+		t.Errorf("opened %v, want %v", got, want)
+	}
+	for n := range maxOpened {
+		l.created("x", "gh pr create --fill", 100+n)
+	}
+	if got := l.f.Opened(); len(got) != maxOpened || got[0].Number != 100 {
+		t.Errorf("%d kept from %v on", len(got), got[0])
+	}
+}
+
 const gateOut = "Enumerating objects: 5, done.\nremote: ok\n\x1b[32mship: check passed in 3m1s\x1b[0m\n\n"
 
 func builtLog(t *testing.T) *log {

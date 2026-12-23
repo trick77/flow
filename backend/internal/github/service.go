@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -990,17 +991,48 @@ func (s *Service) LatestRelease(ctx context.Context, fullName string) (string, t
 	return s.Client.LatestRelease(ctx, token, fullName)
 }
 
-// PullOpen reports whether a pull request is open and no draft; read with the owner's token, so an error while GitHub
-// is not connected.
-func (s *Service) PullOpen(ctx context.Context, fullName string, number int) (bool, error) {
+// PullState reports whether a pull request waits for somebody's merge and whether it is closed (Client.PullState); read
+// with the owner's token, so an error while GitHub is not connected.
+func (s *Service) PullState(ctx context.Context, fullName string, number int) (waits, closed bool, err error) {
 	if s.Client == nil {
-		return false, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
+		return false, false, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
 	}
 	token, err := s.connected(ctx)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	return s.Client.PullOpen(ctx, token, fullName, number)
+	return s.Client.PullState(ctx, token, fullName, number)
+}
+
+// runAddress is a workflow run's page: its repository and id.
+var runAddress = regexp.MustCompile(`^https://github\.com/([A-Za-z0-9._-]+/[A-Za-z0-9._-]+)/actions/runs/([0-9]+)$`)
+
+// RunPast reports whether a release run (its page) that had failed at a time is past that: it succeeded, runs again,
+// or its repository published a release since. done: it stays so; a run that runs again may fail again.
+func (s *Service) RunPast(ctx context.Context, run string, failed time.Time) (past, done bool, err error) {
+	m := runAddress.FindStringSubmatch(run)
+	if m == nil {
+		return false, false, fmt.Errorf("github: no run address: %q", run)
+	}
+	if s.Client == nil {
+		return false, false, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
+	}
+	token, err := s.connected(ctx)
+	if err != nil {
+		return false, false, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	conclusion, runErr := s.Client.RunConclusion(ctx, token, m[1], m[2])
+	if runErr == nil && (conclusion == "success" || conclusion == "") {
+		return true, conclusion != "", nil
+	}
+	// Asked although the run could not be read: an old run is deleted, the release stands.
+	_, at, err := s.Client.LatestRelease(ctx, token, m[1])
+	if err == nil && at.After(failed) {
+		return true, true, nil
+	}
+	return false, false, errors.Join(runErr, err)
 }

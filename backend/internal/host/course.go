@@ -429,7 +429,7 @@ func (h *Host) courseNow() event.CourseUpdated {
 		Objections: h.course.Objections(), Answers: h.course.Answers(), Passes: h.course.Passes(), Acceptance: h.course.Acceptance(),
 		GateLine: h.course.GateLine(h.courseGit),
 		Pull:     h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
-		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
+		Opened: h.course.Opened(), Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
 		Deploy: h.course.Deploy(), Go: h.course.Go(), Decisions: h.course.Decisions(), Deployable: h.deployable()}
 }
 

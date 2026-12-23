@@ -235,6 +235,7 @@ export function steeredNow(row: Row): Now | undefined {
       revisionSentAt: s.revisionSentAt,
       asksOwner: s.asksOwner,
       openPulls: s.openPulls,
+      overtaken: s.overtaken,
     },
     row.children.filter(isChild),
   );
@@ -286,9 +287,12 @@ export function waitOn(row: Row): Evidence | undefined {
     return n?.mode === "you" ? COURSE_EVIDENCE[n.why] : undefined;
   }
   // No course, or one that only ships: nothing steers it, now() reads none.
-  if (c && refused(c)) return "refused";
+  if (c && refused(c) && !s.overtaken?.merge) return "refused";
   if (busy.length > 0) return undefined;
-  if (c?.steps.some((x) => x.id === "release" && x.state === "failed"))
+  if (
+    !s.overtaken?.release &&
+    c?.steps.some((x) => x.id === "release" && x.state === "failed")
+  )
     return "release";
   if (s.openPulls?.length) return "pull";
   return restsOnAsk(s) ? "reply" : undefined;

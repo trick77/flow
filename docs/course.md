@@ -261,7 +261,7 @@ asked in plain text. An undecided answer, a refusal or a failed call shows nothi
 note hangs on it.
 
 The model reads only a reply that ends with a question (`closingQuestion`): its last paragraph is prose, no list item,
-heading, table, quote or code, and holds a question mark. Nearly every final report lists leftovers, and one put as a
+heading, table, quote or code, not right below a report's section title ("Open"), and holds a question mark. Nearly every final report lists leftovers, and one put as a
 question ("should the head get a total after all?") reads as a question to the owner whatever the wording asked:
 decision 707 said 0.99 the day its wording was fixed. So a list calls nobody, by its form. Measured on the 455 replies
 kept until 23.12.2026: of 166 sure answers 74 stay, all with a question at the end; 92 go, among them 36 of the 38

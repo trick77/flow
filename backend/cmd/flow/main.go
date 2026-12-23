@@ -671,7 +671,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	svc := sessionService(db, projectStore, manager, hub, obs)
 	obs.AsksOwner = svc.AsksOwner
-	svc.PullOpen = gh.PullOpen
+	svc.PullState, svc.RunPast = gh.PullState, gh.RunPast
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
 	p, err := previews(svc, manager)
 	if err != nil {

@@ -248,15 +248,28 @@ func (c *Client) LatestRelease(ctx context.Context, token, fullName string) (str
 	return r.TagName, r.PublishedAt, err
 }
 
-// PullOpen reads whether a pull request waits for its merge (GET /repos/{owner}/{name}/pulls/{number}): open and no
-// draft.
-func (c *Client) PullOpen(ctx context.Context, token, fullName string, number int) (bool, error) {
+// PullState reads a pull request (GET /repos/{owner}/{name}/pulls/{number}): whether it waits for somebody's merge
+// (open, no draft, and GitHub is not told to merge it by itself), and whether it is closed, merged or not.
+func (c *Client) PullState(ctx context.Context, token, fullName string, number int) (waits, closed bool, err error) {
 	var p struct {
-		State string `json:"state"`
-		Draft bool   `json:"draft"`
+		State     string    `json:"state"`
+		Draft     bool      `json:"draft"`
+		AutoMerge *struct{} `json:"auto_merge"`
 	}
-	err := c.get(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d", fullName, number), &p)
-	return err == nil && p.State == "open" && !p.Draft, err
+	if err := c.get(ctx, token, fmt.Sprintf("/repos/%s/pulls/%d", fullName, number), &p); err != nil {
+		return false, false, err
+	}
+	return p.State == "open" && !p.Draft && p.AutoMerge == nil, p.State == "closed", nil
+}
+
+// RunConclusion reads how a workflow run ended (GET /repos/{owner}/{name}/actions/runs/{id}); "" while it runs, a
+// rerun included.
+func (c *Client) RunConclusion(ctx context.Context, token, fullName, id string) (string, error) {
+	var r struct {
+		Conclusion string `json:"conclusion"`
+	}
+	err := c.get(ctx, token, "/repos/"+fullName+"/actions/runs/"+id, &r)
+	return r.Conclusion, err
 }
 
 // pageSize is GitHub's largest page for the installation listings.

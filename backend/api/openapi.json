@@ -1967,6 +1967,13 @@
           "number": { "type": "integer" }
         }
       },
+      "Overtaken": {
+        "type": "object", "description": "Steps of a course that stand as refused or failed although GitHub has gone past them: done there by the owner or another session, which the course does not see.",
+        "properties": {
+          "merge": { "type": "boolean", "description": "The pull request of every refused merge is merged or closed." },
+          "release": { "type": "boolean", "description": "Every failed release run succeeded or runs again, or its repository published a release since." }
+        }
+      },
       "SessionSummary": {
         "type": "object", "description": "What the sidebar shows of a session.",
         "required": ["id", "projectId", "title", "titlePending", "provider", "model", "mode", "status", "unseen", "repos", "branch", "backgroundTasks", "lastActivityAt", "createdAt"],
@@ -2000,7 +2007,8 @@
           "queued": { "type": "integer", "description": "Messages waiting in the session's queue." },
           "backgroundTasks": { "type": "integer", "description": "Background tasks of the session that run now; 0 when none or unknown. Never negative." },
           "asksOwner": { "type": "boolean", "description": "The session rests (status done) on a reply that leaves something to the owner, a question in plain text for one, as the decision model read it. Gone with the next turn; never set on a session another one started, nor on a new turn without the decision model's key." },
-          "openPulls": { "type": "array", "items": { "$ref": "#/components/schemas/OpenPull" }, "description": "The session's pull requests that wait for their merge: not merged by the session, and open and no draft on GitHub when it was last asked (every minute and at each turn's end). Only while the status is done and the session is not set aside. Absent: none, or GitHub gave no answer for ten minutes." },
+          "openPulls": { "type": "array", "items": { "$ref": "#/components/schemas/OpenPull" }, "description": "The pull requests the session created that wait for their merge: not merged by the session, and open, no draft and without auto-merge on GitHub when it was last asked (every minute and at each turn's end). Only while the status is done and the session is not set aside. Absent: none, or GitHub gave no answer for ten minutes." },
+          "overtaken": { "$ref": "#/components/schemas/Overtaken", "description": "What GitHub says the course's refused merge or failed release run is past; asked and absent as openPulls." },
           "turnStartedAt": { "type": "string", "format": "date-time" },
           "doing": { "type": "string", "description": "While a turn runs: what the agent does, in a few words the helper model made of its latest text (at most once a minute). Absent before the first, after the turn, and without a helper model." },
           "waitingFor": { "type": "string", "description": "While the status is approval, question or plan: what the session waits for, on one line and cut (the permission's tool and command or path, a secret's name only, the first question, the plan's first line). Absent at any other status, or when not known (a wait from before Flow stored it)." },
@@ -2247,6 +2255,7 @@
           "release": { "$ref": "#/components/schemas/CourseRelease" },
           "pulls": { "type": "array", "items": { "$ref": "#/components/schemas/CoursePull" } },
           "releases": { "type": "array", "items": { "$ref": "#/components/schemas/CourseRelease" } },
+          "opened": { "type": "array", "items": { "$ref": "#/components/schemas/OpenPull" } },
           "earlier":{ "type": "array", "items": { "$ref": "#/components/schemas/CourseEarlier" } },
           "ship": { "type": "boolean" },
           "work": { "type": "array", "items": { "$ref": "#/components/schemas/CourseWork" } },
