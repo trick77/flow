@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { AgentCatalog, Course, SessionSummary } from "../api/types.gen";
@@ -8,12 +8,13 @@ import { formatNumber } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
+import { useMediaQuery } from "../shell/useMediaQuery";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { specFrozen, type SpecLinks } from "../shell/specs";
 import { Markdown } from "../timeline/Markdown";
 import { planChanges } from "../timeline/planChanges";
 import { SessionLink } from "../timeline/SessionLink";
-import { checkView, type SpecDoc } from "./model";
+import { checkView, type CheckView, type SpecDoc } from "./model";
 import { PlanCheck } from "./PlanCheck";
 import "../signals/signals.css";
 import "../factory/factory.css";
@@ -50,11 +51,23 @@ export interface SpecViewProps {
   composer: ReactNode;
 }
 
+// STACKED: the page is one column (factory.css, .d-grid), its side cards below
+// the whole plan. What the owner can do then stands above the composer.
+const STACKED = "(max-width: 1079px)";
+
 // SpecView is a spec session: the plan as the page, what waits on the owner
 // and the plan check beside it; the conversation takes its place on the
 // header's switch.
 export function SpecView(props: SpecViewProps) {
   const { doc, talking, bar, recap, conversation, composer } = props;
+  const { course, session, sessions } = props;
+  const stacked = useMediaQuery(STACKED);
+  const docked =
+    stacked && doc !== undefined && !talking && props.next !== undefined;
+  const check = useMemo(
+    () => course && checkView(course, session.id, sessions),
+    [course, session.id, sessions],
+  );
   return (
     <div className="factory spec-view">
       {bar && <div className="factory-bar">{bar}</div>}
@@ -66,14 +79,95 @@ export function SpecView(props: SpecViewProps) {
           </div>
         </div>
       )}
-      {doc && <SpecPage {...props} doc={doc} />}
+      {doc && <SpecPage {...props} doc={doc} check={check} docked={docked} />}
       <div className="factory-talk" hidden={!talking}>
         {conversation}
       </div>
       {/* Under both views, never mounted anew: a switch keeps the draft. */}
       <div className={talking ? "dock factory-dock talk" : "dock factory-dock"}>
+        {docked && <NextBar {...props} check={check} />}
         {composer}
       </div>
+    </div>
+  );
+}
+
+// yoursOf: the session waits on the owner. reply: only with a reply to go on;
+// answer: for what only the conversation holds, or no line says.
+function yoursOf({ next, waits, asks, stopped, works }: SpecViewProps) {
+  const yours = (waits || asks || stopped) && !works;
+  // What the owner can do that the timeline fills no line for.
+  const reply = !next && yours && stopped && !asks;
+  return { yours, reply, answer: asks || (!next && yours && !reply) };
+}
+
+// NextBody is what the owner can do now, in the Next card or the bar.
+function NextBody(props: SpecViewProps) {
+  const { next, onTalk } = props;
+  const { t } = useTranslation("spec");
+  const { reply, answer } = yoursOf(props);
+  return (
+    <>
+      {next && <div className="factory-next-slot">{next}</div>}
+      {answer && (
+        <>
+          <p className="next-line you">{t("asks")}</p>
+          <div className="side-acts">
+            <button type="button" className="btn" onClick={onTalk}>
+              {t("openConversation")}
+            </button>
+          </div>
+        </>
+      )}
+      {reply && <p className="next-line you">{t("stopped")}</p>}
+      {!next && !answer && !reply && (
+        <p className="next-line">{t("nothingToDo")}</p>
+      )}
+    </>
+  );
+}
+
+// NextBar is the Next card above the composer, where the page is one column:
+// the plan is answered without scrolling past it. The plan check's objections
+// open right there, so the short way is no blind one.
+function NextBar(props: SpecViewProps & { check?: CheckView }) {
+  const { check, catalog } = props;
+  const { t } = useTranslation("spec");
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const { yours } = yoursOf(props);
+  // Unnamed ones may be in a reviewer's count already: never added up.
+  const count = Math.max(
+    check?.readers.reduce((n, r) => n + (r.answer?.count ?? 0), 0) ?? 0,
+    check?.unnamed.length ?? 0,
+  );
+  return (
+    <div className="dock-in">
+      <section
+        className={yours ? "next-bar card-you" : "next-bar"}
+        aria-label={t("next")}
+      >
+        <div className="next-bar-h">
+          <span>{t("next")}</span>
+          {count > 0 && (
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-controls={id}
+              onClick={() => setOpen((o) => !o)}
+            >
+              {t("objections", { count })}
+              <span className="chev" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+        {check && count > 0 && (
+          <div id={id} className="next-bar-check" hidden={!open}>
+            <PlanCheck check={check} catalog={catalog} />
+          </div>
+        )}
+        <NextBody {...props} />
+      </section>
     </div>
   );
 }
@@ -96,10 +190,11 @@ function useStatus({ session, links, waits, asks, works }: SpecViewProps): {
     : { label: t("statusIdle") };
 }
 
-function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
-  const { session, sessions, links, projectName, catalog, course } = props;
-  const { doc, recap, next, waits, asks, stopped, works } = props;
-  const { talking, onTalk } = props;
+function SpecPage(
+  props: SpecViewProps & { doc: SpecDoc; check?: CheckView; docked: boolean },
+) {
+  const { session, links, projectName, catalog, course, doc } = props;
+  const { recap, next, talking, check, docked } = props;
   const { t } = useTranslation("spec");
   const status = useStatus(props);
   const text = doc.plan.request.plan;
@@ -107,10 +202,6 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
   const changes = useMemo(
     () => (before ? planChanges(before.text, text) : undefined),
     [before?.text, text], // eslint-disable-line react-hooks/exhaustive-deps
-  );
-  const check = useMemo(
-    () => course && checkView(course, session.id, sessions),
-    [course, session.id, sessions],
   );
   const marked = changes !== undefined && changes.lines.size > 0;
   const since =
@@ -137,10 +228,7 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
   ].filter((s) => s !== "");
   const frozen = specFrozen(session);
   const build = links.build;
-  const yours = (waits || asks || stopped) && !works;
-  // What the owner can do that the timeline fills no line for.
-  const reply = !next && yours && stopped && !asks;
-  const answer = asks || (!next && yours && !reply);
+  const { yours } = yoursOf(props);
   return (
     <div className="page" hidden={talking}>
       <div className="page-in">
@@ -201,26 +289,12 @@ function SpecPage(props: SpecViewProps & { doc: SpecDoc }) {
           <div className="d-side">
             {/* A frozen spec asks nothing; a request of a session it started
                 still shows. */}
-            {(!frozen || next) && (
+            {!docked && (!frozen || next) && (
               <div className={yours ? "box-card card-you" : "box-card"}>
                 <div className="box-h">
                   <span>{t("next")}</span>
                 </div>
-                {next && <div className="factory-next-slot">{next}</div>}
-                {answer && (
-                  <>
-                    <p className="next-line you">{t("asks")}</p>
-                    <div className="side-acts">
-                      <button type="button" className="btn" onClick={onTalk}>
-                        {t("openConversation")}
-                      </button>
-                    </div>
-                  </>
-                )}
-                {reply && <p className="next-line you">{t("stopped")}</p>}
-                {!next && !answer && !reply && (
-                  <p className="next-line">{t("nothingToDo")}</p>
-                )}
+                <NextBody {...props} />
               </div>
             )}
             {links.buildId && (

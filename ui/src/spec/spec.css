@@ -144,3 +144,44 @@
 .spec-view .rv dd {
   margin: 0 0 6px;
 }
+
+/* The Next card above the composer, where the page is one column. Its content
+   can be long (a list to build with, an open feedback box): it scrolls. */
+.spec-view .next-bar {
+  max-height: 55vh;
+  margin-bottom: 10px;
+  overflow-y: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-card);
+}
+.spec-view .next-bar-h {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.spec-view .next-bar-h button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+}
+.spec-view .next-bar-check {
+  max-height: 200px;
+  margin-bottom: 10px;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--color-border);
+}
+.spec-view .next-bar-check .box-card {
+  border: 0;
+  background: none;
+}
+.spec-view .next-bar .btn {
+  min-height: 44px;
+}
