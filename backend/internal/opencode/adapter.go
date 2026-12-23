@@ -1937,8 +1937,12 @@ func (r *run) frame(env Envelope) {
 		r.a.cfg.Log.Debug("opencode frame without a draft", "type", env.Type, "frame", env.ID)
 	}
 	if call, shell := backgroundShell(env); shell != "" && !ended {
-		// Behind the call's own drafts: the task names the call as its parent.
-		drafts = append(drafts, r.announceShell(shell, call, call, false)...)
+		// Before the call's end, as Claude tells it: behind it the end would be read as the command's own.
+		at := slices.IndexFunc(drafts, func(d event.EventDraft) bool { return d.Kind == event.KindToolFinished })
+		if at < 0 {
+			at = len(drafts)
+		}
+		drafts = slices.Insert(drafts, at, r.announceShell(shell, call, call, false)...)
 	}
 	switch {
 	case ended && handOver:
