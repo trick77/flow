@@ -25,6 +25,9 @@ export function SpecShelf({
   return (
     <section className="ideas spec-shelf" aria-label={t("readySpecs")}>
       <h3 className="ideas-h">
+        <span className="ideas-badge" aria-hidden="true">
+          <Icon name="sheet" />
+        </span>
         <span>{t("readySpecs")}</span>
         <span className="ideas-hint">{t("readySpecsHint")}</span>
       </h3>
@@ -36,7 +39,6 @@ export function SpecShelf({
               key={s.id}
               className={on ? "idea-row spec-row on" : "idea-row spec-row"}
             >
-              <Icon name="sheet" className="spec-row-ic" />
               <span className="spec-row-tx">
                 <span className="spec-row-t">{s.title}</span>
                 <span className="spec-row-d">{facts(s)}</span>

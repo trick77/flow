@@ -195,48 +195,38 @@ export function IdeaList({
     const waits = disabled || busy.includes(idea.id);
     return (
       <li key={idea.id} className={isDone ? "idea-row done" : "idea-row"}>
-        <time className="idea-when" dateTime={idea.createdAt}>
-          {formatDate(new Date(idea.createdAt))}
-        </time>
-        {editing?.id === idea.id ? (
-          <IdeaEdit
-            text={unsaved.get(idea.id) ?? idea.text}
-            // Opened by itself after a failure: the focus stays where it is.
-            focus={editing.focus}
-            onDone={(text) => {
-              setEditing(null);
-              keep(idea.id, null);
-              if (text !== null && text !== idea.text) saveText(idea, text);
-            }}
-          />
-        ) : isDone ? (
-          <span className="idea-text">{idea.text}</span>
-        ) : (
-          <button
-            type="button"
-            className="idea-text"
-            title={t("ideaUse")}
-            aria-description={t("ideaUse")}
-            disabled={disabled}
-            onClick={() => onUse(idea.text)}
-          >
-            {idea.text}
-          </button>
-        )}
+        <span className="idea-main">
+          {editing?.id === idea.id ? (
+            <IdeaEdit
+              text={unsaved.get(idea.id) ?? idea.text}
+              // Opened by itself after a failure: the focus stays where it is.
+              focus={editing.focus}
+              onDone={(text) => {
+                setEditing(null);
+                keep(idea.id, null);
+                if (text !== null && text !== idea.text) saveText(idea, text);
+              }}
+            />
+          ) : isDone ? (
+            <span className="idea-text">{idea.text}</span>
+          ) : (
+            <button
+              type="button"
+              className="idea-text"
+              title={t("ideaUse")}
+              aria-description={t("ideaUse")}
+              disabled={disabled}
+              onClick={() => onUse(idea.text)}
+            >
+              {idea.text}
+            </button>
+          )}
+          <time className="idea-when" dateTime={idea.createdAt}>
+            {formatDate(new Date(idea.createdAt))}
+          </time>
+        </span>
         {editing?.id !== idea.id && (
           <span className="idea-end">
-            {/* Always shown, unlike the actions: the explicit way to take
-                an idea, the text's click being easy to miss. */}
-            {!isDone && (
-              <button
-                type="button"
-                className="btn sm idea-take"
-                disabled={disabled}
-                onClick={() => onUse(idea.text)}
-              >
-                {t(spec ? "ideaTakeSpec" : "ideaTake")}
-              </button>
-            )}
             <span className="idea-acts">
               {isDone ? (
                 <Act
@@ -268,6 +258,18 @@ export function IdeaList({
                 onClick={() => run(idea, deleteIdea(idea.id))}
               />
             </span>
+            {/* Always shown, unlike the actions: the explicit way to take
+                an idea, the text's click being easy to miss. */}
+            {!isDone && (
+              <button
+                type="button"
+                className="btn sm idea-take"
+                disabled={disabled}
+                onClick={() => onUse(idea.text)}
+              >
+                {t(spec ? "ideaTakeSpec" : "ideaTake")}
+              </button>
+            )}
           </span>
         )}
       </li>
@@ -277,6 +279,9 @@ export function IdeaList({
   return (
     <section className="ideas" aria-label={t("ideasOf", { project })}>
       <h3 className="ideas-h">
+        <span className="ideas-badge" aria-hidden="true">
+          <Icon name="bulb" />
+        </span>
         <span>{t("ideasOf", { project })}</span>
         <span className="ideas-n">{formatNumber(open.length)}</span>
         {open.length > 0 && (
