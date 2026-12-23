@@ -227,13 +227,11 @@ function RunRow({
   const title = label.title || t(run.followUp ? "followUp" : "unnamedRun");
   const model = modelName(catalog, run.model);
 
-  let amount: string;
-  // Its cost is in its session's row.
-  if (run.followUp) amount = "";
-  else if (run.cost) amount = moneyText(run.cost);
-  else if (run.tokens !== undefined)
+  // A follow-up's cost is in its session's row. An unknown one shows nothing.
+  let amount: string | undefined;
+  if (run.cost && !run.followUp) amount = moneyText(run.cost);
+  else if (run.tokens !== undefined && !run.followUp)
     amount = t("tokens", { n: formatCompact(run.tokens) });
-  else amount = "–";
 
   const startMs = Date.parse(run.at);
   const endAt =
@@ -286,6 +284,22 @@ function RunRow({
         </div>
         <span className="tl-plain">
           {[model, amount].filter(Boolean).join(SEP)}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+// OwnRow is the orchestrator's own share of a step that has runs: with it the
+// rows add up to the step's amount.
+function OwnRow({ own, model }: { own: Money; model: string | undefined }) {
+  const { t } = useTranslation("factory");
+  return (
+    <li className="kid run">
+      <div className="tl-line">
+        <div className="tl-step">{t("orchestrator")}</div>
+        <span className="tl-plain">
+          {[model, moneyText(own)].filter(Boolean).join(SEP)}
         </span>
       </div>
     </li>
@@ -418,6 +432,7 @@ function StepRow({
   live,
   newest,
   word,
+  orchestrator,
   catalog,
 }: {
   course: Course | undefined;
@@ -429,6 +444,8 @@ function StepRow({
   // No run of another step began after the last thing in this one.
   newest: boolean;
   word: ReactNode;
+  // The orchestrator's model by name, for its own share of a step.
+  orchestrator: string | undefined;
   catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("course");
@@ -483,14 +500,13 @@ function StepRow({
     models > 1
       ? tf("models", { count: models })
       : modelName(catalog, st.model, st.step.provider);
-  // A planning step without a cost of its own is in no figure of this page: no
-  // dash for it. A mock's cost stands in the Plan line's amount, and says so.
-  const amount =
-    st.costInPlan && !st.cost
+  // A step without a known cost shows none, no dash (owner decision). A mock's
+  // cost stands in the Plan line's amount, and says so.
+  const amount = st.cost
+    ? moneyText(st.cost)
+    : st.costInPlan
       ? tf("costIn", { step: name("plan") })
-      : st.planning && !st.cost
-        ? undefined
-        : moneyText(st.cost);
+      : undefined;
   const byPass = (n: number) =>
     reviewers
       .flatMap((r) =>
@@ -580,6 +596,9 @@ function StepRow({
           >
             <summary className="tl-line">{line}</summary>
             <ul className="subs">
+              {st.own && st.runs.length > 0 && (
+                <OwnRow own={st.own} model={orchestrator} />
+              )}
               {st.passes.map((p) => (
                 <PassRow
                   key={`p${p.n}`}
@@ -706,6 +725,7 @@ export function Run({
               (lastIn(st) > -Infinity && lastIn(st) >= lastRun.at)
             }
             word={st.key === wordAt ? word : undefined}
+            orchestrator={orchestrationModel}
             catalog={catalog}
           />
         ))}

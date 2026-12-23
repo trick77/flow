@@ -110,7 +110,10 @@ export interface StepLine {
   units?: { done: number; total: number };
   passes: PassLine[];
   runs: RunLine[];
+  // The runs' costs and own together.
   cost?: Money;
+  // The orchestrator's own model calls that worked for the step.
+  own?: Money;
   // A mock of the spec session, its cost is in the Plan line's amount.
   costInPlan?: boolean;
   // A step of the spec's planning (withPlanning): it ran in the spec session,
@@ -616,6 +619,63 @@ function stepAtStart(
   return undefined;
 }
 
+// stepOfCall is the step an own model call of the orchestrator at t worked
+// for: the one running then, the last begun of several.
+function stepOfCall(
+  c: Course,
+  steps: readonly StepLine[],
+  t: number,
+): StepLine | undefined {
+  let found: { line: StepLine; from: number } | undefined;
+  for (const line of steps) {
+    for (const sp of spansOf(c, line.step)) {
+      const from = Date.parse(sp.at);
+      if (contains(sp, t) && (!found || from > found.from))
+        found = { line, from };
+    }
+  }
+  return found?.line;
+}
+
+// stepAfter is the step that begins next after t, by until at the latest: the
+// call that reads a review and starts the fix belongs to the fix.
+function stepAfter(
+  c: Course,
+  steps: readonly StepLine[],
+  t: number,
+  until: number,
+): StepLine | undefined {
+  let found: { line: StepLine; from: number } | undefined;
+  for (const line of steps) {
+    for (const sp of spansOf(c, line.step)) {
+      const from = Date.parse(sp.at);
+      if (from > t && from <= until && (!found || from < found.from))
+        found = { line, from };
+    }
+  }
+  return found?.line;
+}
+
+// reviewLine is the code review a code-reviewer's run from..to overlaps. The
+// course begins the step at the Skill call inside the subagent, seconds after
+// the subagent's own start: the span containing that start misses it.
+function reviewLine(
+  c: Course,
+  steps: readonly StepLine[],
+  from: number,
+  to: number,
+): StepLine | undefined {
+  return steps.find(
+    (line) =>
+      line.step.id === "code_review" &&
+      spansOf(c, line.step).some(
+        (sp) =>
+          Date.parse(sp.at) <= to &&
+          (sp.end === undefined || Date.parse(sp.end) >= from),
+      ),
+  );
+}
+
 // BREAKDOWN is the key of the breakdown's line.
 export const BREAKDOWN = "breakdown";
 
@@ -1047,16 +1107,17 @@ export function runModel(
     (s) => s.status === "working" || s.status === "queued",
   );
   const breakdown = breakdownLine(c, works ? now : undefined);
-  // In no step's span, but begun during the breakdown: its runs.
-  const lineAt = (at: string): StepLine | undefined => {
-    const line = stepAtStart(c, stepLines, at);
-    if (line || !breakdown?.at) return line;
+  const breakdownAt = (at: string): StepLine | undefined => {
+    if (!breakdown?.at) return undefined;
     const since = Date.parse(at) - Date.parse(breakdown.at);
     const open = breakdown.step.state === "pending";
     return since >= 0 && (open || since <= (breakdown.ms ?? 0))
       ? breakdown
       : undefined;
   };
+  // In no step's span, but begun during the breakdown: its runs.
+  const lineAt = (at: string): StepLine | undefined =>
+    stepAtStart(c, stepLines, at) ?? breakdownAt(at);
 
   const unitIds = new Set((c.units ?? []).map((u) => u.id));
   const placedSessions = new Set<string>();
@@ -1115,14 +1176,19 @@ export function runModel(
     placedSessions.add(s.id);
   }
 
-  // Any other subagent call is placed by the span containing its start. A
-  // background call reports its launch, not its task: it is no run line.
+  // Any other subagent call is placed by the span containing its start, a
+  // code-reviewer first by the review it overlaps (reviewLine). A background
+  // call reports its launch, not its task: it is no run line.
   for (const turn of usage?.turns ?? []) {
     for (const sa of turn.subagents) {
       if (sa.background) continue;
       if (earlierInfo?.turnSubagentIds.has(sa.toolId)) continue;
       if (unitIds.has(sa.toolId) || placedSubagents.has(sa.toolId)) continue;
-      const line = lineAt(sa.startedAt);
+      const from = Date.parse(sa.startedAt);
+      const line =
+        (sa.agentType === "code-reviewer"
+          ? reviewLine(c, stepLines, from, from + sa.durationMs)
+          : undefined) ?? lineAt(sa.startedAt);
       if (!line) continue;
       line.runs.push(placedSubagentRun(sa, line.step));
       placedSubagents.add(sa.toolId);
@@ -1136,7 +1202,10 @@ export function runModel(
       continue;
     if (placedSubagents.has(agent.toolId) || agent.startedAt === undefined)
       continue;
-    const line = lineAt(agent.startedAt);
+    const line =
+      (agent.agentType === "code-reviewer"
+        ? reviewLine(c, stepLines, Date.parse(agent.startedAt), Infinity)
+        : undefined) ?? lineAt(agent.startedAt);
     if (!line) continue;
     line.runs.push(liveAgentRun(agent, line.step, agent.startedAt));
     placedSubagents.add(agent.toolId);
@@ -1151,6 +1220,25 @@ export function runModel(
       line.runs.push(...followUps(spansOf(c, line.step), line, now));
   }
 
+  // The orchestrator's own calls, each at the step it worked for; one that
+  // fits none stays in the orchestrating. An earlier cycle's turn is in
+  // earlierCost whole, a call before the boundary is no step's of this cycle.
+  for (const turn of usage?.turns ?? []) {
+    const ended = Date.parse(turn.endedAt);
+    if (boundary !== undefined && ended <= boundary) continue;
+    for (const call of turn.own ?? []) {
+      const t = Date.parse(call.at);
+      if (call.costUsd === undefined || Number.isNaN(t)) continue;
+      if (boundary !== undefined && t <= boundary) continue;
+      const line =
+        stepOfCall(c, stepLines, t) ??
+        breakdownAt(call.at) ??
+        stepAfter(c, stepLines, t, ended);
+      if (!line) continue;
+      line.own = { usd: (line.own?.usd ?? 0) + call.costUsd, atLeast: false };
+    }
+  }
+
   if (breakdown) {
     const spec = stepLines.findIndex((l) => l.step.id === "spec");
     stepLines.splice(spec + 1, 0, breakdown);
@@ -1159,9 +1247,14 @@ export function runModel(
   for (const line of stepLines) {
     line.runs.sort(compareAt);
     const cost = sumCosts(
-      line.runs.flatMap((r) => (r.cost !== undefined ? [r.cost] : [])),
+      [...line.runs.map((r) => r.cost), line.own].filter(
+        (m) => m !== undefined,
+      ),
     );
     if (cost !== undefined) line.cost = cost;
+    // Nobody else worked on it: the row names who did.
+    if (line.own && !line.model && line.runs.length === 0)
+      line.model = session.model;
   }
 
   const total = totalMoney(usage);
@@ -1173,8 +1266,10 @@ export function runModel(
       l.cost !== undefined ? [l.cost] : [],
     );
     const subtracted = [...stepCosts, ...(ear !== undefined ? [ear] : [])];
+    const rest = buildCost.usd - subtracted.reduce((n, c) => n + c.usd, 0);
     orchestratingCost = {
-      usd: buildCost.usd - subtracted.reduce((n, c) => n + c.usd, 0),
+      // Every call at a step leaves the sums' rounding error, shown as $-0.00.
+      usd: Math.abs(rest) < 1e-9 ? 0 : rest,
       atLeast: buildCost.atLeast || subtracted.some((c) => c.atLeast),
     };
   }

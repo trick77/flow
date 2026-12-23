@@ -330,7 +330,41 @@ describe("FactoryView", () => {
     expect(stepRow("Gate").querySelector(".tl-day")).toBeNull();
   });
 
-  it("shows each step's time, fact, duration, model and cost, with own steps as –", () => {
+  it("shows no dash for a cost nobody knows, at a step or a run", () => {
+    const run = builtRun();
+    run.steps.push(stepLine(step("merge", "pending"), { at: at(14, 0) }));
+    render(view({ run }));
+    expect(stepRow("Merge").querySelector(".tl-plain")).toHaveTextContent(/^$/);
+    const amounts = [...document.querySelectorAll(".tline .tl-plain")];
+    expect(amounts.length).toBeGreaterThan(5);
+    for (const el of amounts) expect(el).not.toHaveTextContent("–");
+  });
+
+  it("lists the orchestrator's own share first among a step's runs", () => {
+    const run = builtRun();
+    run.steps[2].own = { usd: 0.42, atLeast: false };
+    run.steps[2].cost = { usd: 2.5, atLeast: false };
+    // Alone, the step's own row says it all.
+    run.steps[3].own = { usd: 0.11, atLeast: false };
+    run.steps[3].cost = { usd: 0.11, atLeast: false };
+    render(view({ run }));
+    const units = stepRow("Build");
+    const first = units.querySelector(".subs > li") as HTMLElement;
+    expect(first).toHaveClass("kid", "run");
+    expect(within(first).getByText("Orchestrator")).toBeInTheDocument();
+    expect(within(first).getByText("Fable 5.2 · $0.42")).toBeInTheDocument();
+    expect(within(first).queryByRole("button")).toBeNull();
+    expect(
+      within(units.querySelector("summary") as HTMLElement).getByText(
+        "Sonnet 5.5 · $2.50",
+      ),
+    ).toBeInTheDocument();
+    const gate = stepRow("Gate");
+    expect(within(gate).getByText("Sonnet 5.5 · $0.11")).toBeInTheDocument();
+    expect(within(gate).queryByText("Orchestrator")).toBeNull();
+  });
+
+  it("shows each step's time, fact, duration, model and cost, no cost where none is known", () => {
     render(view());
     const plan = stepRow("Plan");
     expect(
@@ -338,7 +372,7 @@ describe("FactoryView", () => {
     ).toBeInTheDocument();
     expect(within(plan).getByText(/^Approved/)).toBeInTheDocument();
     expect(within(plan).getByText(/took 11m$/)).toBeInTheDocument();
-    expect(within(plan).getByText("Fable 5.2 · –")).toBeInTheDocument();
+    expect(within(plan).getByText("Fable 5.2")).toBeInTheDocument();
     expect(
       within(plan.querySelector("summary") as HTMLElement).getByText("v2"),
     ).toBeInTheDocument();
@@ -346,7 +380,7 @@ describe("FactoryView", () => {
     const gate = stepRow("Gate");
     expect(within(gate).getByText(/^Passed/)).toBeInTheDocument();
     expect(within(gate).getByText(/took 2m$/)).toBeInTheDocument();
-    expect(within(gate).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
+    expect(within(gate).getByText("Sonnet 5.5")).toBeInTheDocument();
   });
 
   it("expands Plan check ×2 into its passes", () => {
@@ -415,7 +449,7 @@ describe("FactoryView", () => {
 
     expect(within(units).getByText("Opus 5.5 · $0.87")).toBeInTheDocument();
     expect(within(units).getByText(/1\.2K tokens/)).toBeInTheDocument();
-    expect(within(units).getByText("Sonnet 5.5 · –")).toBeInTheDocument();
+    expect(within(units).getByText("Sonnet 5.5")).toBeInTheDocument();
     expect(
       within(units).getByText("Editing ui/src/factory/Run.tsx"),
     ).toBeInTheDocument();
@@ -765,7 +799,7 @@ describe("FactoryView", () => {
     expect(word().closest("li")).toBe(stepRow("Gate"));
   });
 
-  it("prints tokens or – for a running placed subagent row", () => {
+  it("prints tokens, or the model alone, for a running placed subagent row", () => {
     const run = builtRun();
     run.steps[1].runs = [
       {
@@ -795,7 +829,7 @@ describe("FactoryView", () => {
     const noTokens = within(check)
       .getByText("plan-review-2")
       .closest("li.kid") as HTMLElement;
-    expect(within(noTokens).getByText("gpt-5.2-codex · –")).toBeInTheDocument();
+    expect(within(noTokens).getByText("gpt-5.2-codex")).toBeInTheDocument();
   });
 
   it("words a waiting session with its wait text or waiting on you", () => {
