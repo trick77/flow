@@ -30,7 +30,6 @@ export function useSandboxNotice(
 ): void {
   const { t } = useTranslation("shell");
   const { t: tSide } = useTranslation("sidebar");
-  const { t: tSettings } = useTranslation("settings");
   const stepOf = useSandboxStep();
   const sb = sandbox ?? undefined;
   const busy = sandboxBusy(sb);
@@ -52,7 +51,7 @@ export function useSandboxNotice(
   const errorText = !code
     ? ""
     : code === "sandbox_setup_failed"
-      ? tSettings("sandboxSetupFailed")
+      ? t("sandboxSetupFailed", { ns: "notify" })
       : t(code, { ns: "errors" });
   const startable = sandboxStartable(sb);
   const state = sb?.state;

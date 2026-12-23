@@ -6,6 +6,14 @@ import { configure } from "@testing-library/react";
 // The i18n singleton for every test, as main.tsx loads it before any component
 // renders: without it useTranslation renders raw keys.
 import "../i18n";
+// The lazy pages' namespaces, which their pages register in the app: a test
+// may render a part without its page.
+import "../i18n/lazy/logs";
+import "../i18n/lazy/mcp";
+import "../i18n/lazy/notifications";
+import "../i18n/lazy/projects";
+import "../i18n/lazy/settings";
+import "../i18n/lazy/system";
 
 // The gate runs the suites side by side on a loaded machine: findBy* and
 // waitFor are hang guards there, not performance limits. A wait that passes

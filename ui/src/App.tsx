@@ -8,13 +8,9 @@ import { NewSession, useKnownCatalog } from "./composer";
 import type { SpecPick } from "./composer/NewSession";
 import type { BuildWay } from "./course/BuildChoice";
 import { specLinks } from "./shell/specs";
-import {
-  AskBanner,
-  focusAskBanner,
-  joinFollowers,
-  useEgressAsks,
-  useEgressUnseen,
-} from "./egress";
+import { AskBanner, focusAskBanner } from "./egress/AskBanner";
+import { joinFollowers, useEgressAsks } from "./egress/useEgressAsks";
+import { useEgressUnseen } from "./egress/useEgressUnseen";
 // The lazy pages' styles keep their place in the cascade, before the sidebar's
 // and index.css: left to the pages' chunks they would come last and win.
 import "./pages/pages.css";
@@ -28,12 +24,10 @@ import {
   type FailedDraft,
 } from "./composer/attachments";
 import { lazyPage, preloadChunks } from "./lazyPage";
-import {
-  useAttentionBadge,
-  useNavigateTarget,
-  usePresence,
-  usePushSync,
-} from "./notifications";
+import { useAttentionBadge } from "./notifications/useAttentionBadge";
+import { useNavigateTarget } from "./notifications/useNavigateTarget";
+import { usePresence } from "./notifications/usePresence";
+import { usePushSync } from "./notifications/usePushSync";
 import {
   clear,
   Notifications,

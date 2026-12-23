@@ -9,6 +9,8 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 
+// The Usage page draws this chart too.
+import "../i18n/lazy/system";
 import { nearest, niceTicks, scale, segments, type Point } from "./history";
 import "./system.css";
 

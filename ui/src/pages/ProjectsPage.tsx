@@ -33,6 +33,9 @@ import type {
 import { DeployLines, useDeploys, type Deploys } from "../deploy";
 import { DeleteRulesNote } from "../egress/DeleteRulesNote";
 import { formatDate, formatNumber, LOCALE } from "../i18n/format";
+import "../i18n/lazy/mcp";
+import "../i18n/lazy/projects";
+import "../i18n/lazy/settings";
 import { clear, showFailure } from "../notify";
 import { BADGE_COLORS, badgeColor, Icon, projectBadge } from "../shell";
 import { useSandboxStep } from "../shell/sandboxStep";

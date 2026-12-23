@@ -31,6 +31,7 @@ import {
   formatShare,
   formatTime,
 } from "../i18n/format";
+import "../i18n/lazy/system";
 import { Page } from "../pages/Page";
 import { useReveal } from "../pages/useReveal";
 import { Segment } from "../shell";
