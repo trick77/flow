@@ -147,6 +147,9 @@
   --ease-settle: cubic-bezier(0.2, 0.7, 0.3, 1);
   /* Above and below each row under the composer, the window's edge included. */
   --dock-gap: 6px;
+  /* What keeps a view's content off the pane's edge; less on a phone
+     (phone.css). */
+  --page-x: 16px;
 }
 
 html {
@@ -685,7 +688,7 @@ a.spec-mark:hover {
   /* A classic scrollbar appearing (the reveal, a growing log) moves neither
      the column nor the composer; both edges keep the centre. */
   scrollbar-gutter: stable both-edges;
-  padding: 0 16px;
+  padding: 0 var(--page-x);
 }
 .timeline::before,
 .factory .page::before {
@@ -695,7 +698,7 @@ a.spec-mark:hover {
   z-index: 1;
   flex: none;
   height: 32px;
-  margin: 0 -16px -32px;
+  margin: 0 calc(-1 * var(--page-x)) -32px;
   background: linear-gradient(to bottom, var(--color-bg), transparent);
   pointer-events: none;
 }
@@ -2493,8 +2496,8 @@ button.files-open:focus-visible .files-ic {
   bottom: 0;
   z-index: 1;
   flex: 0 0 auto;
-  margin: 0 -16px;
-  padding: 0 16px var(--dock-gap);
+  margin: 0 calc(-1 * var(--page-x));
+  padding: 0 var(--page-x) var(--dock-gap);
   background: var(--color-bg);
 }
 .dock::before {

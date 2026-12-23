@@ -1,0 +1,220 @@
+/* A phone has no width to spend on frames: page margin, card, column and box
+   nested left the orchestrator's word 55% of a 390px screen. One file, loaded
+   last, because the rule spans every area: a page's cards run to the screen's
+   edges, and so does what is framed inside one. --page-x is the cards' own
+   inner padding, so text lines up in and out of them, and one step of it
+   leaves either. In the conversation a card keeps its frame: it stands apart
+   from the prose. */
+@media (max-width: 600px) {
+  :root {
+    --page-x: 14px;
+  }
+
+  .page-in,
+  .factory .page-in {
+    padding-top: 16px;
+  }
+
+  /* A page's cards. */
+  .box-card,
+  .sig-list,
+  .arch-list,
+  .sch-list,
+  .sch-runs,
+  .conn,
+  .pcard,
+  .addp,
+  .up-sess,
+  .up-day-scroll,
+  .tok-created,
+  details.raw {
+    margin-inline: calc(-1 * var(--page-x));
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  .spec-view .next-bar-check .box-card {
+    margin-inline: 0;
+  }
+
+  /* Side by side they would overlap. */
+  .pgrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* Boxes inside a card. */
+  .conn .conn-device,
+  .conn-row .confirm,
+  .pcard .confirm,
+  .sch-row .confirm,
+  .pcard .setup-log,
+  .pcard .flaky,
+  .addp-gh,
+  .addp-gh .conn-device,
+  .factory-next-slot .wl {
+    margin-inline: calc(-1 * var(--page-x));
+    padding-inline: var(--page-x);
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  details.raw .cmd {
+    margin-inline: 0;
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+
+  /* Code and tables: in running text to the screen's edges, in a card or a
+     bubble to its frame. Only an answer's own blocks: one in a list item is
+     indented with it. */
+  :is(
+      .tl .answer:not(.card-b, .bubble, .thought),
+      .word > .answer,
+      .word-kept > .answer,
+      .spec-doc,
+      .spec-doc > .chg
+    )
+    > :is(.code-wrap, .tbl) {
+    margin-inline: calc(-1 * var(--page-x));
+  }
+  .rp-plan > :is(.code-wrap, .tbl) {
+    margin-inline: -16px;
+  }
+  /* The change bar stays in view over a block that reaches the edge. */
+  .spec-doc > .chg::before {
+    z-index: 1;
+  }
+  .card-b > :is(.cmd, .code-wrap, .tbl),
+  .bubble.answer > :is(.code-wrap, .tbl) {
+    margin-inline: -12px;
+  }
+  .card-b > .cmd,
+  .answer:not(.thought) > .code-wrap > pre,
+  .answer:not(.thought) > .tbl,
+  .spec-doc > .chg > .code-wrap > pre,
+  .spec-doc > .chg > .tbl {
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  .answer:not(.thought) > .code-wrap > pre,
+  .spec-doc > .chg > .code-wrap > pre {
+    padding-inline: var(--page-x);
+  }
+
+  .bubble,
+  .res,
+  .trace {
+    padding: 10px 12px;
+  }
+  .plan-said {
+    padding-inline: 12px;
+  }
+
+  /* A question's options: rows of its card, not cards in it. */
+  .q-opts {
+    gap: 0;
+    padding-inline: 0;
+  }
+  .q-opt {
+    margin-top: -1px;
+    padding-inline: 12px;
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  .q-opt:has(input:checked) {
+    z-index: 1;
+  }
+  .q-opt:has(input:focus-visible) {
+    z-index: 1;
+    outline-offset: -2px;
+  }
+  .q-other {
+    margin: 10px 12px 0;
+  }
+
+  /* The most expensive sessions: the title above its figures. */
+  .up-sess-row.conn-row {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    column-gap: 14px;
+  }
+  .up-sess-row.conn-row .up-sess-main {
+    grid-column: 1 / -1;
+  }
+
+  /* A step's marker: a long model name gives way, the chevron stays in view. */
+  .mk {
+    gap: 8px;
+  }
+  .mk-m {
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: -8px;
+  }
+
+  /* The wait line: its buttons and what they do start at its edge. */
+  .wl-acts,
+  .wl-sub {
+    padding-left: 0;
+  }
+
+  /* A signal's run above its summary, as the factory's. */
+  .d-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* The Run card: the orchestrator's word leaves the dot's and the time's
+     columns and spans the card, over the line that joins the dots. */
+  .factory .tl-row {
+    --tl-in: calc(16px + 8px + 40px + 8px);
+    column-gap: 8px;
+  }
+  .factory .word {
+    position: relative;
+    margin-inline: calc(-1 * var(--page-x));
+    padding-inline: var(--page-x);
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  .factory .tl-row .word {
+    margin-left: calc(-1 * (var(--page-x) + var(--tl-in)));
+  }
+  .factory .word .card,
+  .factory .word .wl {
+    margin-inline: calc(-1 * var(--page-x));
+    border-inline-width: 0;
+    border-radius: 0;
+  }
+  .factory .word .wl,
+  .factory .d-side .factory-next-slot .wl {
+    padding-inline: var(--page-x);
+  }
+  /* The runs under a step line up with its text. */
+  .factory .subs > li {
+    padding-left: 0;
+  }
+  .factory .row-open::after {
+    inset: 0 -8px;
+  }
+}
+
+/* Fingers. */
+@media (pointer: coarse) {
+  /* iOS zooms the page into a focused field whose text is under 16px,
+     wherever an area sets its own size. */
+  :is(input, select, textarea):not(.xterm-helper-textarea) {
+    font-size: max(1rem, 16px) !important;
+  }
+  .btn,
+  .btn.sm,
+  .frozen .btn {
+    min-height: 36px;
+  }
+  /* The header's icons take taps in the room between them (.hdr-icons); the
+     chat's own, opened from there, stand too close for it. */
+  .hdr .icon-btn:not(.fc-pop *) {
+    position: relative;
+  }
+  .hdr .icon-btn:not(.fc-pop *)::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+}
