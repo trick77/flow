@@ -2468,7 +2468,7 @@ func summary(se Session, branch string, wts []Worktree) apitypes.SessionSummary 
 		Role: rowRole(se), Kind: rowKind(se), SpecApprovedAt: se.SpecApprovedAt,
 		Status: apitypes.SessionStatus(se.Status), Unseen: se.Unseen && se.ParentID == nil, Repos: []string{}, Branch: branch, Composition: se.Composition,
 		TurnStartedAt: se.TurnStartedAt, LastSeq: int(se.LastSeq), LastActivityAt: se.LastActivityAt,
-		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ArchivedAt: se.ArchivedAt, EndedAt: se.EndedAt,
+		CreatedAt: se.CreatedAt, Pinned: se.Pinned, Settled: se.SettledAt != nil, ReopenedAt: se.ReopenedAt, ArchivedAt: se.ArchivedAt, EndedAt: se.EndedAt,
 		Recap: se.Recap, RecapAt: se.RecapAt, BackgroundTasks: max(se.BackgroundTasks, 0),
 		ReviewRole: apitypes.ReviewRole(se.ReviewRole), ScheduleID: se.ScheduleID, SignalID: se.SignalID,
 		FromSpec: se.FromSpec, AsksOwner: asksOwner(se)}

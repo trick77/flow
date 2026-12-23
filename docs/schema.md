@@ -1382,6 +1382,7 @@ Go types:
 | `queued_ids` | TEXT | yes |  |  |
 | `signal_target_id` | TEXT | yes |  |  |
 | `owner_ask_seq` | INTEGER | no | `0` |  |
+| `reopened_at` | TEXT | yes |  |  |
 
 Foreign keys:
 
@@ -2251,6 +2252,7 @@ erDiagram
         TEXT queued_ids
         TEXT signal_target_id
         INTEGER owner_ask_seq
+        TEXT reopened_at
     }
     signal_deliveries {
         TEXT id PK

@@ -1573,6 +1573,8 @@ type SessionSummary struct {
 	// logged, the build starts or the revision goes anyway): out of the sidebar's main list, not archived. A session
 	// another one started cannot be.
 	Settled bool `json:"settled,omitempty"`
+	// When the owner last took the session back from where it was set aside. Absent: never.
+	ReopenedAt *time.Time `json:"reopenedAt,omitempty"`
 	// The session's host has prompts scheduled to run later: its last schedule.updated had items.
 	Scheduled bool `json:"scheduled,omitempty"`
 	// The schedule that started the session. Absent: none did, or that schedule or its run is gone.
