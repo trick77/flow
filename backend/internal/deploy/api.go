@@ -1,8 +1,10 @@
 package deploy
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
@@ -86,4 +88,94 @@ func (a *API) DeleteDeployServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ListDeployTargets implements httpapi.Deploy.
+func (a *API) ListDeployTargets(w http.ResponseWriter, r *http.Request) {
+	targets, failed, err := a.Service.Released(r.Context(), r.URL.Query().Get("projectId"))
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	out := apitypes.DeployTargets{Targets: make([]apitypes.DeployProjectTarget, 0, len(targets)),
+		Failed: make([]apitypes.DeployServerView, 0, len(failed))}
+	for _, t := range targets {
+		out.Targets = append(out.Targets, apitypes.DeployProjectTarget{ProjectID: t.ProjectID,
+			Server: serverView(t.Server), Target: targetView(t.Target), Release: t.Release, Behind: t.Behind()})
+	}
+	for _, v := range failed {
+		out.Failed = append(out.Failed, apitypes.DeployServerView{Server: serverView(v.Server),
+			Targets: []apitypes.DeployTarget{}, Error: v.Error})
+	}
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func runView(r Run) apitypes.DeployRun {
+	return apitypes.DeployRun{ID: r.ID, State: r.State, Ended: r.Ended(), Error: r.Error}
+}
+
+// StartDeploy implements httpapi.Deploy: the owner's own deploy, no session in it.
+func (a *API) StartDeploy(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.DeployStart
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	for _, f := range []struct {
+		name string
+		ok   bool
+	}{{"serverId", in.ServerID != ""}, {"project", in.Project != ""}, {"service", in.Service != ""},
+		{"version", in.Version != ""}, {"requestId", validRequestID(in.RequestID)}} {
+		if !f.ok {
+			httpapi.WriteError(w, &apitypes.Error{Code: apitypes.ErrorCodeInvalidRequest, Field: f.name})
+			return
+		}
+	}
+	// The start goes on when the page is left: its answer is lost, the deploy is not.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), startWait)
+	defer cancel()
+	sv, run, err := a.Service.Deploy(ctx, r.PathValue("projectId"), in.ServerID, in.Project, in.Service, in.Version,
+		in.RequestID)
+	if err != nil {
+		a.fail(w, in.ServerID, err)
+		return
+	}
+	a.Service.log().Info("deploy started by the owner", "server", sv.Name, "project", in.Project, "service", in.Service,
+		"version", in.Version, "run", run.ID)
+	httpapi.WriteJSON(w, http.StatusAccepted, runView(run))
+}
+
+// startWait bounds a start: the inventory and the start itself, each a call to the agent.
+const startWait = time.Minute
+
+// GetDeployRun implements httpapi.Deploy.
+func (a *API) GetDeployRun(w http.ResponseWriter, r *http.Request) {
+	server := r.PathValue("serverId")
+	_, run, err := a.Service.Status(r.Context(), server, r.PathValue("runId"))
+	if err != nil {
+		a.fail(w, server, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, runView(run))
+}
+
+// fail answers a deploy server's error; one the code does not tell apart is logged.
+func (a *API) fail(w http.ResponseWriter, server string, err error) {
+	var nd *NotDeployableError
+	code, detail := apitypes.ErrorCodeUpstream, ""
+	switch {
+	case errors.Is(err, ErrNoServer), errors.Is(err, ErrNotFound):
+		code = apitypes.ErrorCodeNotFound
+	case errors.Is(err, ErrNotYours):
+		code = apitypes.ErrorCodeForbidden
+	case errors.As(err, &nd):
+		code, detail = apitypes.ErrorCodeConflict, nd.Reason
+	case errors.Is(err, ErrBusy), errors.Is(err, ErrRequestIDTaken):
+		code = apitypes.ErrorCodeConflict
+	case errors.Is(err, ErrTokenUnreadable):
+		code = apitypes.ErrorCodeInternal
+	default:
+		a.Service.log().Warn("deploy: asking a deploy server", "server", server, "err", err)
+	}
+	httpapi.WriteError(w, apitypes.Fail(code, detail))
 }

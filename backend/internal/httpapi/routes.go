@@ -132,6 +132,9 @@ var Routes = []Route{
 	{"GET", "/api/deploy/servers", "listDeployServers", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.ListDeployServers }},
 	{"POST", "/api/deploy/servers", "createDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.CreateDeployServer }},
 	{"DELETE", "/api/deploy/servers/{serverId}", "deleteDeployServer", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.DeleteDeployServer }},
+	{"GET", "/api/deploy/servers/{serverId}/runs/{runId}", "getDeployRun", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.GetDeployRun }},
+	{"GET", "/api/deploy/targets", "listDeployTargets", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.ListDeployTargets }},
+	{"POST", "/api/projects/{projectId}/deploy", "startDeploy", "deploy", false, false, func(a *Areas) http.HandlerFunc { return a.Deploy.StartDeploy }},
 
 	{"GET", "/api/mcp/servers", "listMcpServers", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.ListMcpServers }},
 	{"POST", "/api/mcp/servers", "createMcpServer", "mcp", false, false, func(a *Areas) http.HandlerFunc { return a.MCPServers.CreateMcpServer }},

@@ -798,6 +798,31 @@
         "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/deploy/servers/{serverId}/runs/{runId}": {
+      "get": {
+        "tags": ["deploy"], "operationId": "getDeployRun", "x-flow-area": "deploy",
+        "summary": "A deploy run", "description": "One run as its server's agent tells it now. not_found for a server or run that is not there, upstream when the server could not be asked.",
+        "parameters": [{ "$ref": "#/components/parameters/DeployServerID" }, { "$ref": "#/components/parameters/DeployRunID" }],
+        "responses": { "200": { "description": "The run.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployRun" } } } }, "404": { "$ref": "#/components/responses/Error" }, "500": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/deploy/targets": {
+      "get": {
+        "tags": ["deploy"], "operationId": "listDeployTargets", "x-flow-area": "deploy",
+        "summary": "What runs and what is released", "description": "The projects' targets labelled for deploys, asked live from every server at once, each with its repository's latest GitHub release (kept for a minute). A server that cannot be asked is in failed; the list still answers.",
+        "parameters": [{ "name": "projectId", "in": "query", "required": false, "description": "Only this project.", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The targets.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployTargets" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/projects/{projectId}/deploy": {
+      "post": {
+        "tags": ["deploy"], "operationId": "startDeploy", "x-flow-area": "deploy",
+        "summary": "Deploy a target of the project", "description": "Starts a deploy on the owner's word, without a session, and answers at once with its run; getDeployRun tells how it goes on. The agent fails the run when the image it pulls is another version. The same requestId sent again answers the run it started. invalid_request for a missing field or a requestId outside 1-128 printable ASCII characters without spaces, not_found for a server or target that is not there, forbidden for a target of another project, conflict when a deploy of that compose project runs or the target is not deployable (detail: the agent's reason), upstream when the server could not be asked.",
+        "parameters": [{ "$ref": "#/components/parameters/ProjectID" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployStart" } } } },
+        "responses": { "202": { "description": "Started.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/DeployRun" } } } }, "400": { "$ref": "#/components/responses/Error" }, "403": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "500": { "$ref": "#/components/responses/Error" }, "502": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/mcp/servers": {
       "get": {
         "tags": ["mcp"], "operationId": "listMcpServers", "x-flow-area": "mcp",
@@ -1060,6 +1085,7 @@
       "TokenID": { "name": "tokenId", "in": "path", "required": true, "description": "API token id.", "schema": { "type": "string" } },
       "IdeaID": { "name": "ideaId", "in": "path", "required": true, "description": "Idea id.", "schema": { "type": "string" } },
       "DeployServerID": { "name": "serverId", "in": "path", "required": true, "description": "Deploy server id.", "schema": { "type": "string" } },
+      "DeployRunID": { "name": "runId", "in": "path", "required": true, "description": "The agent's run id.", "schema": { "type": "string" } },
       "McpServerID": { "name": "mcpServerId", "in": "path", "required": true, "description": "MCP server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
@@ -1440,6 +1466,42 @@
           "host": { "type": "string", "description": "The agent's host name; absent when it could not be asked." },
           "targets": { "type": "array", "items": { "$ref": "#/components/schemas/DeployTarget" }, "description": "What runs there; empty when it could not be asked." },
           "error": { "type": "string", "description": "Why the server could not be asked, a code for the UI to word; absent when it answered. token_unreadable (the stored token no longer opens with the seal key), token_refused (the agent answered 401), unreachable (no connection), timeout, bad_status (another non-2xx answer), not_agent (404: no deploy agent API at this URL), bad_answer (an answer Flow cannot read). Other codes may come later." }
+        }
+      },
+      "DeployProjectTarget": {
+        "type": "object", "required": ["projectId", "server", "target", "behind"],
+        "properties": {
+          "projectId": { "type": "string" },
+          "server": { "$ref": "#/components/schemas/DeployServer" },
+          "target": { "$ref": "#/components/schemas/DeployTarget" },
+          "release": { "type": "string", "description": "The tag of the repository's latest GitHub release; absent when it has none or it could not be read." },
+          "behind": { "type": "boolean", "description": "The release is newer than the running version." }
+        }
+      },
+      "DeployTargets": {
+        "type": "object", "required": ["targets", "failed"],
+        "properties": {
+          "targets": { "type": "array", "items": { "$ref": "#/components/schemas/DeployProjectTarget" } },
+          "failed": { "type": "array", "items": { "$ref": "#/components/schemas/DeployServerView" }, "description": "The servers that could not be asked, each with its error." }
+        }
+      },
+      "DeployStart": {
+        "type": "object", "required": ["serverId", "project", "service", "version", "requestId"],
+        "properties": {
+          "serverId": { "type": "string" },
+          "project": { "type": "string", "description": "The compose project." },
+          "service": { "type": "string", "description": "The compose service." },
+          "version": { "type": "string", "description": "The version the deploy must bring, a leading v aside." },
+          "requestId": { "type": "string", "description": "The client's id for this start." }
+        }
+      },
+      "DeployRun": {
+        "type": "object", "required": ["id", "state", "ended"],
+        "properties": {
+          "id": { "type": "string", "description": "The agent's run id." },
+          "state": { "type": "string", "description": "queued, pulling, starting, done or failed; a newer agent may tell others." },
+          "ended": { "type": "boolean" },
+          "error": { "type": "string", "description": "The agent's own words for why it failed." }
         }
       },
       "DeployServers": {

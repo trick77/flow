@@ -591,6 +591,48 @@ type DeployServerView struct {
 	Error string `json:"error,omitempty"`
 }
 
+// DeployProjectTarget is part of the contract.
+type DeployProjectTarget struct {
+	ProjectID string       `json:"projectId"`
+	Server    DeployServer `json:"server"`
+	Target    DeployTarget `json:"target"`
+	// The tag of the repository's latest GitHub release; absent when it has none or it could not be read.
+	Release string `json:"release,omitempty"`
+	// The release is newer than the running version.
+	Behind bool `json:"behind"`
+}
+
+// DeployTargets is part of the contract.
+type DeployTargets struct {
+	Targets []DeployProjectTarget `json:"targets"`
+	// The servers that could not be asked, each with its error.
+	Failed []DeployServerView `json:"failed"`
+}
+
+// DeployStart is part of the contract.
+type DeployStart struct {
+	ServerID string `json:"serverId"`
+	// The compose project.
+	Project string `json:"project"`
+	// The compose service.
+	Service string `json:"service"`
+	// The version the deploy must bring, a leading v aside.
+	Version string `json:"version"`
+	// The client's id for this start.
+	RequestID string `json:"requestId"`
+}
+
+// DeployRun is part of the contract.
+type DeployRun struct {
+	// The agent's run id.
+	ID string `json:"id"`
+	// queued, pulling, starting, done or failed; a newer agent may tell others.
+	State string `json:"state"`
+	Ended bool   `json:"ended"`
+	// The agent's own words for why it failed.
+	Error string `json:"error,omitempty"`
+}
+
 // DeployServers is part of the contract.
 type DeployServers struct {
 	Servers []DeployServerView `json:"servers"`

@@ -233,6 +233,20 @@ func (c *Client) Repo(ctx context.Context, token, fullName string) (Repo, error)
 	return r, err
 }
 
+// LatestRelease reads a repository's latest published release (GET /repos/{owner}/{name}/releases/latest; no draft, no
+// pre-release) and answers its tag; "" when there is none, or the token cannot see the repository (404 both).
+func (c *Client) LatestRelease(ctx context.Context, token, fullName string) (string, error) {
+	var r struct {
+		TagName string `json:"tag_name"`
+	}
+	err := c.get(ctx, token, "/repos/"+fullName+"/releases/latest", &r)
+	var se *StatusError
+	if errors.As(err, &se) && se.Status == http.StatusNotFound {
+		return "", nil
+	}
+	return r.TagName, err
+}
+
 // pageSize is GitHub's largest page for the installation listings.
 const pageSize = 100
 
