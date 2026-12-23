@@ -40,8 +40,13 @@ CONTAINER_ADDRESS="${CONTAINER_ADDRESS:-$(awk -v r="$DOCKER_RANGE" '
 	function ip(s,  a) { split(s, a, "."); return ((a[1]*256 + a[2])*256 + a[3])*256 + a[4] }
 	BEGIN { split(r, p, "/"); n = int(ip(p[1]) / 2^(32 - p[2])) * 2^(32 - p[2]) + 2^(32 - p[2]) + 2
 		printf "%d.%d.%d.%d\n", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256 }')}"
-# The port of Flow's egress proxy on CONTAINER_ADDRESS (Flow's BACKEND_EGRESS_LISTEN): flow-sb-lan lets the sandbox
-# range reach it there, ahead of its 172.16/12 reject.
+# The egress gate's static address on DOCKER_NETWORK (compose.yaml, the same name), the same rules. Default: the one
+# after CONTAINER_ADDRESS, 172.30.1.3.
+EGRESS_ADDRESS="${EGRESS_ADDRESS:-$(awk -v c="$CONTAINER_ADDRESS" '
+	BEGIN { split(c, a, "."); n = ((a[1]*256 + a[2])*256 + a[3])*256 + a[4] + 1
+		printf "%d.%d.%d.%d\n", int(n / 16777216) % 256, int(n / 65536) % 256, int(n / 256) % 256, n % 256 }')}"
+# The port of Flow's egress proxy on CONTAINER_ADDRESS (Flow's BACKEND_EGRESS_LISTEN) and of the gate on EGRESS_ADDRESS
+# (BACKEND_EGRESS_GATE): flow-sb-lan lets the sandbox range reach both, ahead of its 172.16/12 reject.
 EGRESS_PORT="${EGRESS_PORT:-3128}"
 INCUS_DIR="${INCUS_DIR:-/var/lib/incus}" # Incus' own variable: where its server.crt lies
 CERT_DIR="${CERT_DIR:-/etc/flow-host/incus}"
@@ -178,16 +183,18 @@ policy_rules() {
 	"$POLICY_HOST") printf 'rule family="ipv4" source address="%s" reject\n' "$RANGE" ;;
 	"$POLICY_DOCKER") printf 'rule family="ipv4" source address="%s" reject\n' "$RANGE" ;;
 	"$POLICY_LAN")
-		# Flow's egress proxy: bridged traffic to Flow's container meets this policy first (measured), and the
-		# 172.16/12 reject below covers CONTAINER_ADDRESS; the priority puts the accept ahead of it.
-		printf 'rule priority="-100" family="ipv4" source address="%s" destination address="%s" port port="%s" protocol="tcp" accept\n' \
-			"$RANGE" "$CONTAINER_ADDRESS" "$EGRESS_PORT"
+		# Flow's egress proxy and the gate: bridged traffic to a container meets this policy first (measured), and the
+		# 172.16/12 reject below covers both addresses; the priority puts the accepts ahead of it.
+		for a in "$CONTAINER_ADDRESS" "$EGRESS_ADDRESS"; do
+			printf 'rule priority="-100" family="ipv4" source address="%s" destination address="%s" port port="%s" protocol="tcp" accept\n' \
+				"$RANGE" "$a" "$EGRESS_PORT"
+		done
 		for d in $LAN_DESTINATIONS; do
 			printf 'rule family="ipv4" source address="%s" destination address="%s" reject\n' "$RANGE" "$d"
 		done
 		;;
 	# The lock: from the sandbox, everything outside its subnet, DNS included. Flow's proxy lies inside the subnet
-	# (CONTAINER_ADDRESS, or the gateway on a host-run Flow, which is input, not forwarded), so no priority against
+	# (CONTAINER_ADDRESS, EGRESS_ADDRESS, or the gateway on a host-run Flow, which is input, not forwarded), so no priority against
 	# flow-sb-lan's accept is needed; inside the subnet flow-sb-lan's 172.16/12 reject still holds.
 	"$POLICY_EGRESS")
 		printf 'rule family="ipv4" source address="%s" destination NOT address="%s" reject\n' \
@@ -209,8 +216,7 @@ policy_rules() {
 # own_stale POLICY RULE: a rule of Flow's that an earlier run made and these settings no longer want; policy()
 # replaces or removes it instead of refusing it as someone else's. flow-sb-incus: rules for another
 # CONTAINER_ADDRESS or INCUS_LISTEN. flow-sb-host: the zone-wide IPv6 reject of setups before IPV6_NFT. flow-sb-lan:
-# the egress proxy's accept for another range, CONTAINER_ADDRESS or EGRESS_PORT. flow-sb-egress: the lock for
-# another sandbox address or subnet.
+# an accept for another range, CONTAINER_ADDRESS, EGRESS_ADDRESS or EGRESS_PORT. flow-sb-egress: the lock for another sandbox address or subnet.
 own_stale() {
 	case "$1" in
 	"$POLICY_EGRESS")
@@ -349,6 +355,16 @@ cidr_valid() {
 		awk -v a="$1" "$cidr_awk"' BEGIN { split(a, p, "/"); exit !(lo(a) == ip(p[1])) }'
 }
 
+# check_static NAME ADDRESS: a container's static address on DOCKER_NETWORK that nobody else may be given.
+check_static() {
+	cidr_valid "$2/32" || die "$1 $2 is not an IPv4 address"
+	ip_in "$2" "$SUBNET" || die "$1 $2 is not in $SUBNET"
+	! ip_in "$2" "$RANGE" || die "$1 $2 lies in the sandbox range $RANGE"
+	! ip_in "$2" "$DOCKER_RANGE" ||
+		die "$1 $2 lies in Docker's range $DOCKER_RANGE (Docker may give it to another container)"
+	[ "$2" != "$GATEWAY" ] || die "$1 is the gateway $GATEWAY"
+}
+
 check_settings() {
 	for p in "$SUBNET" "$RANGE" "$DOCKER_RANGE"; do
 		cidr_valid "$p" || die "$p is not an IPv4 network address with prefix length"
@@ -361,7 +377,6 @@ check_settings() {
 	[ "${#BRIDGE}" -le 15 ] || die "bridge name $BRIDGE is longer than 15 characters"
 	printf '%s\n' "$INCUS_LISTEN" | grep -Eq '^((([0-9]{1,3}\.){3}[0-9]{1,3})|\[::\])?:[0-9]{1,5}$' ||
 		die "INCUS_LISTEN $INCUS_LISTEN is not <IPv4 address>:<port> (or a wildcard: 0.0.0.0:<port>, [::]:<port>, :<port>)"
-	cidr_valid "$CONTAINER_ADDRESS/32" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not an IPv4 address"
 	printf '%s\n' "$EGRESS_PORT" | grep -Eqx '[1-9][0-9]{0,4}' && [ "$EGRESS_PORT" -le 65535 ] ||
 		die "EGRESS_PORT $EGRESS_PORT is not a port"
 	case "$EGRESS_LOCK" in
@@ -374,11 +389,9 @@ check_settings() {
 	if ! cidr_valid "$SANDBOX_ADDRESS/32" || ! ip_in "$SANDBOX_ADDRESS" "$RANGE"; then
 		die "BACKEND_SANDBOX_ADDRESS $SANDBOX_ADDRESS is not an address of the sandbox range $RANGE"
 	fi
-	ip_in "$CONTAINER_ADDRESS" "$SUBNET" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS is not in $SUBNET"
-	! ip_in "$CONTAINER_ADDRESS" "$RANGE" || die "CONTAINER_ADDRESS $CONTAINER_ADDRESS lies in the sandbox range $RANGE"
-	! ip_in "$CONTAINER_ADDRESS" "$DOCKER_RANGE" ||
-		die "CONTAINER_ADDRESS $CONTAINER_ADDRESS lies in Docker's range $DOCKER_RANGE (Docker may give it to another container)"
-	[ "$CONTAINER_ADDRESS" != "$GATEWAY" ] || die "CONTAINER_ADDRESS is the gateway $GATEWAY"
+	check_static CONTAINER_ADDRESS "$CONTAINER_ADDRESS"
+	check_static EGRESS_ADDRESS "$EGRESS_ADDRESS"
+	[ "$EGRESS_ADDRESS" != "$CONTAINER_ADDRESS" ] || die "EGRESS_ADDRESS is CONTAINER_ADDRESS $CONTAINER_ADDRESS"
 	if [ -n "$OTHER_CHURN" ]; then
 		rc=0
 		printf 'x\n' | grep -Eq -- "$OTHER_CHURN" || rc=$?

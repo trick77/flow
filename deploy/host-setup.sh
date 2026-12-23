@@ -12,7 +12,8 @@
 #   2. firewalld policies flow-sb-host (the sandbox range may not reach the host), flow-sb-docker (nor other
 #      Docker bridges, including a routed hairpin back onto $BRIDGE),
 #      flow-sb-lan (nor $LAN_DESTINATIONS behind the host: LAN, cloud metadata; the internet stays reachable; but
-#      Flow's egress proxy, $CONTAINER_ADDRESS:$EGRESS_PORT, an accept ahead of the 172.16/12 reject) and
+#      Flow's egress proxy, $CONTAINER_ADDRESS:$EGRESS_PORT, and the egress gate, $EGRESS_ADDRESS:$EGRESS_PORT, accepts
+#      ahead of the 172.16/12 reject) and
 #      flow-sb-incus (no container but Flow's, $CONTAINER_ADDRESS, reaches the Incus API at $INCUS_LISTEN: every
 #      Docker bridge is in zone `docker`, and a client certificate alone was the only bar before). Matched by source
 #      address: a container on $DOCKER_NETWORK with raw sockets could forge it or take the address over on the
@@ -92,8 +93,8 @@
 #
 # Settings (environment): BACKEND_SANDBOX_BRIDGE, _SUBNET, _RANGE, _GATEWAY, BACKEND_INCUS_POOL
 # and BACKEND_INCUS_PROJECT as Flow reads them (PROJECT overrides the latter); DOCKER_NETWORK, DOCKER_RANGE,
-# BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, EGRESS_PORT, EGRESS_LOCK (1 lock,
-# 0 unlock, unset as recorded), BACKEND_SANDBOX_ADDRESS (as Flow reads it), INCUS_DIR, CERT_DIR,
+# BAN_CHAIN (empty: none), BAN_REQUIRE, BAN_WAIT, INCUS_LISTEN, CONTAINER_ADDRESS, EGRESS_ADDRESS, EGRESS_PORT,
+# EGRESS_LOCK (1 lock, 0 unlock, unset as recorded), BACKEND_SANDBOX_ADDRESS (as Flow reads it), INCUS_DIR, CERT_DIR,
 # CERT_OWNER,
 # POOL_PATH (empty: the path an earlier run recorded in the manifest, else a dir pool), STATE_DIR, OTHER_CHURN.
 # Defaults in host-lib.sh.
@@ -101,8 +102,8 @@ set -eu
 
 SCRIPT=host-setup
 # The settings this run's environment holds set whose values the image build uses: the ones sandbox-image.sh
-# itself reads, and the two the topology checks around them read (DOCKER_RANGE and CONTAINER_ADDRESS are only
-# validated there too, but their defaults can fail that check against a carried subnet or range). Snapshotted here:
+# itself reads, and the three the topology checks around them read (DOCKER_RANGE, CONTAINER_ADDRESS and EGRESS_ADDRESS
+# are only validated there too, but their defaults can fail that check against a carried subnet or range). Snapshotted here:
 # host-lib.sh below settles defaults into some of these names. One Environment= line each goes into the build's
 # unit (section 7), unset ones none: the build keeps its defaults. Out on purpose: INCUS_LISTEN, EGRESS_PORT,
 # EGRESS_LOCK, BACKEND_SANDBOX_ADDRESS and OTHER_CHURN (sandbox-image.sh only hands them to check_settings for
@@ -110,7 +111,7 @@ SCRIPT=host-setup
 # of one run by hand).
 IMAGE_SETTINGS=""
 for name in BACKEND_SANDBOX_BRIDGE BACKEND_SANDBOX_SUBNET BACKEND_SANDBOX_RANGE BACKEND_SANDBOX_GATEWAY \
-	BACKEND_INCUS_POOL DOCKER_RANGE CONTAINER_ADDRESS BACKEND_SANDBOX_IMAGE ALIAS SOURCE \
+	BACKEND_INCUS_POOL DOCKER_RANGE CONTAINER_ADDRESS EGRESS_ADDRESS BACKEND_SANDBOX_IMAGE ALIAS SOURCE \
 	BACKEND_SANDBOX_RESOLVERS BUILDER_ADDRESS; do
 	if eval "[ -n \"\${$name+x}\" ]"; then
 		IMAGE_SETTINGS="$IMAGE_SETTINGS $name"
