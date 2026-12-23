@@ -13,6 +13,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/host/claude"
+	"github.com/trick77/flow/internal/layout"
 )
 
 // realLimit ends a run that hangs or wanders: its cost is reported only as turns end, so nothing stops it by amount.
@@ -32,6 +33,10 @@ review, fixes if there are any, push the branch (the pre-push hook is the gate),
 func TestReal(t *testing.T) {
 	if os.Getenv(modeVar) != "real" {
 		t.Skipf("%s is not real", modeVar)
+	}
+	// Flow turns Claude Code's own sandbox off, as the Flow sandbox is the boundary: a model's commands run nowhere else.
+	if _, err := os.Stat(layout.Inventory); err != nil {
+		t.Fatalf("a real run needs a Flow sandbox around it: %v", err)
 	}
 	r := &rig{}
 	r.init(t, "", orchestrated("e2e/app"))
@@ -75,7 +80,7 @@ func TestReal(t *testing.T) {
 	}
 }
 
-// attend is the owner: approves each plan, and is done when the release is or the agent stopped short of it.
+// attend is the owner: approves each plan, and is done when the release is.
 func (r *rig) attend(ctx context.Context) {
 	r.t.Helper()
 	fail := func(why string) {
@@ -84,7 +89,6 @@ func (r *rig) attend(ctx context.Context) {
 	}
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
-	seen, quiet := int64(0), 0
 	for {
 		select {
 		case <-ctx.Done():
@@ -94,17 +98,8 @@ func (r *rig) attend(ctx context.Context) {
 			fail("the host ended")
 		case <-tick.C:
 		}
-		evs := r.events()
-		if len(evs) == 0 {
-			continue
-		}
-		if n := evs[len(evs)-1].Seq; n != seen {
-			seen, quiet = n, 0
-		} else {
-			quiet++
-		}
 		status := event.SessionStatusIdle
-		for _, e := range evs {
+		for _, e := range r.events() {
 			var s event.SessionStatusChanged
 			if e.Kind == event.KindSessionStatus && json.Unmarshal(e.Data, &s) == nil {
 				status = s.Status
@@ -126,10 +121,7 @@ func (r *rig) attend(ctx context.Context) {
 			if r.course()["release"] == stDone {
 				return
 			}
-			// A subagent in the background wakes the agent again: only a log at rest is a run given up.
-			if quiet >= 30 && r.count(event.KindTaskStarted) <= r.count(event.KindTaskEnded) {
-				fail("the agent stopped before the release")
-			}
+			// Else a subagent in the background may wake the agent again: silence tells nothing, realLimit ends it.
 		}
 	}
 }
