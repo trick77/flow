@@ -1895,11 +1895,21 @@ func specText(s *event.MessageSpec, text string) string {
 	if s.Plan == "" {
 		return strings.TrimSuffix(specMissingText+"\n"+text, "\n")
 	}
-	head := "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\n"
+	head := "Approved spec (from the spec session \"" + s.Title + "\"):\n\n" + s.Plan + "\n\n" + preconditionNote(s.Plan)
 	if text == "" {
 		return head + specBuildText
 	}
 	return head + "The owner's message:\n\n" + text
+}
+
+// preconditionNote follows a plan that names what its build waits for: a standard session has no role text to say so.
+// "" for any other plan.
+func preconditionNote(plan string) string {
+	if !strings.Contains("\n"+plan, "\n## Precondition") {
+		return ""
+	}
+	return "[Flow: check the plan's `## Precondition` first. Not met: change nothing, tell the owner what is missing " +
+		"and end the turn.]\n\n"
 }
 
 // specBuildText ends the plan of a first message the owner sent without text of their own.

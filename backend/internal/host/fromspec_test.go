@@ -2,6 +2,7 @@ package host
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -93,6 +94,20 @@ func TestSpec_notFromAnotherSession(t *testing.T) {
 	}
 	if u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser); u[0].Spec != nil {
 		t.Errorf("message.user %+v", u[0])
+	}
+}
+
+// A plan that names what its build waits for tells the agent to check that first, in a cold build as in a revision: a
+// standard session has no role text that would. Any other plan gets no such line.
+func TestSpec_precondition(t *testing.T) {
+	waits := &event.MessageSpec{Title: "Login", Plan: "# Login\n\n## Precondition\n\nPR 12 merged"}
+	for _, got := range []string{specText(waits, ""), specText(waits, "Go"), revisedText(waits, "")} {
+		if !strings.Contains(got, "check the plan's `## Precondition` first. Not met: change nothing") {
+			t.Errorf("the check is missing: %q", got)
+		}
+	}
+	if got := specText(approved, ""); strings.Contains(got, "Precondition") {
+		t.Errorf("a plan without a precondition: %q", got)
 	}
 }
 

@@ -51,5 +51,5 @@ func revisedText(s *event.MessageSpec, text string) string {
 	}
 	return withOwner("[Flow: the owner approved a revision of the spec you build"+versionOf(s)+". It replaces the "+
 		"spec you were started from. Compare it with what is built, then go on by the revised spec."+files+"]\n\n"+
-		"Revised spec:\n\n"+s.Plan, text)
+		preconditionNote(s.Plan)+"Revised spec:\n\n"+s.Plan, text)
 }
