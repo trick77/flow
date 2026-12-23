@@ -183,6 +183,12 @@ func TestListSessions_archivedAndFlags(t *testing.T) {
 	if arch := list("/api/sessions?archived=true&projectId=p1"); len(arch) != 1 || arch[gone].ArchivedAt == nil {
 		t.Errorf("archived: %+v", arch)
 	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), kept, Mirror{Course: `{"head":"5c1e0b2","steps":[]}`}); err != nil {
+		t.Fatal(err)
+	}
+	if with, without := list("/api/sessions"), list("/api/sessions?course=false"); with[kept].Course == nil || without[kept].Course != nil {
+		t.Errorf("course: %+v, with course=false %+v", with[kept].Course, without[kept].Course)
+	}
 }
 
 // A busy session is never set aside: the service refuses with conflict before anything is written, and the store's

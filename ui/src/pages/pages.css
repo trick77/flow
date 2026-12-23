@@ -1624,6 +1624,46 @@ button.set-row-head:focus-visible {
   font-size: 0.6875rem;
 }
 
+/* A schedule's sessions archived in a row, one line until opened. */
+.arch-group + .arch-row,
+.arch-row + .arch-group,
+.arch-group + .arch-group,
+.arch-runs {
+  border-top: 1px solid var(--color-border);
+}
+.arch-group-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 14px;
+  text-align: left;
+}
+.arch-group-h .arch-title {
+  min-width: 0;
+}
+.arch-group-h:hover .arch-title {
+  color: var(--color-ink);
+}
+.arch-n {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.arch-group-h .arch-at {
+  margin-left: auto;
+}
+.arch-runs {
+  margin: 0;
+  padding: 0 0 0 14px;
+  list-style: none;
+}
+
+.arch-origin {
+  margin-bottom: 12px;
+}
+
 /* Above the archived list: a filter over title, project, branch and recap,
    with how many rows it leaves. */
 .arch-filter {

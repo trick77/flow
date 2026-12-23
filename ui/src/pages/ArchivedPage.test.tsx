@@ -60,13 +60,48 @@ describe("ArchivedPage", () => {
     });
     render(<ArchivedPage projects={[proj("pa", "alpha")]} />);
     await screen.findByRole("list", { name: en.archivedTitle });
-    expect(calls[0].url).toBe("/api/sessions?archived=true");
+    expect(calls[0].url).toBe("/api/sessions?archived=true&course=false");
     expect(titles()).toEqual(["Title new", "Title keyset", "Title old"]);
     fireEvent.change(
       screen.getByRole("textbox", { name: en.archivedFilterLabel }),
       { target: { value: "paging" } },
     );
     expect(titles()).toEqual(["Title keyset"]);
+  });
+
+  it("opens on the owner's own, a schedule's runs folded into one row", async () => {
+    const items = [
+      { ...s("r2", "pa", "2026-11-26T09:00:00Z"), scheduleId: "sc1" },
+      { ...s("r1", "pa", "2026-11-25T09:00:00Z"), scheduleId: "sc1" },
+      { ...s("sig", "pa", "2026-11-24T09:00:00Z"), signalId: "g1" },
+      s("mine", "pa", "2026-11-23T09:00:00Z"),
+    ];
+    routeFetch({ "GET /api/sessions": json(200, { items }) });
+    const projects = [proj("pa", "alpha")];
+    const { unmount } = render(<ArchivedPage projects={projects} />);
+    await screen.findByRole("list", { name: en.archivedTitle });
+    expect(titles()).toEqual(["Title mine"]);
+    expect(screen.getByText("1 of 4")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("radio", { name: en.archivedAuto }));
+    expect(titles()).toEqual(["Title r2", "Title sig"]);
+    fireEvent.click(screen.getByRole("button", { name: /2 sessions/ }));
+    expect(screen.getByText("Title r1")).toBeInTheDocument();
+    // A search shows its matches, none behind the fold.
+    fireEvent.click(screen.getByRole("button", { name: /2 sessions/ }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: en.archivedFilterLabel }),
+      { target: { value: "r1" } },
+    );
+    expect(titles()).toEqual(["Title r1"]);
+    unmount();
+
+    // Opened at a run: every session, the run's group open.
+    render(<ArchivedPage projects={projects} focusId="r1" />);
+    expect((await screen.findByText("Title r1")).closest("li")).toHaveClass(
+      "hit",
+    );
+    expect(screen.getByRole("radio", { name: en.archivedAll })).toBeChecked();
   });
 
   it("keeps the list through a failed reload and says why", async () => {

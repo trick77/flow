@@ -234,7 +234,8 @@ owner acknowledges it ("Signals"). The owner's build, once created from a spec,
 sets the spec aside (`settleBuilt`, `SettleIf`) and then marks it seen, pinned or not: the settle clears the pin,
 as frozen it is a line under its build with no action to unpin; a refusal (busy) or failure is logged and the build starts anyway. A
 revision sent to its build is set aside so too (`settleSent`), the send kept on a refusal. Archived sessions are out of
-the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out.
+the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out
+(the UI adds `course=false`: it shows no archived session's course).
 
 **Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. A build from a spec takes the

@@ -172,7 +172,9 @@ describe("SearchPalette archived", () => {
 
     fireEvent.change(input(), { target: { value: "migration" } });
     await settle();
-    expect(calls.map((c) => c.url)).toEqual(["/api/sessions?archived=true"]);
+    expect(calls.map((c) => c.url)).toEqual([
+      "/api/sessions?archived=true&course=false",
+    ]);
     expect(titles()).toEqual([
       "Fix flaky migration test",
       "Tidy imports",
