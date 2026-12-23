@@ -262,6 +262,17 @@ tokens and cost grouped by each step's model (the model of the `session.step.sta
 `usage` and `costUsd`. A subagent's steps count into the turn open when the step ends, else into the next turn
 ("Subagents" below).
 
+`turn.ended.work` (Claude only) lists the turn's model calls as the stream showed them, to split the turn's cost over
+time and subagents; `costUsd` and `models` stay the totals. The sidecar counts each call once per message id and takes,
+per token kind, the highest value any of its frames showed: assistant messages repeat one usage per content block,
+stream frames may update it. A main thread call is one entry, `at` its first frame's arrival; calls under a subagent are
+added up per top-level Agent call (`parentTool`) and model, nested agents count to the top-level one. A forked skill's
+own calls do not arrive in the stream (measured in a real session log, 22.12.2026: only `task_started` /
+`task_notification` with `skip_transcript`, no usage), so it gets an entry with `unseenMs` and zero tokens on its
+caller's model; a reader gives it what `models` has beyond the entries. Entries are kept until a `result` ends a turn: one
+that belongs to no turn carries its calls into the next turn, as it does its cost. At most 500 entries; beyond that the
+oldest neighbouring main thread entries of one model are merged. A lost process loses them with the turn's cost.
+
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as
 `default`. In `settings.set` / `session.settings` an absent effort means no change and `default` the agent's own.
@@ -860,7 +871,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | hook `PreToolUse`, matcher `Agent\|Task`, `onFailure: "block"` | no event: the sidecar returns `updatedInput` = the call's input plus `run_in_background: false`, in a session with a role also with the model and effort rewritten (a defined subagent's removed), and, only when the call's permission mode is `auto` or `plan`, the permission decision allow, for the launch only (in a session with a role a `fork` call is denied instead; below, "Subagents in the foreground") |
 | `permission.reply` allow_once / allow_always / deny | `{behavior:"allow"}` / allow + `updatedPermissions` = suggestions with `destination: "session"` (the UI's "Allow for this session"; the SDK's own destination, often `localSettings`, would write a settings file into the worktree), every `setMode` left out: only the owner changes the mode / `{behavior:"deny", message}`. For a request without suggestions (`canAlwaysAllow` false) the host remembers the exact request itself and passes allow_once on (docs/transport.md, Session allow list); a later identical request is answered by the host, `permission.resolved {allow_always, remembered: true}` |
 | `system`/`status` `requesting` that names no `user_message_uuids`, after a `system/init` since the last `result`, on a CLI that stamps its frames, with no turn running | `turn.started {origin: provider}` draft, before any draft of that turn (below, "Turns Claude Code begins by itself") |
-| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume whose `priorModelUsage` is absent or does not fit, largest cumulative `costUSD`), `models` from each entry's growth, `modelTotals` the cumulative entries themselves (both only when the result has a `modelUsage`), `provider` claude, `context` = the last reported value |
+| `result` `success` | `turn.ended {completed}` with `usage`, `duration_ms`, `costUsd` = this turn's share of the cumulative `total_cost_usd`; `model` from `modelUsage` (largest `costUSD` growth; with no baseline, the first result after a resume whose `priorModelUsage` is absent or does not fit, largest cumulative `costUSD`), `models` from each entry's growth, `modelTotals` the cumulative entries themselves (both only when the result has a `modelUsage`), `work` the model calls counted since the last turn's end ("Model per turn" above), `provider` claude, `context` = the last reported value |
 | `assistant` (main thread, `message.usage`) | also `context.updated {tokens}` when the value changed; `tokens` = `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens` |
 | query's `getContextUsage()` | `limit` of `context.updated`: `autoCompactThreshold` while auto-compact is on, else `maxTokens`; asked beside the message pump after `init`, after a model change and after a compaction, never awaited by an event |
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |

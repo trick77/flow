@@ -2514,11 +2514,23 @@ type UsageSubagent struct {
 	DurationMs int64 `json:"durationMs"`
 	// Absent: not reported, not zero.
 	Tokens int64 `json:"tokens,omitempty"`
-	// Its share of the turn's cost, of its own model's where the session's composition names that: split by tokens,
-	// by duration where none were reported, so an estimate. Absent: none.
+	// Its share of the turn's cost. A measured turn: its own model calls' share, price-weighted by tokens, plus what
+	// a forked skill it started took of the unexplained rest. Otherwise split by reported tokens, by duration where
+	// none were reported. An estimate. Absent: none.
 	CostUSD *float64 `json:"costUsd,omitempty"`
 	// The call's status: ok, error, denied or interrupted.
 	Status string `json:"status"`
+}
+
+// UsageOwnCall: One model call of the turn's main thread.
+type UsageOwnCall struct {
+	// When the call began.
+	At time.Time `json:"at"`
+	// The model the call ran on.
+	Model string `json:"model"`
+	// Its share of the turn's cost for its model, split by price-weighted tokens: an estimate of the split, never of
+	// the total. Absent: none.
+	CostUSD *float64 `json:"costUsd,omitempty"`
 }
 
 // UsageTurn: One ended turn.
@@ -2556,6 +2568,9 @@ type UsageTurn struct {
 	Models []UsageTurnModel `json:"models"`
 	// The turn's subagent calls, in the order they finished.
 	Subagents []UsageSubagent `json:"subagents"`
+	// The main thread's own model calls in the turn, in order, each with its share of the turn's cost. Absent: the
+	// turn was not measured (an older turn, OpenCode).
+	Own []UsageOwnCall `json:"own,omitempty"`
 }
 
 // UsageModel: One model's share of a session or a window.

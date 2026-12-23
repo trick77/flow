@@ -2622,8 +2622,16 @@
           "startedAt": { "type": "string", "format": "date-time", "description": "When the call started." },
           "durationMs": { "type": "integer", "format": "int64", "description": "How long the call took." },
           "tokens": { "type": "integer", "format": "int64", "description": "Absent: not reported, not zero." },
-          "costUsd": { "type": "number", "description": "Its share of the turn's cost, of its own model's where the session's composition names that: split by tokens, by duration where none were reported, so an estimate. Absent: none." },
+          "costUsd": { "type": "number", "description": "Its share of the turn's cost. A measured turn: its own model calls' share, price-weighted by tokens, plus what a forked skill it started took of the unexplained rest. Otherwise split by reported tokens, by duration where none were reported. An estimate. Absent: none." },
           "status": { "type": "string", "description": "The call's status: ok, error, denied or interrupted." }
+        }
+      },
+      "UsageOwnCall": {
+        "type": "object", "description": "One model call of the turn's main thread.", "required": ["at", "model"],
+        "properties": {
+          "at": { "type": "string", "format": "date-time", "description": "When the call began." },
+          "model": { "type": "string", "description": "The model the call ran on." },
+          "costUsd": { "type": "number", "description": "Its share of the turn's cost for its model, split by price-weighted tokens: an estimate of the split, never of the total. Absent: none." }
         }
       },
       "UsageTurn": {
@@ -2643,7 +2651,8 @@
           "costUsd": { "type": "number", "description": "The cost the provider reported for the turn. Absent: none reported, not zero." },
           "context": { "$ref": "#/components/schemas/UsageContext", "description": "The context window's fill as the turn ended. Absent: the provider reported none." },
           "models": { "type": "array", "items": { "$ref": "#/components/schemas/UsageTurnModel" }, "description": "The models that worked in the turn, by name." },
-          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagent" }, "description": "The turn's subagent calls, in the order they finished." }
+          "subagents": { "type": "array", "items": { "$ref": "#/components/schemas/UsageSubagent" }, "description": "The turn's subagent calls, in the order they finished." },
+          "own": { "type": "array", "items": { "$ref": "#/components/schemas/UsageOwnCall" }, "description": "The main thread's own model calls in the turn, in order, each with its share of the turn's cost. Absent: the turn was not measured (an older turn, OpenCode)." }
         }
       },
       "UsageModel": {

@@ -2189,12 +2189,26 @@ export interface UsageSubagent {
   /** Absent: not reported, not zero. */
   tokens?: number;
   /**
-   * Its share of the turn's cost, of its own model's where the session's composition names that: split
-   * by tokens, by duration where none were reported, so an estimate. Absent: none.
+   * Its share of the turn's cost. A measured turn: its own model calls' share, price-weighted by tokens,
+   * plus what a forked skill it started took of the unexplained rest. Otherwise split by reported
+   * tokens, by duration where none were reported. An estimate. Absent: none.
    */
   costUsd?: number;
   /** The call's status: ok, error, denied or interrupted. */
   status: string;
+}
+
+/** One model call of the turn's main thread. */
+export interface UsageOwnCall {
+  /** When the call began. */
+  at: string;
+  /** The model the call ran on. */
+  model: string;
+  /**
+   * Its share of the turn's cost for its model, split by price-weighted tokens: an estimate of the
+   * split, never of the total. Absent: none.
+   */
+  costUsd?: number;
 }
 
 /** One ended turn. */
@@ -2234,6 +2248,11 @@ export interface UsageTurn {
   models: UsageTurnModel[];
   /** The turn's subagent calls, in the order they finished. */
   subagents: UsageSubagent[];
+  /**
+   * The main thread's own model calls in the turn, in order, each with its share of the turn's cost.
+   * Absent: the turn was not measured (an older turn, OpenCode).
+   */
+  own?: UsageOwnCall[];
 }
 
 /** One model's share of a session or a window. */

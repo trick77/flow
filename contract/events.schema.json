@@ -390,6 +390,22 @@
         "costUsd": { "type": "number", "description": "This model's share of the turn's cost as the provider reports it; absent when it reports none (not the same as 0)." }
       }
     },
+    "TurnWork": {
+      "type": "object",
+      "description": "One model call of the main thread, or all calls under one top-level tool call on one model added up.",
+      "required": ["at", "model", "inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"],
+      "properties": {
+        "at": { "type": "string", "format": "date-time", "description": "When the call's first frame arrived (an aggregated entry: its first call's)." },
+        "model": { "type": "string", "description": "The model id the call's message names." },
+        "parentTool": { "type": "string", "description": "The top-level tool call the work ran under: a subagent's Agent call, also for agents and forked skills that subagent started. Absent: the main thread's own call." },
+        "inputTokens": { "type": "integer", "format": "int64" },
+        "outputTokens": { "type": "integer", "format": "int64" },
+        "cacheReadTokens": { "type": "integer", "format": "int64" },
+        "cacheWriteTokens": { "type": "integer", "format": "int64" },
+        "cacheWrite1hTokens": { "type": "integer", "format": "int64", "description": "The part of cacheWriteTokens written to the 1-hour cache." },
+        "unseenMs": { "type": "integer", "format": "int64", "description": "Set on an entry for a task whose model calls the stream does not carry (a forked skill): how long it ran. Its token fields are 0; a reader gives it what the turn's per-model totals have beyond the entries." }
+      }
+    },
     "ContextUsage": {
       "type": "object",
       "description": "How full the session's context window is. tokens: what the latest model call of the main conversation read (its input, cached or not), not the size after its answer: the answer's output joins with the next call. limit: the size at which the provider compacts the conversation or, where it does not compact on its own, the model's context window; absent when the provider does not report one.",
@@ -408,6 +424,7 @@
         "usage": { "$ref": "#/$defs/Usage" },
         "models": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "The turn's work per model, one entry per model, when the adapter can tell: a turn whose subagents ran on another model has several. Absent when the adapter has no breakdown. The entries need not add up to usage: a provider may count calls in one that it leaves out of the other." },
         "modelTotals": { "type": "array", "items": { "$ref": "#/$defs/ModelUsage" }, "description": "Claude only: the provider's cumulative usage per model as of this turn's result, the baseline a resumed process continues from. Not the turn's work (that is models)." },
+        "work": { "type": "array", "items": { "$ref": "#/$defs/TurnWork" }, "description": "Claude only: the turn's model calls as the stream showed them, for splitting the turn's cost over time and subagents: the main thread's one entry per call, a subagent's added up per top-level call and model. Measurement, may be incomplete; costUsd and models stay the totals. Absent: not measured." },
         "context": { "$ref": "#/$defs/ContextUsage", "description": "The context window as the turn ended; absent when the provider reported none." },
         "costUsd": { "type": "number", "description": "The turn's cost as the provider reports it; absent when it reports none (not the same as 0)." },
         "errorCode": { "type": "string", "description": "A code, never a sentence: max_turns, budget, provider_error, ..." },
