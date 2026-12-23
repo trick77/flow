@@ -1512,6 +1512,16 @@ func (h *Host) message(cmd string, p *event.MessageSend) error {
 }
 
 func (h *Host) gate(cmd string, p *event.GateUpdate) {
+	if p.Landing {
+		// The command runs, often in the background with its call long finished: the status is not its to change.
+		if p.State == event.GateStateQueued {
+			h.append(event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position, Landing: true})
+		} else {
+			h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Landing: true,
+				Failed: p.Failed})
+		}
+		return
+	}
 	if p.State == event.GateStateQueued && h.ended[p.ToolID] {
 		return // flowd relayed it as the call ended: it waits no more
 	}

@@ -1031,6 +1031,9 @@ export function Timeline({
         startedAt={view.turnStartedAt}
         late={late}
         lateCount={view.backgroundTasks.length}
+        landing={
+          view.backgroundTasks.find((b) => b.landing !== undefined)?.landing
+        }
       />
     ) : null;
   // One background task stops by its id now: the agent's capabilities and

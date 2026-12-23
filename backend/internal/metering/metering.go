@@ -242,8 +242,9 @@ func (r *Recorder) Observe(ctx context.Context, se Session, e event.Event) error
 	case *event.Notice:
 		return r.limitNotice(ctx, se, e, p)
 	case *event.GateStarted:
-		// A shell call flowd's load admission held: the wait ends with its start.
-		if p.WaitedMs <= 0 {
+		// A shell call flowd's load admission held: the wait ends with its start. One that waited for its turn to land
+		// is no check held for load.
+		if p.WaitedMs <= 0 || p.Landing {
 			return nil
 		}
 		seq := e.Seq

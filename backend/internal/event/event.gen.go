@@ -1137,6 +1137,8 @@ type GateQueued struct {
 	ToolID string `json:"toolId"`
 	// Its place in the queue; 1 runs next.
 	Position int `json:"position"`
+	// The call runs and waits to land its pull request behind other sessions' (flowd land), not for load.
+	Landing bool `json:"landing,omitempty"`
 }
 
 // GateStarted: The held call was admitted.
@@ -1144,6 +1146,10 @@ type GateStarted struct {
 	ToolID string `json:"toolId"`
 	// How long the call was held.
 	WaitedMs int64 `json:"waitedMs"`
+	// The wait was for its turn to land.
+	Landing bool `json:"landing,omitempty"`
+	// With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it).
+	Failed bool `json:"failed,omitempty"`
 }
 
 // NoticeLevel is part of the contract.
@@ -1322,6 +1328,8 @@ type GateUpdate struct {
 	ToolID   string    `json:"toolId"`
 	Position int       `json:"position,omitempty"`
 	WaitedMs int64     `json:"waitedMs,omitempty"`
+	Landing  bool      `json:"landing,omitempty"`
+	Failed   bool      `json:"failed,omitempty"`
 }
 
 // ChildStart is part of the contract.

@@ -1128,6 +1128,14 @@ func (f *Fake) deliverReports(h *host, cmd string, batch []event.MessageSend, fr
 // gate is the host's gate.update: a working turn is queued while one of its calls is held, back to working once
 // none is; outside a turn the status stays.
 func (f *Fake) gate(h *host, cmd string, p *event.GateUpdate) {
+	if p.Landing {
+		if p.State == event.GateStateQueued {
+			f.append(h, event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position, Landing: true})
+		} else {
+			f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Landing: true})
+		}
+		return
+	}
 	if p.State != event.GateStateQueued {
 		f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
 		f.gateLeft(h, p.ToolID)

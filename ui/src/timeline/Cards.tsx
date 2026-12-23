@@ -12,6 +12,7 @@ import {
   toolHasTarget,
   ToolTarget,
   useToolVerb,
+  waitText,
 } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
 import type {
@@ -360,7 +361,8 @@ export function NoticeRow({ item }: { item: NoticeItem }) {
 // indication whenever its latest group is not the last item (a text, a card
 // below it); rows are then the group's whose call runs: a subagent in it shows
 // as on the group's own live line. late: no turn runs, a background task of an earlier turn does;
-// lateCount: how many background tasks run, named when known.
+// lateCount: how many background tasks run, named when known; landing: the
+// place of the one that waits to land, said instead.
 export function WorkingIndicator({
   tool,
   rows,
@@ -368,6 +370,7 @@ export function WorkingIndicator({
   startedAt,
   late = false,
   lateCount = 0,
+  landing,
 }: {
   tool?: ToolRow;
   rows?: ActivityRow[];
@@ -375,20 +378,24 @@ export function WorkingIndicator({
   startedAt?: string;
   late?: boolean;
   lateCount?: number;
+  landing?: number;
 }) {
   const { t } = useTranslation("timeline");
   const verb = useToolVerb();
   const agent = rows && agentLine(rows, startedAt);
   if (agent) return agent;
   const showThinking = thinking !== undefined && tool === undefined;
+  const waits = tool && waitText(t, tool);
   const idle = !late
     ? t("workingNow")
-    : lateCount > 0
-      ? t("workingLateCount", {
-          count: lateCount,
-          n: formatNumber(lateCount),
-        })
-      : t("workingLate");
+    : landing !== undefined
+      ? t("toolLanding", { n: formatNumber(landing) })
+      : lateCount > 0
+        ? t("workingLateCount", {
+            count: lateCount,
+            n: formatNumber(lateCount),
+          })
+        : t("workingLate");
   return (
     <div className="working">
       <WorkingDots />
@@ -404,9 +411,9 @@ export function WorkingIndicator({
           <>
             {t("separator")}
             <span className="what">
-              {tool.held !== undefined ? (
+              {waits !== undefined ? (
                 <>
-                  {t("toolHeld", { n: formatNumber(tool.held) })}{" "}
+                  {waits}{" "}
                   {tool.description ?? <ToolTarget row={tool} running />}
                 </>
               ) : (

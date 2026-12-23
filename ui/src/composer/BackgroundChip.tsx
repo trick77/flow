@@ -380,6 +380,13 @@ function TaskList({
                   {task.command}
                 </span>
               )}
+              {task.landing !== undefined && (
+                <span className="bg-act">
+                  <span className="bg-txt">
+                    {t("bgLanding", { n: formatNumber(task.landing) })}
+                  </span>
+                </span>
+              )}
               {(task.activity?.tool !== undefined ||
                 task.activity?.text !== undefined) && (
                 <span className="bg-act">
