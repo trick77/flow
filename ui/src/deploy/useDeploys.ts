@@ -8,6 +8,7 @@ import {
   startDeploy,
 } from "../api";
 import type { DeployProjectTarget, DeployTargets } from "../api/types.gen";
+import { lastRead, useReadState, type ReadState } from "../shell/lastRead";
 import { deployKey, runOpen, runsWell, type DeployRunState } from "./model";
 
 // How often the targets are read again: they change without an event. After a
@@ -23,11 +24,30 @@ export const START_TRIES = 5;
 
 // merged is a new answer with what was last known of the servers it could not
 // ask: a service does not vanish because its server was slow once.
-function merged(was: DeployTargets | null, list: DeployTargets): DeployTargets {
+function merged(
+  was: DeployTargets | null | undefined,
+  list: DeployTargets,
+): DeployTargets {
   if (!was || list.failed.length === 0) return list;
   const down = new Set(list.failed.map((f) => f.server.id));
   const kept = was.targets.filter((t) => down.has(t.server.id));
   return { ...list, targets: [...list.targets, ...kept] };
+}
+
+// The last targets per project, "" those of all.
+const targetReads = lastRead<DeployTargets>();
+
+// warmDeploys reads the targets ahead of the view that shows them.
+export function warmDeploys(projectId?: string): void {
+  const key = projectId ?? "";
+  targetReads.once(key, async () => {
+    const list = await listDeployTargets(projectId);
+    return merged(targetReads.get(key), list);
+  });
+}
+
+export function useDeploysReadState(projectId?: string): ReadState {
+  return useReadState(targetReads, projectId ?? "");
 }
 
 // afterRead is the runs once their targets were read: an ended one is seen, a
@@ -52,8 +72,8 @@ function afterRead(
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export interface Deploys {
-  // null until read; a failed read keeps what was read before, of one server
-  // (listed.failed) as of all.
+  // null until read, by this view or an earlier one; a failed read keeps what
+  // was read before, of one server (listed.failed) as of all.
   listed: DeployTargets | null;
   failed: boolean;
   runs: Readonly<Record<string, DeployRunState>>;
@@ -65,7 +85,10 @@ export interface Deploys {
 // it. A run found going (started before the page opened) is followed too. The
 // server keeps nothing of it: the deploy agent tells.
 export function useDeploys(projectId?: string, enabled = true): Deploys {
-  const [listed, setListed] = useState<DeployTargets | null>(null);
+  const listKey = projectId ?? "";
+  const [listed, setListed] = useState<DeployTargets | null>(
+    () => targetReads.get(listKey) ?? null,
+  );
   const [failed, setFailed] = useState(false);
   const [runs, setRuns] = useState<Record<string, DeployRunState>>({});
   const [rev, setRev] = useState(0);
@@ -180,11 +203,15 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
     const next = () => {
       timer = setTimeout(due, anyFailed ? REREAD_FAILED_MS : REREAD_MS);
     };
+    const known = targetReads.ticket(listKey);
     listDeployTargets(projectId).then(
       (list) => {
         if (!current) return;
         setFailed(false);
-        setListed((was) => merged(was, list));
+        // Over the project's own last targets, not those in state, which are
+        // another project's right after a switch.
+        const now = merged(targetReads.get(listKey), list);
+        setListed(known() ? targetReads.put(listKey, now) : now);
         setRuns((all) => afterRead(all, list));
         for (const t of list.targets) {
           const key = deployKey(t);
@@ -198,6 +225,7 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
       },
       () => {
         if (!current) return;
+        if (known()) targetReads.fail(listKey);
         setFailed(true);
         next();
       },
@@ -207,7 +235,7 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [projectId, enabled, rev, anyFailed, follow, put]);
+  }, [projectId, listKey, enabled, rev, anyFailed, follow, put]);
 
   return useMemo(
     () => ({ listed, failed, runs, start }),

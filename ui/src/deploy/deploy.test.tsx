@@ -1,7 +1,18 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+} from "@testing-library/react";
 
-import type { Course, DeployProjectTarget } from "../api/types.gen";
+import type {
+  Course,
+  DeployProjectTarget,
+  DeployTargets,
+} from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { clearReads } from "../shell/lastRead";
 import { deployTarget } from "../test/deploys";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { DeployLines } from "./DeployLine";
@@ -13,6 +24,8 @@ import {
   REREAD_MS,
   START_TRIES,
   useDeploys,
+  useDeploysReadState,
+  warmDeploys,
 } from "./useDeploys";
 
 const en = resources.en.deploy;
@@ -242,6 +255,106 @@ describe("useDeploys and DeployLine", () => {
     });
     expect(line()).toHaveTextContent("outside_stacks");
     expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("useDeploys' last targets", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  // mount records the targets listed in every render.
+  function mount(projectId: string | undefined = "p1") {
+    const seen: (DeployTargets | null)[] = [];
+    const view = renderHook(
+      ({ id }) => {
+        const { listed } = useDeploys(id);
+        const read = useDeploysReadState(id);
+        seen.push(listed);
+        return { listed, read };
+      },
+      { initialProps: { id: projectId } },
+    );
+    return { ...view, seen };
+  }
+  const down = () =>
+    json(200, {
+      targets: [],
+      failed: [{ server: target().server, targets: [], error: "unreachable" }],
+    });
+
+  it("show in the next view's first render, which reads again", async () => {
+    const calls = routeFetch({
+      [LIST]: [listed(target()), listed(target()), listed(upToDate())],
+    });
+    const first = mount();
+    expect(first.seen[0]).toBeNull();
+    expect(first.result.current.read).toBe("reading");
+    await pass(0);
+    expect(first.result.current.read).toBe("answered");
+    const held = first.result.current.listed;
+    expect(held?.targets).toEqual([target()]);
+    first.unmount();
+
+    const next = mount();
+    expect(next.seen[0]).toBe(held);
+    await pass(0);
+    expect(calls).toHaveLength(2);
+    expect(next.result.current.listed).toBe(held);
+    await pass(REREAD_MS);
+    expect(next.result.current.listed?.targets).toEqual([upToDate()]);
+  });
+
+  it("are read ahead, per project", async () => {
+    const calls = routeFetch({ [LIST]: listed(target()) });
+    warmDeploys("p1");
+    warmDeploys("p1");
+    await pass(0);
+    expect(calls).toHaveLength(1);
+    expect(mount("p1").seen[0]?.targets).toEqual([target()]);
+    expect(mount("p2").seen[0]).toBeNull();
+    await pass(0);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("keep those of a server that could not be asked", async () => {
+    routeFetch({ [LIST]: [listed(target()), down()] });
+    warmDeploys("p1");
+    await pass(0);
+    warmDeploys("p1");
+    await pass(0);
+    const { result, rerender } = mount();
+    await pass(0);
+    expect(result.current.listed).toMatchObject({ targets: [target()] });
+    // Only the project's own.
+    rerender({ id: "p2" });
+    await pass(0);
+    expect(result.current.listed?.targets).toEqual([]);
+  });
+
+  it("are failed while none are held", async () => {
+    routeFetch({
+      [LIST]: [new Response("", { status: 502 }), listed(target())],
+    });
+    const { result } = mount();
+    await pass(0);
+    expect(result.current).toEqual({ listed: null, read: "failed" });
+    await pass(REREAD_MS);
+    expect(result.current.read).toBe("answered");
+  });
+
+  it("are not kept from a read sent before the store was cleared", async () => {
+    routeFetch({ [LIST]: listed(target()) });
+    const first = mount();
+    clearReads();
+    await pass(0);
+    expect(first.result.current.listed?.targets).toEqual([target()]);
+    first.unmount();
+    expect(mount().seen[0]).toBeNull();
   });
 });
 

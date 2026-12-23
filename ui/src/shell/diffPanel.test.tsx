@@ -1,7 +1,14 @@
 import { act, renderHook } from "@testing-library/react";
 
 import * as api from "../api";
-import { TOUCH_MS, useDiffPanel } from "./diffPanel";
+import type { Session, Worktree } from "../api/types.gen";
+import {
+  TOUCH_MS,
+  useDetailReadState,
+  useDiffPanel,
+  warmDetail,
+} from "./diffPanel";
+import { forgetReads } from "./lastRead";
 
 vi.mock("../api", { spy: true });
 
@@ -175,5 +182,104 @@ describe("useDiffPanel's files card", () => {
     rerender();
     expect(show).toHaveBeenCalledExactlyOnceWith(true);
     expect(result.current.panel.repoId).toBe("id-dev/b");
+  });
+});
+
+describe("useDiffPanel's last worktrees", () => {
+  const wt = (repo: string): Worktree => ({
+    repoId: `id-${repo}`,
+    repo,
+    branch: "b",
+    path: `/w/${repo}`,
+    baseRef: "master",
+  });
+  const answer = (...repos: string[]) =>
+    ({ worktrees: repos.map(wt) }) as Session;
+  const settled = () => act(async () => {});
+
+  // open mounts a panel and records its worktrees in every render.
+  function open(sessionId = "s1") {
+    const seen: (Worktree[] | undefined)[] = [];
+    const view = renderHook(() => {
+      const { panel } = useDiffPanel({
+        sessionId,
+        sessionRepos: [],
+        warm: true,
+        touches: "0",
+        turnOpen: false,
+        open: true,
+        show: () => {},
+      });
+      const read = useDetailReadState(sessionId);
+      seen.push(panel.worktrees);
+      return { panel, read };
+    });
+    return { ...view, seen };
+  }
+
+  beforeEach(() => {
+    vi.mocked(api.getSession).mockReset();
+    vi.mocked(api.getSession).mockImplementation(async () => answer("dev/a"));
+  });
+
+  it("show in the next view's first render, which reads again", async () => {
+    const first = open();
+    expect(first.seen[0]).toBeUndefined();
+    expect(first.result.current.read).toBe("reading");
+    await settled();
+    expect(first.result.current.read).toBe("answered");
+    const held = first.result.current.panel.worktrees;
+    first.unmount();
+
+    const next = open();
+    expect(next.seen[0]).toBe(held);
+    expect(held).toEqual([wt("dev/a")]);
+    expect(reads()).toBe(2);
+    await settled();
+    expect(new Set(next.seen)).toEqual(new Set([held]));
+    expect(next.result.current.panel.worktrees).toBe(held);
+    vi.mocked(api.getSession).mockImplementation(async () => answer("dev/b"));
+    act(() => next.result.current.panel.onRefresh());
+    await settled();
+    expect(next.result.current.panel.worktrees).toEqual([wt("dev/b")]);
+  });
+
+  it("are read ahead, per session", async () => {
+    warmDetail("s1");
+    warmDetail("s1");
+    await settled();
+    expect(reads()).toBe(1);
+    expect(open().seen[0]).toEqual([wt("dev/a")]);
+    expect(reads()).toBe(2);
+    expect(open("s2").seen[0]).toBeUndefined();
+    await settled();
+  });
+
+  it("are failed while none are held", async () => {
+    vi.mocked(api.getSession).mockRejectedValueOnce(new Error("down"));
+    const { result } = open();
+    await settled();
+    expect(result.current.read).toBe("failed");
+    expect(result.current.panel.worktreesError).toBe("internal");
+    act(() => result.current.panel.onRefresh());
+    await settled();
+    expect(result.current.read).toBe("answered");
+  });
+
+  it("go with their session, a read on its way too", async () => {
+    const first = open();
+    await settled();
+    let respond!: (s: Session) => void;
+    vi.mocked(api.getSession).mockReturnValueOnce(
+      new Promise((r) => (respond = r)),
+    );
+    act(() => first.result.current.panel.onRefresh());
+    act(() => forgetReads("s1"));
+    await act(async () => respond(answer("dev/b")));
+    expect(first.result.current.panel.worktrees).toEqual([wt("dev/b")]);
+    expect(first.result.current.read).toBe("reading");
+    first.unmount();
+    expect(open().seen[0]).toBeUndefined();
+    await settled();
   });
 });

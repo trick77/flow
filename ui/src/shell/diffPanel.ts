@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { errorCode, getSession } from "../api";
 import type { ErrorCode, Worktree } from "../api/types.gen";
 import type { RepoEntry } from "./Header";
+import { lastRead, useReadState, type ReadState } from "./lastRead";
 
 // TOUCH_MS: an open panel reads again at most this often while calls change
 // files, at the window's end so the last change shows.
@@ -230,19 +231,43 @@ interface SessionDetail {
   error?: ErrorCode;
 }
 
+// The last worktrees per session.
+const worktreeReads = lastRead<Worktree[]>({ sessionOf: (key) => key });
+
+const readWorktrees = async (sessionId: string) =>
+  (await getSession(sessionId)).worktrees ?? [];
+
+// warmDetail reads the worktrees ahead of the view that shows them.
+export function warmDetail(sessionId: string): void {
+  worktreeReads.once(sessionId, () => readWorktrees(sessionId));
+}
+
+export function useDetailReadState(sessionId: string): ReadState {
+  return useReadState(worktreeReads, sessionId);
+}
+
 // useSessionDetail reads the session's worktrees (getSession), again when
-// rev changes; a failure leaves the last ones (or none) and its code. Each
-// read gives a new object.
+// rev changes; until the first read those of an earlier view. A failure
+// leaves the last ones (or none) and its code. Each read gives a new object:
+// a files card waiting for the next read tells it by that.
 function useSessionDetail(sessionId: string, rev: number): SessionDetail {
-  const [state, setState] = useState<SessionDetail>({});
+  const [state, setState] = useState<SessionDetail>(() => ({
+    worktrees: worktreeReads.get(sessionId),
+  }));
   useEffect(() => {
     let live = true;
-    getSession(sessionId).then(
-      (s) => {
-        if (live) setState({ worktrees: s.worktrees ?? [] });
+    const known = worktreeReads.ticket(sessionId);
+    readWorktrees(sessionId).then(
+      (answer) => {
+        if (!live) return;
+        setState({
+          worktrees: known() ? worktreeReads.put(sessionId, answer) : answer,
+        });
       },
       (err: unknown) => {
-        if (live) setState((p) => ({ ...p, error: errorCode(err) }));
+        if (!live) return;
+        if (known()) worktreeReads.fail(sessionId);
+        setState((p) => ({ ...p, error: errorCode(err) }));
       },
     );
     return () => {

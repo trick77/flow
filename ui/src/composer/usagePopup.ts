@@ -12,6 +12,7 @@ import {
 
 import { errorCode, getSessionUsage } from "../api";
 import type { ErrorCode, SessionUsage } from "../api/types.gen";
+import { lastRead, useReadState, type ReadState } from "../shell/lastRead";
 import { usePopup } from "../shell/useMenu";
 import type { TurnWork } from "../timeline/fold";
 import { clipAncestor, popupRoom } from "./Picker";
@@ -197,8 +198,32 @@ export const SharedUsage = createContext<
   (UsageReading & { sessionId: string }) | undefined
 >(undefined);
 
+type UsageOpts = { turns?: boolean; tail?: number };
+
+// The last figures per session and what was asked for with them.
+const usageReads = lastRead<SessionUsage>({
+  sessionOf: (key) => key.split(" ")[0],
+});
+const usageKey = (sessionId: string, opts?: UsageOpts) =>
+  `${sessionId} ${opts?.turns ? "turns" : ""} ${opts?.tail ?? ""}`;
+
+// warmUsage reads the figures ahead of the view that shows them.
+export function warmUsage(sessionId: string, opts?: UsageOpts): void {
+  usageReads.once(usageKey(sessionId, opts), () =>
+    getSessionUsage(sessionId, opts),
+  );
+}
+
+export function useUsageReadState(
+  sessionId: string,
+  opts?: UsageOpts,
+): ReadState {
+  return useReadState(usageReads, usageKey(sessionId, opts));
+}
+
 // useUsageRead reads the usage on mount and again when a turn ends, the
-// figures so far staying until the new ones are in (or the read failed). The
+// figures so far (of an earlier view too) staying until the new ones are in
+// (or the read failed). The
 // browser can see a turn end before the server has all of it in its ledger
 // (the turn and its models are written apart): after a turn's end it reads
 // once more, then on until an answer has more turns than the figures before
@@ -210,15 +235,22 @@ export function useUsageRead(
   sessionId: string,
   ends: number,
   justEnded: boolean,
-  opts?: { turns?: boolean; tail?: number },
+  opts?: UsageOpts,
 ): UsageReading {
-  const [state, setState] = useState<UsageState>({ state: "loading" });
-  const [endsBefore] = useState(ends);
-  const afterEnd = justEnded || ends !== endsBefore;
   const turns = opts?.turns;
   const tail = opts?.tail;
+  const [state, setState] = useState<UsageState>(() => {
+    const usage = usageReads.get(usageKey(sessionId, { turns, tail }));
+    return usage
+      ? { state: "ready", usage, stale: false }
+      : { state: "loading" };
+  });
+  const [endsBefore] = useState(ends);
+  const afterEnd = justEnded || ends !== endsBefore;
   // The turns of the figures in state.
-  const held = useRef<number | undefined>(undefined);
+  const held = useRef<number | undefined>(
+    state.state === "ready" ? state.usage.totals.turns : undefined,
+  );
   // The reads by number: the last one sent, the newest with figures.
   const sent = useRef(0);
   const answered = useRef(0);
@@ -230,16 +262,24 @@ export function useUsageRead(
     async (dropped: () => boolean, last: boolean) => {
       const n = ++sent.current;
       const old = () => dropped() || n < answered.current;
+      const key = usageKey(sessionId, { turns, tail });
+      const known = usageReads.ticket(key);
       try {
-        const usage = await getSessionUsage(sessionId, { turns, tail });
+        const answer = await getSessionUsage(sessionId, { turns, tail });
         if (old()) return undefined;
         answered.current = n;
+        const usage = known() ? usageReads.put(key, answer) : answer;
         held.current = usage.totals.turns;
-        setState({ state: "ready", usage, stale: false });
+        setState((s) =>
+          s.state === "ready" && s.usage === usage && !s.stale
+            ? s
+            : { state: "ready", usage, stale: false },
+        );
         return usage.totals.turns;
       } catch (err) {
         // Not an answer: an earlier read still on its way may bring figures.
         if (old()) return undefined;
+        if (known()) usageReads.fail(key);
         setState((s) =>
           s.state === "ready"
             ? { ...s, stale: s.stale || last }

@@ -26,6 +26,7 @@ import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
+import { clearReads } from "./lastRead";
 import { specLinks } from "./specs";
 import { emptyStream, reduceStream } from "../timeline/state";
 import type { SendOutcome } from "../composer/Composer";
@@ -959,6 +960,7 @@ describe("SessionView", () => {
 
       // Nothing is left to deploy: no offer either.
       cleanup();
+      clearReads();
       list.mockClear();
       let answer = (_: DeployTargets) => {};
       list.mockReturnValue(new Promise((r) => (answer = r)));

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { errorCode, listPreviews } from "../api";
 import type { ErrorCode, Preview } from "../api/types.gen";
+import { lastRead, useReadState, type ReadState } from "../shell/lastRead";
 
 // POLL_MS: while someone looks at the ports (the header's list open, a card
 // with a port on screen), a dev server started or stopped shows within this.
@@ -19,7 +20,8 @@ const FAILS_SHOWN = 2;
 export type PreviewsState =
   | { kind: "loading" }
   // reads: the successful reads so far, counted from 1; a reader tells a
-  // read taken after a moment of its own by it.
+  // read taken after a moment of its own by it. 0: the ports an earlier view
+  // read, this one has not yet.
   | { kind: "ready"; items: Preview[]; reads: number }
   | { kind: "error"; code: ErrorCode }
   // Previews are not set up on this server (not_implemented).
@@ -30,9 +32,35 @@ export function retryDelay(fails: number): number {
   return Math.min(RETRY_MS * 2 ** Math.max(0, fails - 1), RETRY_MAX_MS);
 }
 
+// Held is what a read settled on. Without the count of reads: each view
+// counts its own, and it would make every answer a new one.
+type Held = { kind: "ready"; items: Preview[] } | { kind: "off" };
+
+// The last answer per session.
+const previewReads = lastRead<Held>({ sessionOf: (key) => key });
+
+const readPorts = (sessionId: string): Promise<Held> =>
+  listPreviews(sessionId).then(
+    ({ items }) => ({ kind: "ready", items }),
+    (err: unknown) => {
+      if (errorCode(err) === "not_implemented") return { kind: "off" };
+      throw err;
+    },
+  );
+
+// warmPreviews reads the ports ahead of the view that shows them.
+export function warmPreviews(sessionId: string): void {
+  previewReads.once(sessionId, () => readPorts(sessionId));
+}
+
+export function usePreviewsReadState(sessionId: string): ReadState {
+  return useReadState(previewReads, sessionId);
+}
+
 // usePreviews lists the session's preview ports and reads them again every
-// POLL_MS (fast) or IDLE_POLL_MS while enabled and the page is visible. A
-// failed read is tried again with a backoff (retryDelay); off
+// POLL_MS (fast) or IDLE_POLL_MS while enabled and the page is visible. Until
+// the first read it tells what an earlier view read. A failed read is tried
+// again with a backoff (retryDelay); its own read saying off
 // (not_implemented) stops it for good. refresh reads at once; so does a
 // change to fast.
 export function usePreviews(
@@ -53,34 +81,42 @@ export function usePreviews(
     return () => document.removeEventListener("visibilitychange", on);
   }, []);
 
-  const off = state.kind === "off";
+  // Set during render, not at the mount alone: a view mounted before its
+  // sandbox runs is enabled later.
+  if (enabled && state.kind === "loading") {
+    const held = previewReads.get(sessionId);
+    if (held) setState(held.kind === "ready" ? { ...held, reads: 0 } : held);
+  }
+
+  // Not a held off: the server may have been set up since.
+  const [off, setOff] = useState(false);
   useEffect(() => {
     if (!enabled || hidden || off) return;
     let live = true;
     let fails = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const poll = () => {
-      listPreviews(sessionId).then(
-        (list) => {
+      const known = previewReads.ticket(sessionId);
+      readPorts(sessionId).then(
+        (answer) => {
           if (!live) return;
+          const now = known() ? previewReads.put(sessionId, answer) : answer;
+          if (now.kind === "off") {
+            setOff(true);
+            setState(now);
+            return;
+          }
           fails = 0;
           reads.current++;
-          setState({
-            kind: "ready",
-            items: list.items,
-            reads: reads.current,
-          });
+          setState({ ...now, reads: reads.current });
           timer = setTimeout(poll, fast ? POLL_MS : IDLE_POLL_MS);
         },
         (err: unknown) => {
           if (!live) return;
-          const code = errorCode(err);
-          if (code === "not_implemented") {
-            setState({ kind: "off" });
-            return;
-          }
+          if (known()) previewReads.fail(sessionId);
           fails++;
-          if (fails >= FAILS_SHOWN) setState({ kind: "error", code });
+          if (fails >= FAILS_SHOWN)
+            setState({ kind: "error", code: errorCode(err) });
           timer = setTimeout(poll, retryDelay(fails));
         },
       );
