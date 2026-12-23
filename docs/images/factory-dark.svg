@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 1040 624" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="factory-dark-title factory-dark-desc" id="factory-dark-root">
   <title id="factory-dark-title">From idea to deploy: an orchestrated task</title>
-  <desc id="factory-dark-desc">The owner's idea goes to a spec session: an optional mock the owner reviews, a plan, and a plan check by other models. The owner approves the ready spec. The orchestrator briefs one unit at a time to a builder, checks and commits it; after the last unit an inspector reviews the whole change, a builder writes the fixes, and the result is checked against the spec's acceptance criteria. Gate, merge, release and deploy follow on the owner's go. Flow stamps every step, and its merge guard holds a merge whose steps are missing.</desc>
+  <desc id="factory-dark-desc">Your idea goes to a spec session: an optional mock you review, a plan, and a plan check by other models. You approve the ready spec. The orchestrator briefs one unit at a time to a builder, checks and commits it; after the last unit an inspector reviews the whole change, a builder writes the fixes, and the result is checked against the spec's acceptance criteria. Gate, merge, release and deploy follow on your go. Flow stamps every step, and its merge guard holds a merge whose steps are missing.</desc>
   <defs>
     <marker id="factory-dark-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#c8c3b8"/></marker>
     <marker id="factory-dark-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#e89a5c"/></marker>
   </defs>
   <rect width="100%" height="100%" fill="#1c1b19"/>
   <rect x="16" y="32" width="1008" height="88" fill="#f3f1ec" fill-opacity="0.025"/>
-  <text x="28" y="79" fill="#a39e92" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.12em">OWNER</text>
+  <text x="28" y="79" fill="#a39e92" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.12em">YOU</text>
   <line x1="16" y1="120" x2="1024" y2="120" stroke="#f3f1ec" stroke-width="0.8" stroke-opacity="0.12"/>
   <text x="28" y="167" fill="#a39e92" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.12em">SPEC SESSION</text>
   <rect x="16" y="208" width="1008" height="88" fill="#f3f1ec" fill-opacity="0.025"/>
@@ -118,7 +118,7 @@
   <text x="850" y="529" fill="#c8c3b8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">steps missing?</text>
   <text x="28" y="592" fill="#c8c3b8" font-size="8" font-family="'Geist Mono', ui-monospace, monospace" letter-spacing="0.18em">LEGEND</text>
   <rect x="132" y="584" width="14" height="10" rx="2" fill="#f3f1ec" stroke="#f3f1ec" fill-opacity="0.05" stroke-opacity="0.35" stroke-width="1"/>
-  <text x="152" y="592" fill="#c8c3b8" font-size="9" font-family="'Geist', system-ui, sans-serif">The owner decides</text>
+  <text x="152" y="592" fill="#c8c3b8" font-size="9" font-family="'Geist', system-ui, sans-serif">You decide</text>
   <rect x="268" y="584" width="14" height="10" rx="2" fill="#2a2824" stroke="#f3f1ec" stroke-width="1"/>
   <text x="288" y="592" fill="#c8c3b8" font-size="9" font-family="'Geist', system-ui, sans-serif">Agents and Flow work</text>
   <rect x="420" y="584" width="14" height="10" rx="2" fill="#2a2824" stroke="#f3f1ec" stroke-dasharray="3,2" stroke-width="1"/>

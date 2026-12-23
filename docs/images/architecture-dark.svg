@@ -35,7 +35,7 @@
   <rect x="32" y="120" width="120" height="64" rx="6" fill="#1c1b19"/>
   <rect x="32" y="120" width="120" height="64" rx="6" fill="#f3f1ec" stroke="#f3f1ec" stroke-width="1" fill-opacity="0.03" stroke-opacity="0.3"/>
   <rect x="40" y="128" width="40" height="12" rx="2" fill="none" stroke="#f3f1ec" stroke-width="0.8" stroke-opacity="0.22"/>
-  <text x="60" y="137" fill="#a39e92" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">OWNER</text>
+  <text x="60" y="137" fill="#a39e92" font-size="7" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle" letter-spacing="0.08em">YOU</text>
   <text x="92" y="158" fill="#f3f1ec" font-size="12" font-weight="600" font-family="'Geist', system-ui, sans-serif" text-anchor="middle">Browser</text>
   <text x="92" y="174" fill="#c8c3b8" font-size="9" font-family="'Geist Mono', ui-monospace, monospace" text-anchor="middle">desktop · phone</text>
   <rect x="216" y="120" width="176" height="64" rx="6" fill="#1c1b19"/>
