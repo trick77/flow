@@ -355,8 +355,9 @@ The owner's go (course.md, "Course and merge guard"): a `message.user` of origin
 without `go` ends it, one with replaces it; other origins leave it alone. It ends with: the `turn.ended` of a turn
 whose `turn.started` came after its message (a queued go is logged after the previous turn's end, so that end is not
 its); its target step done with a stamp it did not have when the go came (release by command or `course.tagged`;
-without `repo`, done in every repository of the cycle); `course.refused` of a covered merge; a deploy run of the
-session's found `failed` (through deploy); a `commits.added` or `course.moved` of its repository (none named: the
+without `repo`, done in every repository of the cycle; deploy with the last of its targets); `course.refused` of a
+covered merge; a deploy run of the session's found `failed` (through deploy), at once, whatever the other targets
+do; a `commits.added` or `course.moved` of its repository (none named: the
 first) whose head is not `go.head`, while that merge is not done; a new cycle. A go whose `head` is not the last
 `commits.added` head of its repository, while that merge is not done, takes no force (a go queued behind a turn that
 committed is logged after that turn's end facts). Folded from the log alone: `commits.added` comes only with a turn's
@@ -433,23 +434,27 @@ build); merge = a `gh pr merge` (not `--auto`) or a push to the default branch t
 found missing, and the card lists only that; release = a release command of the orchestrator that ended ok (`gh
 workflow run` of a release workflow, `gh release create` (not a draft), a push of a named tag (`refs/tags/…` or
 a version `1.2.3`; not `--tags`/`--follow-tags`), `make release`, `goreleaser release` (not a snapshot); the command,
-not the run it started), back to pending with the session's next merge (an `--auto` one too), never guarded; deploy
-= the session's `deploy` or `deploy_status` tool call that ended ok with a run ended `done`, only a run
-a start of this session (a `deploy` call with a project or service named and no `id`; `deploy_status` is never a start;
-older logs carry the list of targets and the status query by `id` as `deploy` calls, read as `deploy_status`) answered first (or, for the
-last start whose answer carries `(flowd_unreachable)`, as when Flow deploys itself and restarts under the call (an
-answer that nothing was started has no such marker and leaves no lost start), the next run of
-its server, project/service and asked version (a start without one claims nothing) a later answer reports, that no
-call begun before the start named; a later start's answer ends that), begun after the
-current release and no merge since (a run of another session, or started before that release, counts for nothing; a
-call still out when a release, merge or new plan comes records nothing; after a merge put a done release back to
-pending, none stamps until the next release; shown once the session called `deploy` or `deploy_status` in a project with a target
-(`deployable`, or an answer that listed one or ran there), read from
-the answer's first line `deploy <id> <state> …` (the agent's word, relayed by Flow; not what the orchestrator says; a
-`failed` or `running` run changes nothing; a `failed` one is done once a later list of targets shows its
-target `running/healthy` on the version the start asked for, another than it ran before (the container came up after
-the agent stopped waiting), or on a newer plain `major.minor.patch`, whoever's run is the target's last; accepted: a
-newer release after a revert or from another branch counts too), back to pending with the session's next release or merge, never guarded; gate =
+not the run it started), back to pending with the session's next merge (an `--auto` one too), pending also when another
+call merged while the command ran and no tag closed the release (it was cut before that merge), never guarded; deploy
+= every target (server, project, service) the session began to deploy in the current release, the last start of each (a
+`deploy` tool call with a project or service named and no `id`; `deploy_status` is never a start; older logs carry the
+list of targets and the status query by `id` as `deploy` calls, read as `deploy_status`) answered by a run ended `done`,
+as a `deploy` or `deploy_status` call that ended ok says (the start's own or a status query by id); done at the last answer that first
+told a target done. Pending while a start is out, a target's last run is `running` or `failed`, or a start has no answer
+that names its run (`flowd_unreachable`, as when Flow deploys itself and restarts under the call; an `upstream` or other
+error that does not prove none began; interrupted; its turn ended): that one holds the step until a later start of its
+target is answered with a run, or a later answer (the list of targets too, there only a `done` run) reports a run of its server, project/service and asked version (a start without
+one claims nothing) that no call begun before the start named. A start refused (denied, or an error that proves no
+run began: `conflict`, `not_found`, `forbidden`, `invalid_request`, no agent at the URL, token unreadable) changes
+nothing; a new start after `done` takes the step back until it is refused or its run ended `done`. A target's `failed`
+run is done once a later list of targets shows the target `running/healthy` on the version the start asked for, another
+than it ran before (the container came up after the agent stopped waiting), or on a newer plain `major.minor.patch`,
+whoever's run is the target's last; accepted: a newer release after a revert or from another branch counts too. It stays
+done, though a status query goes on answering `failed`. Otherwise a run of another session, or started before that release, counts for nothing; a call still out when a release,
+merge or new plan comes records nothing; after a merge put a done release back to pending, none stamps until
+the next release; shown once the session called `deploy` or `deploy_status` in a project with a target (`deployable`, or an answer that
+listed one or ran there), read from the answer's first line `deploy <id> <state> …` (the agent's word, relayed by
+Flow; not what the orchestrator says), back to pending with the session's next release or merge, never guarded; gate =
 git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
 an executable `pre-push` hook (`off` without one where HEAD has no `ship.yaml`: only the review counts; `missing`
 where it has, whatever another worktree's hook did, a merge refused until the hook is installed); shown `running` while a `git push` call
@@ -458,6 +463,15 @@ its time the end of the push that passed it (none for a HEAD pushed outside the 
 restart drops it, but a kept gate carries its push's end through one, its commit then from the `check.ran` that passed
 inside that push: the log's last head may predate a rebase in the same turn); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push.
+A shell call in the background (its task's `task.started`, `parentTool` the call, says `background`, or a
+`task.updated` moves it there) ends for gate, merge and release with its `task.ended`, across turns: its
+`tool.finished` is only the launch. `completed` is its ok: a merge, release or default-branch push in it is stamped
+then, with `failed` or `stopped` not at all. Of the gate that status says nothing (a push piped into `tail` completes
+though its gate failed): git and `check.ran` decide, as after any push. Directory, checked-out branch, merged HEAD and
+turn are those of its launch, whatever the session switched to since. One called before the current cycle opened stamps
+nothing in it, nor does its push run that cycle's gate; but where new commits open the cycle (`ship`, below), a push or
+merge called in their turn is the new cycle's. A `lost` turn, the agent process gone or a host
+restart ends such a call without a stamp, its gate no longer `running`.
 Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
 time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate no hook ran)
 while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` or `missing` (no hook)
@@ -480,7 +494,7 @@ is judged as git says (gate passed). A replay remembers no HEAD (git reads are n
 Earlier cycles (`earlier`): whenever a new cycle opens, either way, and the closing one's merge is `done`, that cycle is
 kept as one entry: `seq` the event that opened the next cycle (the plan's `plan.proposed`, the unit's `tool.started`),
 `pr` the merge step's pull request (else the cycle's `pull`), `version` the cycle's release tag, `mergedAt` the pull
-request's merge time (else the merge step's), `releasedAt` the release command's start when the release step is
+request's merge time (else the merge step's), `releasedAt` the release's `at` when the release step is
 `done`; each absent when not seen. A cycle closed without a done merge leaves none. Oldest first, at most 8, the oldest
 dropped; never cleared. The newest entry also carries `steps` (the cycle's steps as `steps` showed them when it closed,
 a step still `running` as such; the gate as the last git read said, or its merge kept it) and `spans` (its passes, the
@@ -520,17 +534,20 @@ turn (a retry of a failed call and reviewers side by side are one check; the fir
 next plan); mock review → mock = a further mock round while the owner looks at the last one (a run in the turn that
 built it is that round, no way back); fixes → code review = the first review that ends ok
 after a round of fixes; gate → fixes or units = an implementer run started after the orchestrator's last `git push`
-call of the cycle ended in an error, with no push in the background or through a wrapper after it (a push that
-fails for another reason than the gate counts too; one the guard refused or the owner stopped does not, nor does a
-run that never started; a fix the orchestrator commits itself counts for nothing; from the log alone, never from a
-git read, so a replay counts the same); merge → code review, gate = a refusal, once per step it missed, `open` while the refusal stands and that step is
-still missing; units, code review, fixes, merge, release or deploy → plan = a new plan after an approval, from the furthest
-of them the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
+call of the cycle to end did so in an error (one in the background: its task `failed`), with no push through a
+wrapper that passed after it (a push that fails for another reason than the gate counts too; one the guard refused
+or the owner stopped does not, nor does a run that never started; a fix the orchestrator commits itself counts for
+nothing; from the log alone, never from a git read, so a replay counts the same); merge → code review,
+gate = a refusal, once per step it missed, `open` while the refusal stands and that step is still missing; units,
+code review, fixes, merge, release or deploy → plan = a new plan after an approval, from the furthest of them
+the cycle had reached. Which ways exist at all is the UI's list (`ui/src/course/model.ts`), held to these.
 
 Spans (`spans`) place each step in the log, so the UI hangs timeline items on the step they belong to: one per pass
 of a step in the current cycle, `seq` = the event that began it, `at` its time, `end` once the pass ended. A pass a
 tool call makes begins at that call's `tool.started`, not at the event that told: a plan at the call `plan.proposed`
-names, a merge or a release at its command's start, a deploy at its tool call's start (`end` its `tool.finished`), a refusal at the refused command's
+names, a merge or a release at its command's start (a release no earlier than the merge it holds: the same command
+may have made that; one tagged while its command ran has the command's pass alone), a deploy, one pass per run found
+`done`, at the start of the `deploy` call that told it (`end` its `tool.finished`), a refusal at the refused command's
 start when logged before it (else the refusal, `at` = `end`); a step ending with no pass open and no call behind it:
 that event, `at` = `end`. A plan proposed while the last one still waits (rejected, a "check again") after a plan
 check pass began since that one's pass: a plan pass of its own, the waiting plan's ending where that check pass began
@@ -540,10 +557,10 @@ too); at most 64, the oldest dropped. A run counted later (as unit or mock round
 Agent call; a mock round that takes back a short plan's approval turns that plan's span into its own (proposal and
 approval belong to the mock, the short plan's checks drop), and a run that turns out a unit puts the spans back as
 before. A unit's start taken back (a message not delivered, a session never started) drops the pass it opened. Gate:
-from the push call's event to its end (a background push: until its call's end is logged, a git read after it says
-passed, stale or pending, or its turn ends, whichever comes first; the next push begins its own); a gate git says passed with no push of the
-session's spans from the last event logged, unless the first git read after a host restart finds it (when it
-passed is in no event: no span, the station shows its fact alone).
+from the push call's event to its end (a background push: its `task.ended`, across the turn's end and whatever a git
+read says meanwhile, or the end of the agent process; a push begun while one runs shares its pass); a gate git
+says passed with no push of the session's spans from the last event logged, unless the first git read
+after a host restart finds it (when it passed is in no event: no span, the station shows its fact alone).
 
 Units (`units`) list the current cycle's runs in start order, one per implementer Agent call or started unit session
 counted as a unit (a run read as a mock round is none; one that turns out a unit is one from its start): `id` (the
@@ -634,7 +651,9 @@ git read, held once merged. A `gh pr merge` that ends `ok` (not `--auto`) sets `
 none; a number this log never created (or another than the created one) stands alone, with its number. The repositories
 kept for branch, base and ahead are the latest 16. A new create replaces it; a new cycle clears it.
 
-The release (`release`) is the last release command (the release step's) that ended `ok`: `at` its start, `run` the
+The release (`release`) is the last release command (the release step's) that ended `ok`: `at` its start, or the time
+of the merge it holds when that is later (the same command merged, or a tag that holds the merge came while it ran);
+absent when another call's merge overtook it (the step is pending again); `run` the
 first `https://github.com/<owner>/<repo>/actions/runs/<id>` in its output, `version` the tag the command names
 (`gh release create <tag>`'s first argument that is no flag or a flag's value; a pushed `refs/tags/<tag>` or version
 tag), each absent when not there, never guessed. A merge that puts the release step back to pending clears it, so does
@@ -666,7 +685,10 @@ saw closes it at once (one that made the release itself: `gh release create`, a 
 the session; a later merge the fold took for this repository's that origin already released). Read right after the
 pin and at each turn end, then every 60 s for 30 min after it (a release workflow the turn started tags minutes after
 the turn ended); never given up: a release by hand may come hours later, and the Release button's message ends a turn.
-A release a tag closed carries `tagged`, `at` when the host found the tag: no release command of the session ran.
+A release a tag closed carries `tagged`, `at` when the host found the tag: no release command of the session ran. One
+whose tag came while a release command of the session still ran is that command's once it ended `ok`: the step stays
+`done`, a deploy begun since the tag stands, a dispatched run is not waited for, `at` and `run` are the command's,
+`version` the tag, no `tagged`.
 
 The agent reads the same course. Ahead of the message that starts a turn the host puts a `[Flow: …]` block with the
 merge, release and deploy as they stand (only what is established, never a pending step; not the gate, which reads
@@ -746,10 +768,11 @@ nothing to override. It feeds the sidebar's second line only, never stations or 
 The sidebar's second-line lead reads the `work`/`deploy` state of every course, a build's like a ship session's.
 A commit after the cycle's merge (`commits.added` of a turn other than the merge's with a HEAD other than the merged
 one), or in a later turn after a release or deploy without a merge, opens the next cycle, as a unit after the merge
-would in a build. A build forked from its spec session takes the spec's worktrees, as its turn facts do. Git is read
+would in a build. A turn that only found an earlier `failed` run healthy deployed nothing: its commits open one too. A build forked from its spec session takes the spec's worktrees, as its turn facts do. Git is read
 again at every turn's end. Every `course.updated` with a git read carries `work`, per worktree (clones included,
 the course's first repository first): `ahead` and `pushed` from git, `gateFailed`/`gateStep` from the last `check.ran` on that
-HEAD. `deploy` is the session's last deploy (`state`, `version`, `server`, `target` as `<project>/<service>`), until
+HEAD. `deploy` is one target's last run (`state`, `version`, `server`, `target` as `<project>/<service>`): of the
+targets the session deployed the last found `failed`, else the last still `running`, else the last answered; until
 the next merge, release or cycle; a build's course carries it too. Nothing comes from GitHub: a merge or close there
 is not seen.
 

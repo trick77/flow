@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -184,7 +183,7 @@ func TestSpans_mockRoundTakenBack(t *testing.T) {
 }
 
 // A gate git says passed with no push of the session's: its span is where the log stood. A push in the background
-// ends when git says the gate passed.
+// ends with its task, not with a git read while it runs.
 func TestSpans_gateFromGit(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
 	l.saw(pushed)
@@ -194,41 +193,38 @@ func TestSpans_gateFromGit(t *testing.T) {
 		sp{event.CourseStepIdGate, l.seq(), true})
 
 	l = newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
+	push := l.seq() + 1
 	bgPush(l, "p")
-	push := l.seq()
+	l.saw(pushed)
 	wantSpans(t, l.f.Spans(),
 		sp{event.CourseStepIdPlan, 1, true},
 		sp{event.CourseStepIdUnits, 3, true},
 		sp{event.CourseStepIdGate, push, false})
-	l.saw(pushed)
+	l.taskEnded("p", event.TaskEndStatusCompleted)
 	wantSpans(t, l.f.Spans(),
 		sp{event.CourseStepIdPlan, 1, true},
 		sp{event.CourseStepIdUnits, 3, true},
 		sp{event.CourseStepIdGate, push, true})
 }
 
-func bgPush(l *log, id string) {
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash,
-		Command: "git push origin x", Background: true})
-}
+// bgPush is a push launched into the background: it runs until its task ends.
+func bgPush(l *log, id string) { l.background(id, "git push origin x", "") }
 
-// A push in the background whose gate fails: its pass ends at the push's logged end, else at a git read that says
-// the gate is not passed, else with the turn. The next push begins a pass of its own.
+// A push in the background whose gate fails: its pass ends with its task, or with the agent process it ran in. The
+// next push begins a pass of its own.
 func TestSpans_failedBackgroundPush(t *testing.T) {
 	start := func() *log {
 		return newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3")
 	}
 	unpushed := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
 	for name, fail := range map[string]func(l *log){
-		"end logged": func(l *log) {
-			l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p1", Status: event.ToolStatusError})
-		},
-		"git read": func(l *log) { l.saw(unpushed) },
-		"turn end": func(l *log) { l.turnEnded() },
+		"failed":  func(l *log) { l.taskEnded("p1", event.TaskEndStatusFailed) },
+		"stopped": func(l *log) { l.taskEnded("p1", event.TaskEndStatusStopped) },
+		"lost":    func(l *log) { l.add(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeLost}) },
 	} {
 		l := start()
+		first := l.seq() + 1
 		bgPush(l, "p1")
-		first := l.seq()
 		fail(l)
 		wantSpans(t, l.f.Spans(),
 			sp{event.CourseStepIdPlan, 1, true},
@@ -251,14 +247,17 @@ func TestSpans_failedBackgroundPush(t *testing.T) {
 		}
 	}
 
-	// A read begun before the push: says nothing of it.
+	// Neither git that says it is not passed yet nor the turn's end ends it: the push still runs.
 	l := start()
+	first := l.seq() + 1
 	bgPush(l, "p1")
-	l.f.SawGit(unpushed, l.at.Add(-time.Millisecond))
+	l.saw(unpushed)
+	l.turnEnded()
+	l.saw(unpushed)
 	wantSpans(t, l.f.Spans(),
 		sp{event.CourseStepIdPlan, 1, true},
 		sp{event.CourseStepIdUnits, 3, true},
-		sp{event.CourseStepIdGate, l.seq(), false})
+		sp{event.CourseStepIdGate, first, false})
 }
 
 // A unit's start taken back (a message not delivered, a session never started) leaves no pass behind.

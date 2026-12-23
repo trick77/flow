@@ -529,6 +529,29 @@ describe("runModel steps and passes", () => {
     });
   });
 
+  it("lists the plan check before the plan, the other steps as the course does", () => {
+    const ids = (...steps: CourseStep[]) =>
+      runModel(
+        ses({ id: "orch", role: "orchestrator", course: { steps } }),
+        [],
+        undefined,
+        new Map(),
+        NOW,
+      ).steps.map((l) => l.step.id);
+    const plan = step("plan", "done");
+    const units = step("units", "running");
+    expect(ids(plan, step("plan_check", "done"), units)).toEqual([
+      "plan_check",
+      "plan",
+      "units",
+    ]);
+    expect(ids(plan, units, step("gate", "pending"))).toEqual([
+      "plan",
+      "units",
+      "gate",
+    ]);
+  });
+
   it("expands plan, plan check, code review and gate runs into passes", () => {
     const course: Course = {
       steps: [
@@ -570,7 +593,7 @@ describe("runModel steps and passes", () => {
       new Map(),
       NOW,
     );
-    const [plan, check, review, gate] = m.steps;
+    const [check, plan, review, gate] = m.steps;
 
     expect(plan.passes).toHaveLength(2);
     expect(plan.passes[0]).toMatchObject({ n: 1, version: 1, objections: 3 });

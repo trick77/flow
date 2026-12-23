@@ -161,7 +161,9 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   there though they follow the review), Inspection (code review, acceptance, gate: they check the work, a fix pushed
   after them opens the station again), Shipping (merge, release, deploy: the steps the owner's go carries). An
   orchestrator's build shows them as the factory view: there the spec session's plan steps stand before the build's
-  spec step, with each reviewer's model and objections. After the spec step the view puts a Breakdown of its own, no
+  spec step, with each reviewer's model and objections. Without a spec its plan check row stands before the plan's (a
+  check runs before the plan it belongs to is approved); the step a course stands at goes by the course's own order.
+  After the spec step the view puts a Breakdown of its own, no
   step of the course: from the spec to the first step that begins, while the orchestrator reads and splits the work
   and the units are still pending. A check that read an older version ("stale") holds nothing
   up, after the approval either; a plan approved though its reviewers could not be started reads "missing". The
@@ -175,10 +177,11 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   (`course.updated` `go`), so the covered steps still open read "next". A record for the UI only: the
   agent reads the text, the note and the guard never read it. It holds while the turn begun after its message can
   still carry it out and ends with that turn: nothing starts a turn when a tag lands or a deploy ends, so a go left
-  standing after it would promise what nobody does. It ends sooner with its target step done, a covered step failed
-  (merge refused, deploy failed), HEAD off the commit the owner saw before the merge, the owner's next message (with
-  a go: the new one) or a new cycle. All from the log, so a restart folds the same. The head binds through what the
-  log shows: a go whose head a `commits.added` already passed takes no force (queued behind a turn that committed);
+  standing after it would promise what nobody does. It ends sooner with its target step done
+  (deploy: every target the session began), a covered step failed (merge refused, one deploy failed), HEAD off the
+  commit the owner saw before the merge, the owner's next message (with a go: the new one) or a new cycle. All
+  from the log, so a restart folds the same. The head binds through what the log shows: a go whose head a
+  `commits.added` already passed takes no force (queued behind a turn that committed);
   inside its turn `commits.added` comes only with the end facts, so the host holds git against the head itself (each
   read after a push or merge, the guard's read before a merge, and the last read when the go comes) and logs
   `course.moved`, which the fold judges again. A message with a go is never steered into a running turn: it waits

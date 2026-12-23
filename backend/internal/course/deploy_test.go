@@ -1,8 +1,11 @@
 package course
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -62,9 +65,9 @@ func TestDeployStampedByADoneRun(t *testing.T) {
 	if s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 1); s.At == nil {
 		t.Fatal("deploy without its time")
 	}
-	// A later failed run leaves the done one standing.
+	// The target's last run decides: a later failed one takes the done one back.
 	l.deploy("d5", event.ToolStatusOk, "deploy r2 failed prod app/web 2 -> ?")
-	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 1)
+	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 1)
 }
 
 // query is a deploy status call by id.
@@ -608,4 +611,313 @@ func TestDeployStatus(t *testing.T) {
 		}
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
+}
+
+// start is a deploy call of service, for version when one is named, still running.
+func (l *log) start(tool, service, version string) *log {
+	in := map[string]string{"server": "prod", "project": "app", "service": service}
+	if version != "" {
+		in["version"] = version
+	}
+	return l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy",
+		Kind: event.ToolKindMCP, Input: raw(in)})
+}
+
+// answer ends a deploy call.
+func (l *log) answer(tool string, st event.ToolStatus, out string) *log {
+	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: st, Output: out})
+}
+
+// list is a deploy call without arguments: the list of targets.
+func (l *log) list(tool, out string) *log {
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{})})
+	return l.answer(tool, event.ToolStatusOk, out)
+}
+
+const (
+	unreachable = "Flow does not answer (flowd_unreachable). Try again later."
+	busy        = "conflict: a deploy of that compose project is running"
+)
+
+func wantDeployPending(t *testing.T, l *log) {
+	t.Helper()
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0); s.At != nil {
+		t.Fatalf("pending deploy with a time %v", s.At)
+	}
+}
+
+func wantDeployDone(t *testing.T, l *log, at time.Time) {
+	t.Helper()
+	if s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 1); s.At == nil || !s.At.Equal(at) {
+		t.Fatalf("deploy done at %v, want %v", s.At, at)
+	}
+}
+
+// wantShown holds Deploy to a target and its run's state.
+func wantShown(t *testing.T, l *log, target string, state event.CourseDeployState) {
+	t.Helper()
+	if d := l.f.Deploy(); d == nil || d.Target != target || d.State != state || d.Server != "prod" {
+		t.Fatalf("deploy %+v, want %s %s", d, target, state)
+	}
+}
+
+func deploySpans(l *log) int {
+	n := 0
+	for _, s := range l.f.Spans() {
+		if s.Step == event.CourseStepIdDeploy {
+			n++
+		}
+	}
+	return n
+}
+
+// Nine services deployed side by side: the step is done with the last answer, not the first.
+func TestDeployParallelTargets(t *testing.T) {
+	l := released(t)
+	const n = 9
+	service := func(i int) string { return fmt.Sprintf("s%d", i) }
+	for i := range n {
+		l.start("d"+service(i), service(i), "")
+	}
+	for i := range n {
+		wantDeployPending(t, l)
+		l.answer("d"+service(i), event.ToolStatusOk, fmt.Sprintf("deploy r%d done prod app/%s 1 -> 2", i, service(i)))
+	}
+	wantDeployDone(t, l, l.at)
+	wantShown(t, l, "app/s8", event.CourseDeployStateDone)
+	if got := deploySpans(l); got != n {
+		t.Fatalf("%d passes, want one per run", got)
+	}
+}
+
+// A failed target holds the step and is the one shown, until its next start is done.
+func TestDeployFailedTargetHolds(t *testing.T) {
+	l := released(t).start("a", "web", "").start("b", "api", "").start("c", "job", "")
+	l.answer("a", event.ToolStatusOk, "deploy r1 failed prod app/web 1 -> ?\nerror: pull failed")
+	l.answer("b", event.ToolStatusOk, "deploy r2 done prod app/api 1 -> 2")
+	l.answer("c", event.ToolStatusOk, "deploy r3 running prod app/job")
+	wantDeployPending(t, l)
+	wantShown(t, l, "app/web", event.CourseDeployStateFailed)
+	fails := l.f.deployFails
+	l.start("a2", "web", "").answer("a2", event.ToolStatusOk, "deploy r4 done prod app/web 1 -> 2")
+	wantDeployPending(t, l)
+	wantShown(t, l, "app/job", event.CourseDeployStateRunning)
+	l.query("q", "r1", "deploy r1 failed prod app/web 1 -> ?") // the target's older run
+	wantShown(t, l, "app/job", event.CourseDeployStateRunning)
+	l.query("q2", "r3", "deploy r3 done prod app/job 1 -> 2")
+	wantDeployDone(t, l, l.at)
+	if l.f.deployFails != fails {
+		t.Fatalf("%d runs found failed, want %d: r1 counts once", l.f.deployFails, fails)
+	}
+}
+
+// Each failed target is found healthy by itself: the step is done with the last of them, at the list that showed it.
+func TestDeployFailedTargetsThenHealthy(t *testing.T) {
+	const web = "prod app/web ghcr.io/o/web:2 version=2 running/healthy last deploy r1 failed"
+	const api = "prod app/api ghcr.io/o/api:2 version=2 running/healthy last deploy r2 failed"
+	failed := func(l *log) *log {
+		l.start("a", "web", "2").start("b", "api", "2")
+		return l.answer("a", event.ToolStatusOk, "deploy r1 failed prod app/web 1 -> ?").
+			answer("b", event.ToolStatusOk, "deploy r2 failed prod app/api 1 -> ?")
+	}
+	t.Run("one after the other", func(t *testing.T) {
+		l := failed(released(t))
+		l.list("ls", web+"\n"+strings.Replace(api, "running/healthy", "running/unhealthy", 1))
+		wantDeployPending(t, l)
+		wantShown(t, l, "app/api", event.CourseDeployStateFailed)
+		l.list("ls2", web+"\n"+api)
+		at := l.at
+		wantDeployDone(t, l, at)
+		wantShown(t, l, "app/api", event.CourseDeployStateDone)
+		l.query("q", "r1", "deploy r1 failed prod app/web 1 -> ?")
+		wantDeployDone(t, l, at)
+		if l.f.deployFails != 2 || deploySpans(l) != 2 {
+			t.Fatalf("%d fails, %d passes, want 2 and 2", l.f.deployFails, deploySpans(l))
+		}
+	})
+	t.Run("both in one list", func(t *testing.T) {
+		l := failed(released(t)).list("ls", web+"\n"+api)
+		wantDeployDone(t, l, l.at)
+	})
+	// A newer release by another session's run ends its own target's failed run only, each by what that one asked for.
+	t.Run("newer releases", func(t *testing.T) {
+		l := released(t).start("a", "web", "0.1.350").start("b", "api", "0.1.360")
+		l.answer("a", event.ToolStatusOk, "deploy r1 failed prod app/web 0.1.349 -> ?")
+		l.answer("b", event.ToolStatusOk, "deploy r2 failed prod app/api 0.1.349 -> ?")
+		const web = "prod app/web ghcr.io/o/web:latest version=0.1.353 running/healthy last deploy r8 done\n"
+		l.list("ls", web+"prod app/api ghcr.io/o/api:latest version=0.1.353 running/healthy last deploy r9 done")
+		wantDeployPending(t, l)
+		wantShown(t, l, "app/api", event.CourseDeployStateFailed)
+		l.list("ls2", web+"prod app/api ghcr.io/o/api:latest version=0.1.361 running/healthy")
+		wantDeployDone(t, l, l.at)
+		wantShown(t, l, "app/api", event.CourseDeployStateDone)
+		if d := l.f.Deploy(); d.Version != "0.1.361" {
+			t.Fatalf("version %s, want the one the target runs", d.Version)
+		}
+	})
+	// A list that also names a lost start's run tells a deploy of its turn: that turn's commits are the cycle's.
+	for name, lost := range map[string]bool{"only healthy": false, "with a claimed run": true} {
+		t.Run(name, func(t *testing.T) {
+			l := failed(newShipLog(t))
+			out := web + "\n" + api
+			if lost {
+				l.start("c", "job", "2").answer("c", event.ToolStatusError, unreachable)
+				out += "\nprod app/job ghcr.io/o/job:2 version=2 running last deploy r3 done"
+			}
+			l.turn = "t2"
+			l.list("ls", out)
+			l.commit("c2")
+			if kept := l.f.Deploy() != nil; kept != lost {
+				t.Fatalf("deploy kept %v after new work, want %v", kept, lost)
+			}
+		})
+	}
+}
+
+// A start answered running (its wait passed) is done with the query that reads its run done; asked again, the step
+// keeps its time and its one pass.
+func TestDeployRunningThenQueried(t *testing.T) {
+	l := released(t).start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 running prod app/web")
+	wantDeployPending(t, l)
+	l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+	at := l.at
+	wantDeployDone(t, l, at)
+	l.query("q2", "r1", "deploy r1 done prod app/web 1 -> 2")
+	wantDeployDone(t, l, at)
+	if n := deploySpans(l); n != 1 {
+		t.Fatalf("%d passes, want 1", n)
+	}
+}
+
+// A start's own answer, older than the query that read its run done meanwhile, does not make it run again.
+func TestDeployLateRunningAnswer(t *testing.T) {
+	l := released(t).start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 running prod app/web")
+	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "q", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
+		Input: raw(map[string]string{"server": "prod", "id": "r1"})})
+	l.query("q2", "r1", "deploy r1 done prod app/web 1 -> 2")
+	at := l.at
+	l.answer("q", event.ToolStatusOk, "deploy r1 running prod app/web")
+	wantDeployDone(t, l, at)
+}
+
+// A further start takes a done step back while it is out: done again at its own done, or as it was when refused.
+func TestDeployStartAfterDone(t *testing.T) {
+	l := released(t).start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+	l.start("b", "api", "")
+	wantDeployPending(t, l)
+	l.answer("b", event.ToolStatusOk, "deploy r2 done prod app/api 1 -> 2")
+	at := l.at
+	wantDeployDone(t, l, at)
+	for _, st := range []event.ToolStatus{event.ToolStatusError, event.ToolStatusDenied} {
+		l.start("c", "job", "")
+		wantDeployPending(t, l)
+		l.answer("c", st, busy)
+		wantDeployDone(t, l, at)
+	}
+	wantShown(t, l, "app/api", event.CourseDeployStateDone)
+	if n := deploySpans(l); n != 2 {
+		t.Fatalf("%d passes, want 2: a refused start is none", n)
+	}
+}
+
+// Every lost start holds the step until it has its run, from a query or the list of targets, or a later start of its
+// target is answered.
+func TestDeployLostStarts(t *testing.T) {
+	two := func(t *testing.T) *log {
+		l := released(t).start("a", "web", "2").start("b", "api", "2")
+		return l.answer("a", event.ToolStatusError, unreachable).answer("b", event.ToolStatusError, unreachable)
+	}
+	t.Run("claimed", func(t *testing.T) {
+		l := two(t)
+		wantDeployPending(t, l)
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		wantDeployPending(t, l)
+		l.list("ls", "prod app/web ghcr.io/o/web:2 version=2 running last deploy r1 done\n"+
+			"prod app/api ghcr.io/o/api:2 version=2 running last deploy r2 done")
+		wantDeployDone(t, l, l.at)
+		wantShown(t, l, "app/api", event.CourseDeployStateDone)
+	})
+	t.Run("claimed from one list", func(t *testing.T) {
+		l := two(t).list("ls", "prod app/web ghcr.io/o/web:2 version=2 running last deploy r1 done\n"+
+			"prod app/api ghcr.io/o/api:2 version=2 running last deploy r2 done")
+		wantDeployDone(t, l, l.at)
+	})
+	t.Run("superseded", func(t *testing.T) {
+		l := two(t).start("a2", "web", "2").answer("a2", event.ToolStatusOk, "deploy r3 done prod app/web 1 -> 2")
+		wantDeployPending(t, l) // api's is still open
+		l.start("b2", "api", "2").answer("b2", event.ToolStatusError, busy)
+		wantDeployPending(t, l) // refused: the lost one may be what runs
+		l.start("b3", "api", "2").answer("b3", event.ToolStatusOk, "deploy r4 done prod app/api 1 -> 2")
+		wantDeployDone(t, l, l.at)
+	})
+	t.Run("lost twice, one run", func(t *testing.T) {
+		l := released(t).lostStart("a", "2").lostStart("a2", "2")
+		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
+		wantDeployDone(t, l, l.at)
+	})
+	t.Run("after done", func(t *testing.T) {
+		l := released(t).start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+		l.lostStart("b", "3")
+		wantDeployPending(t, l)
+		l.query("q", "r2", "deploy r2 done prod app/web 2 -> 3")
+		wantDeployDone(t, l, l.at)
+	})
+}
+
+// A start interrupted, or still out when its turn ends, may have started a run: it holds the step until a new
+// release.
+func TestDeployInterruptedStart(t *testing.T) {
+	for name, end := range map[string]func(l *log) *log{
+		"interrupted": func(l *log) *log { return l.answer("b", event.ToolStatusInterrupted, "") },
+		"turn ended":  func(l *log) *log { return l.turnEnded() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t).start("b", "api", "")
+			l.start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+			end(l)
+			wantDeployPending(t, l)
+			if len(l.f.openStarts) != 1 || len(l.f.deploys) != 0 {
+				t.Fatalf("open %+v, running %+v", l.f.openStarts, l.f.deploys)
+			}
+			l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
+			wantDeployPending(t, l)
+			l.start("a2", "web", "").answer("a2", event.ToolStatusOk, "deploy r2 done prod app/web 2 -> 3")
+			wantDeployDone(t, l, l.at)
+		})
+	}
+}
+
+// A new release or merge after some of the answers: the rest are for the one before.
+func TestDeployPartlyAnsweredAcrossARelease(t *testing.T) {
+	for name, cmd := range map[string]string{"release": "gh workflow run Release -f bump=patch",
+		"merge": "gh pr merge 13 --rebase"} {
+		t.Run(name, func(t *testing.T) {
+			l := released(t).start("a", "web", "").start("b", "api", "").start("c", "job", "")
+			l.answer("a", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+			l.answer("b", event.ToolStatusOk, "deploy r2 running prod app/api")
+			l.bash("next", cmd, event.ToolStatusOk)
+			wantDeployPending(t, l)
+			l.answer("c", event.ToolStatusOk, "deploy r3 done prod app/job 1 -> 2")
+			l.query("q", "r2", "deploy r2 done prod app/api 1 -> 2")
+			wantDeployPending(t, l)
+			if d := l.f.Deploy(); d != nil {
+				t.Fatalf("deploy %+v kept", d)
+			}
+		})
+	}
+}
+
+// The lists stay bounded, and forgetting a target never makes the step done.
+func TestDeployListsBounded(t *testing.T) {
+	l := released(t).start("f", "bad", "").answer("f", event.ToolStatusOk, "deploy rf failed prod app/bad 1 -> ?")
+	for i := range maxDeploys + 5 {
+		s := fmt.Sprintf("s%d", i)
+		l.start("d"+s, s, "").answer("d"+s, event.ToolStatusOk, "deploy r"+s+" done prod app/"+s+" 1 -> 2")
+		l.start("o"+s, "o"+s, "").answer("o"+s, event.ToolStatusInterrupted, "")
+	}
+	if len(l.f.deployTargets) != maxDeploys || len(l.f.openStarts) != maxDeploys {
+		t.Fatalf("%d targets, %d open starts", len(l.f.deployTargets), len(l.f.openStarts))
+	}
+	wantShown(t, l, "app/bad", event.CourseDeployStateFailed)
 }

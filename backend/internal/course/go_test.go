@@ -107,6 +107,14 @@ func TestGo_endsWithItsTargetStep(t *testing.T) {
 		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
 		wantNoGo(t, l)
 	})
+	t.Run("deploy of two targets", func(t *testing.T) {
+		l := released(t).turnEnded().ownerGo("m1", through(event.CourseGoThroughDeploy))
+		l.start("d1", "web", "").start("d2", "api", "")
+		l.answer("d1", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
+		wantGo(t, l, event.CourseGoThroughDeploy)
+		l.answer("d2", event.ToolStatusOk, "deploy r2 done prod app/api 1 -> 2")
+		wantNoGo(t, l)
+	})
 	t.Run("a step done before it is not its end", func(t *testing.T) {
 		l := reviewedLog(t)
 		l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk).turnEnded()
@@ -147,6 +155,13 @@ func TestGo_endsWithAFailedStep(t *testing.T) {
 		l.query("q2", "r1", "deploy r1 failed prod app/web 1 -> ?\nerror: pull failed")
 		wantGo(t, l, event.CourseGoThroughDeploy)
 		l.deploy("d2", event.ToolStatusOk, "deploy r2 failed prod app/web 1 -> ?\nerror: pull failed")
+		wantNoGo(t, l)
+	})
+	t.Run("one of two deploys failed", func(t *testing.T) {
+		l := released(t).turnEnded().ownerGo("m1", through(event.CourseGoThroughDeploy))
+		l.start("d1", "web", "").start("d2", "api", "")
+		wantGo(t, l, event.CourseGoThroughDeploy)
+		l.answer("d1", event.ToolStatusOk, "deploy r1 failed prod app/web 1 -> ?")
 		wantNoGo(t, l)
 	})
 	t.Run("a failed deploy is not a release's", func(t *testing.T) {
