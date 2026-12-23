@@ -201,12 +201,14 @@ function passthroughDisplay(name: string, raw: unknown): PassthroughDisplay {
 const THINKING_TOKENS = "system/thinking_tokens";
 
 // endsThinking: the draft goes into the log and shows something else than
-// thinking, so an estimate after it begins a new phase. Live frames and the
-// CLI's bookkeeping come in between the estimates of one phase.
+// thinking, so an estimate after it begins a new phase. Live frames, the
+// CLI's bookkeeping and the turn's measured work come in between the
+// estimates of one phase.
 function endsThinking(d: EventDraft): boolean {
   if ((EPHEMERAL_EVENT_KINDS as readonly string[]).includes(d.kind)) {
     return false;
   }
+  if (d.kind === "turn.work") return false;
   if (d.kind !== PASSTHROUGH) return true;
   const display = (d.data as EventPayloads[typeof PASSTHROUGH]).display;
   return display !== "hidden" && display !== "thinking";
@@ -634,7 +636,7 @@ export class Translator {
   // with the limit it went out with. A new query resumes the same
   // conversation, so endQuery keeps it.
   private context: ContextUsage | undefined;
-  // work is what turn.ended.work is built from.
+  // work is what turn.work and turn.ended.work are built from.
   private readonly work = new WorkLog();
 
   constructor(cfg: TranslatorConfig) {
@@ -789,6 +791,13 @@ export class Translator {
     const name = realModel(model);
     if (name === undefined) return;
     this.work.start(id, name, this.topTool(parent), this.now(), usage);
+  }
+
+  // workAdded is the turn.work with what was measured since the last one, or
+  // undefined with nothing new. Only for an open turn: the caller knows it.
+  workAdded(): EventDraft | undefined {
+    const work = this.work.added();
+    return work.length > 0 ? draft("turn.work", { work }) : undefined;
   }
 
   // unseenStarted remembers a forked skill's task: its model calls never
@@ -1074,6 +1083,8 @@ export class Translator {
       const msg = obj(e.message);
       if (typeof msg?.id === "string") this.streamMessages.set(stream, msg.id);
       this.countCall(msg?.id, msg?.model, msg?.usage, m.parent_tool_use_id);
+      if (stream === "" && typeof msg?.id === "string")
+        this.work.streaming(msg.id);
       return [];
     }
     if (e.type === "message_delta") {
@@ -1095,7 +1106,10 @@ export class Translator {
       }
       return [];
     }
-    if (e.type === "message_stop") this.streamMessages.delete(stream);
+    if (e.type === "message_stop") {
+      this.streamMessages.delete(stream);
+      if (stream === "") this.work.streaming(undefined);
+    }
     if (FRAMING_STREAM_EVENTS.has(e.type)) return [];
     return [passthrough(`stream_event/${e.type}`, m, m.parent_tool_use_id)];
   }
@@ -1355,7 +1369,12 @@ export class Translator {
       toolKind(open.name) === "bash"
     )
       data.cwd = cwd;
-    const out = [draft("tool.finished", data, parent ?? open?.parentTool)];
+    const under = parent ?? open?.parentTool;
+    const out = [draft("tool.finished", data, under)];
+    if (turn !== undefined && under === undefined) {
+      const work = this.workAdded();
+      if (work !== undefined) out.push(work);
+    }
     if (
       open !== undefined &&
       this.todos.finished(
@@ -1378,8 +1397,19 @@ export class Translator {
   }
 
   // closeOpenTools ends every tool call still open as interrupted: the turn
-  // ended without their results.
+  // ends without their results, and without one of its own, so the work
+  // measured so far goes out here.
   closeOpenTools(): EventDraft[] {
+    const top = [...this.openTools.values()].some(
+      (t) => t.parentTool === undefined,
+    );
+    const out = this.interruptTools();
+    const work = top ? this.workAdded() : undefined;
+    if (work !== undefined) out.push(work);
+    return out;
+  }
+
+  private interruptTools(): EventDraft[] {
     const out: EventDraft[] = [];
     for (const [id, t] of this.openTools) {
       this.cfg.bashCwd?.(id);
@@ -1538,7 +1568,8 @@ export class Translator {
     // not close that one. A turn a message joined is the owner's: unmarked.
     if (turn.provider === true) t.origin = "provider";
     return {
-      drafts: [...this.closeOpenTools(), draft("turn.ended", t)],
+      // No turn.work with it: turn.ended carries the whole turn's.
+      drafts: [...this.interruptTools(), draft("turn.ended", t)],
       endsTurn: true,
     };
   }
@@ -1559,7 +1590,7 @@ export class Translator {
   }
 }
 
-// MAX_WORK bounds the entries of a turn.ended.work, MAX_CALLS the model calls
+// MAX_WORK bounds the entries of a work list, MAX_CALLS the model calls
 // held one by one until a turn ends, MAX_UNSEEN the unseen tasks held.
 export const MAX_WORK = 500;
 export const MAX_CALLS = 2000;
@@ -1683,7 +1714,23 @@ function shorten(list: WorkEntry[], max: number): WorkEntry[] {
   return out;
 }
 
-// WorkLog measures the model calls since the last turn end for
+function noLanes(e: WorkEntry): boolean {
+  return LANES.every((k) => e.lanes[k] === 0);
+}
+
+function toTurnWork({ at, model, top, lanes, unseenMs }: WorkEntry): TurnWork {
+  const { cacheWrite1hTokens, ...rest } = lanes;
+  return {
+    at: new Date(at).toISOString(),
+    model,
+    ...(top !== undefined && { parentTool: top }),
+    ...rest,
+    ...(cacheWrite1hTokens > 0 && { cacheWrite1hTokens }),
+    ...(unseenMs !== undefined && { unseenMs }),
+  };
+}
+
+// WorkLog measures the model calls since the last turn end for turn.work and
 // turn.ended.work (docs/events.md, "Model per turn").
 class WorkLog {
   // calls by message id, oldest first.
@@ -1698,6 +1745,21 @@ class WorkLog {
   // Unseen tasks by task id while they run, and the ended ones.
   private readonly running = new Map<string, WorkEntry>();
   private ended: WorkEntry[] = [];
+  // open is the main thread's call still streaming: its last frame carries
+  // the final usage.
+  private open: string | undefined;
+  // What added has returned: main thread calls by message id, and the lanes
+  // per top and model (addUp's key). addedLater are copies of the main
+  // thread's calls folded before added saw them.
+  private readonly addedCalls = new Set<string>();
+  private readonly addedSubs = new Map<string, Lanes>();
+  private addedLater: WorkEntry[] = [];
+
+  // streaming notes the main thread's call that streams now, undefined once
+  // its stream stopped.
+  streaming(id: string | undefined): void {
+    this.open = id;
+  }
 
   // update raises a known call's lanes to what a further frame shows. The
   // highest value counts: whether an early frame carries the final numbers is
@@ -1718,6 +1780,8 @@ class WorkLog {
     at: number,
     usage: unknown,
   ): void {
+    // A stream that broke off never stops: the thread's next call ends it.
+    if (top === undefined && id !== this.open) this.open = undefined;
     this.calls.set(id, { at, model, top, lanes: lanesOf(usage), calls: 1 });
     if (this.calls.size <= MAX_CALLS) return;
     const [oldest, e] = this.calls.entries().next().value as [
@@ -1728,6 +1792,10 @@ class WorkLog {
     if (e.top !== undefined) {
       addUp(this.foldedSubs, e);
       return;
+    }
+    if (!this.addedCalls.delete(oldest) && !noLanes(e)) {
+      this.addedLater.push({ ...e, lanes: { ...e.lanes } });
+      this.addedLater = shorten(this.addedLater, MAX_WORK);
     }
     this.foldedMain.push(e);
     this.foldedMain = shorten(this.foldedMain, MAX_WORK);
@@ -1775,21 +1843,47 @@ class WorkLog {
     for (const id of [...this.running.keys()]) this.endTask(id, now);
   }
 
+  // subSums is the subagents' work since the last take, per top and model.
+  private subSums(): Map<string, WorkEntry> {
+    const sums = new Map<string, WorkEntry>();
+    for (const e of [...this.foldedSubs.values(), ...this.calls.values()]) {
+      if (e.top !== undefined && !noLanes(e)) addUp(sums, e);
+    }
+    return sums;
+  }
+
+  // added is the work since the last added: the main thread's calls that no
+  // longer stream, each once, and what the subagents' sums grew by. take
+  // still returns all of it. Unseen tasks have no tokens and wait for take.
+  added(): TurnWork[] {
+    const all = this.addedLater;
+    this.addedLater = [];
+    for (const [id, e] of this.calls) {
+      if (e.top !== undefined || id === this.open) continue;
+      if (this.addedCalls.has(id) || noLanes(e)) continue;
+      this.addedCalls.add(id);
+      // A copy: shorten adds entries up in place.
+      all.push({ ...e, lanes: { ...e.lanes } });
+    }
+    for (const [key, sum] of this.subSums()) {
+      const before = this.addedSubs.get(key);
+      this.addedSubs.set(key, sum.lanes);
+      const lanes = { ...sum.lanes };
+      if (before !== undefined) for (const k of LANES) lanes[k] -= before[k];
+      const grown = { ...sum, lanes };
+      if (!noLanes(grown)) all.push(grown);
+    }
+    all.sort((a, b) => a.at - b.at);
+    return shorten(all, MAX_WORK).map(toTurnWork);
+  }
+
   // take is the work since the last take, which it forgets.
   take(now: number): TurnWork[] {
     this.endTasks(now);
-    const all: WorkEntry[] = [];
-    const sums = new Map<string, WorkEntry>();
-    for (const e of [
-      ...this.foldedMain,
-      ...this.foldedSubs.values(),
-      ...this.calls.values(),
-    ]) {
-      if (LANES.every((k) => e.lanes[k] === 0)) continue;
-      if (e.top === undefined) all.push(e);
-      else addUp(sums, e);
-    }
-    all.push(...sums.values(), ...this.ended);
+    const all = [...this.foldedMain, ...this.calls.values()].filter(
+      (e) => e.top === undefined && !noLanes(e),
+    );
+    all.push(...this.subSums().values(), ...this.ended);
     all.sort((a, b) => a.at - b.at);
     const list = shorten(all, MAX_WORK);
     this.taken = new Set(this.calls.keys());
@@ -1797,17 +1891,10 @@ class WorkLog {
     this.foldedMain = [];
     this.foldedSubs.clear();
     this.ended = [];
-    return list.map(({ at, model, top, lanes, unseenMs }) => {
-      const { cacheWrite1hTokens, ...rest } = lanes;
-      return {
-        at: new Date(at).toISOString(),
-        model,
-        ...(top !== undefined && { parentTool: top }),
-        ...rest,
-        ...(cacheWrite1hTokens > 0 && { cacheWrite1hTokens }),
-        ...(unseenMs !== undefined && { unseenMs }),
-      };
-    });
+    this.addedCalls.clear();
+    this.addedSubs.clear();
+    this.addedLater = [];
+    return list.map(toTurnWork);
   }
 }
 
