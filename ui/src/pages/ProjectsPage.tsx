@@ -676,6 +676,8 @@ function ProjectCard({
             type="button"
             className="btn sm ghost"
             aria-expanded={editing}
+            // The open form has a Save and a Cancel of its own.
+            disabled={renaming}
             aria-label={t(editing ? "editDoneOf" : "editOf", {
               name: project.name,
             })}
@@ -717,12 +719,11 @@ function ProjectDeploys({
   const targets = listed.targets.filter((d) => d.projectId === projectId);
   return (
     <div className="pcard-dep">
-      {targets.length > 0 ? (
-        <DeployLines targets={targets} deploys={deploys} />
+      <DeployLines targets={targets} deploys={deploys} />
+      {listed.failed.length > 0 ? (
+        <p className="none">{t("unasked")}</p>
       ) : (
-        <p className="none">
-          {t(listed.failed.length > 0 ? "unasked" : "none")}
-        </p>
+        targets.length === 0 && <p className="none">{t("none")}</p>
       )}
     </div>
   );

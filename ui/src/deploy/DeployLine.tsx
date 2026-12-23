@@ -12,6 +12,7 @@ import "./deploy.css";
 
 const tone = {
   deploying: "run",
+  deployed: "ok",
   failed: "err",
   behind: "sun",
   current: "ok",
@@ -55,6 +56,12 @@ export function DeployLine({
         ? tr("deploying", { v: plainVersion(view.version) })
         : tr("deployingAny");
       sub = tr("waiting");
+      break;
+    case "deployed":
+      head = view.version
+        ? tr("running", { v: plainVersion(view.version) })
+        : tr("deployedAny");
+      sub = tr("healthy");
       break;
     case "failed":
       head = view.version

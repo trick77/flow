@@ -95,7 +95,13 @@ import {
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
-import { deployKey, DeployLines, releasedBy, useDeploys } from "../deploy";
+import {
+  deployKey,
+  DeployLines,
+  madeRelease,
+  releasedBy,
+  useDeploys,
+} from "../deploy";
 import { PlanCard } from "../timeline/PlanCard";
 import { SpecPlans, type SpecPlansView } from "../timeline/SpecPlans";
 import { OpenSession } from "../timeline/SessionLink";
@@ -1461,7 +1467,7 @@ function MainView({
   // Its own background tasks go before a reply that asks, as in the sidebar.
   const asksOwner = session.asksOwner && session.backgroundTasks === 0;
   // Where the course stands, from the status the view shows.
-  const courseNow = useMemo(
+  const courseSays = useMemo(
     () =>
       nowOf(
         {
@@ -1528,11 +1534,11 @@ function MainView({
   const choosing = buildWaits(specState, running || busy || sending);
   // What the course asks the owner now: its line shows last, after the
   // cards that wait, right above the composer. A frozen spec asks nothing:
-  // courseNow is undefined there, and the asks that do not read it (a stale
+  // courseSays is undefined there, and the asks that do not read it (a stale
   // check's further pass) would send a message the server refuses.
   const asked =
     course && !frozen
-      ? waitOf(course, courseNow, plan, {
+      ? waitOf(course, courseSays, plan, {
           idle: !running && !sending,
           sending,
         })
@@ -1541,21 +1547,27 @@ function MainView({
   const followed = targets.filter((d) => deploys.runs[deployKey(d)]);
   const resting = !running && !sending && !busy;
   const owed = targets.filter(
-    (d) => followed.includes(d) || (resting && releasedBy(session.course, d)),
+    (d) => followed.includes(d) || (resting && releasedBy(session, d)),
   );
   const deployLine =
     owed.length > 0 ? (
       <DeployLines key="deploy" targets={owed} deploys={deploys} framed />
     ) : undefined;
   // The line above deploys itself: the wait that would ask the agent goes.
-  // An offer goes, too, once the targets run what is released.
-  const settled =
+  // It goes, too, once what the session released runs everywhere: the course
+  // hears nothing of the owner's own deploy.
+  const mine = targets.filter((d) => madeRelease(session, d));
+  const allRun =
     asked?.kind === "deploy" &&
-    (owed.length > 0 ||
-      (asked.offer === true &&
-        targets.length > 0 &&
-        targets.every((d) => d.release !== undefined && !d.behind)));
-  const wait = settled ? undefined : asked;
+    mine.length > 0 &&
+    mine.every((d) => !d.behind) &&
+    (deploys.listed?.failed ?? []).every((f) =>
+      targets.some((d) => d.server.id === f.server.id),
+    );
+  const wait =
+    asked?.kind === "deploy" && (owed.length > 0 || allRun) ? undefined : asked;
+  const courseNow =
+    allRun && courseSays?.step?.id === "deploy" ? undefined : courseSays;
   // The open plan the wait line decides: its card then shows no buttons.
   // Not while the preview shows: the timeline holds its after slot back.
   const planBelow =

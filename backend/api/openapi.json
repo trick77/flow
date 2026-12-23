@@ -1474,7 +1474,9 @@
           "projectId": { "type": "string" },
           "server": { "$ref": "#/components/schemas/DeployServer" },
           "target": { "$ref": "#/components/schemas/DeployTarget" },
+          "repo": { "type": "string", "description": "The repository (owner/name) the image is published from; absent when the image's name is not exactly one of the project's repositories." },
           "release": { "type": "string", "description": "The tag of the repository's latest GitHub release; absent when it has none or it could not be read." },
+          "releasedAt": { "type": "string", "format": "date-time", "description": "When that release was published." },
           "behind": { "type": "boolean", "description": "The release is newer than the running version." }
         }
       },

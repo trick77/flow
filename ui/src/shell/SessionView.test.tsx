@@ -13,6 +13,7 @@ import * as api from "../api";
 import type {
   AgentCatalog,
   Course,
+  DeployTargets,
   CourseStep,
   SessionSummary,
   SessionUsage,
@@ -888,7 +889,8 @@ describe("SessionView", () => {
         deployable: true,
       };
       const list = vi.mocked(api.listDeployTargets);
-      list.mockResolvedValue({ targets: [deployTarget()], failed: [] });
+      const own = { repo: "o/loom", releasedAt: at };
+      list.mockResolvedValue({ targets: [deployTarget(own)], failed: [] });
       vi.mocked(api.startDeploy).mockResolvedValue({
         id: "r1",
         state: "queued",
@@ -913,15 +915,28 @@ describe("SessionView", () => {
       // Nothing is left to deploy: no offer either.
       cleanup();
       list.mockClear();
-      list.mockResolvedValue({
-        targets: [deployTarget({ behind: false }, { version: "0.3.92" })],
-        failed: [],
-      });
-      open(lead(course, "deploy-done", { status: "idle" }));
-      await waitFor(() => expect(list).toHaveBeenCalled());
+      let answer = (_: DeployTargets) => {};
+      list.mockReturnValue(new Promise((r) => (answer = r)));
+      // Its deploy step still waits in the course: that hears nothing of the
+      // owner's deploy.
+      const listed: Course = {
+        ...course,
+        steps: [...course.steps, pending("deploy")],
+      };
+      open(lead(listed, "deploy-done", { status: "idle" }));
+      expect(await screen.findByRole("button", asks)).toBeInTheDocument();
+      await act(async () =>
+        answer({
+          targets: [
+            deployTarget({ ...own, behind: false }, { version: "0.3.92" }),
+          ],
+          failed: [],
+        }),
+      );
       await waitFor(() =>
         expect(screen.queryByRole("button", asks)).toBeNull(),
       );
+      expect(screen.queryByText(/waiting on you/i)).toBeNull();
       list.mockReset();
       vi.mocked(api.startDeploy).mockReset();
     });

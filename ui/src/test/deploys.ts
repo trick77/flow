@@ -12,7 +12,9 @@ export const deployTarget = (
     url: "https://ark",
     createdAt: "2026-12-01T10:00:00Z",
   },
+  repo: "o/noergler",
   release: "v0.3.92",
+  releasedAt: "2026-12-05T10:20:00Z",
   behind: true,
   ...over,
   target: {

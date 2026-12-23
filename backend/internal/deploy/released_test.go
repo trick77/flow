@@ -21,7 +21,7 @@ type fakeReleases struct {
 	asked map[string]int
 }
 
-func (f *fakeReleases) LatestRelease(_ context.Context, repo string) (string, error) {
+func (f *fakeReleases) LatestRelease(_ context.Context, repo string) (string, time.Time, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.asked == nil {
@@ -30,9 +30,9 @@ func (f *fakeReleases) LatestRelease(_ context.Context, repo string) (string, er
 	f.asked[repo]++
 	tag, ok := f.tags[repo]
 	if !ok {
-		return "", errors.New("github down")
+		return "", time.Time{}, errors.New("github down")
 	}
-	return tag, nil
+	return tag, time.Unix(1, 0), nil
 }
 
 func versioned(project, service, image, version string) Target {
@@ -56,6 +56,8 @@ func TestReleased(t *testing.T) {
 		versioned("e", "other", "ghcr.io/trick77/other:latest", "1.0.0"),
 		versioned("f", "quiet", "ghcr.io/trick77/quiet:latest", "1.0.0"),
 		versioned("g", "db", "postgres:18", "18"),
+		// Of a repository nobody registered, maybe: never compared with flow's releases.
+		versioned("h", "kit", "ghcr.io/trick77/flow-kit:latest", "0.1.0"),
 		unlabelled)
 	if _, err := s.Add(t.Context(), "up", ag.srv.URL, testToken); err != nil {
 		t.Fatal(err)
@@ -77,7 +79,7 @@ func TestReleased(t *testing.T) {
 		}
 		lines = append(lines, r.ProjectID+" "+r.Target.Project+" "+r.Release+behind)
 	}
-	want := "p1 a v0.3.92|p1 b v0.3.92 behind|p1 c 2.0.0 behind|p1 d v0.3.92|p2 e |p3 f "
+	want := "p1 a v0.3.92|p1 b v0.3.92 behind|p1 c 2.0.0 behind|p1 d v0.3.92|p1 h |p2 e |p3 f "
 	if strings.Join(lines, "|") != want {
 		t.Errorf("released =\n%s\nwant\n%s", strings.Join(lines, "|"), want)
 	}
@@ -94,8 +96,8 @@ func TestLatestOf_keptForTTL(t *testing.T) {
 		f := &fakeReleases{tags: map[string]string{"o/a": "1.0.0"}}
 		s := &Service{Releases: f}
 		for range 2 {
-			if got := s.latestOf(t.Context(), "o/a"); got != "1.0.0" {
-				t.Fatalf("release = %q", got)
+			if got := s.latestOf(t.Context(), "o/a"); got.tag != "1.0.0" {
+				t.Fatalf("release = %+v", got)
 			}
 			s.latestOf(t.Context(), "o/down")
 		}
@@ -104,8 +106,8 @@ func TestLatestOf_keptForTTL(t *testing.T) {
 		}
 		f.tags["o/a"] = "1.1.0"
 		time.Sleep(releaseTTL)
-		if got := s.latestOf(t.Context(), "o/a"); got != "1.1.0" {
-			t.Errorf("after the TTL = %q", got)
+		if got := s.latestOf(t.Context(), "o/a"); got.tag != "1.1.0" {
+			t.Errorf("after the TTL = %+v", got)
 		}
 		if len(s.releases.have) != 1 {
 			t.Errorf("kept %v, want the expired answers gone", s.releases.have)
@@ -136,7 +138,7 @@ func TestAPI_ownersDeploy(t *testing.T) {
 	}
 	list := decodeAs[apitypes.DeployTargets](t, call(t, a.ListDeployTargets, http.MethodGet, "", ""))
 	if len(list.Targets) != 1 || !list.Targets[0].Behind || list.Targets[0].Release != "0.3.92" ||
-		list.Targets[0].Server.ID != sv.ID || list.Failed == nil {
+		list.Targets[0].Server.ID != sv.ID || list.Targets[0].Repo != "trick77/flow" || list.Targets[0].ReleasedAt == nil || list.Failed == nil {
 		t.Fatalf("targets = %+v", list)
 	}
 

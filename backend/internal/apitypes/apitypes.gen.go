@@ -596,8 +596,13 @@ type DeployProjectTarget struct {
 	ProjectID string       `json:"projectId"`
 	Server    DeployServer `json:"server"`
 	Target    DeployTarget `json:"target"`
+	// The repository (owner/name) the image is published from; absent when the image's name is not exactly one of
+	// the project's repositories.
+	Repo string `json:"repo,omitempty"`
 	// The tag of the repository's latest GitHub release; absent when it has none or it could not be read.
 	Release string `json:"release,omitempty"`
+	// When that release was published.
+	ReleasedAt *time.Time `json:"releasedAt,omitempty"`
 	// The release is newer than the running version.
 	Behind bool `json:"behind"`
 }

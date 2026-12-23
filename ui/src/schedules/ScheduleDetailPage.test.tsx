@@ -132,7 +132,9 @@ describe("ScheduleDetailPage", () => {
         run("r1", [target({ sessionId: "sa", summary: "Released 0.3.92." })]),
       ]),
       "GET /api/deploy/targets": json(200, {
-        targets: [deployTarget({ projectId: "pa" })],
+        targets: [
+          deployTarget({ projectId: "pa", releasedAt: "2026-11-25T05:20:00Z" }),
+        ],
         failed: [],
       }),
     });

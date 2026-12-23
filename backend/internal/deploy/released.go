@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -19,17 +20,20 @@ const (
 
 // Releases reads a repository's latest published release.
 type Releases interface {
-	// LatestRelease is the release's tag; "" when the repository has none.
-	LatestRelease(ctx context.Context, fullName string) (string, error)
+	// LatestRelease is the release's tag and when it was published; "" when the repository has none.
+	LatestRelease(ctx context.Context, fullName string) (string, time.Time, error)
 }
 
 // ReleasedTarget is a project's target labelled for deploys, with what its repository released last.
 type ReleasedTarget struct {
 	ProjectID string
 	ProjectTarget
-	// Release is the latest release of the repository the image is published from; "" for none, or when it could
-	// not be read.
-	Release string
+	// Repo is the repository ("owner/name") the image is published from; "" when only its name's start is a
+	// registered one's (publishedFrom).
+	Repo string
+	// Release is Repo's latest release; "" for none, or when it could not be read. ReleasedAt: when it was published.
+	Release    string
+	ReleasedAt time.Time
 }
 
 // Behind reports whether the released version is newer than the running one. False when either is no plain version:
@@ -44,19 +48,21 @@ type releases struct {
 
 type releaseAnswer struct {
 	tag   string
+	at    time.Time
 	until time.Time
 }
 
-// publishedFrom is the repository of repos ("owner/name") an image is published from: the longest that matches, ""
-// for none.
+// publishedFrom is the repository of repos ("owner/name") whose own image this is: ghcr.io/<owner>/<name>. "" for one
+// with a -suffix, which Owners counts as the repository's too: it may be another repository's no project registers
+// (trick77/ship-kit beside trick77/ship), and its versions then say nothing about this one's releases.
 func publishedFrom(image string, repos []string) string {
-	ref, best, out := imageRepo(image), -1, ""
+	ref := imageRepo(image)
 	for _, r := range repos {
-		if n := matchLen(ref, r); n > best {
-			best, out = n, r
+		if ref == "ghcr.io/"+strings.ToLower(strings.TrimSpace(r)) {
+			return r
 		}
 	}
-	return out
+	return ""
 }
 
 // Released is what runs for a project ("": for every one) on the targets labelled for deploys (Target.Labelled),
@@ -73,7 +79,7 @@ func (s *Service) Released(ctx context.Context, projectID string) ([]ReleasedTar
 	}
 	var out []ReleasedTarget
 	var failed []ServerView
-	from := map[string]string{} // repository → its latest release
+	from := map[string]releaseAnswer{} // repository → its latest release
 	for _, v := range s.ask(ctx, list) {
 		if v.Inventory == nil {
 			failed = append(failed, v)
@@ -87,14 +93,19 @@ func (s *Service) Released(ctx context.Context, projectID string) ([]ReleasedTar
 				if projectID != "" && id != projectID {
 					continue
 				}
-				from[publishedFrom(t.Image, repos[id])] = ""
-				out = append(out, ReleasedTarget{ProjectID: id, ProjectTarget: ProjectTarget{Server: v.Server, Target: t}})
+				repo := publishedFrom(t.Image, repos[id])
+				if repo != "" {
+					from[repo] = releaseAnswer{}
+				}
+				out = append(out, ReleasedTarget{ProjectID: id, ProjectTarget: ProjectTarget{Server: v.Server, Target: t},
+					Repo: repo})
 			}
 		}
 	}
 	s.latest(ctx, from)
 	for i := range out {
-		out[i].Release = from[publishedFrom(out[i].Target.Image, repos[out[i].ProjectID])]
+		a := from[out[i].Repo]
+		out[i].Release, out[i].ReleasedAt = a.tag, a.at
 	}
 	slices.SortStableFunc(out, func(a, b ReleasedTarget) int {
 		return cmp.Or(cmp.Compare(a.ProjectID, b.ProjectID), cmp.Compare(a.Server.Name, b.Server.Name),
@@ -104,7 +115,7 @@ func (s *Service) Released(ctx context.Context, projectID string) ([]ReleasedTar
 }
 
 // latest fills in each repository's latest release, all read at once.
-func (s *Service) latest(ctx context.Context, repos map[string]string) {
+func (s *Service) latest(ctx context.Context, repos map[string]releaseAnswer) {
 	if s.Releases == nil {
 		return
 	}
@@ -116,30 +127,30 @@ func (s *Service) latest(ctx context.Context, repos map[string]string) {
 	}
 	for _, r := range names {
 		wg.Go(func() {
-			tag := s.latestOf(ctx, r)
+			a := s.latestOf(ctx, r)
 			mu.Lock()
 			defer mu.Unlock()
-			repos[r] = tag
+			repos[r] = a
 		})
 	}
 	wg.Wait()
 }
 
-func (s *Service) latestOf(ctx context.Context, repo string) string {
+func (s *Service) latestOf(ctx context.Context, repo string) releaseAnswer {
 	c := &s.releases
 	c.mu.Lock()
 	a, ok := c.have[repo]
 	c.mu.Unlock()
 	if ok && time.Now().Before(a.until) {
-		return a.tag
+		return a
 	}
 	// Not the caller's context: a page closed mid-read must not leave a failure kept for the next one.
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseWait)
 	defer cancel()
-	tag, err := s.Releases.LatestRelease(rctx, repo)
+	tag, at, err := s.Releases.LatestRelease(rctx, repo)
 	if err != nil {
 		s.log().Warn("deploy: reading a repository's latest release", "repo", repo, "err", err)
-		tag = ""
+		tag, at = "", time.Time{}
 	}
 	now := time.Now()
 	c.mu.Lock()
@@ -152,6 +163,7 @@ func (s *Service) latestOf(ctx context.Context, repo string) string {
 			delete(c.have, r)
 		}
 	}
-	c.have[repo] = releaseAnswer{tag: tag, until: now.Add(releaseTTL)}
-	return tag
+	a = releaseAnswer{tag: tag, at: at, until: now.Add(releaseTTL)}
+	c.have[repo] = a
+	return a
 }

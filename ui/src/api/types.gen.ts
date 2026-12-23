@@ -479,8 +479,15 @@ export interface DeployProjectTarget {
   projectId: string;
   server: DeployServer;
   target: DeployTarget;
+  /**
+   * The repository (owner/name) the image is published from; absent when the image's name is not exactly
+   * one of the project's repositories.
+   */
+  repo?: string;
   /** The tag of the repository's latest GitHub release; absent when it has none or it could not be read. */
   release?: string;
+  /** When that release was published. */
+  releasedAt?: string;
   /** The release is newer than the running version. */
   behind: boolean;
 }
