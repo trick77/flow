@@ -561,13 +561,14 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 			t.ContextLimit = &limit
 		}
 	}
-	if err := r.Store.RecordTurn(ctx, t); err != nil {
+	// The turn's row last: a reader that sees the turn without all its work and models would split its cost wrongly.
+	if err := r.turnWork(ctx, se, e, p); err != nil {
 		return err
 	}
 	if err := r.turnModels(ctx, se, e, t, p); err != nil {
 		return err
 	}
-	if err := r.turnWork(ctx, se, e, p); err != nil {
+	if err := r.Store.RecordTurn(ctx, t); err != nil {
 		return err
 	}
 	switch p.Outcome {
@@ -589,7 +590,7 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 // never dropped: the rows are unique per model, so the insert would silence a second entry without a trace. No row
 // when the event carries no breakdown: the ledger does not invent one from the turn's totals, which would bake a
 // guess into an insert-only table, and metering_turns already holds them. A failing insert is returned like any
-// other: the turn row is already there, and a re-read adds only the model rows still missing.
+// other: the turn row is not there yet, and a re-read adds the model rows still missing, then the turn's.
 func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t Turn, p *event.TurnEnded) error {
 	rows := make([]TurnModel, 0, len(p.Models))
 	at := map[string]int{}
@@ -626,21 +627,20 @@ func (r *Recorder) turnModels(ctx context.Context, se Session, e event.Event, t 
 }
 
 // turnWork records one row per entry of the turn's work, keyed by its place there: a skipped entry (no model) leaves
-// a gap, so a re-read gives every other entry the same key. A failing insert is returned, as in turnModels.
+// a gap, so a re-read gives every other entry the same key. A failing write leaves none of them.
 func (r *Recorder) turnWork(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
+	rows := make([]TurnWork, 0, len(p.Work))
 	for i, w := range p.Work {
 		if w.Model == "" {
 			continue
 		}
-		if err := r.Store.RecordTurnWork(ctx, TurnWork{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
+		rows = append(rows, TurnWork{ID: store.NewID(), SessionID: se.ID, ProjectID: se.ProjectID,
 			ParentSessionID: se.ParentID, Seq: e.Seq, Idx: int64(i), Turn: e.Turn, At: w.At, Model: w.Model,
 			ParentTool: w.ParentTool, InputTokens: w.InputTokens, OutputTokens: w.OutputTokens,
 			CacheReadTokens: w.CacheReadTokens, CacheWriteTokens: w.CacheWriteTokens,
-			CacheWrite1hTokens: w.CacheWrite1hTokens, UnseenMs: w.UnseenMs, EndedAt: e.TS}); err != nil {
-			return err
-		}
+			CacheWrite1hTokens: w.CacheWrite1hTokens, UnseenMs: w.UnseenMs, EndedAt: e.TS})
 	}
-	return nil
+	return r.Store.RecordTurnWork(ctx, rows...)
 }
 
 func firstOf(vals ...string) string {

@@ -1816,9 +1816,37 @@ describe("a turn's work", () => {
       expect(work?.length).toBeLessThanOrEqual(MAX_WORK);
       expect(sums(work)).toEqual(want);
       expect(work?.[0].at).toBe(at(0));
-      // The newest calls stay as they were.
-      expect(work?.at(-2)?.inputTokens).toBe(n - 1);
-      expect(work?.at(-1)?.inputTokens).toBe(n);
+    },
+  );
+
+  // Two models by turns: no entry has a neighbour of its own model.
+  it.each([
+    { n: 1200, models: ["opus"], most: 4 },
+    { n: MAX_CALLS * 3, models: ["opus"], most: 32 },
+    { n: MAX_CALLS * 3, models: ["opus", "sonnet"], most: 32 },
+  ])(
+    "$n calls on $models.length models merge evenly over the turn",
+    ({ n, models, most }) => {
+      const s = setup();
+      for (let i = 0; i < n; i++) {
+        s.clock.now = i;
+        const model = models[i % models.length];
+        s.send(
+          call(`msg_${i}`, { input_tokens: 1, output_tokens: 2 }, { model }),
+        );
+      }
+      const work = s.end() ?? [];
+      expect(work.length).toBeLessThanOrEqual(MAX_WORK);
+      expect(sums(work)).toEqual([n, 2 * n, 0, 0, 0]);
+      expect(Math.max(...work.map((e) => e.inputTokens))).toBeLessThanOrEqual(
+        most,
+      );
+      // A call a millisecond: no stretch of the turn is without an entry.
+      const times = [...work.map((e) => Date.parse(e.at)), n];
+      expect(times[0]).toBe(0);
+      const gaps = times.slice(1).map((t, i) => t - times[i]);
+      expect(Math.min(...gaps)).toBeGreaterThan(0);
+      expect(Math.max(...gaps)).toBeLessThanOrEqual(most * models.length);
     },
   );
 

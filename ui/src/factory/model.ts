@@ -771,8 +771,9 @@ function roleOf(s: UsageStarted): string | undefined {
 }
 
 // RoleCosts is the costs of a composition's roles, in their order, and what
-// no role covers (other): the agents a role's subagent started itself, a
-// call of another kind, a session that fits no role. specWriter is the spec
+// no role covers (other): the agents a role's subagent started itself (in a
+// measured turn their calls count to the top-level call's role), a call of
+// another kind, a session that fits no role. specWriter is the spec
 // sessions' own, without their reviewers (the Run's planning has both), with
 // the model the first of them runs on.
 export interface RoleCosts {
@@ -786,13 +787,19 @@ export interface RoleCosts {
 // sessions it ran in, the spec's reviewers too, the orchestrator's its own
 // turns less their subagents' shares. A call without a share (a
 // background one) leaves its cost in the orchestrator's, then an upper
-// bound. Undefined where the ledger knows nothing of a role.
+// bound. A foreground one in a measured turn (own) counts nowhere: it is a
+// nested agent, whose calls are in the top-level call's share. Undefined where
+// the ledger knows nothing of a role.
 export function roleCosts(
   usage: SessionUsage | undefined,
   roles: readonly CostRole[],
 ): RoleCosts {
   if (!usage) return { roles: roles.map(() => undefined) };
-  const calls = (usage.turns ?? []).flatMap((t) => t.subagents);
+  const calls = (usage.turns ?? []).flatMap((t) =>
+    t.subagents.filter(
+      (sa) => sa.costUsd !== undefined || t.own === undefined || sa.background,
+    ),
+  );
   // The role's index, -1: none. A plan reviewer's session counts on its role's
   // model only: the spec's may have run on others than this composition's. A
   // role listed once takes its other sessions whatever their model, as the
@@ -1263,9 +1270,9 @@ export function runModel(
       ),
     );
     if (cost !== undefined) line.cost = cost;
-    // Nobody else worked on it: the row names who did.
-    if (line.own && !line.model && line.runs.length === 0)
-      line.model = session.model;
+    // Its cost is the orchestrator's alone: the row names that model, not the
+    // step's (a review's, whose reviewer ran in the background).
+    if (line.own && line.runs.length === 0) line.model = session.model;
   }
 
   const total = totalMoney(usage);

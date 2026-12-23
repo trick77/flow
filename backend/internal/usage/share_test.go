@@ -399,6 +399,23 @@ func TestWorkShares(t *testing.T) {
 			want: []*float64{usd(0.75)},
 		},
 		{
+			name: "no model rows: an unseen entry's cost is unknown", turn: one,
+			work: []metering.TurnWork{call(opus, "", 100), unseen(opus, "skill", 5), call(opus, "", 300),
+				unseen(opus, "a", 5)},
+			subs: []metering.Subagent{sub},
+			own:  []*float64{usd(0.25), nil, usd(0.75)},
+			want: []*float64{nil},
+		},
+		{
+			name: "a lost turn's spend in the row stays unallocated", turn: one,
+			models:      []metering.TurnModel{row(opus, 40_000, usd(1))},
+			work:        []metering.TurnWork{call(opus, "", 100), call(opus, "a", 300)},
+			subs:        []metering.Subagent{sub},
+			own:         []*float64{usd(0.0025)},
+			want:        []*float64{usd(0.0075)},
+			unallocated: true,
+		},
+		{
 			name: "pots clamped to the turn's cost", turn: metering.Turn{CostUSD: usd(0.5)},
 			models: []metering.TurnModel{row(opus, 1, usd(0.4)), row(haiku, 1, usd(0.4))},
 			work:   []metering.TurnWork{call(opus, "", 100), call(haiku, "", 100)},
