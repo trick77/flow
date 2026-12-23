@@ -114,6 +114,37 @@ func TestGo_carriedToTheCourse(t *testing.T) {
 	}
 }
 
+// course.updated keeps the owner's go among the decisions once the turn that carried it ended, and after a restart.
+func TestDecisions_keptPastTheTurn(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	f := newFake()
+	r := startCfg(t, Config{Spec: shipSpec(), LogPath: path, Adapter: f})
+	if _, err := r.h.Command(sendGo(t, "m1", "merge it", &event.CourseGo{Through: event.CourseGoThroughMerge,
+		Repo: "trick77/toolkit"})); err != nil {
+		t.Fatal(err)
+	}
+	nextSend(t, f)
+	at := last(t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser).TS
+	check := func(when string, ds []event.CourseOwnerDecision) {
+		t.Helper()
+		if len(ds) != 1 || ds[0].Kind != event.CourseOwnerDecisionKindGo || !ds[0].At.Equal(at) ||
+			ds[0].Through != event.CourseGoThroughMerge || ds[0].Repo != "trick77/toolkit" {
+			t.Errorf("decisions %s: %+v", when, ds)
+		}
+	}
+	check("with the go in force", waitCourseGo(t, r, event.CourseGoThroughMerge).Decisions)
+	endTurn(f, event.TurnOutcomeCompleted)
+	r.waitKind(event.KindTurnEnded, 1)
+	check("after its turn", waitCourseGo(t, r, "").Decisions)
+
+	r.stop()
+	r = startCfg(t, Config{Spec: shipSpec(), LogPath: path, Adapter: newFake()})
+	r.h.mu.Lock()
+	got := r.h.course.Decisions()
+	r.h.mu.Unlock()
+	check("after a replay", got)
+}
+
 // The owner lets HEAD goHead go; the agent commits on and merges in the same turn. The guard reads git before the
 // merge and logs course.moved, before its verdict: the go ends there, not with the turn. A go sent for a HEAD git has
 // left already ends at once.

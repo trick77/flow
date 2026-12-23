@@ -398,3 +398,121 @@ func TestGo_twoRepositories(t *testing.T) {
 	l.bashIn("ma", "gh pr merge 1", "/w/s/a", event.ToolStatusOk)
 	wantNoGo(t, l)
 }
+
+// wantDecisions compares the decisions, live and as two fresh folds of the log give them.
+func wantDecisions(t *testing.T, l *log, want ...event.CourseOwnerDecision) {
+	t.Helper()
+	if got := l.f.Decisions(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("decisions %+v, want %+v", got, want)
+	}
+	for range 2 {
+		f := New()
+		f.Defaults = []string{"master"}
+		for _, e := range l.events {
+			f.Apply(e)
+		}
+		if got := f.Decisions(); !reflect.DeepEqual(got, want) {
+			t.Fatalf("decisions after a replay %+v, want %+v", got, want)
+		}
+	}
+}
+
+// goDecision is the decision of the ownerGo just logged: its message.user is the last event but one.
+func (l *log) goDecision(g *event.CourseGo) event.CourseOwnerDecision {
+	return event.CourseOwnerDecision{Kind: event.CourseOwnerDecisionKindGo, At: l.events[len(l.events)-2].TS,
+		Through: g.Through, Repo: g.Repo}
+}
+
+// A go stays among the decisions whatever ends it, until the next cycle.
+func TestDecisions_goStays(t *testing.T) {
+	merge := through(event.CourseGoThroughMerge)
+	t.Run("target done", func(t *testing.T) {
+		l := reviewedLog(t).ownerGo("m1", merge)
+		d := l.goDecision(merge)
+		wantDecisions(t, l, d)
+		l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
+		wantNoGo(t, l)
+		wantDecisions(t, l, d)
+	})
+	t.Run("turn ended", func(t *testing.T) {
+		l := reviewedLog(t).ownerGo("m1", merge)
+		d := l.goDecision(merge)
+		l.turnEnded()
+		wantNoGo(t, l)
+		wantDecisions(t, l, d)
+	})
+	t.Run("HEAD moved", func(t *testing.T) {
+		g := &event.CourseGo{Through: event.CourseGoThroughMerge, Repo: "o/r", Head: "c3"}
+		l := reviewedLog(t).ownerGo("m1", g)
+		d := l.goDecision(g)
+		l.commit("c4")
+		wantNoGo(t, l)
+		wantDecisions(t, l, d)
+	})
+	t.Run("two in order", func(t *testing.T) {
+		l := reviewedLog(t).ownerGo("m1", merge)
+		first := l.goDecision(merge)
+		release := through(event.CourseGoThroughRelease)
+		l.turnEnded().ownerGo("m2", release)
+		second := l.goDecision(release)
+		l.turnEnded().ownerGo("m3", nil) // a message without a go decides nothing
+		wantDecisions(t, l, first, second)
+	})
+	t.Run("new cycle", func(t *testing.T) {
+		l := reviewedLog(t).ownerGo("m1", merge)
+		l.proposed()
+		wantDecisions(t, l)
+	})
+}
+
+// A go for a head the log already left takes no force: it is no decision either.
+func TestDecisions_notAPassedHead(t *testing.T) {
+	l := reviewedLog(t).ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughMerge, Head: "c2"})
+	wantNoGo(t, l)
+	wantDecisions(t, l)
+}
+
+// An override names what the merge of its head lacked last; one of a head no merge was refused for names nothing.
+func TestDecisions_override(t *testing.T) {
+	review, gate := event.CourseStepIdCodeReview, event.CourseStepIdGate
+	l := reviewedLog(t)
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 5", Head: "c3", Repo: "o/r",
+		Missing: []event.CourseStepId{gate}})
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 5", Head: "c3", Repo: "o/r",
+		Missing: []event.CourseStepId{review, gate}})
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 6", Head: "d1", Repo: "o/s",
+		Missing: []event.CourseStepId{gate}})
+	// No merge: what it lacks is not what the merge lacked.
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: "git push --no-verify origin x", Head: "c3",
+		Repo: "o/r", Missing: []event.CourseStepId{gate}})
+	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
+	known := event.CourseOwnerDecision{Kind: event.CourseOwnerDecisionKindOverride, At: l.at, Repo: "o/r",
+		Missing: []event.CourseStepId{review, gate}}
+	wantDecisions(t, l, known)
+	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "e1"})
+	wantDecisions(t, l, known, event.CourseOwnerDecision{Kind: event.CourseOwnerDecisionKindOverride, At: l.at})
+	l.proposed()
+	wantDecisions(t, l)
+}
+
+func TestDecisions_bounded(t *testing.T) {
+	l := reviewedLog(t)
+	merge := through(event.CourseGoThroughMerge)
+	var want []event.CourseOwnerDecision
+	for range maxSpans + 1 {
+		l.ownerGo("m", merge)
+		want = append(want, l.goDecision(merge))
+		l.turnEnded()
+	}
+	wantDecisions(t, l, want[1:]...)
+}
+
+func TestDecisions_noneOnASpecCourse(t *testing.T) {
+	l := newLog(t)
+	l.f = NewSpec()
+	l.ownerGo("m1", through(event.CourseGoThroughMerge))
+	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
+	if got := l.f.Decisions(); got != nil {
+		t.Fatalf("decisions %+v", got)
+	}
+}

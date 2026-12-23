@@ -2,6 +2,7 @@ package course
 
 import (
 	"cmp"
+	"slices"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
@@ -131,7 +132,34 @@ func (f *Fold) goSet(g *event.CourseGo, at time.Time) {
 	f.goW.base = f.goSnap().steps
 	if h := f.goLogHead(); h != "" && f.goHeadMoved(h) {
 		f.goW = nil
+		return
 	}
+	f.decided(event.CourseOwnerDecision{Kind: event.CourseOwnerDecisionKindGo, At: at, Through: g.Through, Repo: g.Repo})
+}
+
+// refusal is a merge the guard refused: where, and what it lacked.
+type refusal struct {
+	repo    string
+	missing []event.CourseStepId
+}
+
+// decided keeps a decision of the owner's for the cycle, the oldest dropped beyond maxSpans.
+func (f *Fold) decided(d event.CourseOwnerDecision) {
+	if f.spec {
+		return
+	}
+	f.decisions = append(f.decisions, d)
+	if n := len(f.decisions) - maxSpans; n > 0 {
+		f.decisions = slices.Delete(f.decisions, 0, n)
+	}
+}
+
+// Decisions is the owner's gos and overrides in this cycle, oldest first (nil: none); a go stays when it ended.
+func (f *Fold) Decisions() []event.CourseOwnerDecision {
+	if len(f.decisions) == 0 {
+		return nil
+	}
+	return slices.Clone(f.decisions) // a Missing is the fold's own copy, never written after
 }
 
 // goRepo is the repository the go's head is for: its own, else the course's first.
