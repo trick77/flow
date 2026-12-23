@@ -126,6 +126,37 @@ describe("ScheduleDetailPage", () => {
     expect(onOpenSession).toHaveBeenCalledWith("sc");
   });
 
+  it("shows a project that changed nothing but left something open", async () => {
+    const blocked = target({
+      id: "ta",
+      status: "nothing",
+      leftOpen: true,
+      summary: "The bump was blocked.",
+      sessionId: "sa",
+      sessionArchived: true,
+    });
+    const idle = { status: "nothing", projectId: "pb" } as const;
+    routeFetch({
+      [RUNS]: runsOf([
+        run("r2", [
+          blocked,
+          target({ ...idle, id: "tb", projectName: "beta" }),
+        ]),
+        run("r1", [blocked], { slotAt: "2026-11-24T05:12:00Z" }),
+      ]),
+    });
+    renderPage([schedule({ projectIds: ["pa", "pb"] })]);
+    const several = await group("2026-11-25T05:12:00Z");
+    expect(several).toHaveTextContent(
+      "2 projects: 1 left open, 1 nothing to do",
+    );
+    expect(within(several).getByText(en.statusLeftOpen)).toBeInTheDocument();
+    expect(several).toHaveTextContent("The bump was blocked.");
+    const one = await group("2026-11-24T05:12:00Z");
+    expect(within(one).getByText(en.statusLeftOpen)).toBeInTheDocument();
+    expect(within(one).queryByText(en.statusNothing)).toBeNull();
+  });
+
   it("offers the deploy a run's open session left, and asks no server without one", async () => {
     const calls = routeFetch({
       [RUNS]: runsOf([

@@ -47,8 +47,8 @@ import "./schedules.css";
 // ScheduleDetailPage is one schedule's own page: what it is, its switch,
 // Edit and Run now, and its runs, newest first. The runs are read when the
 // page opens and again with every schedule.updated of this schedule (the
-// app's list then holds another object for it). Opening it marks the failed
-// runs that left no session as seen.
+// app's list then holds another object for it). Opening it marks the runs
+// that count on Schedules as seen.
 export function ScheduleDetailPage({
   scheduleId,
   schedules,
@@ -475,6 +475,7 @@ function RunGroup({
   const total = run.targets.length;
   const counts = [
     n.changed > 0 && t("countChanged", { n: formatNumber(n.changed) }),
+    n.leftOpen > 0 && t("countLeftOpen", { n: formatNumber(n.leftOpen) }),
     n.failed > 0 && t("countFailed", { n: formatNumber(n.failed) }),
     n.unreported > 0 && t("countUnreported", { n: formatNumber(n.unreported) }),
     n.running + n.needs > 0 &&
@@ -489,8 +490,10 @@ function RunGroup({
     projects: t("projects", { count: total, n: formatNumber(total) }),
     counts: counts.join(t("listSeparator")),
   });
-  const quiet = run.targets.filter((tg) => tg.status === "nothing");
-  const loud = run.targets.filter((tg) => tg.status !== "nothing");
+  const isQuiet = (tg: ScheduleRunTarget) =>
+    targetState(tg, live) === "nothing";
+  const quiet = run.targets.filter(isQuiet);
+  const loud = run.targets.filter((tg) => !isQuiet(tg));
   const quietNames = quiet.map(nameOf).join(t("listSeparator"));
   const allQuiet = loud.length === 0;
   return (

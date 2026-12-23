@@ -304,6 +304,14 @@ svg.i.sch-chev {
   display: flex;
   min-width: 0;
 }
+/* Three counts are wider than the column: a second line, not the sentence. */
+.sch-run .sch-pill {
+  height: auto;
+  min-height: 20px;
+  padding-block: 2px;
+  border-radius: 10px;
+  white-space: normal;
+}
 .sch-run .num {
   text-align: right;
 }
