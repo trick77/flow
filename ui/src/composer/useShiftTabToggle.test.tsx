@@ -60,4 +60,29 @@ describe("useShiftTabToggle", () => {
     expect(shiftTab()).toBe(true);
     expect(toggle).not.toHaveBeenCalled();
   });
+
+  it("does nothing in a view left for another, nor in one not shown whole", () => {
+    const toggle = vi.fn(() => true);
+    const { container } = render(<Harness toggle={toggle} />);
+    const view = container.querySelector(".view")!;
+    const states: [() => void, () => void][] = [
+      [
+        () => container.setAttribute("inert", ""),
+        () => container.removeAttribute("inert"),
+      ],
+      ...["staged", "filling"].map((name): [() => void, () => void] => [
+        () => view.classList.add(name),
+        () => view.classList.remove(name),
+      ]),
+    ];
+    for (const [on, off] of states) {
+      on();
+      expect(shiftTab()).toBe(true);
+      expect(toggle).not.toHaveBeenCalled();
+      off();
+      expect(shiftTab()).toBe(false);
+      expect(toggle).toHaveBeenCalledOnce();
+      toggle.mockClear();
+    }
+  });
 });

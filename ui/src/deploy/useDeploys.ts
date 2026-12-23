@@ -50,17 +50,36 @@ export function useDeploysReadState(projectId?: string): ReadState {
   return useReadState(targetReads, projectId ?? "");
 }
 
+// forgetTargets: a deploy starts, what was read before it no longer holds. A
+// view opened next waits for its own read rather than offer the deploy again.
+function forgetTargets(projectId: string): void {
+  targetReads.forget(projectId);
+  targetReads.forget("");
+}
+
+// openRuns is the runs remembered targets were in: they show as going, and
+// offer no deploy, until a read tells how they stand.
+function openRuns(list: DeployTargets | null): Record<string, DeployRunState> {
+  const runs: Record<string, DeployRunState> = {};
+  for (const t of list?.targets ?? [])
+    if (runOpen(t)) runs[deployKey(t)] = { phase: "running" };
+  return runs;
+}
+
 // afterRead is the runs once their targets were read: an ended one is seen, a
-// failed one whose service runs the release after all is over.
+// failed one whose service runs the release after all is over, so is one going
+// that nobody follows (openRuns).
 function afterRead(
   runs: Record<string, DeployRunState>,
   list: DeployTargets,
+  followed: ReadonlySet<string>,
 ): Record<string, DeployRunState> {
   const next = { ...runs };
   for (const t of list.targets) {
     const key = deployKey(t);
     const run = next[key];
-    if (
+    if (run?.phase === "running" && !followed.has(key)) delete next[key];
+    else if (
       (run?.phase === "done" && !run.seen) ||
       (run?.phase === "failed" && !t.behind && runsWell(t))
     )
@@ -84,30 +103,43 @@ export interface Deploys {
 // of one project or of all, starts a deploy on the owner's click and follows
 // it. A run found going (started before the page opened) is followed too. The
 // server keeps nothing of it: the deploy agent tells.
+// Remembered targets may be older than a deploy made elsewhere: a click on one
+// shows as going at once, but starts it only once this view's own read still
+// says the same.
 export function useDeploys(projectId?: string, enabled = true): Deploys {
   const listKey = projectId ?? "";
   const [listed, setListed] = useState<DeployTargets | null>(
     () => targetReads.get(listKey) ?? null,
   );
+  const [failed, setFailed] = useState(false);
+  const [runs, setRuns] = useState<Record<string, DeployRunState>>(() =>
+    openRuns(listed),
+  );
   // One read ahead may answer after the mount, before this view's own read.
   const read = useReadState(targetReads, listKey);
   if (listed === null && read === "answered") {
     const held = targetReads.get(listKey);
-    if (held) setListed(held);
+    if (held) {
+      setListed(held);
+      setRuns(openRuns(held));
+    }
   }
-  const [failed, setFailed] = useState(false);
-  const [runs, setRuns] = useState<Record<string, DeployRunState>>({});
   const [rev, setRev] = useState(0);
   const alive = useRef(false);
   // The targets with a run followed, so a second click or read adds none.
   const following = useRef(new Set<string>());
+  // The list this view has read itself, and the targets clicked before that.
+  const own = useRef<string | undefined>(undefined);
+  const asked = useRef(new Map<string, DeployProjectTarget>());
 
   useEffect(() => {
     alive.current = true;
     const held = following.current;
+    const waiting = asked.current;
     return () => {
       alive.current = false;
       held.clear();
+      waiting.clear();
     };
   }, []);
 
@@ -159,13 +191,11 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
     [end],
   );
 
-  const start = useCallback(
-    (t: DeployProjectTarget) => {
+  // send starts the deploy of a target already marked as followed.
+  const send = useCallback(
+    (t: DeployProjectTarget, version: string) => {
       const key = deployKey(t);
-      const version = t.release;
-      if (version === undefined || following.current.has(key)) return;
-      following.current.add(key);
-      put(key, { phase: "running", version });
+      forgetTargets(t.projectId);
       // One id for every try: the agent starts one run for it.
       const body = {
         serverId: t.server.id,
@@ -178,6 +208,8 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
         for (let n = 1; ; n++) {
           try {
             const run = await startDeploy(t.projectId, body);
+            // Read while the start was on its way: older than the run.
+            forgetTargets(t.projectId);
             if (alive.current) await follow(key, t.server.id, run.id, version);
             return;
           } catch (err) {
@@ -192,7 +224,25 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
         }
       })();
     },
-    [end, follow, put],
+    [end, follow],
+  );
+
+  const start = useCallback(
+    (t: DeployProjectTarget) => {
+      const key = deployKey(t);
+      const version = t.release;
+      if (version === undefined || following.current.has(key)) return;
+      following.current.add(key);
+      put(key, { phase: "running", version });
+      if (own.current === listKey) {
+        send(t, version);
+        return;
+      }
+      asked.current.set(key, t);
+      // The read it waits for failed: not another minute.
+      if (failed) setRev((n) => n + 1);
+    },
+    [put, send, listKey, failed],
   );
 
   const anyFailed = Object.values(runs).some((r) => r.phase === "failed");
@@ -218,7 +268,17 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
         // another project's right after a switch.
         const now = merged(targetReads.get(listKey), list);
         setListed(known() ? targetReads.put(listKey, now) : now);
-        setRuns((all) => afterRead(all, list));
+        own.current = listKey;
+        for (const [key, was] of asked.current) {
+          const t = list.targets.find((x) => deployKey(x) === key);
+          // One its server says nothing of is tried: the start tells why not.
+          if (!t || (t.behind && t.release === was.release && !runOpen(t)))
+            send(was, was.release!);
+          else following.current.delete(key);
+        }
+        asked.current.clear();
+        const followed = new Set(following.current);
+        setRuns((all) => afterRead(all, list, followed));
         for (const t of list.targets) {
           const key = deployKey(t);
           const last = t.target.lastDeploy;
@@ -229,10 +289,19 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
         }
         next();
       },
-      () => {
+      (err: unknown) => {
         if (!current) return;
         if (known()) targetReads.fail(listKey);
         setFailed(true);
+        for (const [key, t] of asked.current) {
+          following.current.delete(key);
+          put(key, {
+            phase: "failed",
+            version: t.release,
+            code: errorCode(err),
+          });
+        }
+        asked.current.clear();
         next();
       },
     );
@@ -241,7 +310,7 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [projectId, listKey, enabled, rev, anyFailed, follow, put]);
+  }, [projectId, listKey, enabled, rev, anyFailed, follow, put, send]);
 
   return useMemo(
     () => ({ listed, failed, runs, start }),

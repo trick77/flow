@@ -50,6 +50,36 @@ describe("lastRead", () => {
     expect(store.get("k")).toBe(0);
   });
 
+  it("counts a failed key as read again once a read starts", async () => {
+    const store = lastRead<number>();
+    const heard = vi.fn();
+    store.subscribe(heard);
+    store.fail("k");
+    store.ticket("k");
+    expect(store.state("k")).toBe("reading");
+    expect(heard).toHaveBeenCalledTimes(2);
+    store.fail("k");
+    const again = deferred<number>();
+    store.once("k", () => again.promise);
+    expect(store.state("k")).toBe("reading");
+    again.resolve(1);
+    await settled();
+    // An answer held stays while the next is read.
+    store.ticket("k");
+    expect(store.state("k")).toBe("answered");
+  });
+
+  it("forgets one key, the answers on their way too", () => {
+    const store = lastRead<number>();
+    store.put("a", 1);
+    store.put("b", 2);
+    const known = store.ticket("a");
+    store.forget("a");
+    expect(store.state("a")).toBe("reading");
+    expect(known()).toBe(false);
+    expect(store.get("b")).toBe(2);
+  });
+
   it("puts the least recently put out first", () => {
     const store = lastRead<number>({ max: 2 });
     store.put("a", 1);
@@ -150,6 +180,17 @@ describe("useReadState", () => {
     expect(result.current).toBe("reading");
     rerender({ id: undefined });
     expect(result.current).toBe("answered");
+  });
+
+  it("waits for its own read after one that failed before the mount", () => {
+    const store = lastRead<number>();
+    store.fail("k");
+    const { result } = renderHook(() => useReadState(store, "k"));
+    expect(result.current).toBe("reading");
+    act(() => void store.ticket("k"));
+    expect(result.current).toBe("reading");
+    act(() => store.fail("k"));
+    expect(result.current).toBe("failed");
   });
 
   it("does not render again for an equal answer", () => {

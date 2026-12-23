@@ -37,10 +37,12 @@ export function useComposerBox(): [
 // value (at mount too) and leaves it alone while `at` is undefined. Not on
 // touch devices, and not while a dialog, a menu or another field holds the
 // focus. The view's place is the timeline's to decide: the focus scrolls
-// nothing.
+// nothing. opener: what held the focus when the view was asked for; while it
+// is set, the focus moved to anything else since stays there.
 export function useComposerFocus(
   input: RefObject<HTMLTextAreaElement | null>,
   at: string | undefined,
+  opener?: RefObject<Element | null>,
 ): void {
   useEffect(() => {
     if (at === undefined) return;
@@ -53,9 +55,13 @@ export function useComposerFocus(
       return;
     const active = document.activeElement;
     if (active === box) return;
-    // A field of a view just hidden still counts as the active element: it
-    // holds nothing.
-    if (active?.closest(HOLDS) && !active.closest("[hidden]")) return;
+    // A field of a view just hidden or left still counts as the active
+    // element: it holds nothing.
+    if (active && !active.closest("[hidden], [inert]")) {
+      if (active.closest(HOLDS)) return;
+      const from = opener?.current;
+      if (from && active !== from && active !== document.body) return;
+    }
     box.focus({ preventScroll: true });
-  }, [input, at]);
+  }, [input, at, opener]);
 }

@@ -894,15 +894,19 @@ function MarkSeen(props: Parameters<typeof useMarkSeen>[0]) {
 // the way to the conversation; on the way back the switch keeps it.
 // Invisible, it takes none. It hears of the box itself (heardRef), which often
 // comes after the view: the view need not render again for it.
+// The box may show well after the owner asked for the view (shown, not yet
+// filled): a focus they moved meanwhile is theirs.
 function ComposerFocus({
   input,
   heardRef,
   shown,
+  filled,
   talking,
 }: {
   input: RefObject<HTMLTextAreaElement | null>;
   heardRef: RefObject<BoxRef | null>;
   shown: boolean;
+  filled: boolean;
   talking: boolean;
 }) {
   const [box, tell, boxed] = useComposerBox();
@@ -913,9 +917,17 @@ function ComposerFocus({
       heardRef.current = null;
     };
   }, [heardRef, tell, input]);
-  const at = !useContext(Staged) && shown && boxed;
-  useComposerFocus(box, at ? "shown" : undefined);
-  useComposerFocus(box, at && talking ? "talking" : undefined);
+  const at = !useContext(Staged) && shown && filled && boxed;
+  const opener = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (shown) opener.current = document.activeElement;
+  }, [shown]);
+  useComposerFocus(box, at ? "shown" : undefined, opener);
+  useComposerFocus(box, at && talking ? "talking" : undefined, opener);
+  // The view is there: from now on the owner's own switch asks.
+  useEffect(() => {
+    if (at) opener.current = null;
+  }, [at]);
   return null;
 }
 
@@ -1201,11 +1213,13 @@ function ChildView({
     show: setPanelOpen,
   });
   const detail = useDetailReadState(diffSession);
+  const [rested, setRested] = useState(false);
+  const onRested = useCallback(() => setRested(true), []);
   const filled = useFilled(
     {
       down,
       kind: "child",
-      log: { ended: shown.ended, previewing: false },
+      log: { ended: shown.ended || rested, previewing: false },
       detail,
     },
     onReady,
@@ -1289,6 +1303,7 @@ function ChildView({
                 turnOpen={turnOpen}
                 turnOrigin={gone ? undefined : shown.turnOrigin}
                 sandboxWarm={sandbox?.state === "warm"}
+                onRested={onRested}
                 readOnly
                 dock={
                   <FrozenBar
@@ -1767,7 +1782,12 @@ function MainView({
   const orchestrator = session.role === "orchestrator";
   // What the timeline shows now: the read-back, or the log's end before it.
   const present = previewing ? previewShown : shown;
-  const ready = present.ended || previewing;
+  // The log is read, as its stream says or by the timeline's own rule for one
+  // that does not (onRested).
+  const [rested, setRested] = useState(false);
+  const onRested = useCallback(() => setRested(true), []);
+  const read = shown.ended || rested;
+  const ready = read || previewing;
   const versions = useMemo(
     () => (spec ? planVersions(present.items, steered) : NO_VERSIONS),
     [spec, present.items, steered],
@@ -1779,9 +1799,10 @@ function MainView({
   // A spec session opens on its plan when there is one. The preview holds
   // only the log's end: that there is none takes the whole log. A
   // plan that comes while the owner talks leaves them there, the switch says
-  // it waits.
-  if (talks === undefined && (doc ? ready : present.ended))
-    setTalks(doc === undefined);
+  // it waits. A log that rests with nothing in it decides nothing: its plan
+  // may only be late.
+  const noDoc = shown.ended || (rested && shown.items.length > 0);
+  if (talks === undefined && (doc ? ready : noDoc)) setTalks(doc === undefined);
   const talking = spec
     ? doc === undefined || talks !== false
     : orchestrator && talks === true;
@@ -1797,8 +1818,8 @@ function MainView({
       // The start's echo is what a session just started has to show.
       down: down || echo !== undefined,
       kind: orchestrator ? "orchestrator" : spec ? "spec" : "standard",
-      log: { ended: shown.ended, previewing },
-      decided: talks !== undefined,
+      log: { ended: read, previewing },
+      decided: talks !== undefined || rested,
       usage: orchestrator ? usageState : undefined,
       deploys: deploysOn ? deploysState : undefined,
       detail: detailState,
@@ -2093,6 +2114,7 @@ function MainView({
         turnOpen={liveTurnOpen}
         turnOrigin={liveTurnOrigin}
         sandboxWarm={warm}
+        onRested={onRested}
         modes={catalog?.modes}
         modeCap={session.modeCap}
         pinAt={sent}
@@ -2149,13 +2171,14 @@ function MainView({
               : stream.lastSeq
           }
           unseen={session.unseen}
-          shown={!hidden}
+          shown={!hidden && filled}
           onSeen={onSeen}
         />
         <ComposerFocus
           input={composerInput}
           heardRef={boxHeard}
-          shown={!hidden && filled}
+          shown={!hidden}
+          filled={filled}
           talking={talking}
         />
         <div className="view-col">

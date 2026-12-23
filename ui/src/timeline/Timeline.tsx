@@ -337,34 +337,46 @@ const REVEAL_MAX_MS = 5000;
 // Without it, with a quiet gap in durable events (live text deltas do not
 // count): a short one once the summary's seq is reached, a longer one before.
 // A stream with no read-back (no summary seq, or an empty log) shows at once.
-// Once shown, it stays.
-function useReveal(folded: Folded): boolean {
+// Once shown, it stays. onRested is told, before that paint, when the timers
+// ended the read-back rather than the marker; for a timeline that showed at
+// once too, whose view may still wait for its log.
+function useReveal(folded: Folded, onRested?: () => void): boolean {
   const { caughtUp, readSeq, ended, reading } = folded;
   const [shown, setShown] = useState(
     ended || (caughtUp && (!folded.replay || readSeq === 0)),
   );
   // Set during render, not in an effect: no timer, no extra frame.
   if (ended && !shown) setShown(true);
+  const [rested, setRested] = useState(false);
+  const over = ended || rested;
   const hasItems = folded.items.length > 0;
+  const quiet = caughtUp && (hasItems || readSeq > 0);
   // No timer runs while frames are held back (reading): what stands is behind
   // the stream, and the hold has its own end.
   // Every new durable event restarts the gap.
   useEffect(() => {
-    if (shown || reading || (!caughtUp && !hasItems)) return;
-    const id = setTimeout(() => setShown(true), caughtUp ? QUIET_MS : STALL_MS);
+    if (over || reading || (!quiet && !hasItems)) return;
+    const id = setTimeout(() => setRested(true), quiet ? QUIET_MS : STALL_MS);
     return () => clearTimeout(id);
-  }, [shown, reading, caughtUp, hasItems, readSeq]);
+  }, [over, reading, quiet, hasItems, readSeq]);
   useEffect(() => {
-    if (shown || reading || hasItems) return;
-    const id = setTimeout(() => setShown(true), EMPTY_MS);
+    if (over || reading || hasItems) return;
+    const id = setTimeout(() => setRested(true), EMPTY_MS);
     return () => clearTimeout(id);
-  }, [shown, reading, hasItems]);
+  }, [over, reading, hasItems]);
   useEffect(() => {
-    if (shown || reading) return;
-    const id = setTimeout(() => setShown(true), REVEAL_MAX_MS);
+    if (over || reading) return;
+    const id = setTimeout(() => setRested(true), REVEAL_MAX_MS);
     return () => clearTimeout(id);
-  }, [shown, reading]);
-  return shown || ended;
+  }, [over, reading]);
+  const told = useRef(onRested);
+  useLayoutEffect(() => {
+    told.current = onRested;
+  });
+  useLayoutEffect(() => {
+    if (rested) told.current?.();
+  }, [rested]);
+  return shown || over;
 }
 
 // useFollow keeps the view at the bottom while the owner is there and leaves
@@ -763,10 +775,14 @@ export function Timeline({
   plain = false,
   cardSlot,
   afterSlot,
+  onRested,
   ...ctx
 }: {
   sessionId: string;
   folded: Folded;
+  // The log came to rest without its stream saying that it is read
+  // (useReveal): what the timeline has is what there is.
+  onRested?: () => void;
   // The end of a long log, folded on its own (useLogPreview): shown at the
   // bottom while the read-back is short of it. Its waiting cards answer; the
   // rest is only looked at (no stops).
@@ -828,7 +844,7 @@ export function Timeline({
     untouchedSinceRest,
     handlers,
   } = useFollow(dock != null, waitingRef, evaluateRef);
-  const shown = useReveal(folded);
+  const shown = useReveal(folded, onRested);
   // The owner's own folding of step markers, by key.
   const [opened, setOpened] = useState<Partial<Record<string, boolean>>>({});
   // The preview shows until the read-back holds all of it (useLogPreview

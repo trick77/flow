@@ -1,5 +1,5 @@
-import { render } from "@testing-library/react";
-import { useRef, type ReactNode } from "react";
+import { render, screen } from "@testing-library/react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { useComposerBox, useComposerFocus } from "./useComposerFocus";
 
@@ -71,6 +71,41 @@ describe("useComposerFocus", () => {
     // The browser has not moved the focus off the hidden field yet.
     rerender(tree("shown", true));
     expect(box()).toHaveFocus();
+  });
+
+  it("comes late to an opener's view: only from it or from nothing", () => {
+    function Late({ at }: { at?: string }) {
+      const input = useRef<HTMLTextAreaElement>(null);
+      const opener = useRef<Element | null>(null);
+      useLayoutEffect(() => {
+        opener.current = document.activeElement;
+      }, []);
+      useComposerFocus(input, at, opener);
+      return <textarea ref={input} aria-label="box" />;
+    }
+    const button = (name: string) => screen.getByRole("button", { name });
+    render(
+      <>
+        <button type="button">Row</button>
+        <button type="button">Other</button>
+      </>,
+    );
+    const open = (from: () => void, then: () => void) => {
+      from();
+      const { rerender, unmount } = render(<Late />);
+      then();
+      rerender(<Late at="shown" />);
+      const at = document.activeElement;
+      const taken = at === box();
+      unmount();
+      return taken;
+    };
+    const row = () => button("Row").focus();
+    const nothing = () => (document.activeElement as HTMLElement).blur();
+    expect(open(row, () => {})).toBe(true);
+    expect(open(row, nothing)).toBe(true);
+    expect(open(row, () => button("Other").focus())).toBe(false);
+    expect(button("Other")).toHaveFocus();
   });
 
   it("does not focus on a touch device", () => {

@@ -5,6 +5,11 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 const POPUP =
   '[aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"]';
 
+// A view whose composer the owner cannot use: under a page, left for one on
+// the stage, or that one until it shows whole (App.tsx, SessionView.tsx).
+// While one gives way to the other both listen.
+const UNSEEN = "[hidden], [inert], .staged, .filling";
+
 // useShiftTabToggle lets Shift+Tab switch a composer's setting (a session's
 // mode, a new session's kind: spec or build) with the focus on nothing,
 // as after a click into the timeline. A focused control keeps the key for
@@ -38,7 +43,7 @@ export function useShiftTabToggle(
       const active = document.activeElement;
       if (active && active !== document.body) return;
       const view = root.current?.closest<HTMLElement>(".view");
-      if (!view || view.closest("[hidden]")) return;
+      if (!view || view.closest(UNSEEN)) return;
       if (document.querySelector(POPUP)) return;
       // Held after a switch: neither flip again nor move the focus.
       if (e.repeat) e.preventDefault();

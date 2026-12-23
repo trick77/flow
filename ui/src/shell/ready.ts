@@ -13,7 +13,8 @@ export interface ReadyInput {
   down: boolean;
   kind: "standard" | "orchestrator" | "spec" | "child";
   log: {
-    // The whole log is read back, or the start's echo stands in for it.
+    // The whole log is read back, or came to rest without its stream saying
+    // so (Timeline's onRested), or the start's echo stands in for it.
     ended: boolean;
     // The preview of a long log's end shows.
     previewing: boolean;

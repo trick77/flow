@@ -2231,6 +2231,18 @@ describe("Sidebar: what opens a session is heard of", () => {
     expect(on.onWarm).toHaveBeenCalledTimes(1);
   });
 
+  it.each(places)(
+    "tells that %s was left when its press became a scroll",
+    (_, find, id, over) => {
+      const on = warmer();
+      renderSidebar({ sessions: withKid, selectedId: "kid", ...on, ...over });
+      fireEvent.pointerDown(find());
+      expect(on.onWarmCancel).not.toHaveBeenCalled();
+      fireEvent.pointerCancel(find());
+      expect(told(on.onWarmCancel)).toEqual([id]);
+    },
+  );
+
   it("tells of a row the keyboard came to, not of a focus given back", () => {
     const on = warmer();
     renderSidebar({ selectedId: "seen", ...on });

@@ -1073,8 +1073,17 @@ describe("App: a session on the stage", () => {
     expect(streams("b")).toHaveLength(0);
     await wait(1);
     expect(streams("b")).toHaveLength(1);
-    finish("b");
+    fireEvent.mouseLeave(row(/Beta/));
     expect(streams("b")[0].closed).toBe(true);
+    fireEvent.mouseEnter(row(/Beta/));
+    await wait(60);
+    act(() => {
+      const es = streams("b")[1];
+      es.open();
+      es.emit("flow", mk("session.status", { status: "done" }, { seq: 1 }));
+      es.caughtUp(1);
+    });
+    expect(streams("b")[1].closed).toBe(true);
     const removed = (sessionId: string) =>
       act(() =>
         FakeEventSource.forUrl("/api/events")[0].emit("app", {

@@ -456,6 +456,13 @@
 .session-view:is(.staged, .filling) :is(.ck, .box svg.i) {
   visibility: hidden !important;
 }
+/* The Flow chat stays open over a switch of session: the owner reads or
+   writes in it, whatever fills beneath. Its boxes' ticks go against the rule
+   above. */
+.session-view.filling:not(.staged) .fc-pop,
+.session-view.filling:not(.staged) .fc-pop .box svg.i {
+  visibility: visible !important;
+}
 
 /* The factory view fills the centre below the header: its page scrolls, its
    docked composer stays at the foot. */

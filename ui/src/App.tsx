@@ -583,7 +583,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const onWarm = useCallback(
     (s: SessionSummary) => {
       if (s.id !== center.sessionId && s.id !== staged)
-        warmView(s, { EventSource });
+        warmView(s, { EventSource, hovered: true });
     },
     [center.sessionId, staged, EventSource],
   );

@@ -1,5 +1,6 @@
 import {
   act,
+  cleanup,
   fireEvent,
   render,
   renderHook,
@@ -362,6 +363,103 @@ describe("useDeploys' last targets", () => {
     expect(result.current).toEqual({ listed: null, read: "failed" });
     await pass(REREAD_MS);
     expect(result.current.read).toBe("answered");
+  });
+
+  // reopen shows the page over targets read ahead; its own read is answered
+  // by the test.
+  async function reopen(held: DeployProjectTarget) {
+    const calls = routeFetch({ [LIST]: listed(held) });
+    warmDeploys("p1");
+    await pass(0);
+    vi.unstubAllGlobals();
+    let resolve!: (r: Response) => void;
+    const own = new Promise<Response>((r) => (resolve = r));
+    const posts = routeFetch({
+      [START]: json(202, { id: "r1", state: "queued", ended: false }),
+      [RUN]: going(),
+    });
+    const routed = fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.includes("targets") ? own : routed(url, init),
+    );
+    expect(calls).toHaveLength(1);
+    render(<Page />);
+    const answerWith = async (r: Response) => {
+      resolve(r);
+      await pass(0);
+    };
+    return {
+      answerWith,
+      answer: (...targets: DeployProjectTarget[]) =>
+        answerWith(new Response(JSON.stringify({ targets, failed: [] }))),
+      starts: () => posts.filter((c) => c.method === "POST"),
+    };
+  }
+  const openRun = () =>
+    target({}, { lastDeploy: { id: "r1", state: "pulling" } as never });
+
+  it("start a deploy only once the view's own read says the same", async () => {
+    const { answer, starts } = await reopen(target());
+    fireEvent.click(screen.getByRole("button", { name: "Deploy 0.3.92" }));
+    await pass(0);
+    expect(line()).toHaveTextContent("Deploying 0.3.92");
+    expect(starts()).toHaveLength(0);
+    await answer(target());
+    expect(starts()).toHaveLength(1);
+    expect(line()).toHaveTextContent("Deploying 0.3.92");
+  });
+
+  it("start none that ran or runs since", async () => {
+    for (const [now, says] of [
+      [upToDate(), "Running 0.3.92"],
+      [openRun(), en.deployingAny],
+      [target({ release: "v0.3.93" }), "Released 0.3.93, not deployed"],
+    ] as const) {
+      const { answer, starts } = await reopen(target());
+      fireEvent.click(screen.getByRole("button"));
+      await answer(now);
+      expect(line()).toHaveTextContent(says);
+      expect(starts()).toHaveLength(0);
+      cleanup();
+      clearReads();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("say so when the read a click waited for fails", async () => {
+    const { answerWith, starts } = await reopen(target());
+    fireEvent.click(screen.getByRole("button"));
+    await answerWith(new Response("", { status: 502 }));
+    expect(line()).toHaveTextContent(en.notStarted);
+    expect(screen.getByRole("button", { name: en.again })).toBeEnabled();
+    expect(starts()).toHaveLength(0);
+  });
+
+  it("show a run they were in as going, until a read tells it is over", async () => {
+    const { answer } = await reopen(openRun());
+    expect(line()).toHaveTextContent(en.deployingAny);
+    expect(screen.queryByRole("button")).toBeNull();
+    await answer(upToDate());
+    expect(line()).toHaveTextContent("Running 0.3.92");
+  });
+
+  it("are forgotten once a deploy starts, those of all projects too", async () => {
+    const { of } = await show({
+      [LIST]: listed(target()),
+      [START]: json(202, { id: "r1", state: "queued", ended: false }),
+      [RUN]: going(),
+    });
+    warmDeploys();
+    await pass(0);
+    fireEvent.click(screen.getByRole("button"));
+    await pass(0);
+    expect(of("POST")).toHaveLength(1);
+    cleanup();
+    for (const id of ["p1", undefined]) {
+      const next = mount(id);
+      expect(next.seen[0]).toBeNull();
+      expect(next.result.current.read).toBe("reading");
+    }
   });
 
   it("are not kept from a read sent before the store was cleared", async () => {
