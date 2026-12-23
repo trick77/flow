@@ -2,12 +2,6 @@
    half are the factory view's (.factory); everything here is scoped under
    .spec-view. */
 
-.spec-view .page-in {
-  max-width: 1020px;
-}
-.spec-view .factory-dock:not(.talk) .dock-in {
-  max-width: 1020px;
-}
 .spec-view .spec-doc {
   max-width: 720px;
   padding-bottom: 24px;
@@ -71,7 +65,6 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0 14px 12px;
   color: var(--color-muted);
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
@@ -84,7 +77,7 @@
 
 /* The plan check, a block per reviewer. */
 .spec-view .rv {
-  padding: 8px 14px;
+  padding: 10px 0;
   border-top: 1px solid var(--color-border);
   font-size: 0.8125rem;
 }
@@ -150,10 +143,11 @@
 .spec-view .next-bar {
   max-height: 55vh;
   margin-bottom: 10px;
+  padding: 4px 18px 18px;
   overflow-y: auto;
   border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-card);
+  border-radius: 14px;
+  background: var(--color-raised);
 }
 .spec-view .next-bar-h {
   display: flex;
@@ -184,4 +178,24 @@
 }
 .spec-view .next-bar .btn {
   min-height: 44px;
+}
+
+/* Approve first, in full; what else can be said below it. */
+.spec-view .card-do .wl-acts .btn,
+.spec-view .next-bar .wl-acts .btn {
+  flex: 1 1 100%;
+  justify-content: center;
+  height: 38px;
+  border-radius: 9px;
+}
+.spec-view .next-bar > :is(.factory-next-slot, .next-bar-h) {
+  padding-inline: 0;
+  padding-bottom: 0;
+}
+.spec-view .next-bar.card-you {
+  border-color: var(--color-sun-line);
+}
+.spec-view .next-bar .factory-next-slot .wl {
+  margin-inline: 0;
+  padding-inline: 0;
 }

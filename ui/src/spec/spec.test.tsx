@@ -415,6 +415,27 @@ describe("the Next card", () => {
     expect(screen.getByText(/reply to go on/)).toBeVisible();
   });
 
+  it("is framed only while there is something to do, Approve its first button", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: false,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    const { now } = mount(spec(), log);
+    await screen.findByRole("button", { name: "Approve" });
+    const card = document.querySelector<HTMLElement>(".card-do.card-you")!;
+    expect(within(card).getAllByRole("button")[0]).toHaveTextContent("Approve");
+    now({ status: "working", course: { steps: [step("plan", "running")] } });
+    act(() =>
+      FakeEventSource.instances[0].emit(
+        "flow",
+        answered(4, "p1", "Name the store."),
+      ),
+    );
+    expect(await screen.findByText("Nothing for you to do")).toBeVisible();
+    expect(document.querySelector(".card-do")).toBeNull();
+  });
+
   it("names a question beside the check that can run again", async () => {
     const stale = waiting(2);
     stale.steps[1] = step("plan_check", "stale", { at: AT, read: 1, count: 1 });
