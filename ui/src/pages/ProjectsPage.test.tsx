@@ -9,6 +9,7 @@ import {
 
 import type {
   AgentCatalog,
+  DeployTargets,
   EgressRule,
   FlakyTest,
   McpServer,
@@ -19,6 +20,7 @@ import type {
 import { resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
+import { deployTarget } from "../test/deploys";
 import type { Answer } from "../sidebar/useSessions";
 import { ProjectsPage } from "./ProjectsPage";
 
@@ -83,6 +85,9 @@ let flakyTests: FlakyTest[] = [];
 // mcpServers is the page's central MCP server list; afterEach empties it.
 let mcpServers: McpServer[] = [];
 
+// deploys is what runs on the deploy servers; afterEach empties it.
+let deploys: DeployTargets = { targets: [], failed: [] };
+
 // serve answers the agent catalog, the network rules (the delete dialog's
 // line), the flaky tests and the MCP servers, then each other call with the next queued
 // response, or holds it open until the test answers it when hold is given.
@@ -104,6 +109,9 @@ function serve(
       }
       if (method === "GET" && String(input).endsWith("/flaky-tests")) {
         return json(200, flakyTests);
+      }
+      if (method === "GET" && String(input) === "/api/deploy/targets") {
+        return json(200, deploys);
       }
       if (method === "GET" && String(input) === "/api/mcp/servers") {
         return json(200, { servers: mcpServers });
@@ -166,6 +174,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   flakyTests = [];
   mcpServers = [];
+  deploys = { targets: [], failed: [] };
   act(() => resetNotices());
 });
 
@@ -215,6 +224,30 @@ describe("ProjectsPage", () => {
     expect(
       within(apps).queryByRole("list", { name: "Flaky tests of apps" }),
     ).toBeNull();
+  });
+
+  it("shows what of a project runs and deploys what is released", async () => {
+    deploys = {
+      targets: [deployTarget(), deployTarget({ projectId: "p2" })],
+      failed: [],
+    };
+    const calls = serve([
+      json(202, { id: "r1", state: "queued", ended: false }),
+    ]);
+    renderPage([project(), project({ id: "p3", name: "quiet" })]);
+    const card = within(screen.getByRole("article", { name: "apps" }));
+    expect(await card.findByText("Running 0.3.91")).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("article", { name: "quiet" })).getByText(
+        resources.en.deploy.none,
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(card.getByRole("button", { name: "Deploy 0.3.92" }));
+    expect(await card.findByText("Deploying 0.3.92")).toBeInTheDocument();
+    expect(calls[0]).toMatchObject({
+      method: "POST",
+      url: "/api/projects/p1/deploy",
+    });
   });
 
   it("says when a project has no flaky tests", async () => {

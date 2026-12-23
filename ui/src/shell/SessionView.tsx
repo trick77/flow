@@ -95,6 +95,7 @@ import {
   type UserItem,
 } from "../timeline/fold";
 import { OpenDiff } from "../timeline/OpenDiff";
+import { deployKey, DeployLines, releasedBy, useDeploys } from "../deploy";
 import { PlanCard } from "../timeline/PlanCard";
 import { SpecPlans, type SpecPlansView } from "../timeline/SpecPlans";
 import { OpenSession } from "../timeline/SessionLink";
@@ -1492,6 +1493,12 @@ function MainView({
   );
   const course = steered;
   const sessionId = session.id;
+  // A release of the session's that does not run yet: the owner deploys it
+  // here, no agent in it. A ship course (a standard session's) has it too.
+  const released =
+    session.course?.release !== undefined ||
+    session.course?.releases !== undefined;
+  const deploys = useDeploys(session.projectId, released && !hidden);
   // The wait line's messages: shown at once, as the composer's are.
   const say = useSay(sessionId, steered, !running, (e, outcome) => {
     setSent((n) => n + 1);
@@ -1523,13 +1530,32 @@ function MainView({
   // cards that wait, right above the composer. A frozen spec asks nothing:
   // courseNow is undefined there, and the asks that do not read it (a stale
   // check's further pass) would send a message the server refuses.
-  const wait =
+  const asked =
     course && !frozen
       ? waitOf(course, courseNow, plan, {
           idle: !running && !sending,
           sending,
         })
       : undefined;
+  const targets = deploys.listed?.targets ?? [];
+  const followed = targets.filter((d) => deploys.runs[deployKey(d)]);
+  const resting = !running && !sending && !busy;
+  const owed = targets.filter(
+    (d) => followed.includes(d) || (resting && releasedBy(session.course, d)),
+  );
+  const deployLine =
+    owed.length > 0 ? (
+      <DeployLines key="deploy" targets={owed} deploys={deploys} framed />
+    ) : undefined;
+  // The line above deploys itself: the wait that would ask the agent goes.
+  // An offer goes, too, once the targets run what is released.
+  const settled =
+    asked?.kind === "deploy" &&
+    (owed.length > 0 ||
+      (asked.offer === true &&
+        targets.length > 0 &&
+        targets.every((d) => d.release !== undefined && !d.behind)));
+  const wait = settled ? undefined : asked;
   // The open plan the wait line decides: its card then shows no buttons.
   // Not while the preview shows: the timeline holds its after slot back.
   const planBelow =
@@ -1647,6 +1673,7 @@ function MainView({
     if (sandboxNotice && !talking) nodes.push(sandboxNotice);
     if (
       waitLine ||
+      deployLine ||
       refusal ||
       choose ||
       (!down && started.some((s) => sectionOf(s) === "needs"))
@@ -1825,6 +1852,7 @@ function MainView({
   const afterSlot = (
     <>
       {waitLine}
+      {deployLine}
       {orchestrator && refusal}
       {choose}
       {childRequests}
@@ -1832,12 +1860,12 @@ function MainView({
   );
   // The orchestrator's word has a place for the cards that wait there. A plan the wait line decides stands
   // in Next.
-  const asked =
+  const cardsAsked =
     orchestrator &&
     waitingItems(present.status, present.items).some(
       (i) => i.type !== "plan" || !planBelow,
     );
-  const factoryCards = asked ? (
+  const factoryCards = cardsAsked ? (
     <div className="moved" ref={setCardSlot} />
   ) : undefined;
   const conversation = (

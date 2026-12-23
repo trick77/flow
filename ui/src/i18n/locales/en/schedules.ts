@@ -27,6 +27,8 @@ export const schedules = {
   modelMode: "{{model}}, {{mode}}",
   // What a run's project ended as; the last three while it is open.
   statusChanged: "Changed",
+  // Changed, with a release its project does not run yet.
+  statusReleased: "Released, not deployed",
   statusNothing: "Nothing to do",
   statusUnreported: "No report",
   statusFailed: "Failed",

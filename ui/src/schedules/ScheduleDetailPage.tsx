@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { acknowledgeSchedule, errorCode, listScheduleRuns } from "../api";
@@ -13,6 +13,13 @@ import {
   type ScheduleRunTarget,
   type SessionSummary,
 } from "../api/types.gen";
+import {
+  deployKey,
+  DeployLines,
+  releasedBy,
+  useDeploys,
+  type Deploys,
+} from "../deploy";
 import { formatClock, formatNumber, formatUsd } from "../i18n/format";
 import { Page } from "../pages/Page";
 import { Icon } from "../shell/Icon";
@@ -22,6 +29,7 @@ import {
   Joined,
   LoadFailed,
   ProjectBadges,
+  ReleasedPill,
   RunPill,
   TargetPill,
   targetState,
@@ -128,6 +136,16 @@ function Detail({
   const [runs, setRuns] = useState<ScheduleRun[] | null>(null);
   const [runsError, setRunsError] = useState<ErrorCode | null>(null);
 
+  // Only a session still open tells what it released; the servers are asked
+  // when one did.
+  const released = runs?.some((r) =>
+    r.targets.some((tg) => {
+      const c = tg.sessionId ? live(tg.sessionId)?.course : undefined;
+      return c?.release !== undefined || c?.releases !== undefined;
+    }),
+  );
+  const deploys = useDeploys(undefined, released === true);
+
   useEffect(() => {
     // A reload keeps the runs shown until its answer; only the newest
     // answer counts.
@@ -220,6 +238,7 @@ function Detail({
             run={run}
             projects={projects}
             live={live}
+            deploys={deploys}
             onOpenSession={onOpenSession}
           />
         ))}
@@ -286,11 +305,13 @@ function RunGroup({
   run,
   projects,
   live,
+  deploys,
   onOpenSession,
 }: {
   run: ScheduleRun;
   projects: readonly Project[];
   live: LiveSession;
+  deploys: Deploys;
   onOpenSession: (sessionId: string) => void;
 }) {
   const { t } = useTranslation("schedules");
@@ -344,6 +365,34 @@ function RunGroup({
       ? t("projectGone", { name: tg.projectName })
       : (projects.find((p) => p.id === tg.projectId)?.name ?? tg.projectName);
 
+  // The deploy targets a run's session released for and that do not run it
+  // yet, or that the owner deploys from here.
+  const owedOf = (tg: ScheduleRunTarget) => {
+    const course = tg.sessionId ? live(tg.sessionId)?.course : undefined;
+    if (tg.status !== "changed" || !course) return [];
+    return (deploys.listed?.targets ?? []).filter(
+      (d) =>
+        d.projectId === tg.projectId &&
+        (releasedBy(course, d) || deploys.runs[deployKey(d)] !== undefined),
+    );
+  };
+  const pillOf = (tg: ScheduleRunTarget, state: TargetState) =>
+    owedOf(tg).some((d) => d.behind) ? (
+      <ReleasedPill />
+    ) : (
+      <TargetPill state={state} />
+    );
+  const linesOf = (tg: ScheduleRunTarget) => {
+    const owed = owedOf(tg);
+    return (
+      owed.length > 0 && (
+        <div className="sch-deploy">
+          <DeployLines targets={owed} deploys={deploys} framed />
+        </div>
+      )
+    );
+  };
+
   if (run.targets.length === 1) {
     const tg = run.targets[0];
     const state = targetState(tg, live);
@@ -356,9 +405,7 @@ function RunGroup({
       >
         <div className="sch-run">
           {at}
-          <span className="pl">
-            <TargetPill state={state} />
-          </span>
+          <span className="pl">{pillOf(tg, state)}</span>
           <span
             className={state === "nothing" ? "sum quiet" : "sum"}
             title={text}
@@ -369,6 +416,7 @@ function RunGroup({
           <span className="num">{usd(tg.costUsd)}</span>
           <span className="lnk">{where(tg, nameOf(tg))}</span>
         </div>
+        {linesOf(tg)}
       </div>
     );
   }
@@ -429,21 +477,22 @@ function RunGroup({
         const text = textOf(tg, state);
         const project = projects.find((p) => p.id === tg.projectId);
         return (
-          <div className="sch-run sub" key={tg.id}>
-            <span className="at">
-              <ProjectBadge project={project} name={tg.projectName} />
-              <span className="nm">{nameOf(tg)}</span>
-            </span>
-            <span className="pl">
-              <TargetPill state={state} />
-            </span>
-            <span className="sum" title={text}>
-              {text}
-            </span>
-            <span className="num">{took(tg)}</span>
-            <span className="num">{usd(tg.costUsd)}</span>
-            <span className="lnk">{where(tg, nameOf(tg))}</span>
-          </div>
+          <Fragment key={tg.id}>
+            <div className="sch-run sub">
+              <span className="at">
+                <ProjectBadge project={project} name={tg.projectName} />
+                <span className="nm">{nameOf(tg)}</span>
+              </span>
+              <span className="pl">{pillOf(tg, state)}</span>
+              <span className="sum" title={text}>
+                {text}
+              </span>
+              <span className="num">{took(tg)}</span>
+              <span className="num">{usd(tg.costUsd)}</span>
+              <span className="lnk">{where(tg, nameOf(tg))}</span>
+            </div>
+            {linesOf(tg)}
+          </Fragment>
         );
       })}
       {quiet.length > 0 && !allQuiet && (

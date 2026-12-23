@@ -16,6 +16,7 @@ import type {
 import { resetCatalog } from "../composer/catalog";
 import { formatDateTime } from "../i18n/format";
 import { resources } from "../i18n/resources";
+import { deployTarget } from "../test/deploys";
 import { json, routeFetch } from "../test/routeFetch";
 import {
   catalog,
@@ -59,6 +60,7 @@ function renderPage(schedules: Schedule[], sessions: SessionSummary[] = []) {
   const view = render(page(schedules));
   return {
     ...handlers,
+    unmount: view.unmount,
     rerender: (next: Schedule[]) => view.rerender(page(next)),
   };
 }
@@ -121,6 +123,35 @@ describe("ScheduleDetailPage", () => {
       within(g).getByRole("button", { name: "Open the session in gamma" }),
     );
     expect(onOpenSession).toHaveBeenCalledWith("sc");
+  });
+
+  it("offers the deploy a run's open session left, and asks no server without one", async () => {
+    const calls = routeFetch({
+      [RUNS]: runsOf([
+        run("r1", [target({ sessionId: "sa", summary: "Released 0.3.92." })]),
+      ]),
+      "GET /api/deploy/targets": json(200, {
+        targets: [deployTarget({ projectId: "pa" })],
+        failed: [],
+      }),
+    });
+    const at = "2026-11-25T05:13:00Z";
+    const { unmount } = renderPage(
+      [schedule()],
+      [session({ id: "sa", course: { steps: [], release: { at } } })],
+    );
+    expect(await screen.findByText(en.statusReleased)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Deploy 0.3.92" }),
+    ).toBeInTheDocument();
+    unmount();
+    const before = calls.length;
+    renderPage([schedule()], [session({ id: "sa" })]);
+    expect(await screen.findByText(en.statusChanged)).toBeInTheDocument();
+    expect(screen.queryByText(en.statusReleased)).toBeNull();
+    expect(calls.slice(before).map((c) => c.url)).toEqual([
+      "/api/schedules/sc1/runs",
+    ]);
   });
 
   it("reads the runs again when this schedule changes", async () => {
