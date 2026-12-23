@@ -69,6 +69,9 @@ func startCfg(t *testing.T, cfg Config) *rig {
 	if cfg.Root == "" {
 		cfg.Root = t.TempDir()
 	}
+	if cfg.StopWait == 0 {
+		cfg.StopWait = time.Millisecond // the fake adapter reports no end by itself
+	}
 	h, err := New(cfg)
 	if err != nil {
 		t.Fatal(err)

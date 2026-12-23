@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
@@ -18,7 +19,7 @@ import (
 func newHost(t *testing.T, a Adapter) *Host {
 	t.Helper()
 	h, err := New(Config{Spec: spec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: a, Version: "test",
-		Log: slog.New(slog.DiscardHandler)})
+		Log: slog.New(slog.DiscardHandler), StopWait: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

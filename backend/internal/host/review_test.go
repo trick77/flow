@@ -23,6 +23,7 @@ func TestShutdown_endsTheTurnAsInterrupted(t *testing.T) {
 	if _, err := r.h.Command(cmd(t, "sd1", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
 		t.Fatal(err)
 	}
+	waittest.Done(t, "the host stopped", r.h.Stopped())
 	ended := last(t, r.events(), event.KindTurnEnded)
 	var te event.TurnEnded
 	_ = json.Unmarshal(ended.Data, &te)

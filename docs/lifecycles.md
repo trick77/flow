@@ -35,7 +35,7 @@ background stop does not cancel (`noStop`). Bounded
 at 24 h without activity, so a count never brought back to 0 pins no host for ever. The count dropping to 0 is
 activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful
-shutdown: a running turn ends `interrupted`, an open approval `expired` (a later answer is refused
+shutdown: a running turn ends `interrupted` (with its cost when the agent reports its end within 3 s), an open approval `expired` (a later answer is refused
 `request_not_pending`). An open plan or question stays open, status `plan`/`question`: its answer starts the
 sandbox and the host again as for a message, and a turn that tells the agent, unless the owner's next message started
 a turn first and expired it; another session's message waits in the queue behind it. The host started for the answer
@@ -691,7 +691,8 @@ The sampler (in the server) writes one `system_samples` row a minute, only again
 never starts one); stopped, not warm or unreachable writes nothing, so the history shows a gap. Rows older than 14
 days are pruned (hourly), unlike the usage ledger, which is never pruned. An earlier `metering_sandbox_samples` was
 dropped because nothing ever wrote it; this table has its writer. A failure logs once until it changes, so a broken
-sandbox does not log every minute. A row is stamped with its tick truncated to the minute, not when the calls
+sandbox does not log every minute; a `Warm` past the 10 s deadline logs only the second time in a row, since a
+bring-up after a deploy takes longer (14 s measured). A row is stamped with its tick truncated to the minute, not when the calls
 answered: at the 1h range a bucket is one minute, and a late stamp would leave an empty bucket, a gap the sandbox
 never had.
 `Warm` can outlast its caller's deadline: while a bring-up holds the manager's lock, `ensure` runs on detached from

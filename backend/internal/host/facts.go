@@ -153,7 +153,8 @@ func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Co
 // without the host's lock (git may be slow, and commands must keep working meanwhile), then the facts and the end
 // are written in one locked step. A turn the host ends itself gets no facts: the endTurn callers in New (a lost
 // turn), in Pump (the adapter exited) and the host.shutdown path have no adapter left to wait for, or the host is
-// going, and are left as they are on purpose.
+// going, and are left as they are on purpose. A stop's turn has them when the adapter's end and git came within
+// Config.StopWait.
 //
 // The turn is recorded as ending under the first lock, with the adapter's own end: a host.shutdown while the facts
 // are read then writes that end, with its usage and cost, instead of its own interrupted one. The worktrees are read
