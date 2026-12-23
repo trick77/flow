@@ -270,8 +270,10 @@ added up per top-level Agent call (`parentTool`) and model, nested agents count 
 own calls do not arrive in the stream (measured in a real session log, 22.12.2026: only `task_started` /
 `task_notification` with `skip_transcript`, no usage), so it gets an entry with `unseenMs` and zero tokens on its
 caller's model; a reader gives it what `models` has beyond the entries. Entries are kept until a `result` ends a turn: one
-that belongs to no turn carries its calls into the next turn, as it does its cost. At most 500 entries; beyond that the
-oldest neighbouring main thread entries of one model are merged. A lost process loses them with the turn's cost.
+that belongs to no turn carries its calls into the next turn, as it does its cost. At most 500 entries; beyond that
+main thread entries of one model are merged in pairs, evenly over the turn. A lost process loses the calls, not their
+cost: that lands in the next reported turn, where it stays unallocated, or goes to a forked skill of that turn (a known
+inaccuracy).
 
 The effort goes the same way (`effort`, `Effort`): `turn.started` always carries it, `default` included, so a turn
 back on the agent's own effort is never read as the last turn's level; an absent one (logs from before) reads as

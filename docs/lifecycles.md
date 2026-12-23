@@ -333,8 +333,9 @@ rows count that turn's main-loop tokens again. The per-turn list comes only on r
 it to the last N turns; the totals stay the session's. The factory view shows what each step cost, the orchestrator's
 own work too, so a measured turn (one with `work`) splits its cost over its main thread's calls (`own`) and its
 subagents. The pots are the provider's reported cost per model, together never above the turn's; price-weighted tokens
-only move the split within a pot. A forked skill takes the unexplained rest of its model: what the model's row weighs
-beyond the calls seen. A background subagent's part stays unallocated, so the shares can add up to less than the turn.
+only move the split within a pot. What a model's reported tokens weigh beyond the calls seen goes to the turn's forked
+skills on that model, else to nobody (a lost turn's spend lands in the next reported one). A background subagent's part
+stays unallocated too, so the shares can add up to less than the turn.
 Older turns and OpenCode have no `own` and keep the estimate by reported tokens.
 
 **Usage across sessions.** `GET /api/usage?days=7|30|90` (default 30) reads the same ledger over a window: whole

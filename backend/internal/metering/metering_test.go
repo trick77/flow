@@ -265,6 +265,64 @@ func TestObserve_turnWork(t *testing.T) {
 	}
 }
 
+// A work row that fails to write leaves neither the rows before it nor the turn, so no reader sees a turn with part of
+// its work; the retry writes both whole.
+func TestObserve_turnWorkFails(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	if _, err := r.db.ExecContext(t.Context(), `CREATE TRIGGER fail_second BEFORE INSERT ON metering_turn_work
+		WHEN NEW.idx = 1 BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	at := ts("2026-12-01T10:00:00Z")
+	end := mustTurnEvent(t, 30, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		DurationMs: 1000, Work: []event.TurnWork{{At: at, Model: "claude-opus-5-5", InputTokens: 1},
+			{At: at, Model: "claude-opus-5-5", InputTokens: 2}}})
+	check := func(turns, work int) {
+		t.Helper()
+		if n := r.count(t, "metering_turns"); n != turns {
+			t.Errorf("%d turns, want %d", n, turns)
+		}
+		if n := r.count(t, "metering_turn_work"); n != work {
+			t.Errorf("%d work rows, want %d", n, work)
+		}
+	}
+	if err := r.rec().Observe(t.Context(), r.se, end); err == nil {
+		t.Fatal("the failing write was not reported")
+	}
+	check(0, 0)
+	if _, err := r.db.ExecContext(t.Context(), `DROP TRIGGER fail_second`); err != nil {
+		t.Fatal(err)
+	}
+	r.feed(t, r.rec(), []event.Event{end})
+	check(1, 2)
+}
+
+// A model row that fails to write leaves no turn, so no reader sees a turn with part of its models; the retry adds
+// what is missing.
+func TestObserve_turnModelsFail(t *testing.T) {
+	r := newRig(t, demoSession, "claude", "subscription_token")
+	if _, err := r.db.ExecContext(t.Context(), `CREATE TRIGGER fail_haiku BEFORE INSERT ON metering_turn_models
+		WHEN NEW.model = 'claude-haiku-4-5' BEGIN SELECT RAISE(ABORT, 'disk full'); END`); err != nil {
+		t.Fatal(err)
+	}
+	end := mustTurnEvent(t, 30, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
+		DurationMs: 1000, Models: []event.ModelUsage{{Model: "claude-opus-5-5", InputTokens: 1},
+			{Model: "claude-haiku-4-5", InputTokens: 2}}})
+	if err := r.rec().Observe(t.Context(), r.se, end); err == nil {
+		t.Fatal("the failing write was not reported")
+	}
+	if n := r.count(t, "metering_turns"); n != 0 {
+		t.Errorf("%d turns after the failing write, want none", n)
+	}
+	if _, err := r.db.ExecContext(t.Context(), `DROP TRIGGER fail_haiku`); err != nil {
+		t.Fatal(err)
+	}
+	r.feed(t, r.rec(), []event.Event{end})
+	if turns, models := r.count(t, "metering_turns"), r.count(t, "metering_turn_models"); turns != 1 || models != 2 {
+		t.Errorf("%d turns and %d model rows after the retry, want 1 and 2", turns, models)
+	}
+}
+
 // A subagent call is two rows, its start and its finish; the finish finds the open start by tool id, and handing
 // either on again adds nothing.
 func TestObserve_subagentCall(t *testing.T) {

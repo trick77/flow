@@ -2,8 +2,9 @@ package metering
 
 import "context"
 
-// Store keeps the ledger. Every Record method inserts one row and never updates one: a row whose id, or whose
-// session and seq, is already there is left as it is, so recording twice is recording once. One exception:
+// Store keeps the ledger. Every Record method inserts one row (RecordTurnWork several) and never updates one: a row
+// whose id, or whose session and seq, is already there is left as it is, so recording twice is recording once. One
+// exception:
 // SetSubagentTokens fills in a subagent row's tokens once, because its task end and its tool finish can arrive in
 // either order. Lookups by seq take only rows before it, so a re-follow reads what the first pass read.
 type Store interface {
@@ -14,7 +15,8 @@ type Store interface {
 	LastTurnStart(ctx context.Context, sessionID string, beforeSeq int64) (s TurnStart, ok bool, err error)
 	RecordTurn(ctx context.Context, t Turn) error
 	RecordTurnModel(ctx context.Context, m TurnModel) error
-	RecordTurnWork(ctx context.Context, w TurnWork) error
+	// RecordTurnWork inserts a turn's rows, all or none.
+	RecordTurnWork(ctx context.Context, rows ...TurnWork) error
 	// SessionRepos are the session's repositories, owner/name, in worktree order.
 	SessionRepos(ctx context.Context, sessionID string) ([]string, error)
 	RecordStatusChange(ctx context.Context, c StatusChange) error

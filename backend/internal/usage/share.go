@@ -172,7 +172,9 @@ func modelRow(models []metering.TurnModel, model string) int {
 
 // potShares splits pot over the work entries (indexes into work), writing to costs: by price weight, and the entries
 // whose calls the stream did not carry take, by how long they ran, what the model row's tokens weigh beyond the seen
-// ones. Without a row nothing tells what is beyond them.
+// ones. With no such entry that part goes to nobody: a lost process's spend lands in the next reported turn, whose
+// stream never showed those calls, and splitting the whole pot over the few it did show booked $30 on a merge step.
+// Without a row nothing tells what is beyond the seen ones: they share the pot, an unseen one's cost stays nil.
 func potShares(pot float64, row *metering.TurnModel, work []metering.TurnWork, entries []int, costs []*float64) {
 	if pot <= 0 {
 		return
@@ -188,7 +190,7 @@ func potShares(pot float64, row *metering.TurnModel, work []metering.TurnWork, e
 		}
 	}
 	rest := 0.0
-	if unseenMs > 0 && row != nil {
+	if row != nil {
 		// The row does not say which cache its writes went to: the seen entries' mix stands in.
 		rowWrite, rowWrite1h := float64(row.CacheWriteTokens), 0.0
 		if write > 0 {
@@ -204,6 +206,9 @@ func potShares(pot float64, row *metering.TurnModel, work []metering.TurnWork, e
 	for _, i := range entries {
 		share := pot * workWeight(work[i]) / total
 		if work[i].UnseenMs > 0 {
+			if row == nil {
+				continue
+			}
 			share = pot * rest / total * float64(work[i].UnseenMs) / unseenMs
 		}
 		costs[i] = &share

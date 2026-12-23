@@ -1608,17 +1608,19 @@ function lanesOf(usage: unknown): Lanes {
 
 // WorkEntry is a model call, or several added up. top is the top-level tool
 // call it ran under, undefined for the main thread; unseenMs marks a task
-// whose calls the stream does not carry.
+// whose calls the stream does not carry. calls is how many calls are in it.
 interface WorkEntry {
   at: number;
   model: string;
   top?: string;
   lanes: Lanes;
+  calls: number;
   unseenMs?: number;
 }
 
 function addTo(into: WorkEntry, e: WorkEntry): void {
   into.at = Math.min(into.at, e.at);
+  into.calls += e.calls;
   for (const k of LANES) into.lanes[k] += e.lanes[k];
 }
 
@@ -1630,28 +1632,55 @@ function addUp(sums: Map<string, WorkEntry>, e: WorkEntry): void {
   else addTo(sum, e);
 }
 
-// mergeOldest merges the two oldest neighbouring main thread calls of one
-// model in the time-ordered list; when no neighbours share a model, the two
-// oldest that do. False when nothing can be merged.
-function mergeOldest(list: WorkEntry[]): boolean {
-  const lastOf = new Map<string, number>();
-  let prev: number | undefined;
-  let apart: [number, number] | undefined;
-  const merge = (a: number, b: number): true => {
-    addTo(list[a], list[b]);
-    list.splice(b, 1);
-    return true;
-  };
-  for (const [i, e] of list.entries()) {
-    if (e.top !== undefined || e.unseenMs !== undefined) continue;
-    if (prev !== undefined && list[prev].model === e.model)
-      return merge(prev, i);
-    const same = lastOf.get(e.model);
-    if (same !== undefined) apart ??= [same, i];
-    lastOf.set(e.model, i);
-    prev = i;
+// mergePairs is one pass over the time-ordered list, oldest first: it merges
+// main thread entries of one model in pairs, each entry at most once, until
+// the list has max entries. A pair holds at most size calls. adjacent: only
+// entries with no other model's main thread entry between them.
+function mergePairs(
+  list: readonly WorkEntry[],
+  max: number,
+  size: number,
+  adjacent: boolean,
+): WorkEntry[] {
+  let over = list.length - max;
+  const out: WorkEntry[] = [];
+  // The entry of each model still without a partner.
+  const open = new Map<string, WorkEntry>();
+  for (const e of list) {
+    if (over <= 0 || e.top !== undefined || e.unseenMs !== undefined) {
+      out.push(e);
+      continue;
+    }
+    const mate = open.get(e.model);
+    if (adjacent) open.clear();
+    if (mate !== undefined && mate.calls + e.calls <= size) {
+      addTo(mate, e);
+      open.delete(e.model);
+      over--;
+      continue;
+    }
+    open.set(e.model, e);
+    out.push(e);
   }
-  return apart !== undefined && merge(...apart);
+  return out;
+}
+
+// shorten merges main thread entries until the list has max entries or
+// nothing is left to merge. The size of a pair doubles from pass to pass, so
+// the entries stay about equally large: one that swallowed hundreds of calls
+// would put all their cost at its first call's time. Entries of one model with
+// another's between them lie further apart in time and merge two doublings
+// later than neighbours.
+function shorten(list: WorkEntry[], max: number): WorkEntry[] {
+  const total = list.reduce((n, e) => n + e.calls, 0);
+  let out = list;
+  for (let size = 2; out.length > max; size *= 2) {
+    const before = out.length;
+    out = mergePairs(out, max, size, true);
+    out = mergePairs(out, max, size / 4, false);
+    if (size / 4 >= total && out.length === before) break;
+  }
+  return out;
 }
 
 // WorkLog measures the model calls since the last turn end for
@@ -1659,8 +1688,10 @@ function mergeOldest(list: WorkEntry[]): boolean {
 class WorkLog {
   // calls by message id, oldest first.
   private readonly calls = new Map<string, WorkEntry>();
-  // folded holds the calls past MAX_CALLS, added up per top and model.
-  private readonly folded = new Map<string, WorkEntry>();
+  // The calls past MAX_CALLS: the main thread's by time, merged to at most
+  // MAX_WORK entries, and the subagents' added up per top and model.
+  private foldedMain: WorkEntry[] = [];
+  private readonly foldedSubs = new Map<string, WorkEntry>();
   // taken are the message ids of the last turn's work: a late frame of one
   // must not count the call again.
   private taken = new Set<string>();
@@ -1687,14 +1718,19 @@ class WorkLog {
     at: number,
     usage: unknown,
   ): void {
-    this.calls.set(id, { at, model, top, lanes: lanesOf(usage) });
+    this.calls.set(id, { at, model, top, lanes: lanesOf(usage), calls: 1 });
     if (this.calls.size <= MAX_CALLS) return;
     const [oldest, e] = this.calls.entries().next().value as [
       string,
       WorkEntry,
     ];
     this.calls.delete(oldest);
-    addUp(this.folded, e);
+    if (e.top !== undefined) {
+      addUp(this.foldedSubs, e);
+      return;
+    }
+    this.foldedMain.push(e);
+    this.foldedMain = shorten(this.foldedMain, MAX_WORK);
   }
 
   // startTask begins an unseen task. With no model known for its caller, the
@@ -1711,7 +1747,13 @@ class WorkLog {
       for (const c of this.calls.values()) if (c.top === top) name = c.model;
     }
     if (name === undefined) return;
-    this.running.set(id, { at, model: name, top, lanes: lanesOf(undefined) });
+    this.running.set(id, {
+      at,
+      model: name,
+      top,
+      lanes: lanesOf(undefined),
+      calls: 0,
+    });
     if (this.running.size > MAX_UNSEEN) {
       this.endTask(this.running.keys().next().value as string, at);
     }
@@ -1736,19 +1778,24 @@ class WorkLog {
   // take is the work since the last take, which it forgets.
   take(now: number): TurnWork[] {
     this.endTasks(now);
-    const list: WorkEntry[] = [];
+    const all: WorkEntry[] = [];
     const sums = new Map<string, WorkEntry>();
-    for (const e of [...this.folded.values(), ...this.calls.values()]) {
+    for (const e of [
+      ...this.foldedMain,
+      ...this.foldedSubs.values(),
+      ...this.calls.values(),
+    ]) {
       if (LANES.every((k) => e.lanes[k] === 0)) continue;
-      if (e.top === undefined) list.push(e);
+      if (e.top === undefined) all.push(e);
       else addUp(sums, e);
     }
-    list.push(...sums.values(), ...this.ended);
-    list.sort((a, b) => a.at - b.at);
-    while (list.length > MAX_WORK && mergeOldest(list));
+    all.push(...sums.values(), ...this.ended);
+    all.sort((a, b) => a.at - b.at);
+    const list = shorten(all, MAX_WORK);
     this.taken = new Set(this.calls.keys());
     this.calls.clear();
-    this.folded.clear();
+    this.foldedMain = [];
+    this.foldedSubs.clear();
     this.ended = [];
     return list.map(({ at, model, top, lanes, unseenMs }) => {
       const { cacheWrite1hTokens, ...rest } = lanes;

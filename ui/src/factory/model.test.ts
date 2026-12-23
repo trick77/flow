@@ -318,6 +318,64 @@ describe("roleCosts", () => {
     expect(roleCosts(usage(1), roles).roles[0]).toBeUndefined();
   });
 
+  it.each([
+    { measured: true, background: false, atMost: false },
+    { measured: true, background: true, atMost: true },
+    { measured: false, background: false, atMost: true },
+  ])(
+    "a call without a share, measured $measured, background $background: upper bound $atMost",
+    ({ measured, background, atMost }) => {
+      const usage = usageOf({
+        totals: totals({ costUsd: 5 }),
+        turns: [
+          turn({
+            seq: 1,
+            costUsd: 5,
+            subagents: [
+              subagent({ toolId: "a", agentType: "implementer", costUsd: 2 }),
+              subagent({ toolId: "b", agentType: "Explore", background }),
+            ],
+            ...(measured && {
+              own: [{ at: T("13:31"), model: "orch-model", costUsd: 3 }],
+            }),
+          }),
+        ],
+      });
+      expect(roleCosts(usage, roles).roles[0]).toEqual({
+        usd: 3,
+        atLeast: false,
+        ...(atMost && { atMost }),
+      });
+    },
+  );
+
+  it.each([
+    { measured: true, background: false, atLeast: false },
+    { measured: true, background: true, atLeast: true },
+    { measured: false, background: false, atLeast: true },
+  ])(
+    "a role's call without a share, measured $measured, background $background: lower bound $atLeast",
+    ({ measured, background, atLeast }) => {
+      const usage = usageOf({
+        totals: totals({ costUsd: 5 }),
+        turns: [
+          turn({
+            seq: 1,
+            costUsd: 5,
+            subagents: [
+              subagent({ toolId: "a", agentType: "Explore", costUsd: 2 }),
+              subagent({ toolId: "b", agentType: "Explore", background }),
+            ],
+            ...(measured && {
+              own: [{ at: T("13:31"), model: "orch-model", costUsd: 3 }],
+            }),
+          }),
+        ],
+      });
+      expect(roleCosts(usage, roles).roles[1]).toEqual({ usd: 2, atLeast });
+    },
+  );
+
   it("knows nothing without usage", () => {
     expect(roleCosts(undefined, roles)).toEqual({
       roles: roles.map(() => undefined),
@@ -1522,6 +1580,33 @@ describe("runModel own calls", () => {
       expect(at(m, key).model).toBe("orch-model");
     expect(at(m, "units").model).toBe("impl-model");
     expect(at(m, "release").model).toBeUndefined();
+  });
+
+  it("names the orchestrator's model at a step whose reviewer ran in the background", () => {
+    const review = (background: boolean) =>
+      build(course(), [
+        turn({
+          seq: 1,
+          startedAt: T("13:20"),
+          endedAt: T("13:26"),
+          costUsd: 3,
+          subagents: [
+            subagent({
+              toolId: "rev",
+              agentType: "code-reviewer",
+              startedAt: T("13:22"),
+              background,
+              ...(!background && { costUsd: 2 }),
+            }),
+          ],
+          own: [own(T("13:23"), 0.05)],
+        }),
+      ]);
+    const alone = at(review(true), "code_review");
+    expect(alone.runs).toEqual([]);
+    expect(alone.cost?.usd).toBeCloseTo(0.05, 10);
+    expect(alone.model).toBe("orch-model");
+    expect(at(review(false), "code_review").model).toBe("review-model");
   });
 
   it("changes nothing for a turn that was not measured", () => {
