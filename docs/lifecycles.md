@@ -672,9 +672,10 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   `nothing`, or none → `unreported`. One more rule sits above the report: a run under the project's standing word
   that reports `changed` without a deploy Flow saw on its target ends `failed` "merged, not deployed", whatever the
   agent says — the tool's call is what `deployed_at` records, the first one kept, and only a run the session's own
-  deploy request started counts: the one `deploy` followed to its end, and a later `deploy_status` with its id. A run read
-  as one of the project's targets' last (`deploy_status` without arguments lists them) marks nothing: an old run found
-  there must not make a signal look deployed. One exception: the session's own latest run
+  deploy request started counts: the one `deploy` followed to its end, and a later `deploy_status` that reads it done, by its
+  id or as its target's last run (without arguments it lists the project's targets). Its runs are kept in
+  `session_deploys`, so one whose call a Flow restart cut off (Flow deploying itself) counts too. Anybody else's run
+  found there marks nothing: an old one must not make a signal look deployed. One more counts: the session's own latest run
   for a target `failed`, the target there `running/healthy` on the version the start asked for, another than it ran
   before (the container came up after the agent stopped waiting), or on a newer release, whoever's run is its last
   (events.md, the deploy step). Duration (from the target's

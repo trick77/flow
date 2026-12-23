@@ -134,6 +134,12 @@ type Store interface {
 	StuckReviews(ctx context.Context) ([]Session, error)
 	// MarkReported records that the parent was told the session's status up to seq; it never moves backwards.
 	MarkReported(ctx context.Context, id string, seq int64) error
+	// AddDeploy records a deploy run the session's own request started; one recorded already stays as it is.
+	AddDeploy(ctx context.Context, sessionID string, d OwnDeploy) error
+	// Deploys lists the session's own deploy runs, the last started first.
+	Deploys(ctx context.Context, sessionID string) ([]OwnDeploy, error)
+	// DropDeploys forgets the session's own deploy runs.
+	DropDeploys(ctx context.Context, sessionID string) error
 	// AddRequest inserts a request in state sent; added false: one with its id exists, nothing is written.
 	AddRequest(ctx context.Context, r Request) (added bool, err error)
 	// Request is one request (ErrNotFound: none).

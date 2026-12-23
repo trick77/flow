@@ -489,7 +489,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		s.dropLogOf(ctx, api, id)
 	}
 	s.Publish(ctx, id)
-	s.forgetDeploys(id)
+	s.forgetDeploys(ctx, id)
 	if s.Archived != nil {
 		s.Archived(id)
 	}
@@ -547,7 +547,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 		s.kickReports()
 	}
 	s.Publish(ctx, id)
-	s.forgetDeploys(id)
+	s.forgetDeploys(ctx, id)
 	if s.Archived != nil {
 		s.Archived(id)
 	}

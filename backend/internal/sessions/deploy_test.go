@@ -721,17 +721,71 @@ func TestSpec_deploy(t *testing.T) {
 	}
 }
 
-// Only a run the session's own deploy request started marks a signal deployed: `deploy_status` without arguments lists
-// each target's last run, and a status read of a run this session never started must not. A session's runs are
-// forgotten with the session.
+// signalRows is a rig with a signal's session row (target t1) per id.
+func signalRows(t *testing.T, ids ...string) *rig {
+	t.Helper()
+	r := newRig(t)
+	target := "t1"
+	for _, id := range ids {
+		if err := r.svc.Store.Create(t.Context(), Session{ID: id, ProjectID: "p1", Name: id, Provider: "claude",
+			Model: "m", Mode: "auto", SignalTargetID: &target}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r
+}
+
+// A run its own request started marks the signal deployed after a restart of Flow too, read by its id or as its
+// target's last run in the list; a last run that is somebody else's marks nothing, nor does one still running.
+func TestSignalDeployed_afterRestart(t *testing.T) {
+	r := signalRows(t, "sig")
+	target := "t1"
+	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &target}
+	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
+	// The deploy restarts Flow: the call ends with its context, the run goes on.
+	ctx, cancel := context.WithCancel(t.Context())
+	r.svc.Deploy = &fakeDeployer{started: run("d-own", deploy.StateStarting), onDeploy: cancel}
+	if _, err := r.svc.deploy(ctx, q, sig, deployWeb); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cut off deploy: %v", err)
+	}
+	for _, c := range []struct {
+		name string
+		last deploy.LastDeploy
+		in   flowdproto.Deploy
+		want int
+	}{
+		{"listed", deploy.LastDeploy{ID: "d-own", State: deploy.StateDone}, flowdproto.Deploy{}, 1},
+		{"by id", deploy.LastDeploy{}, flowdproto.Deploy{Server: "edge", ID: "d-own"}, 1},
+		{"still running", deploy.LastDeploy{ID: "d-own", State: deploy.StateStarting}, flowdproto.Deploy{}, 0},
+		{"somebody else's", deploy.LastDeploy{ID: "d-foreign", State: deploy.StateDone}, flowdproto.Deploy{}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			told := 0
+			svc := &Service{Store: r.svc.Store, Log: r.svc.Log, SignalDeployed: func(context.Context, string) { told++ },
+				Deploy: &fakeDeployer{statuses: []deploy.Run{run("d-own", deploy.StateDone)},
+					targets: []deploy.ProjectTarget{{Server: edge, Target: deploy.Target{Project: "app", Service: "web",
+						State: "running", LastDeploy: &c.last}}}}}
+			if _, err := svc.deploy(t.Context(), q, sig, c.in); err != nil {
+				t.Fatal(err)
+			}
+			if told != c.want {
+				t.Errorf("told %d times, want %d", told, c.want)
+			}
+		})
+	}
+}
+
+// Only a run the session's own deploy request started marks a signal deployed: a status read of a run this session
+// never started must not. A session's runs are forgotten with the session.
 func TestSignalDeployed_ownRunsOnly(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
-	svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(_ context.Context, id string) {
+	svc := signalRows(t, "sig", "sig2").svc
+	svc.SignalDeployed = func(_ context.Context, id string) {
 		mu.Lock()
 		defer mu.Unlock()
 		got = append(got, id)
-	}}
+	}
 	target := "t1"
 	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &target}
 	other := Session{ID: "sig2", ProjectID: "p1", SignalTargetID: &target}
@@ -761,12 +815,12 @@ func TestSignalDeployed_ownRunsOnly(t *testing.T) {
 	}
 	mu.Unlock()
 	// A gone session's runs are forgotten with it: no run of it marks anything later.
-	svc.startedDeploy(sig, "d-9", deployWeb)
-	svc.forgetDeploys(sig.ID)
-	for _, id := range []string{"d-own", "d-9"} {
-		if svc.ownDeploy(sig.ID, id) {
-			t.Errorf("a gone session's run %s was kept", id)
-		}
+	if own := svc.ownDeploys(t.Context(), sig.ID); len(own) != 1 {
+		t.Fatalf("own runs %+v, want d-own", own)
+	}
+	svc.forgetDeploys(t.Context(), sig.ID)
+	if own := svc.ownDeploys(t.Context(), sig.ID); len(own) != 0 {
+		t.Errorf("a gone session's runs were kept: %+v", own)
 	}
 }
 
@@ -778,7 +832,8 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 	q := flowdproto.ControlRequest{ID: "q1", Created: time.Now()}
 	told := func(t *testing.T, before string, change func(*deploy.ProjectTarget)) int {
 		n := 0
-		svc := &Service{Log: slog.New(slog.DiscardHandler), SignalDeployed: func(context.Context, string) { n++ }}
+		svc := signalRows(t, "sig").svc
+		svc.SignalDeployed = func(context.Context, string) { n++ }
 		pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web",
 			Image: "ghcr.io/o/app:latest", Version: "1.2.3", State: "running", Health: "healthy", Deployable: true,
 			LastDeploy: &deploy.LastDeploy{ID: "d1", State: deploy.StateFailed}}}
@@ -832,21 +887,36 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 
 // Of several runs a signal session started for a target the latest says what it asked for; a target no run of its own
 // was started for marks nothing.
-func TestLastDeploy(t *testing.T) {
+func TestSignalDeployed_latestRunCounts(t *testing.T) {
 	signal := "t1"
-	sig := Session{ID: "sig", SignalTargetID: &signal}
-	svc := &Service{}
-	for i, v := range []string{"1.2.3", "1.2.4", "1.2.5"} {
-		svc.startedDeploy(sig, "d"+strconv.Itoa(i), flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "web",
-			Version: v})
+	sig := Session{ID: "sig", ProjectID: "p1", SignalTargetID: &signal}
+	svc := signalRows(t, "sig", "sig2").svc
+	told := 0
+	svc.SignalDeployed = func(context.Context, string) { told++ }
+	start := func(id, service, version string) {
+		svc.startedDeploy(t.Context(), sig, OwnDeploy{RunID: id, Server: edge.ID, Project: "app", Service: service,
+			Version: version})
 	}
-	svc.startedDeploy(sig, "d0", flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "web", Version: "1.2.3"})
-	svc.startedDeploy(sig, "d9", flowdproto.Deploy{Server: edge.ID, Project: "app", Service: "api", Version: "2.0.0"})
-	pt := deploy.ProjectTarget{Server: edge, Target: deploy.Target{Project: "app", Service: "web"}}
-	if id, asked := svc.lastDeploy("sig", pt); id != "d2" || asked != "1.2.5" {
-		t.Errorf("last run %q for %q, want d2 for 1.2.5", id, asked)
+	start("d0", "web", "1.2.3")
+	start("d1", "web", "1.2.4")
+	start("d2", "web", "1.2.5")
+	start("d0", "web", "1.2.3") // a request sent again: the run stays where it was
+	start("d9", "api", "2.0.0")
+	list := func(caller Session, last string) int {
+		t.Helper()
+		told = 0
+		svc.signalListed(t.Context(), caller, []deploy.ProjectTarget{{Server: edge, Target: deploy.Target{Project: "app",
+			Service: "web", LastDeploy: &deploy.LastDeploy{ID: last, State: deploy.StateDone}}}})
+		return told
 	}
-	if id, _ := svc.lastDeploy("sig2", pt); id != "" {
-		t.Errorf("another session's run %q", id)
+	for last, want := range map[string]int{"d2": 1, "d1": 0, "d0": 0, "d9": 0} {
+		if n := list(sig, last); n != want {
+			t.Errorf("last run %s: told %d times, want %d", last, n, want)
+		}
+	}
+	other := sig
+	other.ID = "sig2"
+	if n := list(other, "d2"); n != 0 {
+		t.Errorf("another session's run: told %d times", n)
 	}
 }
