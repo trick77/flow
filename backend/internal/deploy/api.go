@@ -100,8 +100,12 @@ func (a *API) ListDeployTargets(w http.ResponseWriter, r *http.Request) {
 	out := apitypes.DeployTargets{Targets: make([]apitypes.DeployProjectTarget, 0, len(targets)),
 		Failed: make([]apitypes.DeployServerView, 0, len(failed))}
 	for _, t := range targets {
-		out.Targets = append(out.Targets, apitypes.DeployProjectTarget{ProjectID: t.ProjectID,
-			Server: serverView(t.Server), Target: targetView(t.Target), Release: t.Release, Behind: t.Behind()})
+		view := apitypes.DeployProjectTarget{ProjectID: t.ProjectID, Server: serverView(t.Server),
+			Target: targetView(t.Target), Repo: t.Repo, Release: t.Release, Behind: t.Behind()}
+		if !t.ReleasedAt.IsZero() {
+			view.ReleasedAt = &t.ReleasedAt
+		}
+		out.Targets = append(out.Targets, view)
 	}
 	for _, v := range failed {
 		out.Failed = append(out.Failed, apitypes.DeployServerView{Server: serverView(v.Server),

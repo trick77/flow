@@ -592,6 +592,10 @@ describe("ProjectsPage", () => {
     edit();
     fireEvent.click(screen.getByRole("button", { name: "Rename apps" }));
     const input = screen.getByRole("textbox", { name: "New name of apps" });
+    // Done would drop what is typed.
+    expect(
+      screen.getByRole("button", { name: "Done editing apps" }),
+    ).toBeDisabled();
     fireEvent.change(input, { target: { value: "  tools " } });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.save }));

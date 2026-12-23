@@ -8,7 +8,7 @@ import {
   startDeploy,
 } from "../api";
 import type { DeployProjectTarget, DeployTargets } from "../api/types.gen";
-import { deployKey, runOpen, type DeployRunState } from "./model";
+import { deployKey, runOpen, runsWell, type DeployRunState } from "./model";
 
 // How often the targets are read again: they change without an event. After a
 // failed deploy sooner, a service often gets healthy after its deploy gave up.
@@ -21,10 +21,39 @@ export const POLL_MS = 2_000;
 export const GIVE_UP_MS = 10 * 60_000;
 export const START_TRIES = 5;
 
+// merged is a new answer with what was last known of the servers it could not
+// ask: a service does not vanish because its server was slow once.
+function merged(was: DeployTargets | null, list: DeployTargets): DeployTargets {
+  if (!was || list.failed.length === 0) return list;
+  const down = new Set(list.failed.map((f) => f.server.id));
+  const kept = was.targets.filter((t) => down.has(t.server.id));
+  return { ...list, targets: [...list.targets, ...kept] };
+}
+
+// afterRead is the runs once their targets were read: an ended one is seen, a
+// failed one whose service runs the release after all is over.
+function afterRead(
+  runs: Record<string, DeployRunState>,
+  list: DeployTargets,
+): Record<string, DeployRunState> {
+  const next = { ...runs };
+  for (const t of list.targets) {
+    const key = deployKey(t);
+    const run = next[key];
+    if (
+      (run?.phase === "done" && !run.seen) ||
+      (run?.phase === "failed" && !t.behind && runsWell(t))
+    )
+      next[key] = { phase: "done", version: run.version, seen: true };
+  }
+  return next;
+}
+
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export interface Deploys {
-  // null until read; a failed read keeps what was read before.
+  // null until read; a failed read keeps what was read before, of one server
+  // (listed.failed) as of all.
   listed: DeployTargets | null;
   failed: boolean;
   runs: Readonly<Record<string, DeployRunState>>;
@@ -155,7 +184,8 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
       (list) => {
         if (!current) return;
         setFailed(false);
-        setListed(list);
+        setListed((was) => merged(was, list));
+        setRuns((all) => afterRead(all, list));
         for (const t of list.targets) {
           const key = deployKey(t);
           const last = t.target.lastDeploy;

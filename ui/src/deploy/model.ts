@@ -1,12 +1,17 @@
-import type { Course, DeployProjectTarget, ErrorCode } from "../api/types.gen";
+import type {
+  DeployProjectTarget,
+  ErrorCode,
+  SessionSummary,
+} from "../api/types.gen";
 
 // DeployRunState is a deploy this page follows: started here, or found
 // running. version is what it brings, undefined for one found running. failed
 // carries the agent's own words (reason) or the code its start was refused
-// with.
+// with. done is seen once the targets were read after it: until then the list
+// is older than the deploy.
 export type DeployRunState =
   | { phase: "running"; version?: string }
-  | { phase: "done"; version?: string }
+  | { phase: "done"; version?: string; seen?: boolean }
   | { phase: "failed"; version?: string; reason?: string; code?: ErrorCode };
 
 export function deployKey(t: DeployProjectTarget): string {
@@ -31,11 +36,18 @@ export function runOpen(t: DeployProjectTarget): boolean {
   );
 }
 
+// runsWell: the service runs, and its health check, where it has one, says so.
+export function runsWell(t: DeployProjectTarget): boolean {
+  const { state, health } = t.target;
+  return state === "running" && (!health || health === "healthy");
+}
+
 // DeployView is what a target's line says. What runs decides, not what a run
 // reported: a service healthy on the released version is up to date although
 // its deploy had given up on it.
 export type DeployView =
   | { kind: "deploying"; version?: string }
+  | { kind: "deployed"; version?: string }
   | { kind: "failed"; version?: string; reason?: string; code?: ErrorCode }
   | { kind: "behind"; lastFailed: boolean }
   | { kind: "current"; lastFailed: boolean };
@@ -47,8 +59,9 @@ export function deployView(
   if (run?.phase === "running")
     return { kind: "deploying", version: run.version };
   const lastFailed = t.target.lastDeploy?.state === "failed";
-  const well = t.target.state === "running" && t.target.health === "healthy";
-  if (run?.phase === "failed" && (t.behind || !well))
+  if (run?.phase === "done" && !run.seen)
+    return { kind: "deployed", version: run.version };
+  if (run?.phase === "failed" && (t.behind || !runsWell(t)))
     return {
       kind: "failed",
       version: run.version,
@@ -57,21 +70,51 @@ export function deployView(
     };
   return t.behind
     ? { kind: "behind", lastFailed }
-    : { kind: "current", lastFailed: lastFailed && well };
+    : {
+        kind: "current",
+        lastFailed: lastFailed && t.target.health === "healthy",
+      };
 }
 
-// releasedBy: a session's cycle made the release a target is behind on, and
-// has not deployed it. A release whose version the course does not know
-// counts: the cycle has one out, and which is all it cannot say.
-export function releasedBy(
-  course: Course | undefined,
+// How long after its command a release may be published: a dispatched workflow
+// builds first. The clocks of the host and of GitHub may differ a little.
+const PUBLISH_MS = 60 * 60_000;
+const SKEW_MS = 5 * 60_000;
+
+// madeRelease: the release a target's repository has out is one of the
+// session's cycle. The course does not know the version of a dispatched
+// workflow's release: that one is told by when it was published, else an old
+// session would claim every later release.
+export function madeRelease(
+  session: Pick<SessionSummary, "course" | "repos">,
   t: DeployProjectTarget,
 ): boolean {
-  if (!course || !t.behind || course.deploy?.state === "done") return false;
+  const { course, repos } = session;
+  const from = t.repo?.toLowerCase();
+  if (!course || !from || t.release === undefined) return false;
+  const release = plainVersion(t.release);
   const made = course.releases ?? (course.release ? [course.release] : []);
-  return made.some(
-    (r) =>
-      r.version === undefined ||
-      plainVersion(r.version) === plainVersion(t.release ?? ""),
+  return made.some((r) => {
+    // Without a repository it is the session's first one's (a name, no owner).
+    const ofRepo = r.repo
+      ? r.repo.toLowerCase() === from
+      : repos.length === 0 || from.endsWith(`/${repos[0].toLowerCase()}`);
+    if (!ofRepo) return false;
+    if (r.version !== undefined) return plainVersion(r.version) === release;
+    const after = Date.parse(t.releasedAt ?? "") - Date.parse(r.at);
+    return after >= -SKEW_MS && after <= PUBLISH_MS;
+  });
+}
+
+// releasedBy: the session made the release a target is behind on, and has not
+// deployed it.
+export function releasedBy(
+  session: Pick<SessionSummary, "course" | "repos">,
+  t: DeployProjectTarget,
+): boolean {
+  return (
+    t.behind &&
+    session.course?.deploy?.state !== "done" &&
+    madeRelease(session, t)
   );
 }

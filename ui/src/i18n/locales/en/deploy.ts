@@ -18,6 +18,8 @@ export const deploy = {
   again: "Deploy again",
   deploying: "Deploying {{v}}",
   deployingAny: "Deploying",
+  // A deploy found running, just over.
+  deployedAny: "Deployed",
   waiting: "Waiting for the service to be healthy",
   failed: "Deploy {{v}} failed",
   failedAny: "The deploy failed",

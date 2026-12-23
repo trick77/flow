@@ -16,6 +16,7 @@ import {
 import {
   deployKey,
   DeployLines,
+  madeRelease,
   releasedBy,
   useDeploys,
   type Deploys,
@@ -420,12 +421,14 @@ function RunGroup({
   // The deploy targets a run's session released for and that do not run it
   // yet, or that the owner deploys from here.
   const owedOf = (tg: ScheduleRunTarget) => {
-    const course = tg.sessionId ? live(tg.sessionId)?.course : undefined;
-    if (tg.status !== "changed" || !course) return [];
+    const session = tg.sessionId ? live(tg.sessionId) : undefined;
+    if (tg.status !== "changed" || !session?.course) return [];
     return (deploys.listed?.targets ?? []).filter(
       (d) =>
         d.projectId === tg.projectId &&
-        (releasedBy(course, d) || deploys.runs[deployKey(d)] !== undefined),
+        (releasedBy(session, d) ||
+          (madeRelease(session, d) &&
+            deploys.runs[deployKey(d)] !== undefined)),
     );
   };
   const pillOf = (tg: ScheduleRunTarget, state: TargetState) =>

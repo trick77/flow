@@ -90,6 +90,53 @@ describe("useDeploys and DeployLine", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("offers no second deploy until the targets were read after the first", async () => {
+    const { of } = await show({
+      [LIST]: [
+        listed(target()),
+        new Response("", { status: 502 }),
+        listed(upToDate()),
+      ],
+      [START]: json(202, { id: "r1", state: "queued", ended: false }),
+      [RUN]: over("done"),
+    });
+    fireEvent.click(screen.getByRole("button"));
+    await pass(POLL_MS);
+    expect(of("GET").filter((c) => c.url.includes("targets"))).toHaveLength(2);
+    expect(line()).toHaveTextContent("Running 0.3.92");
+    expect(screen.queryByRole("button")).toBeNull();
+    await pass(REREAD_MS);
+    expect(line()).toHaveTextContent("Running 0.3.92");
+  });
+
+  it("drops a failure once the release runs, without a health check too", async () => {
+    await show({
+      [LIST]: [listed(target()), listed(upToDate({ health: undefined }))],
+      [START]: json(409, { code: "conflict" }),
+    });
+    fireEvent.click(screen.getByRole("button"));
+    await pass(0);
+    expect(line()).toHaveTextContent("Running 0.3.92");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("keeps the services of a server that could not be asked", async () => {
+    const { of } = await show({
+      [LIST]: [
+        listed(target()),
+        json(200, {
+          targets: [],
+          failed: [
+            { server: target().server, targets: [], error: "unreachable" },
+          ],
+        }),
+      ],
+    });
+    await pass(REREAD_MS);
+    expect(of("GET")).toHaveLength(2);
+    expect(line()).toHaveTextContent("Released 0.3.92, not deployed");
+  });
+
   it("goes on through a restart of Flow, sending a lost start with the same id", async () => {
     const { of } = await show({
       [LIST]: [listed(target()), listed(upToDate())],
@@ -218,23 +265,45 @@ describe("deployView", () => {
 });
 
 describe("releasedBy", () => {
-  const at = "2026-12-22T18:00:00Z";
-  const course = (more: Partial<Course>): Course => ({ steps: [], ...more });
+  const at = "2026-12-05T10:00:00Z";
+  const by = (more: Partial<Course>, repos = ["noergler"]) => ({
+    repos,
+    course: { steps: [], ...more },
+  });
+  const t = target();
+
   it("counts the release the target is behind on", () => {
-    const t = target();
-    expect(releasedBy(undefined, t)).toBe(false);
-    expect(releasedBy(course({}), t)).toBe(false);
-    expect(releasedBy(course({ release: { at } }), t)).toBe(true);
-    expect(releasedBy(course({ release: { at, version: "0.3.92" } }), t)).toBe(
+    expect(releasedBy({ repos: [] }, t)).toBe(false);
+    expect(releasedBy(by({}), t)).toBe(false);
+    expect(releasedBy(by({ release: { at, version: "0.3.92" } }), t)).toBe(
       true,
     );
-    expect(releasedBy(course({ release: { at, version: "0.3.90" } }), t)).toBe(
+    expect(releasedBy(by({ release: { at, version: "0.3.90" } }), t)).toBe(
       false,
     );
     expect(
-      releasedBy(course({ release: { at }, deploy: { state: "done", at } }), t),
+      releasedBy(by({ release: { at }, deploy: { state: "done", at } }), t),
     ).toBe(false);
-    expect(releasedBy(course({ release: { at } }), upToDateTarget)).toBe(false);
+    expect(releasedBy(by({ release: { at } }), upToDate())).toBe(false);
   });
-  const upToDateTarget = upToDate();
+
+  it("tells a release without a version by when it was published", () => {
+    expect(releasedBy(by({ release: { at } }), t)).toBe(true);
+    // A later one is another session's.
+    const later = target({ releasedAt: "2026-12-08T09:00:00Z" });
+    expect(releasedBy(by({ release: { at } }), later)).toBe(false);
+  });
+
+  it("counts a release only for its own repository", () => {
+    const other = by({ release: { at } }, ["web", "noergler"]);
+    expect(releasedBy(other, t)).toBe(false);
+    const both = by({ releases: [{ at, repo: "o/web" }] });
+    expect(releasedBy(both, t)).toBe(false);
+    expect(releasedBy(by({ releases: [{ at, repo: "O/noergler" }] }), t)).toBe(
+      true,
+    );
+    expect(
+      releasedBy(by({ release: { at } }), target({ repo: undefined })),
+    ).toBe(false);
+  });
 });

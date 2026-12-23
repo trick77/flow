@@ -977,15 +977,15 @@ func (s *Service) DefaultBranch(ctx context.Context, fullName string) (string, e
 	return br, err
 }
 
-// LatestRelease is the tag of a repository's latest published release, "" when it has none; read with the owner's
+// LatestRelease is the tag of a repository's latest published release and when it was, "" when it has none; read with the owner's
 // token, so an error while GitHub is not connected.
-func (s *Service) LatestRelease(ctx context.Context, fullName string) (string, error) {
+func (s *Service) LatestRelease(ctx context.Context, fullName string) (string, time.Time, error) {
 	if s.Client == nil {
-		return "", apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
+		return "", time.Time{}, apitypes.Fail(apitypes.ErrorCodeGithubNotConnected, "")
 	}
 	token, err := s.connected(ctx)
 	if err != nil {
-		return "", err
+		return "", time.Time{}, err
 	}
 	return s.Client.LatestRelease(ctx, token, fullName)
 }
