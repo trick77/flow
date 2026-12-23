@@ -401,6 +401,18 @@ describe("WaitLine", () => {
       expect(sub(container)).toBe("merges #20, releases, deploys");
     });
 
+    it("says what Go will send once a key picks past a resting mouse", () => {
+      const { container } = show(deployable, "merge");
+      const group = screen.getByRole("radiogroup", { name: "How far" });
+      const merge = screen.getByRole("radio", { name: "through Merge" });
+      fireEvent.pointerEnter(merge, { pointerType: "mouse" });
+      fireEvent.click(merge);
+      expect(group).toHaveClass("pointed");
+      fireEvent.keyDown(group, { key: "End" });
+      expect(sub(container)).toBe("merges #20, releases, deploys");
+      expect(group).not.toHaveClass("pointed");
+    });
+
     it("moves the pick with the arrow keys, as a radio group", () => {
       show(deployable, "merge");
       const group = screen.getByRole("radiogroup", { name: "How far" });

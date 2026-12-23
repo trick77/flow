@@ -441,6 +441,7 @@ export function WaitLine({
                   through={through}
                   onPick={(to) => setPick({ wait: waitKey, to })}
                   onOver={setOver}
+                  pointed={over !== undefined}
                 />,
                 button(t("go.go"), () => go(through), true),
               ];
@@ -537,11 +538,14 @@ function GoChain({
   through,
   onPick,
   onOver,
+  pointed,
 }: {
   chain: readonly CourseGoThrough[];
   through: CourseGoThrough;
   onPick: (to: CourseGoThrough) => void;
   onOver: (to: CourseGoThrough | undefined) => void;
+  // The mouse points at a step; a pick by key takes over from a resting one.
+  pointed: boolean;
 }) {
   const { t } = useTranslation("course");
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -560,12 +564,13 @@ function GoChain({
               : -1;
     if (to < 0) return;
     e.preventDefault();
+    onOver(undefined);
     onPick(chain[to]);
     refs.current[to]?.focus();
   };
   return (
     <span
-      className="go-chain"
+      className={pointed ? "go-chain pointed" : "go-chain"}
       role="radiogroup"
       aria-label={t("go.how")}
       onKeyDown={onKeyDown}

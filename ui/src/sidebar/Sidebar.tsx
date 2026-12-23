@@ -1997,6 +1997,24 @@ export function Sidebar({
     if (left.length > 0) left[Math.min(at, left.length - 1)].focus();
   });
 
+  // What held the focus in the open drawer may go with its section (its last
+  // row left): the focus stays in the drawer, or Escape and Tab would no
+  // longer reach it.
+  const focused = useRef<Element | null>(null);
+  useEffect(() => {
+    if (!modal || focused.current === null || focused.current.isConnected)
+      return;
+    focused.current = null;
+    if (document.activeElement !== document.body || !aside.current) return;
+    const next =
+      [
+        ...aside.current.querySelectorAll<HTMLElement>(
+          "nav.sb-list :is(.fold-btn, .srow)",
+        ),
+      ].find(focusable) ?? focusables(aside.current)[0];
+    next?.focus();
+  });
+
   // A row's actions, when all four are wired.
   const handlers: RowActionHandlers | undefined =
     onPin && onSettle && onRename && onArchive
@@ -2453,6 +2471,9 @@ export function Sidebar({
       aria-modal={modal ? true : undefined}
       inert={narrow && !drawerOpen}
       onKeyDown={onKeyDown}
+      onFocus={(e) => {
+        focused.current = e.target;
+      }}
     >
       <div className="sb-top">
         <h1 className={compact ? "sr" : "wordmark"}>

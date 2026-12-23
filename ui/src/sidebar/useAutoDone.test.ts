@@ -25,20 +25,18 @@ const out = (id: string, over: Partial<SessionSummary> = {}) =>
   });
 
 function setup(sessions: SessionSummary[], selected?: string) {
-  const tidy = vi.fn((id: string) => id !== "");
+  const tidy = vi.fn<(id: string) => void>();
   const view = renderHook(
     (p: { sessions: SessionSummary[]; selectedId?: string }) =>
       useAutoDone(p.sessions, p.selectedId, tidy),
     { initialProps: { sessions, selectedId: selected } },
   );
-  const go = (selectedId: string, list = sessions) =>
+  const go = (selectedId: string | undefined, list = sessions) =>
     view.rerender({ sessions: list, selectedId });
   return { tidy, go };
 }
 
 describe("useAutoDone", () => {
-  beforeEach(() => window.localStorage.clear());
-
   it("tidies a shipped session once the owner goes on to another", () => {
     const { tidy, go } = setup([out("a"), s("b")], "a");
     expect(tidy).not.toHaveBeenCalled();
@@ -60,30 +58,14 @@ describe("useAutoDone", () => {
     expect(tidy.mock.calls).toEqual([["a"]]);
   });
 
-  it("leaves one the owner took back until it worked again, over a reload too", () => {
-    const list = [out("a"), s("b")];
-    const first = setup(list, "a");
-    first.go("b");
-    expect(first.tidy).toHaveBeenCalledTimes(1);
-
-    const { tidy, go } = setup(list, "a");
-    go("b");
+  it("keeps the last one shown while a page shows, whatever was never shown", () => {
+    const { tidy, go } = setup([out("a"), out("b"), s("c")], "a");
+    go(undefined);
     expect(tidy).not.toHaveBeenCalled();
-    const later = [
-      out("a", { lastActivityAt: "2026-12-23T11:00:00Z" }),
-      s("b"),
-    ];
-    go("a", later);
-    go("b", later);
+    go("c");
     expect(tidy.mock.calls).toEqual([["a"]]);
-  });
-
-  it("tries again when it could not tidy", () => {
-    const { tidy, go } = setup([out("a"), s("b")], "a");
-    tidy.mockReturnValueOnce(false);
-    go("b");
-    go("a");
-    go("b");
-    expect(tidy).toHaveBeenCalledTimes(2);
+    const first = setup([out("a"), s("b")]);
+    first.go("b");
+    expect(first.tidy).not.toHaveBeenCalled();
   });
 });
