@@ -185,6 +185,9 @@ type Deploy interface {
 	ListDeployServers(w http.ResponseWriter, r *http.Request)
 	CreateDeployServer(w http.ResponseWriter, r *http.Request)
 	DeleteDeployServer(w http.ResponseWriter, r *http.Request)
+	ListDeployTargets(w http.ResponseWriter, r *http.Request)
+	StartDeploy(w http.ResponseWriter, r *http.Request)
+	GetDeployRun(w http.ResponseWriter, r *http.Request)
 }
 
 // MCPServers is the mcp area: the http MCP servers the owner defines and the projects each is active in.
@@ -560,6 +563,15 @@ func (n NotImplemented) ListFlakyTests(w http.ResponseWriter, _ *http.Request) {
 
 // ListCourseDecisions answers not_implemented.
 func (n NotImplemented) ListCourseDecisions(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListDeployTargets answers not_implemented.
+func (n NotImplemented) ListDeployTargets(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// StartDeploy answers not_implemented.
+func (n NotImplemented) StartDeploy(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetDeployRun answers not_implemented.
+func (n NotImplemented) GetDeployRun(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListDeployServers answers not_implemented.
 func (n NotImplemented) ListDeployServers(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

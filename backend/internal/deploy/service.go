@@ -109,9 +109,12 @@ type Service struct {
 	Sealer credentials.Sealer
 	Client Client
 	Repos  Repos
-	Log    *slog.Logger
+	// Releases nil: no release is known, no target reads as behind.
+	Releases Releases
+	Log      *slog.Logger
 
 	targeted targeted
+	releases releases
 	passed   passedRequests
 }
 

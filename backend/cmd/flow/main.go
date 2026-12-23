@@ -653,7 +653,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	svc.SignalMCPServer = sig.MCPServerID
 	// Before the control loop and the first spec: the deploy tool's requests and its switch at each host start.
 	deploySvc := &deploy.Service{Store: deploy.SQL{DB: db}, Sealer: sealer, Repos: deploy.ProjectRepos{Store: projectStore},
-		Log: areaLog("deploy")}
+		Releases: gh, Log: areaLog("deploy")}
 	svc.Deploy = deploySvc
 	svc.MCP = mcpSvc
 	svc.MCPSeen = mcpSvc.Seen // before the followers start, like every hook of the Service

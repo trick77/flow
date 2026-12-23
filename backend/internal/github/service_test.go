@@ -191,6 +191,10 @@ func (f *fakeGitHub) rest(w http.ResponseWriter, r *http.Request) {
 		}
 		list := f.installations[id] // f.mu is held by serve
 		_ = json.NewEncoder(w).Encode(map[string]any{"total_count": len(list), "repositories": list})
+	case r.URL.Path == "/repos/octo/Alpha/releases/latest":
+		_ = json.NewEncoder(w).Encode(map[string]any{"tag_name": "v1.2.3"})
+	case r.URL.Path == "/repos/octo/broken/releases/latest":
+		w.WriteHeader(http.StatusBadGateway)
 	case strings.HasPrefix(r.URL.Path, "/repos/"):
 		name := strings.TrimPrefix(r.URL.Path, "/repos/")
 		for _, list := range f.installations {
@@ -748,6 +752,25 @@ func TestDefaultBranch(t *testing.T) {
 	// Outside the installation (404 to the token) but public: anonymous.
 	if br, err := h.s.DefaultBranch(ctx, "public/repo"); br != "master" || err != nil {
 		t.Errorf("public, connected: %q %v", br, err)
+	}
+}
+
+func TestLatestRelease(t *testing.T) {
+	h := newHarness(t)
+	var ae *apitypes.Error
+	if _, err := h.s.LatestRelease(t.Context(), "octo/Alpha"); !errors.As(err, &ae) ||
+		ae.Code != apitypes.ErrorCodeGithubNotConnected {
+		t.Errorf("not connected: %v", err)
+	}
+	h.connect(t)
+	if tag, err := h.s.LatestRelease(t.Context(), "octo/Alpha"); tag != "v1.2.3" || err != nil {
+		t.Errorf("release: %q %v", tag, err)
+	}
+	if tag, err := h.s.LatestRelease(t.Context(), "octo/zeta"); tag != "" || err != nil {
+		t.Errorf("no release: %q %v", tag, err)
+	}
+	if _, err := h.s.LatestRelease(t.Context(), "octo/broken"); err == nil {
+		t.Error("a failing GitHub reads as no release")
 	}
 }
 

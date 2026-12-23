@@ -475,6 +475,44 @@ export interface DeployServerView {
   error?: string;
 }
 
+export interface DeployProjectTarget {
+  projectId: string;
+  server: DeployServer;
+  target: DeployTarget;
+  /** The tag of the repository's latest GitHub release; absent when it has none or it could not be read. */
+  release?: string;
+  /** The release is newer than the running version. */
+  behind: boolean;
+}
+
+export interface DeployTargets {
+  targets: DeployProjectTarget[];
+  /** The servers that could not be asked, each with its error. */
+  failed: DeployServerView[];
+}
+
+export interface DeployStart {
+  serverId: string;
+  /** The compose project. */
+  project: string;
+  /** The compose service. */
+  service: string;
+  /** The version the deploy must bring, a leading v aside. */
+  version: string;
+  /** The client's id for this start. */
+  requestId: string;
+}
+
+export interface DeployRun {
+  /** The agent's run id. */
+  id: string;
+  /** queued, pulling, starting, done or failed; a newer agent may tell others. */
+  state: string;
+  ended: boolean;
+  /** The agent's own words for why it failed. */
+  error?: string;
+}
+
 export interface DeployServers {
   servers: DeployServerView[];
 }
