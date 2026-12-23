@@ -652,8 +652,8 @@ describe("WaitLine", () => {
       );
       expect(screen.getByText(/^Waiting on you\s·\sapprove the plan$/));
       expect(buttons()).toEqual([
-        ["Ask for changes", "btn"],
         ["Approve", "btn primary"],
+        ["Ask for changes", "btn"],
       ]);
       unmount();
       // Decided: nothing.
@@ -766,9 +766,9 @@ describe("WaitLine", () => {
         screen.getByText(/^The same reviewer goes on: it still has v2/),
       ).toBeInTheDocument();
       expect(buttons()).toEqual([
-        ["Ask for changes", "btn"],
-        ["Check again", "btn"],
         ["Approve", "btn primary"],
+        ["Check again", "btn"],
+        ["Ask for changes", "btn"],
       ]);
     });
 

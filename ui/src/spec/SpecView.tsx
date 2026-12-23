@@ -231,7 +231,8 @@ function SpecPage(
   ].filter((s) => s !== "");
   const frozen = specFrozen(session);
   const build = links.build;
-  const { yours } = yoursOf(props);
+  const { yours, reply, answer } = yoursOf(props);
+  const toDo = next !== undefined || answer || reply;
   return (
     <div className="page" hidden={talking}>
       <div className="page-in">
@@ -293,10 +294,10 @@ function SpecPage(
             {/* A frozen spec asks nothing; a request of a session it started
                 still shows. */}
             {!docked && (!frozen || next) && (
-              <div className={yours ? "box-card card-you" : "box-card"}>
-                <div className="box-h">
-                  <span>{t("next")}</span>
-                </div>
+              <div
+                className={`box-card${toDo ? " card-do" : ""}${yours ? " card-you" : ""}`}
+              >
+                <h2 className={toDo ? "sr-only" : "box-h"}>{t("next")}</h2>
                 <NextBody {...props} />
               </div>
             )}

@@ -425,9 +425,9 @@ export function WaitLine({
       ? [sends(t("act.lookGood"), true)]
       : kind === "plan"
         ? [
-            button(t("act.askChanges"), () => reply.setAsking(true)),
-            ...(stale ? [button(t("act.checkAgain"), checkAgain)] : []),
             button(t("act.approve"), approve, true),
+            ...(stale ? [button(t("act.checkAgain"), checkAgain)] : []),
+            button(t("act.askChanges"), () => reply.setAsking(true)),
           ]
         : kind === "recheck"
           ? // Optional: the plan can be approved without it.
