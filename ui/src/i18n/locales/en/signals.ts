@@ -68,8 +68,6 @@ export const signals = {
   stepGate: "Gate",
   stepDeploy: "Deploy",
   stepResult: "Result",
-  stepCount: "{{n}} of {{total}}",
-  notStarted: "Not started",
   // A signal's state
   statusQueued: "Queued",
   statusFixed: "Fixed & deployed",

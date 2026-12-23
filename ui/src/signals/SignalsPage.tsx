@@ -7,13 +7,7 @@ import { formatDate, formatNumber, formatTime } from "../i18n/format";
 import { Page } from "../pages/Page";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
-import {
-  byNewest,
-  FindingShort,
-  LoadFailed,
-  SignalPill,
-  StepStrip,
-} from "./parts";
+import { byNewest, FindingShort, LoadFailed, SignalPill } from "./parts";
 import "./signals.css";
 
 // The tabs: what still wants a look, what is over, everything.
@@ -146,9 +140,9 @@ export function SignalsPage({
 }
 
 // SignalRow is one signal: when its push came, its repository and project,
-// its findings in one line, the run's five steps and what it ended as. The
-// row opens the signal's own page; its session and its acknowledge stand
-// above that.
+// its findings in one line and the step its run is at or what it ended as.
+// The row opens the signal's own page, which has all five steps; its session
+// and its acknowledge stand above that.
 function SignalRow({
   signal: s,
   projects,
@@ -203,7 +197,6 @@ function SignalRow({
           <span className={s.error ? "sig-note bad" : "sig-note"}>{note}</span>
         )}
       </button>
-      <StepStrip signal={s} />
       <div className="sig-end">
         <SignalPill signal={s} />
         {session && (
