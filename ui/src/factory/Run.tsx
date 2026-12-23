@@ -719,6 +719,56 @@ export function wordKey(
     .pop()?.key;
 }
 
+// begun tells a row the run came to from one still ahead of it.
+const begun = ({ decision, step: { state } }: StepLine) =>
+  decision ? decision.given : !["pending", "off", "none"].includes(state);
+
+// ownSince is when the orchestrator's own work began: the last thing under a
+// step ended, the owner wrote or the turn began, whichever came last. What
+// still runs has no end: its ms count up to now.
+function ownSince(
+  steps: readonly StepLine[],
+  starts: readonly (string | undefined)[],
+): string | undefined {
+  const ends = steps
+    .flatMap((s) => [
+      ...[s, ...s.passes].filter((l) => !l.running),
+      ...s.runs.filter((r) => r.state !== "running"),
+    ])
+    .map((l) => Date.parse(l.at ?? "") + (l.ms ?? 0));
+  const last = Math.max(
+    ...[...ends, ...starts.map((at) => Date.parse(at ?? ""))].filter(
+      (t) => !Number.isNaN(t),
+    ),
+  );
+  return last > -Infinity ? new Date(last).toISOString() : undefined;
+}
+
+// OwnRow is the orchestrator at work between the steps: on the thread only
+// while it lasts, its cost stands in the side column.
+function OwnRow({
+  since,
+  first,
+}: {
+  since: string | undefined;
+  // No step has begun: it is between none.
+  first: boolean;
+}) {
+  const { t } = useTranslation("factory");
+  return (
+    <li className="tl-row run live own">
+      <span className="tl-dot" />
+      <StepTime at={since} />
+      <div className="tl-body">
+        <div className="tl-line">
+          <div className="tl-step">{t("orchestrating")}</div>
+          {!first && <div className="s">{t("betweenSteps")}</div>}
+        </div>
+      </div>
+    </li>
+  );
+}
+
 export function Run({
   course,
   run,
@@ -728,6 +778,8 @@ export function Run({
   working = false,
   word,
   hold = false,
+  asked,
+  turnAt,
   catalog,
 }: {
   course: Course | undefined;
@@ -744,29 +796,14 @@ export function Run({
   // The word holds a card the owner may be filling in: it stays at its
   // station until that is answered, wherever the run goes on.
   hold?: boolean;
+  // When the owner last wrote.
+  asked?: string;
+  // When the running turn began: not only the owner starts one.
+  turnAt?: string;
   catalog?: AgentCatalog;
 }) {
   const { t } = useTranslation("factory");
-  const { t: tc } = useTranslation("course");
-  const orchestrationModel = modelName(catalog, run.orchestrating.model);
   const waitAt = waitRow(run.steps, waitKey, why);
-  const wordNow = wordKey(run.steps, here, waitAt);
-  const [heldAt, setHeldAt] = useState(wordNow);
-  const stay =
-    hold && heldAt !== undefined && run.steps.some((s) => s.key === heldAt);
-  if (!stay && heldAt !== wordNow) setHeldAt(wordNow);
-  const wordAt = stay ? heldAt : wordNow;
-  // The newest run, never going back: a subagent that ended is gone from its
-  // step until the turn's usage is in, a background one for good. Its step
-  // must not fold for that, nor the one before open again.
-  const runNow = newestRun(run.steps);
-  const [lastRun, setLastRun] = useState(runNow);
-  // At the same time under another step: a run the course counts by now.
-  if (
-    runNow.at > lastRun.at ||
-    (runNow.at === lastRun.at && runNow.key !== lastRun.key)
-  )
-    setLastRun(runNow);
   // Shipping begins on the owner's word only: without it the work is not on
   // the merge that comes next, nor on a deploy whose release CI still cuts.
   const at = run.steps.find((s) => s.key === here);
@@ -780,22 +817,63 @@ export function Run({
     )
       ? at.key
       : undefined;
-  // No station pulses: the work is the orchestrator's own.
+  // No station pulses: the work is not on the step it stands at, and the
+  // orchestrator's word stays at the last one the run came to. A card stands
+  // where the run stands: it can come before the word that the run waits.
   const between =
     working &&
     liveKey === undefined &&
     !run.steps.some((s) => stepClass(s) === "run");
-  const earlier = run.earlier;
-  const earlierLabel = earlier
-    ? tc("earlier", { count: earlier.cycles })
-    : undefined;
+  const wordNow = wordKey(
+    run.steps,
+    between && at && !hold ? undefined : here,
+    waitAt,
+  );
+  const [held, setHeld] = useState({ at: wordNow, hold });
+  const stay =
+    hold &&
+    held.hold &&
+    held.at !== undefined &&
+    run.steps.some((s) => s.key === held.at);
+  if (!stay && (held.at !== wordNow || held.hold !== hold))
+    setHeld({ at: wordNow, hold });
+  const wordAt = stay ? held.at : wordNow;
+  // The newest run, never going back: a subagent that ended is gone from its
+  // step until the turn's usage is in, a background one for good. Its step
+  // must not fold for that, nor the one before open again.
+  const runNow = newestRun(run.steps);
+  const [lastRun, setLastRun] = useState(runNow);
+  // At the same time under another step: a run the course counts by now.
+  if (
+    runNow.at > lastRun.at ||
+    (runNow.at === lastRun.at && runNow.key !== lastRun.key)
+  )
+    setLastRun(runNow);
+  const ownAfter = Math.max(
+    run.steps.map(begun).lastIndexOf(true),
+    run.steps.findIndex((s) => s.key === wordAt),
+  );
+  // What it started may work on without it: that is not its own work.
+  const own =
+    between && why !== "children" && why !== "background"
+      ? [
+          <OwnRow
+            key="own"
+            since={ownSince(run.steps, [asked, turnAt])}
+            first={ownAfter < 0}
+          />,
+        ]
+      : [];
 
   return (
     <div className="run-card">
       <h2 className="sr-only">{t("run")}</h2>
       <ol className="tline">
-        {run.steps.map((st) =>
-          st.decision ? (
+        {ownAfter < 0 && own}
+        {/* One flat list: a row nested with the orchestrator's would mount
+            anew and forget the owner's fold. */}
+        {run.steps.flatMap((st, i) => {
+          const row = st.decision ? (
             <DecisionRow
               key={st.key}
               st={st}
@@ -820,47 +898,11 @@ export function Run({
               word={st.key === wordAt ? word : undefined}
               catalog={catalog}
             />
-          ),
-        )}
+          );
+          return i === ownAfter ? [row, ...own] : [row];
+        })}
       </ol>
       {wordAt === undefined && word && <div className="word-off">{word}</div>}
-      <div className="run-foot">
-        <div className="sumrow">
-          <div className="tl-body">
-            <div className="tl-line">
-              <div className="tl-step">
-                {t("orchestrating")}
-                {between && <i className="fdot run" aria-hidden="true" />}
-              </div>
-              <div className="s">{t("orchestratingHint")}</div>
-              <Figures
-                model={orchestrationModel}
-                cost={moneyText(run.orchestrating.cost)}
-              />
-            </div>
-          </div>
-        </div>
-        {earlier && earlierLabel && (
-          <details className="earlier">
-            <summary className="sumrow">
-              <div className="tl-body">
-                <div className="tl-line">
-                  <div className="tl-step">{earlierLabel}</div>
-                  <Figures cost={moneyText(earlier.cost)} />
-                </div>
-              </div>
-            </summary>
-          </details>
-        )}
-        <div className="sumrow total">
-          <div className="tl-body">
-            <div className="tl-line">
-              <div className="tl-step">{t("total")}</div>
-              <Figures cost={moneyText(run.total)} />
-            </div>
-          </div>
-        </div>
-      </div>
     </div>
   );
 }

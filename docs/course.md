@@ -208,7 +208,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   group (the spec sessions, reviewers without a line) at the plan, since one conversation writes mock and plan and
   its cost is not split over steps (a mock that ran says so); with no spec session listed, all of it on a Plan
   row before the approval; the view's costs are the cost popover's, one reading for both. A build step's cost is its
-  runs' alone; the orchestrator's own model calls, in and between the steps, are all in "Orchestrating" at the foot, and
+  runs' alone; the orchestrator's own model calls, in and between the steps, are all in "Orchestrating" in the side
+  column's Cost (Steps, Orchestrating and earlier cycles make the total; under the run they hung below the
+  orchestrator's word, away from the steps). While it works between the steps, a row "Orchestrating" without a cost
+  stands on the thread, and only then;
   a step the orchestrator does itself (Gate, Merge, the Breakdown) shows no model and no cost. Why: the owner wants the
   orchestrator's cost in one place only (owner: "'orchestrator' soll dort gar nie erscheinen"). A step with no known
   cost shows none. A started session links to the one that started it.

@@ -124,17 +124,26 @@ function spentBy(all: readonly Spent[]): Money | undefined {
 // approved puts the owner's approval of the plan in place of the build's spec
 // step, whose start is the build's. rest is the planning's cost where no plan
 // line holds it: on a Plan row of its own before the approval. A build without
-// a spec step has it on its own plan step, summed; without either line the
-// amount is dropped.
+// a spec step has it on its own plan step, summed; without either line (no
+// course yet) the Plan row stands first, so the rows add up to the total.
 function approved(
   run: RunModel,
   rest?: Money,
   plan: { version?: number; at?: string } = {},
 ): RunModel {
   const spec = run.steps.find((l) => l.step.id === "spec");
+  const costLine: StepLine = {
+    step: { id: "plan", state: "done", round: 1 },
+    key: "spec:plan",
+    costOnly: true,
+    passes: [],
+    runs: [],
+    cost: rest,
+  };
   if (!spec) {
+    if (rest === undefined) return run;
     const own = run.steps.find((l) => l.step.id === "plan" && !l.decision);
-    if (rest === undefined || !own) return run;
+    if (!own) return { ...run, steps: [costLine, ...run.steps] };
     const cost = own.cost ? sumCosts([own.cost, rest]) : rest;
     return {
       ...run,
@@ -148,14 +157,6 @@ function approved(
   }
   const version = plan.version ?? spec.version;
   const specId = spec.step.spec?.sessionId;
-  const costLine: StepLine = {
-    step: { id: "plan", state: "done", round: 1 },
-    key: "spec:plan",
-    costOnly: true,
-    passes: [],
-    runs: [],
-    cost: rest,
-  };
   const word = decisionLine(
     "spec",
     {

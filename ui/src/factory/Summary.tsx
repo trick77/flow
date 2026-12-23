@@ -11,7 +11,7 @@ import { useStepName } from "../course/Marks";
 import { formatDuration, formatNumber } from "../i18n/format";
 import { Icon } from "../shell/Icon";
 import { moneyText, modelName } from "./Run";
-import type { RunModel } from "./model";
+import { sumCosts, type RunModel } from "./model";
 
 export interface StatusView {
   // None at rest at an open step: neither done nor waiting on anyone.
@@ -62,20 +62,12 @@ export function useRunStatus(
 export function Summary({
   session,
   run,
-  usage,
   at,
-  roles,
-  catalog,
 }: {
   session: SessionSummary;
   run: RunModel;
-  usage: { stale: boolean; failed: boolean };
   // The name of the station the run stands at.
   at: string | undefined;
-  // Who does what on which model: worth knowing, not worth showing always
-  // (owner decision), so it folds out.
-  roles?: ReactNode;
-  catalog: AgentCatalog | undefined;
 }) {
   const { t } = useTranslation("factory");
   const from = Date.parse(session.createdAt);
@@ -95,13 +87,51 @@ export function Summary({
         <dd>{formatNumber(run.sessions)}</dd>
         <dt>{t("duration")}</dt>
         <dd>{elapsed === undefined ? "–" : formatDuration(elapsed)}</dd>
-        <dt>{t("cost")}</dt>
-        <dd>
-          <span>{moneyText(run.total)}</span>
-          {usage.stale && (
-            <span className="stale-hint"> {t("couldNotRefresh")}</span>
-          )}
-        </dd>
+      </dl>
+    </div>
+  );
+}
+
+// CostCard is all the money in one place, the orchestrator's own included:
+// under the run it hung below the orchestrator's word, away from the steps it
+// adds up with (owner decision).
+export function CostCard({
+  run,
+  usage,
+  roles,
+  catalog,
+}: {
+  run: RunModel;
+  usage: { stale: boolean; failed: boolean };
+  // Who does what on which model: worth knowing, not worth showing always
+  // (owner decision), so it folds out.
+  roles?: ReactNode;
+  catalog: AgentCatalog | undefined;
+}) {
+  const { t } = useTranslation("factory");
+  const { t: tc } = useTranslation("course");
+  const steps = sumCosts(
+    run.steps.map((s) => s.cost).filter((c) => c !== undefined),
+  );
+
+  return (
+    <div className="box-card cost-card">
+      <div className="box-h">
+        <span>{t("cost")}</span>
+        <span className="cost-total">{moneyText(run.total)}</span>
+      </div>
+      {usage.stale && <p className="stale-hint">{t("couldNotRefresh")}</p>}
+      <dl className="facts">
+        <dt>{t("steps")}</dt>
+        <dd>{moneyText(steps)}</dd>
+        <dt title={t("orchestratingHint")}>{t("orchestrating")}</dt>
+        <dd>{moneyText(run.orchestrating.cost)}</dd>
+        {run.earlier && (
+          <>
+            <dt>{tc("earlier", { count: run.earlier.cycles })}</dt>
+            <dd>{moneyText(run.earlier.cost)}</dd>
+          </>
+        )}
       </dl>
       {run.byModel.length > 0 && (
         <div className="brk">

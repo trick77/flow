@@ -653,10 +653,12 @@ describe("SessionView", () => {
       expect(build.container.querySelector(".hdr .branch-chip")).not.toBeNull();
     });
 
-    it("shows an empty run card without a course yet", async () => {
+    it("shows the orchestrator's work alone without a course yet", async () => {
       const { container } = open(lead(undefined, "factory-empty"));
       await screen.findByText("Run");
-      expect(container.querySelector(".tline .tl-row")).toBeNull();
+      const rows = container.querySelectorAll(".tline .tl-row");
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toHaveTextContent(/Orchestrating$/);
       expect(screen.getByText("Summary")).toBeInTheDocument();
       expect(screen.getByText("Next")).toBeInTheDocument();
     });
@@ -765,7 +767,7 @@ describe("SessionView", () => {
       expect(screen.queryByText(/waiting on you/i)).toBeNull();
     });
 
-    it("folds the roles out of the Summary card, not with the recap", async () => {
+    it("folds the roles out of the Cost card, not with the recap", async () => {
       open(lead({ steps }, "way-run", { recap: "Units merged.", recapAt: at }));
       await screen.findByText("Run");
       expect(screen.queryByRole("button", { name: /^Reviewed/ })).toBeNull();
@@ -1206,13 +1208,9 @@ describe("SessionView", () => {
         .mockResolvedValueOnce(usageWith(1, 1))
         .mockResolvedValue(usageWith(2, 2.5));
       const { es } = open(lead({ steps }, "factory-usage"));
-      // The facts alone: the roles folded below them carry costs too.
-      const summaryCard = () =>
-        screen
-          .getByText("Summary")
-          .closest(".box-card")!
-          .querySelector(".facts") as HTMLElement;
-      await within(summaryCard()).findByText("$1.00");
+      // The total alone: the card's other rows carry costs too.
+      const total = () => document.querySelector(".cost-total");
+      await waitFor(() => expect(total()).toHaveTextContent("$1.00"));
       expect(api.getSessionUsage).toHaveBeenCalledWith("factory-usage", {
         turns: true,
       });
@@ -1235,7 +1233,7 @@ describe("SessionView", () => {
           ),
         );
       });
-      await within(summaryCard()).findByText("$2.50");
+      await waitFor(() => expect(total()).toHaveTextContent("$2.50"));
       expect(
         vi.mocked(api.getSessionUsage).mock.calls.length,
       ).toBeGreaterThanOrEqual(2);
@@ -1257,17 +1255,13 @@ describe("SessionView", () => {
       expect(popover.querySelector(".usage-hero-n")).toHaveTextContent("$1.00");
     });
 
-    it("shows one cost in the Summary and the popover over it", async () => {
+    it("shows one cost in the Cost card and the popover over it", async () => {
       vi.mocked(api.getSessionUsage)
         .mockReset()
         .mockResolvedValueOnce(usageWith(1, 1));
       open(lead({ steps }, "factory-one-cost"));
-      const summaryCost = () =>
-        screen
-          .getByText("Summary")
-          .closest(".box-card")!
-          .querySelector(".facts dd:last-of-type")!;
-      await waitFor(() => expect(summaryCost()).toHaveTextContent("$1.00"));
+      const cardCost = () => document.querySelector(".cost-total");
+      await waitFor(() => expect(cardCost()).toHaveTextContent("$1.00"));
 
       // Opening reads anew; until the answer both show the figure so far.
       let answer!: (u: SessionUsage) => void;
@@ -1284,16 +1278,18 @@ describe("SessionView", () => {
       expect(api.getSessionUsage).toHaveBeenCalledTimes(2);
       await act(async () => answer(usageWith(2, 2.5)));
       expect(hero()).toHaveTextContent("$2.50");
-      expect(summaryCost()).toHaveTextContent("$2.50");
+      expect(cardCost()).toHaveTextContent("$2.50");
 
       // A failed read leaves both at the same figure, both saying so.
       fireEvent.click(button);
       vi.mocked(api.getSessionUsage).mockRejectedValueOnce(new Error("down"));
       fireEvent.click(button);
       await waitFor(() =>
-        expect(summaryCost()).toHaveTextContent("Could not refresh"),
+        expect(cardCost()?.closest(".cost-card")).toHaveTextContent(
+          "Could not refresh",
+        ),
       );
-      expect(summaryCost()).toHaveTextContent("$2.50");
+      expect(cardCost()).toHaveTextContent("$2.50");
       expect(hero()).toHaveTextContent("$2.50");
       expect(api.getSessionUsage).toHaveBeenCalledTimes(3);
     });
