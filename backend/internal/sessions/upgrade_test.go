@@ -114,7 +114,8 @@ func TestUpgradeStop_keeps(t *testing.T) {
 		if !running(t, r, id) {
 			t.Errorf("kept session %s stopped", id)
 		}
-		if c, want := api.count(id), map[bool]int{true: 1}[i == 6]; c != want {
+		// Asked once with a schedule or background tasks (clearDeadHost: does the host still run) and for its runs.
+		if c, want := api.count(id), map[bool]int{true: 1}[i >= 4]; c != want {
 			t.Errorf("kept session %s asked %d times, want %d", id, c, want)
 		}
 	}

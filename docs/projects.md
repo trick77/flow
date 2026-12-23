@@ -81,13 +81,16 @@ What the owner changes on projects and the profile, and what tells the owner tha
   run and drops the instance as Rebuild does. Good is: the owner's switch on (`sandboxAutoUpdate`, Settings, on by
   default), the sandbox warm (a stopped or failed one is never started or touched for it) and nothing working — no
   session, main or child, with a working turn or in the queue, no send on its way and no host start (a send may start the host for
-  minutes while the row is still idle), no chat with an answer being produced, no schedule target pending or
+  minutes while the row is still idle), no background task of a session active within the last 24 h, no timer or
+  wakeup of an agent's own (a `/loop`; not known yet after Flow's start counts as one), no chat with an answer being
+  produced, no schedule target pending or
   holding a slot. A turn a sandbox stop cut off (failed, its `turn_started_at` kept) runs nowhere and never blocks
   it. Nothing is stopped for it and there is no hard upper bound while something
-  works: the passes skip and the image waits. What the by-hand rebuild loses, this one loses too: an open approval
-  expires (an open plan or question stays open for the owner's answer), and the agent's own timers and wakeups,
-  background tasks, Bash runs, dev servers and previews and the Docker data die with the instance (the quiet rule is
-  what leaves nobody to kill). A schedule's slot that comes due during one is not lost: its session's create waits
+  works: the passes skip and the image waits, for a `/loop` up to 30 days (owner decision; by hand it goes at any
+  time). What the by-hand rebuild loses, this one loses too: an open approval
+  expires (an open plan or question stays open for the owner's answer), and the owner's Bash runs, a background task
+  nobody looked at for a day, dev servers and previews and the Docker data die with the instance. By hand the agent's
+  timers and every background task die as well. A schedule's slot that comes due during one is not lost: its session's create waits
   for the bring-up like every `Ensure` and
   starts after it, never `sandbox_busy`. The run (`sandboxes.auto_update_running`, with the harness versions before
   it) and the notice (`auto_update_at`, `auto_update_from`: the agent CLI versions before the first unseen update)

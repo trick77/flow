@@ -171,8 +171,9 @@ timer pulls this version once and then refuses to build.
 
 After a publish the running sandbox gets the new image by itself: it rebuilds onto it within minutes, once nothing
 works (the auto-update switch in Settings, on by default), keeping the home and work volumes and losing the Docker
-data inside. 04:00 only narrows the window in which a new image appears; the rebuild waits until nothing runs, so
-running work is never interrupted. Rebuild by hand (Settings, or `POST /api/sandbox/rebuild`) stays possible and
+data inside. 04:00 only narrows the window in which a new image appears; the rebuild waits until no agent works,
+background tasks and timers (a `/loop`) included; the owner's own Bash runs and dev servers do not hold it
+(docs/projects.md). Rebuild by hand (Settings, or `POST /api/sandbox/rebuild`) stays possible and
 applies it at once. The sandbox card shows the sandbox outdated meanwhile, at the latest after the janitor interval
 (`BACKEND_JANITOR_HOURS`; with the janitor off at the next bring-up).
 
