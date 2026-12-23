@@ -81,6 +81,38 @@ type TurnModel struct {
 	RecordedAt time.Time
 }
 
+// TurnWork is one entry of turn.ended.work: a model call of the main thread, or all calls under one top-level tool
+// call on one model added up. It splits a turn's reported cost over time and subagents and may be incomplete; the
+// totals stay in Turn and TurnModel.
+//
+// Table: metering_turn_work
+type TurnWork struct {
+	ID              string
+	SessionID       string
+	ProjectID       string
+	ParentSessionID *string
+	// Seq is the turn.ended event's position in the session's log.
+	Seq int64
+	// Idx is the entry's place in the event's work, from 0.
+	Idx  int64
+	Turn string
+	// At is when the call's first frame arrived (an added-up entry: its first call's).
+	At    time.Time
+	Model string
+	// ParentTool is the top-level tool call the work ran under, empty for the main thread's own call.
+	ParentTool       string
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	// CacheWrite1hTokens is the part of CacheWriteTokens written to the 1-hour cache.
+	CacheWrite1hTokens int64
+	// UnseenMs above 0 marks a task whose model calls the stream did not carry: how long it ran. Its tokens are 0.
+	UnseenMs   int64
+	EndedAt    time.Time
+	RecordedAt time.Time
+}
+
 // StatusChange is one session status transition: FromStatus held from FromAt until At.
 //
 // Table: metering_status_changes
