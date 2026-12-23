@@ -60,6 +60,7 @@ export function ScheduleDetailPage({
   onRetry,
   onList,
   onOpenSession,
+  onOpenArchived,
   onBack,
 }: {
   scheduleId: string;
@@ -75,6 +76,8 @@ export function ScheduleDetailPage({
   // Back to the list of schedules.
   onList: () => void;
   onOpenSession: (sessionId: string) => void;
+  // Shows an archived session's row in the archive.
+  onOpenArchived: (sessionId: string) => void;
   onBack?: () => void;
 }) {
   const { t } = useTranslation("schedules");
@@ -104,6 +107,7 @@ export function ScheduleDetailPage({
       catalog={catalog}
       onApply={onApply}
       onOpenSession={onOpenSession}
+      onOpenArchived={onOpenArchived}
       onBack={onBack}
       above={up}
     />
@@ -117,6 +121,7 @@ function Detail({
   catalog,
   onApply,
   onOpenSession,
+  onOpenArchived,
   onBack,
   above,
 }: {
@@ -126,6 +131,7 @@ function Detail({
   catalog?: AgentCatalog;
   onApply: (e: AppEvent) => void;
   onOpenSession: (sessionId: string) => void;
+  onOpenArchived: (sessionId: string) => void;
   onBack?: () => void;
   above: ReactNode;
 }) {
@@ -240,6 +246,7 @@ function Detail({
             live={live}
             deploys={deploys}
             onOpenSession={onOpenSession}
+            onOpenArchived={onOpenArchived}
           />
         ))}
       </section>
@@ -298,6 +305,36 @@ function runCost(targets: readonly ScheduleRunTarget[]): number | undefined {
   return known.length > 0 ? known.reduce((a, b) => a + b, 0) : undefined;
 }
 
+// Summary is a run's sentence, two lines of it until a click shows it whole:
+// what a run left undone stands at its end.
+function Summary({
+  text,
+  more,
+  quiet = false,
+}: {
+  text: string;
+  // more shows under it once open.
+  more?: string;
+  quiet?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const cls = ["sum", quiet && "quiet", open && "open"]
+    .filter(Boolean)
+    .join(" ");
+  if (text === "") return <span className={cls} />;
+  return (
+    <button
+      type="button"
+      className={cls}
+      aria-expanded={open}
+      onClick={() => setOpen((o) => !o)}
+    >
+      <span>{text}</span>
+      {open && more && <span>{more}</span>}
+    </button>
+  );
+}
+
 // RunGroup is one run. Of one project: a single line. Of several: a line
 // with its totals, below it each project that did not end with nothing to
 // do, and those that did folded into one line.
@@ -307,12 +344,14 @@ function RunGroup({
   live,
   deploys,
   onOpenSession,
+  onOpenArchived,
 }: {
   run: ScheduleRun;
   projects: readonly Project[];
   live: LiveSession;
   deploys: Deploys;
   onOpenSession: (sessionId: string) => void;
+  onOpenArchived: (sessionId: string) => void;
 }) {
   const { t } = useTranslation("schedules");
   const when = useWhen();
@@ -321,7 +360,7 @@ function RunGroup({
   const usd = (v: number | undefined) =>
     v === undefined ? none : formatUsd(v);
   const at = (
-    <span className="at">
+    <span className="at when">
       {when.past(run.slotAt)}
       {run.manual && <span className="sch-manual">{t("manual")}</span>}
     </span>
@@ -338,6 +377,19 @@ function RunGroup({
           onClick={() => onOpenSession(session.id)}
         >
           {t("openSession")}
+        </button>
+      );
+    }
+    const archived = tg.sessionArchived ? tg.sessionId : undefined;
+    if (archived !== undefined) {
+      return (
+        <button
+          type="button"
+          className="sch-open"
+          aria-label={t("openArchivedOf", { project })}
+          onClick={() => onOpenArchived(archived)}
+        >
+          {t("sessionArchived")}
         </button>
       );
     }
@@ -406,12 +458,7 @@ function RunGroup({
         <div className="sch-run">
           {at}
           <span className="pl">{pillOf(tg, state)}</span>
-          <span
-            className={state === "nothing" ? "sum quiet" : "sum"}
-            title={text}
-          >
-            {text}
-          </span>
+          <Summary text={text} quiet={state === "nothing"} />
           <span className="num">{took(tg)}</span>
           <span className="num">{usd(tg.costUsd)}</span>
           <span className="lnk">{where(tg, nameOf(tg))}</span>
@@ -454,12 +501,11 @@ function RunGroup({
         <span className="pl">
           <RunPill run={run} live={live} />
         </span>
-        <span
-          className={allQuiet ? "sum quiet" : "sum"}
-          title={allQuiet ? quietNames : sentence}
-        >
-          {sentence}
-        </span>
+        <Summary
+          text={sentence}
+          more={allQuiet ? quietNames : undefined}
+          quiet={allQuiet}
+        />
         <span className="num">
           {run.finishedAt
             ? formatClock(
@@ -484,9 +530,7 @@ function RunGroup({
                 <span className="nm">{nameOf(tg)}</span>
               </span>
               <span className="pl">{pillOf(tg, state)}</span>
-              <span className="sum" title={text}>
-                {text}
-              </span>
+              <Summary text={text} />
               <span className="num">{took(tg)}</span>
               <span className="num">{usd(tg.costUsd)}</span>
               <span className="lnk">{where(tg, nameOf(tg))}</span>
@@ -506,9 +550,7 @@ function RunGroup({
           <span className="pl">
             <TargetPill state="nothing" />
           </span>
-          <span className="sum quiet" title={quietNames}>
-            {quietNames}
-          </span>
+          <Summary text={quietNames} quiet />
           <span className="num" />
           <span className="num">{usd(runCost(quiet))}</span>
           <span className="lnk">

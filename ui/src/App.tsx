@@ -1113,6 +1113,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   onRetry={() => void sched.reload()}
                   onList={() => openSchedules()}
                   onOpenSession={onSelect}
+                  onOpenArchived={(id) => openArchived({ id })}
                   onBack={back}
                 />
               )}

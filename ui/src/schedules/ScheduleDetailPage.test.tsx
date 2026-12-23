@@ -43,6 +43,7 @@ function renderPage(schedules: Schedule[], sessions: SessionSummary[] = []) {
     onApply: vi.fn<(e: AppEvent) => void>(),
     onList: vi.fn(),
     onOpenSession: vi.fn(),
+    onOpenArchived: vi.fn(),
     onRetry: vi.fn(),
   };
   const page = (list: Schedule[]) => (
@@ -152,6 +153,31 @@ describe("ScheduleDetailPage", () => {
     expect(calls.slice(before).map((c) => c.url)).toEqual([
       "/api/schedules/sc1/runs",
     ]);
+  });
+
+  it("opens a run's whole sentence and its archived session", async () => {
+    routeFetch({
+      [RUNS]: runsOf([
+        run("r1", [
+          target({
+            sessionId: "sa",
+            sessionArchived: true,
+            summary: "Merged and released; the deploy was blocked.",
+          }),
+        ]),
+      ]),
+    });
+    const { onOpenArchived } = renderPage([schedule()]);
+    const sum = await screen.findByRole("button", { name: /^Merged and/ });
+    expect(sum).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(sum);
+    expect(sum).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Show the archived session in alpha",
+      }),
+    );
+    expect(onOpenArchived).toHaveBeenCalledWith("sa");
   });
 
   it("reads the runs again when this schedule changes", async () => {
