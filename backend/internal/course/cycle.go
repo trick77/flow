@@ -94,9 +94,7 @@ func (f *Fold) openCycle(m mark, planned bool, turn string) {
 	f.reviewsNewCycle(slices.Contains(kept, event.CourseStepIdPlanCheck))
 	f.acceptanceNewCycle()
 	f.shipNewCycle()
-	f.others = nil // a repository joins the new cycle with its next push, merge or release
-	clear(f.pushRepos)
-	clear(f.pushMarks)
+	f.others = nil // a repository joins the new cycle with its next push, merge or release, or one going on (pushesGoOn)
 	f.staleShells(turn, m.at)
 	// A child of the old cycle that reports later counts for nothing here. A plan check kept above keeps its call or
 	// session: its end still counts. An implementer stays one: a message hands it the new plan's units.
@@ -114,6 +112,7 @@ func (f *Fold) openCycle(m mark, planned bool, turn string) {
 	f.spans = slices.DeleteFunc(f.spans, func(s event.CourseSpan) bool {
 		return !slices.Contains(kept, s.Step) || !s.At.After(approvedAt)
 	})
+	f.pushesGoOn()
 }
 
 // closeCycle keeps the closing cycle in Earlier when its merge is done; seq is where the next cycle begins. A cycle

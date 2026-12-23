@@ -2,7 +2,9 @@ package course
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -244,6 +246,37 @@ func TestBackground_goneWithTheAgentProcess(t *testing.T) {
 				t.Fatalf("another repository's push still runs: %+v", s)
 			}
 		})
+	}
+}
+
+// A restart the log holds ends the calls of the process before it where that one's log ended, as the host that
+// restarted then folded it: not at a later restart, nor when the host came back.
+func TestBackground_aReplayFoldsAnEarlierRestart(t *testing.T) {
+	l := builtLog(t)
+	bgPush(l, "p")
+	l.turnEnded()
+	end := l.at
+	l.f.Recovered()
+	l.at = l.at.Add(8 * time.Hour)
+	l.add(event.KindSessionBackground, event.SessionBackground{Count: 0}).
+		add(event.KindSessionResumed, event.SessionResumed{Reason: event.ResumeReasonMessage})
+	l.turn = "t2"
+	l.bash("x", "ls", event.ToolStatusOk).turnEnded()
+
+	f := New()
+	f.Defaults = []string{"master"}
+	for _, e := range l.events {
+		f.Apply(e)
+	}
+	if len(f.shells) != 0 || len(f.pushing) != 0 || len(f.bash) != 0 {
+		t.Fatalf("still running: %+v %v %v", f.shells, f.pushing, f.bash)
+	}
+	f.Recovered()
+	if live, replayed := l.f.Spans(), f.Spans(); !reflect.DeepEqual(live, replayed) {
+		t.Fatalf("replayed %+v, live %+v", replayed, live)
+	}
+	if s := spanOf(t, l, event.CourseStepIdGate, ""); s.End == nil || !s.End.Equal(end) {
+		t.Fatalf("span %+v, want it ended at %v", s, end)
 	}
 }
 
