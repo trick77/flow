@@ -67,3 +67,7 @@ The diagram shows Flow with the egress proxy and its lock switched on.
 - **One event model for all agents.** A small sidecar translates Claude's output, a Go adapter translates OpenCode's. The UI reads one event model, whatever the agent.
 
 Details: [docs/architecture.md](docs/architecture.md), [docs/events.md](docs/events.md), [docs/network.md](docs/network.md), [docs/auth.md](docs/auth.md).
+
+## License
+
+[MIT](LICENSE)
