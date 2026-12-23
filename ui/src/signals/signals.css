@@ -283,7 +283,6 @@
 .sig-back svg.i {
   width: 14px;
   height: 14px;
-  transform: rotate(180deg);
 }
 .d-meta {
   display: flex;
