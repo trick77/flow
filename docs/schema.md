@@ -680,6 +680,38 @@ Indexes:
 - `metering_turn_starts_turn` (`session_id`, `turn`)
 - `sqlite_autoindex_metering_turn_starts_2` (`session_id`, `seq`) unique
 
+## metering_turn_work
+
+Go types:
+
+- `metering.TurnWork` (internal/metering): TurnWork is one entry of turn.ended.work: a model call of the main thread, or all calls under one top-level tool call on one model added up. It splits a turn's reported cost over time and subagents and may be incomplete; the totals stay in Turn and TurnModel.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `id` | TEXT | no |  | 1 |
+| `session_id` | TEXT | no |  |  |
+| `project_id` | TEXT | no |  |  |
+| `parent_session_id` | TEXT | yes |  |  |
+| `seq` | INTEGER | no |  |  |
+| `idx` | INTEGER | no |  |  |
+| `turn` | TEXT | no | `''` |  |
+| `at` | TEXT | no |  |  |
+| `model` | TEXT | no |  |  |
+| `parent_tool` | TEXT | no | `''` |  |
+| `input_tokens` | INTEGER | no | `0` |  |
+| `output_tokens` | INTEGER | no | `0` |  |
+| `cache_read_tokens` | INTEGER | no | `0` |  |
+| `cache_write_tokens` | INTEGER | no | `0` |  |
+| `cache_write_1h_tokens` | INTEGER | no | `0` |  |
+| `unseen_ms` | INTEGER | no | `0` |  |
+| `ended_at` | TEXT | no |  |  |
+| `recorded_at` | TEXT | no | `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')` |  |
+
+Indexes:
+
+- `metering_turn_work_parent` (`parent_session_id`)
+- `sqlite_autoindex_metering_turn_work_2` (`session_id`, `seq`, `idx`) unique
+
 ## metering_turns
 
 Go types:
@@ -1821,6 +1853,26 @@ erDiagram
         TEXT at
         TEXT recorded_at
         TEXT effort
+    }
+    metering_turn_work {
+        TEXT id PK
+        TEXT session_id
+        TEXT project_id
+        TEXT parent_session_id
+        INTEGER seq
+        INTEGER idx
+        TEXT turn
+        TEXT at
+        TEXT model
+        TEXT parent_tool
+        INTEGER input_tokens
+        INTEGER output_tokens
+        INTEGER cache_read_tokens
+        INTEGER cache_write_tokens
+        INTEGER cache_write_1h_tokens
+        INTEGER unseen_ms
+        TEXT ended_at
+        TEXT recorded_at
     }
     metering_turns {
         TEXT id PK
