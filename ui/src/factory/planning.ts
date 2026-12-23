@@ -5,6 +5,7 @@ import type {
   CourseStepId,
   SessionSummary,
   SessionUsage,
+  UsageTotals,
 } from "../api/types.gen";
 import { checkPass, planVersion, shownSteps } from "../course/model";
 import { specFrozen } from "../shell/specs";
@@ -107,6 +108,17 @@ function planningPasses(
   });
 }
 
+// spentBy is what these sessions cost: sumTotals, and "≥$0.00" where no cost
+// was reported at all but a turn went unpriced, so the amount stands as a
+// bound where nothing else is known.
+function spentBy(totals: readonly UsageTotals[]): Money | undefined {
+  const sum = sumTotals(totals);
+  if (sum !== undefined) return sum;
+  return totals.some((t) => t.unreportedTurns > 0)
+    ? { usd: 0, atLeast: true }
+    : undefined;
+}
+
 // atSpec puts the planning's cost on the build's own spec step (its plan step
 // where there is none): no spec session is listed to hold it at. A line with a
 // cost of its own keeps it, summed; without either line the amount is dropped.
@@ -139,7 +151,7 @@ export function withPlanning(
 ): RunModel {
   const linked = usage?.linked ?? [];
   if (!planning?.session.course)
-    return atSpec(run, sumTotals(linked.map((u) => u.totals)));
+    return atSpec(run, spentBy(linked.map((u) => u.totals)));
 
   const spec = planning.session;
   const c = planning.session.course;
@@ -205,8 +217,13 @@ export function withPlanning(
           (o) => (o.pass ?? last) === last,
         ).length;
       }
-      const spent = sumCosts(
-        line.runs.flatMap((r) => (r.cost ? [r.cost] : [])),
+      // What the listed reviewers cost, their sessions' whole totals: a bound
+      // where a turn's cost went unreported.
+      const spent = spentBy(
+        line.runs.flatMap((r) => {
+          const u = linked.find((x) => x.sessionId === r.id);
+          return u ? [u.totals] : [];
+        }),
       );
       if (spent) line.cost = spent;
     }
@@ -225,16 +242,14 @@ export function withPlanning(
     .sort((a, b) => (a.t === b.t ? a.i - b.i : a.t - b.t))
     .map((x) => x.line);
 
-  // The rest of the linked cost stands at the plan: all but the reviewers
-  // whose cost stands at the check (their run's cost is their session's whole
-  // total). Reviewers without a line, earlier versions and revisions stay in.
+  // The rest of the linked cost stands at the plan: all but the reviewers the
+  // check lists, priced or not. Reviewers without a line, earlier versions and
+  // revisions stay in.
   const atCheck = new Set(
-    sorted
-      .find((l) => l.key === "spec:plan_check")
-      ?.runs.filter((r) => r.cost)
-      .map((r) => r.id) ?? [],
+    sorted.find((l) => l.key === "spec:plan_check")?.runs.map((r) => r.id) ??
+      [],
   );
-  const rest = sumTotals(
+  const rest = spentBy(
     linked.filter((u) => !atCheck.has(u.sessionId)).map((u) => u.totals),
   );
   const plan = sorted.find((l) => l.key === "spec:plan");

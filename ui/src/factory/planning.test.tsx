@@ -70,7 +70,7 @@ const reviewer = (id: string, model: string, at: string) =>
     endedAt: T("13:59"),
   });
 
-const totals = (costUsd: number, unreportedTurns = 0) => ({
+const totals = (costUsd: number | undefined, unreportedTurns = 0) => ({
   turns: 1,
   unreportedTurns,
   durationMs: 1,
@@ -83,7 +83,11 @@ const totals = (costUsd: number, unreportedTurns = 0) => ({
   costUsd,
 });
 
-const of = (sessionId: string, costUsd: number, unreportedTurns = 0) => ({
+const of = (
+  sessionId: string,
+  costUsd: number | undefined,
+  unreportedTurns = 0,
+) => ({
   sessionId,
   provider: "claude" as const,
   model: "opus",
@@ -498,5 +502,71 @@ describe("a build's planning", () => {
     const run = planned(course, [], usageOf(of("spec", 2)));
     expect(row(show(run), 0)).toHaveTextContent("cost in Plan");
     expect(show(planned(course))).not.toHaveTextContent("cost in Plan");
+  });
+
+  it("bounds the check's amount where a reviewer's turn went unpriced", () => {
+    const run = planned(
+      { steps: [plan, check("done", { read: 1 })] },
+      [reviewer("r1", "ds", T("13:31")), reviewer("r2", "mimo", T("13:32"))],
+      usageOf(of("spec", 2), of("r1", 0.5), of("r2", undefined, 1)),
+    );
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost).toEqual({
+      usd: 2,
+      atLeast: false,
+    });
+    expect(run.steps.find((s) => s.key === "spec:plan_check")?.cost).toEqual({
+      usd: 0.5,
+      atLeast: true,
+    });
+    const c = show(run);
+    const at = (key: string) =>
+      row(
+        c,
+        run.steps.findIndex((s) => s.key === key),
+      );
+    expect(at("spec:plan_check")).toHaveTextContent("≥$0.50");
+    expect(at("spec:plan")).toHaveTextContent("$2.00");
+    expect(at("spec:plan")).not.toHaveTextContent("≥");
+  });
+
+  it("says ≥$0.00 for a plan whose cost went unreported", () => {
+    const run = planned(
+      {
+        steps: [
+          step("mock", "done", { at: T("13:10") }),
+          plan,
+          check("done", { read: 1 }),
+        ],
+      },
+      [reviewer("r1", "ds", T("13:31"))],
+      usageOf(of("spec", undefined, 1), of("r1", 0.5)),
+    );
+    expect(run.steps.find((s) => s.key === "spec:plan")?.cost).toEqual({
+      usd: 0,
+      atLeast: true,
+    });
+    const c = show(run);
+    const at = (key: string) =>
+      row(
+        c,
+        run.steps.findIndex((s) => s.key === key),
+      );
+    expect(at("spec:plan")).toHaveTextContent("≥$0.00");
+    expect(at("spec:mock")).toHaveTextContent("cost in Plan");
+  });
+
+  it("puts ≥$0.00 on the build's spec step with nothing reported", () => {
+    const usage = usageOf(of("spec", undefined, 1), of("r1", undefined, 1));
+    const run = withPlanning(
+      runModel(build, [], usage, new Map(), NOW),
+      planningOf(build, [build]),
+      [build],
+      usage,
+      NOW,
+    );
+    expect(run.steps.find((s) => s.key === "spec")?.cost).toEqual({
+      usd: 0,
+      atLeast: true,
+    });
   });
 });
