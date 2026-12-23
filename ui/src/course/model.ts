@@ -501,12 +501,13 @@ function newestMocks(c: Course): string[] {
   return mocks.filter((m) => m.round === round).map((m) => m.file);
 }
 
-// NAMED is how many deviations the acceptance's fact names one by one.
+// NAMED is how many criteria of a kind the acceptance's fact names one by one.
 const NAMED = 2;
 
 // acceptanceFact is the acceptance step's short line: the criteria met of
-// all, which are not, what was built beyond the spec, and whether work came
-// since; undefined without an answer.
+// those checked, which are not, which nobody could check yet, what was built
+// beyond the spec, and whether work came since; undefined without an answer.
+// An unchecked one stays out of "x of y met": there it reads as failed.
 export function acceptanceFact(
   t: T,
   s: Pick<CourseStep, "state">,
@@ -514,17 +515,25 @@ export function acceptanceFact(
 ): string | undefined {
   if (!a || (s.state !== "done" && s.state !== "stale")) return undefined;
   const off = deviations(a);
-  const total = a.criteria.length;
+  const failed = off.filter((c) => c.result !== "not_checked");
+  const unchecked = off.filter((c) => c.result === "not_checked");
+  const met = a.criteria.length - off.length;
   const extras = a.extras?.length ?? 0;
-  const parts: string[] = [
-    off.length === 0
-      ? t("sm.acceptAll", { count: total })
-      : t("sm.acceptOf", { met: total - off.length, total }),
-  ];
-  if (off.length > NAMED) parts.push(t("sm.acceptOpen", { count: off.length }));
-  else
-    for (const c of off)
+  const parts: string[] = [];
+  const name = (list: CourseCriterion[]) => {
+    for (const c of list)
       parts.push(t("sm.acceptOne", { id: c.id, word: t(`acc.${c.result}`) }));
+  };
+  if (off.length === 0) parts.push(t("sm.acceptAll", { count: met }));
+  else if (failed.length > 0)
+    parts.push(t("sm.acceptOf", { met, total: met + failed.length }));
+  else if (met > 0) parts.push(t("sm.acceptMet", { count: met }));
+  if (failed.length > NAMED)
+    parts.push(t("sm.acceptOpen", { count: failed.length }));
+  else name(failed);
+  if (unchecked.length > NAMED)
+    parts.push(t("sm.acceptUnchecked", { count: unchecked.length }));
+  else name(unchecked);
   if (extras > 0) parts.push(t("sm.acceptExtras", { count: extras }));
   if (s.state === "stale") parts.push(t("sm.acceptStale"));
   return parts.join(t("sm.sep"));

@@ -93,7 +93,9 @@ describe("AcceptanceLine", () => {
   it("opens only what is not met, the rest on a click", () => {
     const say = line(build("done"));
     const box = screen.getByRole("region", { name: "Acceptance" });
-    expect(box).toHaveTextContent(/1 of 3 met.*AC-2 changed.*AC-3 not checked/);
+    expect(box).toHaveTextContent(
+      /1 of 2 met.*AC-2 changed.*AC-3 not checked yet/,
+    );
     expect(box).toHaveTextContent("1 not in the spec");
     expect(box).not.toHaveTextContent("AC-1");
     expect(box).not.toHaveTextContent("A reset button");
@@ -105,6 +107,38 @@ describe("AcceptanceLine", () => {
     expect(say).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(/^Bring AC-2 in line/),
     );
+  });
+
+  // What nobody could check yet is no failure: it never counts in "x of y".
+  it.each([
+    [7, 0, 1, "7 met · AC-8 not checked yet"],
+    [5, 0, 3, "5 met · 3 not checked yet"],
+    [0, 0, 2, "AC-1 not checked yet · AC-2 not checked yet"],
+    [6, 1, 1, "6 of 7 met · AC-7 not met · AC-8 not checked yet"],
+    [1, 3, 1, "1 of 4 met · 3 to look at · AC-5 not checked yet"],
+    [8, 0, 0, "all 8 criteria met"],
+  ])("%i met, %i not met, %i not checked", (met, failed, unchecked, fact) => {
+    const results = [
+      ...Array<"met">(met).fill("met"),
+      ...Array<"not_met">(failed).fill("not_met"),
+      ...Array<"not_checked">(unchecked).fill("not_checked"),
+    ];
+    line(
+      build("done", {
+        criteria: results.map((result, i) => ({
+          id: `AC-${i + 1}`,
+          text: "Kept",
+          result,
+        })),
+      }),
+    );
+    const head = screen
+      .getByRole("region", { name: "Acceptance" })
+      .querySelector(".wl-acc-t");
+    expect(head?.textContent?.replace(/\s+/g, " ")).toBe(`Acceptance: ${fact}`);
+    expect(
+      screen.queryAllByRole("button", { name: "Ask for a fix" }),
+    ).toHaveLength(failed > 0 ? 1 : 0);
   });
 
   it("is one line when all is met", () => {
