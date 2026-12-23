@@ -2923,15 +2923,20 @@ func (r *run) stopJobs() {
 // subagent that runs by its own session, without asking the job list, which does not hold one its own shell's result
 // woke; any other only when the job list holds it running, a subagent by its job. Both kinds of subagent are remembered
 // as stopped; any other job is remembered as cancelled before the cancel, so its result is muted however soon it comes.
-// A job not running is nothing to stop; a list or a stop that fails is reported as a stop that did not take.
+// A job not running is nothing to stop, nor is a subagent whose interrupt stopped nothing: it ended and its end is not
+// seen yet, so its report is still the agent's to act on. A list or a stop that fails is reported as a stop that did
+// not take.
 func (r *run) stopJob(id string) {
 	if r.subs[id] != nil && r.running[id] && !r.stoppedChildren[id] {
-		if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
+		stopped, err := r.a.cfg.Client.Interrupt(r.ctx, id)
+		if err != nil && !IsNotFound(err) {
 			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, "err", err)
 			r.stopFailed()
 			return
 		}
-		r.markStopped(id)
+		if stopped {
+			r.markStopped(id)
+		}
 		return
 	}
 	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)

@@ -283,9 +283,10 @@ type fakeServe struct {
 	legacyDeleteStatus  int
 	instructionRequests int
 	onInterrupt         func(n int)
-	// childInterruptStatus refuses another session's interrupt with that status; onChildInterrupt runs after one was
-	// answered.
+	// childInterruptStatus refuses another session's interrupt with that status, childEnded answers it with nothing
+	// stopped; onChildInterrupt runs after one was answered.
 	childInterruptStatus map[string]int
+	childEnded           map[string]bool
 	onChildInterrupt     func(session string)
 	// messageBySession answers another session's message list (a subagent's), newest first.
 	messageBySession map[string][]map[string]any
@@ -1363,6 +1364,7 @@ func (f *fakeServe) childInterrupt(w http.ResponseWriter, id string) {
 	f.mu.Lock()
 	f.order = append(f.order, "interrupt "+id)
 	status := f.childInterruptStatus[id]
+	interrupted := !f.childEnded[id]
 	onChild := f.onChildInterrupt
 	f.mu.Unlock()
 	if status != 0 {
@@ -1370,7 +1372,7 @@ func (f *fakeServe) childInterrupt(w http.ResponseWriter, id string) {
 		_, _ = io.WriteString(w, `{"_tag":"InterruptError","message":"no"}`)
 		return
 	}
-	_, _ = io.WriteString(w, `{"interrupted":true}`)
+	_, _ = fmt.Fprintf(w, `{"interrupted":%t}`, interrupted)
 	if fl, ok := w.(http.Flusher); ok {
 		fl.Flush()
 	}
