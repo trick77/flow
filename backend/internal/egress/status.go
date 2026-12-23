@@ -17,7 +17,8 @@ import (
 type Watch struct {
 	// On is BACKEND_EGRESS_PROXY: off, the state is off and nothing is checked.
 	On bool
-	// Listening reports whether Flow's proxy listens (Proxy.Status); nil: it does.
+	// Listening reports whether the proxy the sandbox is sent to listens (Proxy.Status, GateServer.Status), ErrStarting
+	// while that is not known yet; nil: it does.
 	Listening func() (bool, error)
 	// Running reports whether the sandbox is warm, read with the status: a stop between two checks shows at once.
 	// nil: as the last check found it.
@@ -241,6 +242,9 @@ func (w *Watch) Status() (apitypes.EgressState, string, time.Time) {
 	}
 	if w.Listening != nil {
 		if on, err := w.Listening(); !on {
+			if errors.Is(err, ErrStarting) {
+				return apitypes.EgressStateUnknown, "Flow's proxy is starting", w.lastAt()
+			}
 			reason := "Flow's proxy is not listening"
 			if err != nil {
 				reason += ": " + err.Error()
@@ -270,6 +274,10 @@ func (w *Watch) Status() (apitypes.EgressState, string, time.Time) {
 			reason += ": " + st.Error
 		}
 		return apitypes.EgressStateProxyDown, reason, w.at
+	case st.Error != "":
+		// Engaged by an earlier setting: new sessions start without a proxy, and the gate, if it is that, protects
+		// nothing.
+		return apitypes.EgressStateProxyDown, "the sandbox cannot switch to " + st.Proxy + ": " + st.Error, w.at
 	case st.Direct == flowdproto.DirectReached:
 		return apitypes.EgressStateNotLocked, "the sandbox reaches " + st.DirectTarget + " past Flow's proxy", w.at
 	case st.Direct == flowdproto.DirectRefused:
