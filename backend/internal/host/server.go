@@ -65,6 +65,13 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			}
 			replied := h.beginReply() // before the command: a host.shutdown waits for this reply
 			dup, err := h.Command(*req.Command)
+			if err == nil && req.Command.Kind == event.CmdHostShutdown {
+				// Answered once the turn's end is written: flowd stops the unit at the answer.
+				select {
+				case <-h.Stopped():
+				case <-ctx.Done():
+				}
+			}
 			resp.Duplicate = dup
 			var ce *CommandError
 			if errors.As(err, &ce) {

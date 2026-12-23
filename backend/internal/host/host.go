@@ -143,7 +143,14 @@ type Config struct {
 	// Repos is the git the course runs for its repositories beyond the push state (course.go): a clone found below
 	// the session directory, whether a repository's CI releases it, origin's tags. nil runs none.
 	Repos turnfacts.RepoGit
+	// StopWait is how long a stop waits for the interrupted turn's own end, which carries its cost; 0 is
+	// DefaultStopWait.
+	StopWait time.Duration
 }
+
+// DefaultStopWait leaves room below flowd's wait for host.shutdown's answer (supervisor.shutdownWait, 5 s): past that
+// flowd stops the unit with the turn's end unwritten. An interrupted Claude turn reported its end within about 1 s.
+const DefaultStopWait = 3 * time.Second
 
 // Host is one session's host.
 type Host struct {
@@ -275,6 +282,9 @@ type Host struct {
 	endedOrder []string
 	stop       chan struct{}
 	stopped    bool
+	// stopping is a stop that waits for the open turn's own end (HostShutdown), nil for none: no command is taken and
+	// no request reaches the owner any more. finishStop ends it.
+	stopping *stopping
 	// replying counts command replies not yet written: a stop waits for them, so a host.shutdown's own reply is
 	// not cut off by the connection closing.
 	replying atomic.Int64
@@ -633,6 +643,10 @@ func (h *Host) Close() error {
 	h.endForward()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.stopping != nil {
+		h.stopping.timer.Stop()
+		h.stopping = nil
+	}
 	h.course = nil // a git read still running finds no course to log
 	for c := range h.subs {
 		close(c)
@@ -643,6 +657,43 @@ func (h *Host) Close() error {
 
 // Stopped is closed when a host.shutdown asks the host to end.
 func (h *Host) Stopped() <-chan struct{} { return h.stop }
+
+// stopping is a host.shutdown (c) whose interrupted turn has not ended yet; timer ends the wait.
+type stopping struct {
+	c     event.Command
+	timer *time.Timer
+}
+
+// endStop ends the turn of a stop whose adapter did not report its end (in time, or it is gone), without its cost, and
+// stops. An end whose facts are still being read (withFacts) is written as the adapter reported it.
+func (h *Host) endStop() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.stopping == nil {
+		return
+	}
+	if h.turn != "" {
+		end := event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}
+		if e := h.ending; e != nil && e.turn == h.turn {
+			end = e.t
+		}
+		h.endTurn(end, h.interruptCmd)
+	}
+	h.finishStop()
+}
+
+// finishStop carries out a stop that waited for its turn's end, now written; without one it does nothing. Callers
+// hold mu.
+func (h *Host) finishStop() {
+	s := h.stopping
+	if s == nil {
+		return
+	}
+	s.timer.Stop()
+	h.stopping = nil
+	h.send(s.c)
+	h.requestStop()
+}
 
 func (h *Host) requestStop() {
 	if !h.stopped {
@@ -924,7 +975,7 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 		// Only for a command the checks below would apply: a duplicate (Flow's retry), another session's or one to
 		// a stopping host must not wait up to tagFreshWait for origin.
 		h.mu.Lock()
-		skip := c.ID == "" || c.Session != h.cfg.Spec.Session.ID || h.seen[c.ID] || h.stopped
+		skip := c.ID == "" || c.Session != h.cfg.Spec.Session.ID || h.seen[c.ID] || h.stopped || h.stopping != nil
 		h.mu.Unlock()
 		if !skip {
 			ctx, cancel := context.WithTimeout(h.jobsCtx, tagFreshWait)
@@ -950,7 +1001,7 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 	if err != nil {
 		return false, &CommandError{Code: hostproto.CodeUnknown, Detail: err.Error()}
 	}
-	if h.stopped {
+	if h.stopped || h.stopping != nil {
 		return false, &CommandError{Code: hostproto.CodeShutdown, Detail: "host is stopping"}
 	}
 	if err := h.apply(c, p); err != nil {
@@ -1245,14 +1296,21 @@ func (h *Host) apply(c event.Command, p any) error {
 				// facts are dropped by withFacts, which then finds the turn gone. The end carries no shutdown id,
 				// as on the Draft path: the agent ended the turn, not this command.
 				h.endTurn(e.t, h.interruptCmd)
-			} else {
-				// The agent is told to stop, and the host records the end now: the adapter's own turn.ended would
-				// arrive after the host is gone, and the next start would call the turn lost (failed, with the
-				// downtime in its duration). A stop leaves an unanswered plan or question open (keepLate): the
-				// owner did not stop the session, Flow did. An archive ends the session, and the request with it.
-				if p.Reason == event.ShutdownReasonStop {
-					h.keepLate()
+			} else if p.Reason == event.ShutdownReasonStop {
+				// The agent is told to stop, and the host waits StopWait for the adapter's own turn.ended, the only
+				// one with the turn's cost (draft, endStop). A stop leaves an unanswered plan or question open
+				// (keepLate): the owner did not stop the session, Flow did.
+				h.keepLate()
+				h.interrupt(cmd)
+				wait := h.cfg.StopWait
+				if wait == 0 {
+					wait = DefaultStopWait
 				}
+				h.stopping = &stopping{c: c, timer: time.AfterFunc(wait, h.endStop)}
+				return nil
+			} else {
+				// An archive ends the session, and an open request with it. The host records the end now: left open,
+				// the next start would call the turn lost (failed, with the downtime in its duration).
 				h.interrupt(cmd)
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, cmd)
 			}
@@ -2474,6 +2532,7 @@ func (h *Host) draft(d event.EventDraft) {
 			return
 		}
 		h.endTurn(turnEnded(d), h.interruptCmd)
+		h.finishStop() // before the drain: a stopping host starts no turn
 		h.drain()
 		return
 	case event.KindMessageUser:
@@ -2582,6 +2641,10 @@ func (h *Host) request(d event.EventDraft) {
 	if h.turn == "" || req.RequestID == "" {
 		h.cfg.Log.Warn("adapter request outside a turn denied", "kind", d.Kind, "request", req.RequestID)
 		h.refuse(d.Kind, req.RequestID)
+		return
+	}
+	if h.stopping != nil {
+		h.refuse(d.Kind, req.RequestID) // asked as the interrupt was on its way: the owner's answer could reach no one
 		return
 	}
 	err := h.tryWrite(event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
@@ -2750,6 +2813,7 @@ func (h *Host) Pump(ctx context.Context) error {
 			// The provider process went with the adapter, on a stop too: the adapter can no longer say so itself.
 			h.setBackground(0)
 			h.mu.Unlock()
+			h.endStop() // no end comes from it any more
 			if ctx.Err() != nil {
 				// The adapter ended because the host stops: not a failure.
 				return nil //nolint:nilerr // see above
@@ -2758,7 +2822,11 @@ func (h *Host) Pump(ctx context.Context) error {
 			if h.turn != "" {
 				h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: adapterkit.CodeExited}, "")
 			}
+			stopped := h.stopped
 			h.mu.Unlock()
+			if stopped {
+				return nil //nolint:nilerr // the adapter went while the host was stopping: not a failure
+			}
 			if err == nil {
 				return errors.New("adapter stopped")
 			}
