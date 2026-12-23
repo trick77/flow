@@ -277,18 +277,19 @@ export function viewSession(
 
 // warmSession reads the session's log back with no view, for the next view to
 // show whole at once. Nothing to do while a connection is open, or with the
-// whole log up to sinceSeq (the summary's lastSeq) remembered.
+// whole log up to sinceSeq (the summary's lastSeq) remembered. Says whether it
+// began a read.
 export function warmSession(
   sessionId: string,
   opts: { sinceSeq?: number; EventSource?: EventSourceCtor } = {},
-): void {
+): boolean {
   const { sinceSeq, EventSource } = opts;
   const known = entries.get(sessionId);
   if (known !== undefined) {
     touch(sessionId, known);
-    if (known.connection !== undefined) return;
+    if (known.connection !== undefined) return false;
     const { caughtUp, restored, lastSeq } = known.state;
-    if ((caughtUp || restored) && lastSeq >= (sinceSeq ?? 0)) return;
+    if ((caughtUp || restored) && lastSeq >= (sinceSeq ?? 0)) return false;
   }
   const entry: Entry = {
     state: startState(known?.state, sinceSeq),
@@ -296,6 +297,7 @@ export function warmSession(
   };
   entry.connection = connect(sessionId, entry, EventSource, true);
   touch(sessionId, entry);
+  return true;
 }
 
 // cancelWarm ends a warm read no view took over; what it held is a head start

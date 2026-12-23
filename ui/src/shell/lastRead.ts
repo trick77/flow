@@ -1,4 +1,4 @@
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 // ReadState is what is known of a key: nothing yet, an answer, or only that
 // its read failed.
@@ -16,9 +16,15 @@ export interface LastRead<T> {
   // answered.
   fail(key: string): void;
   state(key: string): ReadState;
-  // ticket is taken before a read. It says false once the key was forgotten
-  // since: the answer is then dropped, not put.
+  // failure is the mark of the key's last read having failed, another one per
+  // failure; undefined while that is not all there is.
+  failure(key: string): object | undefined;
+  // ticket is taken before a read: one that failed before counts no more, the
+  // key is being read again. It says false once the key was forgotten since:
+  // the answer is then dropped, not put.
   ticket(key: string): () => boolean;
+  // forget drops what is held of the key and the answers on their way.
+  forget(key: string): void;
   // once runs read for key unless one is in flight for it, and keeps its
   // answer or marks its failure.
   once(key: string, read: () => Promise<T>): void;
@@ -27,7 +33,7 @@ export interface LastRead<T> {
 
 const MAX = 32;
 
-type Entry<T> = { value: T } | "failed";
+type Entry<T> = { value: T } | { failed: true };
 type Ticket = { valid: boolean };
 
 interface Store {
@@ -82,7 +88,16 @@ export function lastRead<T>({
     }
   };
 
+  const failure = (key: string): object | undefined => {
+    const entry = entries.get(key);
+    return entry && "failed" in entry ? entry : undefined;
+  };
+
   const ticketOf = (key: string): Ticket => {
+    if (failure(key)) {
+      entries.delete(key);
+      notify();
+    }
     const ticket = tickets.get(key) ?? { valid: true };
     tickets.delete(key);
     tickets.set(key, ticket);
@@ -112,14 +127,12 @@ export function lastRead<T>({
   const store: LastRead<T> = {
     get(key) {
       const entry = entries.get(key);
-      return entry === undefined || entry === "failed"
-        ? undefined
-        : entry.value;
+      return entry && "value" in entry ? entry.value : undefined;
     },
     put(key, value) {
       const was = entries.get(key);
       const same =
-        was !== undefined && was !== "failed" && equal(was.value, value);
+        was !== undefined && "value" in was && equal(was.value, value);
       const kept = same ? was.value : value;
       write(key, { value: kept });
       if (!same) notify();
@@ -127,17 +140,20 @@ export function lastRead<T>({
     },
     fail(key) {
       if (entries.has(key)) return;
-      write(key, "failed");
+      write(key, { failed: true });
       notify();
     },
     state(key) {
-      const entry = entries.get(key);
-      if (entry === undefined) return "reading";
-      return entry === "failed" ? "failed" : "answered";
+      if (!entries.has(key)) return "reading";
+      return failure(key) ? "failed" : "answered";
     },
+    failure,
     ticket(key) {
       const ticket = ticketOf(key);
       return () => ticket.valid;
+    },
+    forget(key) {
+      if (drop((k) => k === key)) notify();
     },
     once(key, read) {
       if (inFlight.has(key)) return;
@@ -179,17 +195,22 @@ export function lastRead<T>({
 }
 
 // useReadState follows a key's read state; without a key there is nothing to
-// wait for.
+// wait for. A read that failed before the mount says nothing of the one the
+// view starts with it: until then the key counts as being read.
 export function useReadState<T>(
   store: LastRead<T>,
   key: string | undefined,
 ): ReadState {
+  const [past] = useState(() =>
+    key === undefined ? undefined : store.failure(key),
+  );
   return useSyncExternalStore(
     store.subscribe,
-    useCallback(
-      () => (key === undefined ? "answered" : store.state(key)),
-      [store, key],
-    ),
+    useCallback(() => {
+      if (key === undefined) return "answered";
+      if (past !== undefined && store.failure(key) === past) return "reading";
+      return store.state(key);
+    }, [store, key, past]),
   );
 }
 

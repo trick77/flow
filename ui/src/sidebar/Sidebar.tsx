@@ -914,6 +914,8 @@ function SessionRow({
           if (hasKids && foldOnClick) onToggle();
         }}
         onPointerDown={() => warm.press(session)}
+        // A finger that began to scroll: no click, and no mouse leaves.
+        onPointerCancel={leave}
         onMouseEnter={(e) => enter(e.currentTarget)}
         onFocus={(e) => {
           if (keyFocus(e.currentTarget)) enter(e.currentTarget);
@@ -1099,6 +1101,7 @@ function ChildRow({
         aria-current={selected ? "true" : undefined}
         onClick={() => onSelect(session.id)}
         onPointerDown={() => warm.press(session)}
+        onPointerCancel={() => warm.leave(session.id)}
         onMouseEnter={(e) => warm.enter(session, e.currentTarget)}
         onFocus={(e) => {
           if (keyFocus(e.currentTarget)) warm.enter(session, e.currentTarget);
@@ -1628,6 +1631,7 @@ function RailList({
             aria-describedby={card.describedBy(s.id)}
             onClick={() => onSelect(s.id)}
             onPointerDown={() => warm.press(s)}
+            onPointerCancel={leave}
             onMouseEnter={(e) => enter(e.currentTarget)}
             onFocus={(e) => {
               if (keyFocus(e.currentTarget)) enter(e.currentTarget);

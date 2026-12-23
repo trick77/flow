@@ -21,8 +21,8 @@ const s = (id: string, over: Partial<SessionSummary> = {}) =>
 
 const streams = (id: string) =>
   FakeEventSource.forUrl(`/api/sessions/${id}/events`);
-const warm = (session: SessionSummary) =>
-  warmView(session, { EventSource: FakeEventSource });
+const warm = (session: SessionSummary, hovered = true) =>
+  warmView(session, { EventSource: FakeEventSource, hovered });
 const finish = (id: string, seq = 3) =>
   act(() => {
     const es = streams(id).slice(-1)[0];
@@ -108,6 +108,28 @@ describe("warmView", () => {
     cancelWarmView("a");
     warm(s("a"));
     expect(streams("a")).toHaveLength(2);
+  });
+
+  it("ends on leaving a row only the read the hover began", () => {
+    // Read in the background first, then rested on: at the same seq, and once
+    // its summary moved on.
+    warm(s("a"), false);
+    for (const lastSeq of [3, 4]) {
+      warm(s("a", { lastSeq }));
+      cancelWarmView("a");
+      expect(streams("a")[0].closed).toBe(false);
+    }
+    // Rested on first, then wanted in the background.
+    warm(s("b"));
+    warm(s("b"), false);
+    cancelWarmView("b");
+    expect(streams("b")[0].closed).toBe(false);
+    // The background's done, the next one is the hover's again.
+    finish("a", 4);
+    warm(s("a", { lastSeq: 5 }));
+    expect(streams("a")).toHaveLength(2);
+    cancelWarmView("a");
+    expect(streams("a")[1].closed).toBe(true);
   });
 
   it("holds nothing of a forgotten session", () => {

@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import {
   act,
   cleanup,
@@ -26,6 +29,9 @@ import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
+import { warmSession } from "../timeline/sessionStreams";
+import { clearSessionStreamCache } from "../timeline/useSessionStream";
+import { warmDetail } from "./diffPanel";
 import { clearReads } from "./lastRead";
 import { specLinks } from "./specs";
 import { emptyStream, reduceStream } from "../timeline/state";
@@ -1786,11 +1792,226 @@ describe("SessionView", () => {
       await wait(1);
       expect(filling()).toBeNull();
       unmount();
+      // A log that still comes in, with no end in sight.
       render(tree({ ...session, id: "capped" }));
-      await wait(4999);
+      const es = FakeEventSource.forUrl("/api/sessions/capped/events")[0];
+      act(() => es.open());
+      for (let seq = 1; seq <= 10; seq++) {
+        await wait(499);
+        expect(filling()).not.toBeNull();
+        act(() =>
+          es.emit("flow", mk("session.status", { status: "done" }, { seq })),
+        );
+      }
+      await wait(9);
       expect(filling()).not.toBeNull();
       await wait(1);
       expect(filling()).toBeNull();
+    });
+
+    describe("without the stream saying that its log is read", () => {
+      const wait = (ms: number) =>
+        act(async () => {
+          await vi.advanceTimersByTimeAsync(ms);
+        });
+      const plan = mk(
+        "plan.proposed",
+        { requestId: "p1", plan: "# A careful plan" },
+        { seq: 4 },
+      );
+      const kinds: [string, Partial<SessionSummary>, boolean][] = [
+        ["a standard session", {}, false],
+        [
+          "an orchestrator",
+          {
+            role: "orchestrator",
+            course: { steps: [] } as unknown as Course,
+          },
+          false,
+        ],
+        ["a spec", { kind: "spec" }, false],
+        ["a child", { parentId: "s1" }, true],
+      ];
+      beforeEach(() => {
+        clearSessionStreamCache();
+        vi.mocked(api.getSession).mockResolvedValue(detail);
+        vi.useFakeTimers();
+      });
+
+      it.each(kinds)(
+        "is complete once the timeline of %s shows",
+        async (name, over, child) => {
+          const id = `unsaid ${name}`;
+          const s = { ...session, id, lastSeq: 4, ...over } as SessionSummary;
+          const { container } = render(
+            tree(s, child ? { main: session } : undefined),
+          );
+          const es = FakeEventSource.last();
+          act(() => {
+            es.open();
+            for (const e of [...older.slice(0, 3), plan]) es.emit("flow", e);
+          });
+          // The hold's pause, then the quiet gap.
+          await wait(600 + 149);
+          expect(filling()).not.toBeNull();
+          await wait(1);
+          expect(filling()).toBeNull();
+          expect(container.querySelector(".tl-pending")).toBeNull();
+          // A spec with a plan opens on it.
+          if (over.kind === "spec")
+            expect(screen.getByRole("radio", { name: "Spec" })).toBeChecked();
+        },
+      );
+
+      it("is complete soon after a read ahead that held all of it", async () => {
+        const s = { ...session, id: "unsaid-warm", lastSeq: 4 };
+        warmSession(s.id, { sinceSeq: 4, EventSource: FakeEventSource });
+        const ahead = FakeEventSource.last();
+        act(() => {
+          ahead.open();
+          for (const e of older) ahead.emit("flow", e);
+        });
+        await wait(600);
+        expect(ahead.closed).toBe(true);
+        render(tree(s));
+        await wait(149);
+        expect(filling()).not.toBeNull();
+        await wait(1);
+        expect(filling()).toBeNull();
+      });
+
+      it.each(kinds)(
+        "opens %s with what there is when no frame comes",
+        async (name, over, child) => {
+          for (const lastSeq of [undefined, 4]) {
+            const s = {
+              ...session,
+              id: `silent ${name} ${lastSeq}`,
+              lastSeq,
+              ...over,
+            } as SessionSummary;
+            const { unmount } = render(
+              tree(s, child ? { main: session } : undefined),
+            );
+            await wait(1499);
+            expect(filling()).not.toBeNull();
+            await wait(1);
+            expect(filling()).toBeNull();
+            unmount();
+          }
+        },
+      );
+    });
+
+    it("waits for its own read, not for one that failed before", async () => {
+      vi.mocked(api.getSession).mockRejectedValueOnce(new Error("down"));
+      warmDetail("failed-ahead");
+      await act(async () => {});
+      const reads = hold<Awaited<ReturnType<typeof api.getSession>>>();
+      vi.mocked(api.getSession).mockReturnValue(reads.p);
+      render(tree({ ...session, id: "failed-ahead" }));
+      readBack("failed-ahead");
+      await act(async () => {});
+      expect(filling()).not.toBeNull();
+      await reads.answer(detail);
+      expect(filling()).toBeNull();
+    });
+
+    it("is seen only once it shows its content", async () => {
+      vi.mocked(api.getSession).mockResolvedValue(detail);
+      vi.mocked(api.markSessionSeen).mockResolvedValue(undefined);
+      const usage = hold<SessionUsage>();
+      vi.mocked(api.getSessionUsage).mockReturnValue(usage.p);
+      vi.useFakeTimers();
+      const s = {
+        ...session,
+        id: "seen-late",
+        unseen: true,
+        role: "orchestrator",
+        course: { steps: [] },
+      } as unknown as SessionSummary;
+      render(tree(s));
+      readBack("seen-late");
+      // Longer than a mark waits.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1500);
+      });
+      expect(filling()).not.toBeNull();
+      expect(api.markSessionSeen).not.toHaveBeenCalled();
+      await usage.answer(usageOf());
+      expect(filling()).toBeNull();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1000);
+      });
+      expect(api.markSessionSeen).toHaveBeenCalledWith("seen-late", 1);
+    });
+
+    it("takes the focus late only from the row that opened it, or from nothing", async () => {
+      const open = async (id: string, meanwhile: () => void) => {
+        const reads = hold<Awaited<ReturnType<typeof api.getSession>>>();
+        vi.mocked(api.getSession).mockReturnValue(reads.p);
+        const page = (shown: boolean) => (
+          <>
+            <button type="button">Row</button>
+            <button type="button">Other</button>
+            {shown && tree({ ...session, id })}
+          </>
+        );
+        const { rerender, unmount } = render(page(false));
+        screen.getByRole("button", { name: "Row" }).focus();
+        rerender(page(true));
+        readBack(id);
+        meanwhile();
+        await reads.answer(detail);
+        expect(filling()).toBeNull();
+        const at = document.activeElement;
+        const taken = at === screen.getByRole("textbox");
+        unmount();
+        return taken;
+      };
+      expect(await open("late-row", () => {})).toBe(true);
+      expect(
+        await open("late-body", () =>
+          (document.activeElement as HTMLElement).blur(),
+        ),
+      ).toBe(true);
+      expect(
+        await open("late-other", () =>
+          screen.getByRole("button", { name: "Other" }).focus(),
+        ),
+      ).toBe(false);
+    });
+
+    it("hides what may still change, not the chat open over it", ({
+      onTestFinished,
+    }) => {
+      const style = document.createElement("style");
+      style.textContent = readFileSync(join(__dirname, "shell.css"), "utf8");
+      document.head.append(style);
+      onTestFinished(() => style.remove());
+      const { container } = render(
+        <section className="view session-view filling">
+          <div className="hdr">
+            <div className="hdr-icons">
+              <button type="button" className="icon-btn" />
+              <div className="fc-wrap">
+                <div className="fc-pop">
+                  <span className="box">
+                    <svg className="i" />
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>,
+      );
+      const seen = (selector: string) =>
+        getComputedStyle(container.querySelector(selector)!).visibility;
+      expect(seen(".hdr-icons .icon-btn")).toBe("hidden");
+      expect(seen(".fc-pop")).toBe("visible");
+      expect(seen(".fc-pop svg")).toBe("visible");
+      container.querySelector(".view")!.classList.add("staged");
+      expect(seen(".fc-pop")).toBe("hidden");
     });
 
     it("on the stage reads all, but is not seen and takes no focus", async () => {
