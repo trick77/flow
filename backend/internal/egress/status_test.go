@@ -47,6 +47,9 @@ func TestWatch_states(t *testing.T) {
 		{withDirect(flowdproto.DirectRefused), nil, apitypes.EgressStateLocked},
 		{withDirect(flowdproto.DirectReached), nil, apitypes.EgressStateNotLocked},
 		{flowdproto.EgressStatus{Wanted: true, Error: "probe failed"}, nil, apitypes.EgressStateProxyDown},
+		// Engaged with an earlier proxy, the wanted one out of reach.
+		{flowdproto.EgressStatus{Wanted: true, Engaged: true, DNS: true, Interceptor: true, Error: "probe failed",
+			Direct: flowdproto.DirectRefused}, nil, apitypes.EgressStateProxyDown},
 		{flowdproto.EgressStatus{}, errors.New("dial"), apitypes.EgressStateUnknown},
 	} {
 		w.Check(t.Context(), &fakeStatus{st: c.st, err: c.err})

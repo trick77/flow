@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"net/netip"
 	"slices"
 	"strings"
@@ -20,27 +21,78 @@ type Egress struct {
 	// sides see alike, on the sandbox subnet outside the sandbox range (production: CONTAINER_ADDRESS:3128; flow-dev,
 	// Flow on the host: the bridge's gateway, BACKEND_SANDBOX_GATEWAY:3128).
 	Listen netip.AddrPort
+	// Gate is where the egress gate listens (`flow egress-gate`, its own container): with it the sandbox is sent there
+	// instead of to Listen, and its connections outlive a restart of Flow. Not valid: no gate.
+	Gate netip.AddrPort
+	// GateDir is the directory Flow and the gate share for their socket.
+	GateDir string
 }
 
-// loadEgress reads BACKEND_EGRESS_PROXY and _LISTEN, both always, so a fault shows before the switch is turned on.
-func loadEgress(r *env.Reader, n sandbox.Network) Egress {
-	e := Egress{On: r.Bool("BACKEND_EGRESS_PROXY", false)}
-	if v := r.String("BACKEND_EGRESS_LISTEN", ""); v != "" {
-		ap, err := netip.ParseAddrPort(v)
-		switch {
-		case err != nil || !ap.Addr().Is4() || ap.Port() == 0:
-			r.Fail("BACKEND_EGRESS_LISTEN: %q is not an IPv4 address with a port, such as 172.30.1.2:3128", v)
-		case n.Subnet.IsValid() && (!n.Subnet.Contains(ap.Addr()) || n.Range.Contains(ap.Addr())):
-			r.Fail("BACKEND_EGRESS_LISTEN: %s must lie on BACKEND_SANDBOX_SUBNET %s outside BACKEND_SANDBOX_RANGE %s: "+
-				"the sandbox dials it", ap.Addr(), n.Subnet, n.Range)
-		default:
-			e.Listen = ap
-		}
+// Proxy is the address the sandbox is sent to.
+func (e Egress) Proxy() netip.AddrPort {
+	if e.Gate.IsValid() {
+		return e.Gate
 	}
-	if e.On && !e.Listen.IsValid() {
-		r.Fail("BACKEND_EGRESS_PROXY needs BACKEND_EGRESS_LISTEN (address:port the sandbox reaches Flow's proxy at)")
+	return e.Listen
+}
+
+// defaultGateDir is where compose.yaml mounts the gate directory, in both containers.
+const defaultGateDir = "/gate"
+
+// loadEgress reads BACKEND_EGRESS_PROXY, _LISTEN and _GATE, all always, so a fault shows before the switch is turned on.
+func loadEgress(r *env.Reader, n sandbox.Network) Egress {
+	e := Egress{On: r.Bool("BACKEND_EGRESS_PROXY", false), Listen: egressAddr(r, "BACKEND_EGRESS_LISTEN", n),
+		Gate: egressAddr(r, "BACKEND_EGRESS_GATE", n), GateDir: r.String("BACKEND_EGRESS_GATE_DIR", defaultGateDir)}
+	if (e.On || e.Gate.IsValid()) && !e.Listen.IsValid() {
+		r.Fail("BACKEND_EGRESS_PROXY and BACKEND_EGRESS_GATE need BACKEND_EGRESS_LISTEN (address:port the sandbox " +
+			"reaches Flow's proxy at)")
+	}
+	if e.Gate.IsValid() && e.Gate == e.Listen {
+		r.Fail("BACKEND_EGRESS_GATE: %s is BACKEND_EGRESS_LISTEN: the gate has an address of its own", e.Gate)
 	}
 	return e
+}
+
+// egressAddr reads an address the sandbox dials for its way out; not valid when unset or refused.
+func egressAddr(r *env.Reader, name string, n sandbox.Network) netip.AddrPort {
+	v := r.String(name, "")
+	if v == "" {
+		return netip.AddrPort{}
+	}
+	ap, err := netip.ParseAddrPort(v)
+	switch {
+	case err != nil || !ap.Addr().Is4() || ap.Port() == 0:
+		r.Fail("%s: %q is not an IPv4 address with a port, such as 172.30.1.2:3128", name, v)
+	case n.Subnet.IsValid() && (!n.Subnet.Contains(ap.Addr()) || n.Range.Contains(ap.Addr())):
+		r.Fail("%s: %s must lie on BACKEND_SANDBOX_SUBNET %s outside BACKEND_SANDBOX_RANGE %s: the sandbox dials it",
+			name, ap.Addr(), n.Subnet, n.Range)
+	default:
+		return ap
+	}
+	return netip.AddrPort{}
+}
+
+// Gate is what the egress gate's process reads: no more than it needs, its container gets no secret and no .env.
+type Gate struct {
+	Listen  netip.AddrPort
+	Dir     string
+	Sandbox netip.Addr
+	Subnet  netip.Prefix
+}
+
+// LoadGate reads the gate's settings, by the names and defaults Flow reads them.
+func LoadGate(getenv func(string) string) (Gate, error) {
+	r := env.New(getenv)
+	n := loadSandboxNetwork(r)
+	g := Gate{Listen: egressAddr(r, "BACKEND_EGRESS_GATE", n), Dir: r.String("BACKEND_EGRESS_GATE_DIR", defaultGateDir),
+		Sandbox: loadSandboxAddress(r, n), Subnet: n.Subnet}
+	if err := r.Err(); err != nil {
+		return Gate{}, err
+	}
+	if !g.Listen.IsValid() {
+		return Gate{}, errors.New("BACKEND_EGRESS_GATE is not set (address:port the gate listens on)")
+	}
+	return g, nil
 }
 
 // PublicHost is BACKEND_PUBLIC_FQDN's host name, "" without one (dev).

@@ -56,6 +56,8 @@ type Proxy struct {
 	Sandbox netip.Addr
 	// Decider answers for each target; nil: the Proxy itself (Answer), with the fields below up to HoldIntercepted.
 	Decider Decider
+	// Ready is asked before flowd's probe is answered: an error keeps flowd from sending the sandbox here; nil: ready.
+	Ready func(ctx context.Context) error
 	// Targets checks each address once more right before it is dialed, whoever decided.
 	Targets Targets
 	// Policy is read per connection; nil: no rules, ModeOff.
@@ -93,10 +95,14 @@ type Proxy struct {
 	statusSet bool
 }
 
-// Status reports whether the proxy listens, and the last listen error while it does not.
+// Status reports whether the proxy listens, and the last listen error while it does not: ErrStarting before the first
+// listen's outcome.
 func (p *Proxy) Status() (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if !p.statusSet {
+		return false, ErrStarting
+	}
 	return p.listening, p.listenErr
 }
 
@@ -196,7 +202,15 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && r.URL.Host == ProbeHost {
-		w.WriteHeader(http.StatusNoContent) // flowd's probe: the proxy is reachable from the sandbox
+		// flowd's probe: the proxy is reachable from the sandbox, and has someone to decide.
+		if p.Ready != nil {
+			if err := p.Ready(r.Context()); err != nil {
+				p.Log.Warn("egress: the sandbox's probe refused, Flow does not answer", "err", err)
+				refuse(w, ErrFlowAway)
+				return
+			}
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	var host, port string
@@ -299,6 +313,9 @@ func (p *Proxy) check(ctx context.Context, host string, port int, o Origin, inte
 	if !v.Allowed() {
 		err = ErrDenied
 	} else if addrs, err = p.Targets.Resolve(ctx, host, own); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // the lookup was cut off, not refused
+		}
 		v = Deny
 	}
 	if p.Recorder != nil {
@@ -455,13 +472,12 @@ func validHost(h string) bool {
 }
 
 func refuse(w http.ResponseWriter, err error) {
-	status := http.StatusForbidden
-	if errors.Is(err, ErrBadRequest) {
-		status = http.StatusBadRequest
-	}
-	text := "Forbidden by Flow: "
-	if status == http.StatusBadRequest {
-		text = "Bad Request: "
+	status, text := http.StatusForbidden, "Forbidden by Flow: "
+	switch {
+	case errors.Is(err, ErrBadRequest):
+		status, text = http.StatusBadRequest, "Bad Request: "
+	case errors.Is(err, ErrFlowAway):
+		status, text = http.StatusServiceUnavailable, "Service Unavailable: "
 	}
 	http.Error(w, text+refusalText(err), status)
 }

@@ -21,6 +21,7 @@ import (
 
 	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/ship/kit/run"
 	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/version"
 
@@ -102,6 +103,14 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(httpx.Healthcheck(httpx.LocalURL(config.Addr(os.Getenv), "/healthz")))
 	}
+	// The egress gate is a process of its own, without the server's settings.
+	if len(os.Args) > 1 && os.Args[1] == "egress-gate" {
+		if err := egressGate(); err != nil {
+			slog.Error("fatal", logging.Err(err))
+			os.Exit(1)
+		}
+		return
+	}
 	// The server's own log: stderr as it was, its last lines in memory, the records from info up in the database once
 	// it is open.
 	logs := logstore.New(logstore.Options{Keep: 14 * 24 * time.Hour, MaxRows: 50000})
@@ -118,6 +127,23 @@ func main() {
 		}
 		os.Exit(1)
 	}
+}
+
+// egressGate runs `flow egress-gate` until SIGTERM (egress.RunGate).
+func egressGate() error {
+	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL",
+		Writer: os.Stderr}); err != nil {
+		return err
+	}
+	slog.Info("starting the egress gate", "version", version.String())
+	cfg, err := config.LoadGate(os.Getenv)
+	if err != nil {
+		return err
+	}
+	ctx, stop := run.Context(context.Background())
+	defer stop()
+	egress.RunGate(ctx, cfg.Listen, cfg.Sandbox, []netip.Prefix{cfg.Subnet}, cfg.Dir, slog.Default())
+	return nil
 }
 
 // fatalLogged is a fatal error serve has logged already: main must not log it twice.
@@ -299,11 +325,12 @@ func serve(logs *logstore.Store) (err error) {
 }
 
 // egressParts is the sandbox's way out as Flow holds it: rules, mode and open questions, the target log, the proxy
-// (nil without BACKEND_EGRESS_LISTEN) and the lock's state.
+// and the gate's end (both nil without BACKEND_EGRESS_LISTEN) and the lock's state.
 type egressParts struct {
 	svc   *egress.Service
 	rec   *egress.Recorder
 	proxy *egress.Proxy
+	gate  *egress.GateServer
 	watch *egress.Watch
 	own   *egress.Own
 	hosts *egress.Describer
@@ -364,8 +391,17 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 			eg.proxy.Preview = func(host string) bool { _, ok := preview.ParseHost(host, d); return ok }
 		}
 		eg.api.Preview = eg.proxy.Preview
-		eg.watch.Listening = eg.proxy.Status
-		eg.proxy.Changed = eg.watch.Changed
+		// Both ways in are served whichever one the sandbox is sent to: the hosts started before a switch keep theirs.
+		// The state is the one's it is sent to.
+		eg.gate = &egress.GateServer{Dir: cfg.Egress.GateDir, Decider: eg.proxy, Log: log,
+			Optional: !cfg.Egress.Gate.IsValid()}
+		if cfg.Egress.Gate.IsValid() {
+			eg.watch.Listening = eg.gate.Status
+			eg.gate.Changed = eg.watch.Changed
+		} else {
+			eg.watch.Listening = eg.proxy.Status
+			eg.proxy.Changed = eg.watch.Changed
+		}
 		eg.watch.OwnKnown = eg.own.Known
 		// Before the proxy listens: a sandbox's first connection must not reach Flow's own address unrefused. The
 		// watch hears of later lookups only: this one, before the alarm is wired and the proxy listens, would
@@ -410,6 +446,9 @@ func (eg *egressParts) run(ctx context.Context, cfg config.Config) <-chan struct
 		wg.Go(func() { eg.own.Run(ctx, egress.OwnEvery, egress.OwnRetry) })
 		wg.Go(func() { eg.rec.Run(ctx) })
 		wg.Go(func() { eg.proxy.Run(ctx, cfg.Egress.Listen.String()) })
+	}
+	if eg.gate != nil {
+		wg.Go(func() { eg.gate.Run(ctx) })
 	}
 	if cfg.Egress.On {
 		wg.Go(func() { eg.watch.Run(ctx, egressCheckEvery) }) // through Warm, set by attach
@@ -1066,7 +1105,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 	// A setup script runs with a session's limits.
 	m.SetupLimits = m.SessionLimits
 	if cfg.Egress.On {
-		m.Egress = &flowdproto.Egress{Proxy: cfg.Egress.Listen.String(), Address: cfg.SandboxAddress.String()}
+		m.Egress = &flowdproto.Egress{Proxy: cfg.Egress.Proxy().String(), Address: cfg.SandboxAddress.String()}
 	}
 	m.Changed = serialChanges(m.Lookup, hub.Publish)
 	return m
