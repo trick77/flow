@@ -21,7 +21,8 @@ type replyCase struct {
 	asks bool
 }
 
-// replyCases reads testdata/replies: yes-*.md waits for the owner, no-*.md does not.
+// replyCases reads testdata/replies: yes-*.md waits for the owner, no-*.md does not. no-closing-*.md needs the owner,
+// or holds a question among its leftovers, but does not end with one: it never reaches the model (closing_test.go).
 func replyCases(t *testing.T) []replyCase {
 	t.Helper()
 	files, err := filepath.Glob("testdata/replies/*.md")
@@ -120,6 +121,9 @@ func TestOpenDecisionLive(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range replyCases(t) {
+		if !closingQuestion(c.text) {
+			continue
+		}
 		t.Run(c.name, func(t *testing.T) {
 			a, err := read(t.Context(), client, "", "", c.text)
 			if err != nil || a.Refused {

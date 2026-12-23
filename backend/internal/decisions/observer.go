@@ -1,5 +1,6 @@
-// Package decisions reads the agent's final reply at the end of a turn with the decision model (internal/decide):
-// does it call for the owner (questions; docs/course.md, "Course decisions"). A sure yes marks the session
+// Package decisions reads the agent's final reply at the end of a turn that ends with a question (closingQuestion)
+// with the decision model (internal/decide): does it call for the owner (questions; docs/course.md, "Course
+// decisions"). A sure yes marks the session
 // as asking the owner (AsksOwner); every answer is kept, to check the model against the texts it read.
 package decisions
 
@@ -225,7 +226,7 @@ func (o *Observer) Observe(ctx context.Context, se metering.Session, e event.Eve
 	if st == nil || st.info.Worker {
 		return nil
 	}
-	if reply := o.apply(st, e, p); reply != "" {
+	if reply := o.apply(st, e, p); closingQuestion(reply) {
 		o.begin(ctx, st.info, se, e, reply)
 	}
 	return nil
