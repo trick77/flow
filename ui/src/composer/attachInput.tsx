@@ -38,11 +38,25 @@ export function useAttachDrop(
   // App's window guard refuses the drops not taken here. It may run first:
   // defaultPrevented says nothing.
   useEffect(() => {
-    // The last target entered, not a count of enters and leaves: an element
-    // removed under the pointer (a running timeline) never sends its
-    // dragleave, a count would stick. The next target's dragenter comes
-    // before the old one's dragleave.
+    // A drag of one of the page's own pictures carries "Files" too in
+    // Chromium. Only a drag from the page fires dragstart in it.
+    // The dragged node, not a flag: removed mid-drag, its dragend never
+    // reaches the window, a flag would stick.
+    let dragged: Node | null = null;
+    const own = () => {
+      if (!dragged?.isConnected) dragged = null;
+      return dragged !== null;
+    };
+    // The target the drag is over, not a count of enters and leaves: an
+    // element removed under the pointer (a running timeline) never sends its
+    // dragleave, a count would stick. Only a leave to nowhere (no
+    // relatedTarget) from that target, or once it is gone from any, leaves
+    // the window: moves inside a textarea enter and leave the textarea.
     let entered: Node | null = null;
+    const show = (e: DragEvent) => {
+      entered = e.target as Node;
+      setDragging(true);
+    };
     const hide = () => {
       entered = null;
       setDragging(false);
@@ -53,37 +67,50 @@ export function useAttachDrop(
       !root.current.closest("[hidden]") &&
       document.querySelector('[aria-modal="true"]') === null;
 
+    const onDragStart = (e: DragEvent) => {
+      dragged = e.target as Node;
+    };
+    const onDragEnd = () => {
+      dragged = null;
+    };
     const onDragEnter = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
+      if (own() || !carriesFiles(e)) return;
       if (!acceptable()) return hide();
       e.preventDefault();
-      entered = e.target as Node;
-      setDragging(true);
+      show(e);
     };
     const onDragOver = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
+      if (own() || !carriesFiles(e)) return;
       if (!acceptable()) return hide();
       e.preventDefault();
       e.dataTransfer!.dropEffect = "copy";
+      show(e);
     };
     const onDragLeave = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
-      if (!acceptable() || e.target === entered || !entered?.isConnected)
-        hide();
+      if (own() || !carriesFiles(e)) return;
+      if (!acceptable()) return hide();
+      if (e.relatedTarget !== null) return;
+      if (e.target === entered || !entered?.isConnected) hide();
     };
     const onDrop = (e: DragEvent) => {
-      if (!carriesFiles(e)) return;
+      const ignored = own() || !carriesFiles(e);
+      dragged = null;
+      if (ignored) return;
       hide();
       if (!acceptable()) return;
       e.preventDefault();
       const files = Array.from(e.dataTransfer!.files);
       if (files.length > 0) latest.current.onFiles(files);
     };
+    window.addEventListener("dragstart", onDragStart);
+    window.addEventListener("dragend", onDragEnd);
     window.addEventListener("dragenter", onDragEnter);
     window.addEventListener("dragover", onDragOver);
     window.addEventListener("dragleave", onDragLeave);
     window.addEventListener("drop", onDrop);
     return () => {
+      window.removeEventListener("dragstart", onDragStart);
+      window.removeEventListener("dragend", onDragEnd);
       window.removeEventListener("dragenter", onDragEnter);
       window.removeEventListener("dragover", onDragOver);
       window.removeEventListener("dragleave", onDragLeave);
