@@ -92,6 +92,9 @@ describe("Composer", () => {
     fireEvent.change(box, { target: { value: "  Fix it  " } });
     fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
     expect(fetchMock).not.toHaveBeenCalled();
+    // A held Enter (the one that opened the view) sends nothing.
+    fireEvent.keyDown(box, { key: "Enter", repeat: true });
+    expect(fetchMock).not.toHaveBeenCalled();
     fireEvent.keyDown(box, { key: "Enter" });
 
     expect(fetchMock).toHaveBeenCalledTimes(1);

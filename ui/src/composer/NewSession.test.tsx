@@ -249,6 +249,19 @@ describe("NewSession", () => {
   }
 
   const box = () => screen.findByLabelText(en.composer.startPlaceholder);
+
+  it("puts the focus in the box each time it shows", async () => {
+    serve();
+    const { props, rerender } = viewWithRerender();
+    // The box comes with the catalog, and takes the focus then.
+    const el = await box();
+    await waitFor(() => expect(el).toHaveFocus());
+    el.blur();
+    rerender({ ...props, hidden: true });
+    expect(el).not.toHaveFocus();
+    rerender({ ...props, hidden: false });
+    expect(el).toHaveFocus();
+  });
   // The line under the pickers: which model does what.
   const who = () => document.querySelector(".who-does");
   // The send button names the project: "Start in <project>".
@@ -295,8 +308,11 @@ describe("NewSession", () => {
     expect(crumb).toHaveTextContent("riptide");
     expect(within(crumb).queryByRole("button")).toBeNull();
 
+    // A held Enter (the one that opened the view) starts nothing.
+    fireEvent.keyDown(await box(), { key: "Enter", repeat: true });
     fireEvent.keyDown(await box(), { key: "Enter" });
     await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(props.onCreated).toHaveBeenCalledTimes(1);
     expect(posted()).toEqual({
       projectId: "p1",
       repoIds: ["r1", "r2"],

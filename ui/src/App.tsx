@@ -546,6 +546,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const closeDrawer = useCallback(() => {
     setDrawerOpen(false);
     requestAnimationFrame(() => {
+      // The view the drawer led to put the focus in its composer: it stays.
+      const at = document.activeElement;
+      if (at instanceof HTMLTextAreaElement && at.closest(".main")) return;
       const el = opener.current;
       if (el?.isConnected && el.offsetParent !== null) {
         el.focus();

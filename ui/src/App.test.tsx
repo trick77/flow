@@ -670,6 +670,25 @@ describe("App address", () => {
     );
   });
 
+  it("leaves the focus in the composer a drawer's row led to", async () => {
+    // Narrow, with a mouse: the sidebar is a drawer.
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === "(max-width: 900px)",
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    open("/session/s2");
+    await screen.findByRole("heading", { level: 2, name: "Second one" });
+    fireEvent.click(
+      screen.getAllByRole("button", { name: en.shell.openSidebar })[0],
+    );
+    fireEvent.click(row(/Third one/));
+    await screen.findByRole("heading", { level: 2, name: "Third one" });
+    // The drawer's close hands the focus back a frame later: past it.
+    await act(() => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    expect(screen.getByLabelText(en.composer.placeholder)).toHaveFocus();
+  });
+
   it("pushes a sidebar click, and Back shows the session before", async () => {
     const { before } = open("/session/s2");
     await screen.findByRole("heading", { level: 2, name: "Second one" });

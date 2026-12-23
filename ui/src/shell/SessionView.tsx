@@ -34,6 +34,7 @@ import { Composer } from "../composer";
 import {} from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, SendOutcome } from "../composer/Composer";
+import { useComposerBox, useComposerFocus } from "../composer/useComposerFocus";
 import { SharedUsage, useTurnEnded } from "../composer/usagePopup";
 import {
   FactoryView,
@@ -1366,7 +1367,7 @@ function MainView({
     shown: !hidden,
     onSeen,
   });
-  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const [composerInput, composerRef, boxed] = useComposerBox();
   // Counts the composer's sends: each takes the timeline to its end.
   const [sent, setSent] = useState(0);
   // An orchestrator's page shows its run, a spec session's its plan; the
@@ -1608,6 +1609,11 @@ function MainView({
   const talking = spec
     ? doc === undefined || talks !== false
     : orchestrator && talks === true;
+  // The composer takes the focus when the session shows and on the way to
+  // the conversation; on the way back the switch keeps it.
+  const boxShown = boxed && !hidden;
+  useComposerFocus(composerInput, boxShown ? "shown" : undefined);
+  useComposerFocus(composerInput, boxShown && talking ? "talking" : undefined);
   // A view stands beside the conversation: the switch leads between them.
   const paged = orchestrator || doc !== undefined;
   const shownKey = doc?.plan.key;
@@ -1803,7 +1809,7 @@ function MainView({
           waiting={
             status === "approval" || status === "question" || status === "plan"
           }
-          inputRef={composerInput}
+          inputRef={composerRef}
           onUpdated={onUpdated}
           onSend={send}
           onSending={() => {
