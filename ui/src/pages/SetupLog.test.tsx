@@ -53,6 +53,8 @@ function serve(answers: { status: number; body: unknown }[]) {
       ) {
         return new Response("[]", { status: 200 });
       }
+      if (String(input) === "/api/deploy/targets")
+        return new Response(JSON.stringify({ targets: [], failed: [] }));
       if (String(input) === "/api/mcp/servers")
         return new Response('{"servers":[]}', { status: 200 });
       calls.push(String(input));

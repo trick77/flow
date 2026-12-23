@@ -30,6 +30,7 @@ import type {
   ProjectRepo,
   Sandbox,
 } from "../api/types.gen";
+import { DeployLines, useDeploys, type Deploys } from "../deploy";
 import { DeleteRulesNote } from "../egress/DeleteRulesNote";
 import { formatDate, formatNumber, LOCALE } from "../i18n/format";
 import { clear, showFailure } from "../notify";
@@ -78,6 +79,7 @@ export function ProjectsPage({
   const { t } = useTranslation("projects");
   const [adding, setAdding] = useState(false);
   const mcpServers = useMcpServers();
+  const deploys = useDeploys();
   const { standard, scratch } = useMemo(
     () => projectGroups(projects),
     [projects],
@@ -90,6 +92,7 @@ export function ProjectsPage({
       onEvent={onEvent}
       sandbox={sandbox}
       mcpServers={mcpServers}
+      deploys={deploys}
     />
   );
   return (
@@ -260,12 +263,14 @@ function ProjectCard({
   onEvent,
   sandbox,
   mcpServers,
+  deploys,
 }: {
   project: Project;
   open: number;
   onEvent: (e: Answer) => void;
   sandbox?: Sandbox;
   mcpServers: McpListed;
+  deploys: Deploys;
 }) {
   const { t } = useTranslation("projects");
   const stepOf = useSandboxStep();
@@ -578,6 +583,7 @@ function ProjectCard({
         />
       )}
       <ProjectMcpServers project={project} listed={mcpServers} />
+      <ProjectDeploys projectId={project.id} deploys={deploys} />
 
       {setupFailed && (
         <p className="pcard-err">
@@ -646,6 +652,33 @@ function ProjectCard({
         </div>
       )}
     </article>
+  );
+}
+
+// ProjectDeploys is what of the project runs on the deploy servers beside what
+// is released. Nothing while it is being read.
+function ProjectDeploys({
+  projectId,
+  deploys,
+}: {
+  projectId: string;
+  deploys: Deploys;
+}) {
+  const { t } = useTranslation("deploy");
+  const { listed, failed } = deploys;
+  if (!listed)
+    return failed ? <p className="pcard-dep none">{t("loadFailed")}</p> : null;
+  const targets = listed.targets.filter((d) => d.projectId === projectId);
+  return (
+    <div className="pcard-dep">
+      {targets.length > 0 ? (
+        <DeployLines targets={targets} deploys={deploys} />
+      ) : (
+        <p className="none">
+          {t(listed.failed.length > 0 ? "unasked" : "none")}
+        </p>
+      )}
+    </div>
   );
 }
 

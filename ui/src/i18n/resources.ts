@@ -2,6 +2,7 @@ import { chat } from "./locales/en/chat";
 import { common } from "./locales/en/common";
 import { composer } from "./locales/en/composer";
 import { course } from "./locales/en/course";
+import { deploy } from "./locales/en/deploy";
 import { egress } from "./locales/en/egress";
 import { errors } from "./locales/en/errors";
 import { factory } from "./locales/en/factory";
@@ -34,6 +35,7 @@ export const resources = {
       common,
       composer,
       course,
+      deploy,
       egress,
       errors,
       factory,
@@ -63,6 +65,7 @@ export const namespaces = [
   "common",
   "composer",
   "course",
+  "deploy",
   "egress",
   "errors",
   "factory",

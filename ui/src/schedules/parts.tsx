@@ -213,6 +213,16 @@ export function TargetPill({ state }: { state: TargetState }) {
   );
 }
 
+// ReleasedPill: the target's run released what does not run yet.
+export function ReleasedPill() {
+  const { t } = useTranslation("schedules");
+  return (
+    <Pill tone="changed" dot>
+      {t("statusReleased")}
+    </Pill>
+  );
+}
+
 // countStates counts a run's targets by state.
 export function countStates(
   run: ScheduleRun,

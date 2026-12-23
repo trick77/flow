@@ -17,7 +17,10 @@ import {
   type CourseOverride,
   type DeployServer,
   type DeployServerCreate,
-  type DeployServers,
+  type DeployRun,
+  DeployServers,
+  DeployStart,
+  DeployTargets,
   type DeviceFlow,
   type Diff,
   type EgressAnswer,
@@ -750,6 +753,36 @@ export function createDeployServer(
 
 export function deleteDeployServer(serverId: string): Promise<void> {
   return request<void>("DELETE", `/api/deploy/servers/${seg(serverId)}`);
+}
+
+// listDeployTargets is what runs on the deploy servers beside what is
+// released, of one project or of all.
+export function listDeployTargets(projectId?: string): Promise<DeployTargets> {
+  const q = projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  return request<DeployTargets>("GET", `/api/deploy/targets${q}`);
+}
+
+// startDeploy deploys a target of the project on the owner's word; the same
+// requestId sent again answers the run it started.
+export function startDeploy(
+  projectId: string,
+  body: DeployStart,
+): Promise<DeployRun> {
+  return request<DeployRun>(
+    "POST",
+    `/api/projects/${seg(projectId)}/deploy`,
+    body,
+  );
+}
+
+export function getDeployRun(
+  serverId: string,
+  runId: string,
+): Promise<DeployRun> {
+  return request<DeployRun>(
+    "GET",
+    `/api/deploy/servers/${seg(serverId)}/runs/${seg(runId)}`,
+  );
 }
 
 // listMcpServers is every central MCP server; a sensitive header's value

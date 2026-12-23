@@ -323,6 +323,12 @@ svg.i.sch-chev {
   color: var(--color-ink);
   text-decoration: underline;
 }
+/* The deploy a run's session left to the owner, under its line. */
+.sch-deploy {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 8px;
+}
 .sch-run .gone {
   color: var(--color-faint);
 }

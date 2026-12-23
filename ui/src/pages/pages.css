@@ -369,6 +369,23 @@
   font-size: inherit;
   text-overflow: ellipsis;
 }
+/* What of the project runs, beside what is released. */
+.pcard-dep {
+  display: grid;
+  gap: 10px;
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+.pcard-dep.none,
+.pcard-dep .none {
+  margin-bottom: 0;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.pcard-dep .none {
+  margin: 0;
+}
 /* A card's rename, under its header. */
 .pcard-rename {
   margin-top: 12px;

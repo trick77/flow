@@ -1,0 +1,54 @@
+/* A deploy target's line: a dot, what runs and what is released, the button. */
+.dep-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+.dep-line.framed {
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-card);
+}
+.dep-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+.dep-dot.dep-ok {
+  background: var(--color-success);
+}
+.dep-dot.dep-sun {
+  background: var(--color-sun);
+}
+.dep-dot.dep-err {
+  background: var(--color-danger);
+}
+.dep-dot.dep-run {
+  background: var(--color-rain);
+}
+.dep-txt {
+  flex: 1 1 150px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.dep-head {
+  color: var(--color-ink-bright);
+}
+.dep-sub {
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.dep-line .btn {
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+@media (max-width: 760px) {
+  .dep-line .btn {
+    min-height: 44px;
+  }
+}

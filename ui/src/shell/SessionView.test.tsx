@@ -20,6 +20,7 @@ import type {
 import type { TypedEvent } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
+import { deployTarget } from "../test/deploys";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
@@ -874,6 +875,55 @@ describe("SessionView", () => {
       );
       // A button is no message written: the run stays in view.
       expect(viewTab("Factory")).toBeChecked();
+    });
+
+    it("deploys the session's release itself, in place of asking the agent", async () => {
+      const course: Course = {
+        steps: [
+          { id: "units", state: "done", round: 1, at },
+          { id: "merge", state: "done", round: 1, at },
+          { id: "release", state: "done", round: 1, at },
+        ],
+        release: { at },
+        deployable: true,
+      };
+      const list = vi.mocked(api.listDeployTargets);
+      list.mockResolvedValue({ targets: [deployTarget()], failed: [] });
+      vi.mocked(api.startDeploy).mockResolvedValue({
+        id: "r1",
+        state: "queued",
+        ended: false,
+      });
+      const s = lead(course, "deploy-own", { status: "idle" });
+      open(s);
+      const asks = { name: resources.en.course.act.deploy };
+      const card = await screen.findByText("Next").then(nextCard);
+      const go = await within(card).findByRole("button", {
+        name: "Deploy 0.3.92",
+      });
+      expect(within(card).queryByRole("button", asks)).toBeNull();
+      await act(async () => fireEvent.click(go));
+      expect(api.startDeploy).toHaveBeenCalledWith(
+        s.projectId,
+        expect.objectContaining({ version: "v0.3.92" }),
+      );
+      expect(api.sendMessage).not.toHaveBeenCalled();
+      expect(within(card).getByText("Deploying 0.3.92")).toBeInTheDocument();
+
+      // Nothing is left to deploy: no offer either.
+      cleanup();
+      list.mockClear();
+      list.mockResolvedValue({
+        targets: [deployTarget({ behind: false }, { version: "0.3.92" })],
+        failed: [],
+      });
+      open(lead(course, "deploy-done", { status: "idle" }));
+      await waitFor(() => expect(list).toHaveBeenCalled());
+      await waitFor(() =>
+        expect(screen.queryByRole("button", asks)).toBeNull(),
+      );
+      list.mockReset();
+      vi.mocked(api.startDeploy).mockReset();
     });
 
     it("moves the course's ask from Next to the thread's end in the conversation", async () => {
