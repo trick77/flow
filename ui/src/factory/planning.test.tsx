@@ -520,6 +520,20 @@ describe("a build's planning", () => {
     expect(row(c, 1).querySelector(".tl-time")).toBeEmptyDOMElement();
   });
 
+  it("puts the cost on a Plan row before the build has a course", () => {
+    const usage = usageOf(of("spec", 2));
+    const fresh = { ...build, course: undefined };
+    const run = withPlanning(
+      runModel(fresh, [], usage, new Map(), NOW),
+      planningOf(fresh, [fresh]),
+      [fresh],
+      usage,
+      NOW,
+    );
+    expect(run.steps.map((s) => s.key)).toEqual(["spec:plan"]);
+    expect(sumOf(run)).toBe(run.total?.usd);
+  });
+
   it("estimates the planning while a spec's turn runs", () => {
     const spec = {
       ...of("spec", 2),

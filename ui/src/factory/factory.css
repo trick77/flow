@@ -352,6 +352,12 @@
   color: var(--color-sun);
 }
 
+/* Its name in the large serif is wider than the names' column, and it has no
+   figures to line up. */
+.factory .tl-row.own > .tl-body > .tl-line {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
 /* The owner's decisions divide the run: a person on the thread in place of
    the dot, between two hairlines, no figures. */
 .factory .tl-row.dec {
@@ -636,10 +642,6 @@
   animation: status-pulse 1.4s ease-in-out infinite;
 }
 
-.factory .sumrow .tl-step .fdot {
-  margin: 0 0 1px 7px;
-}
-
 @media (prefers-reduced-motion: reduce) {
   .factory .tl-row.run .tl-dot::after,
   .factory .tl-row.live .tl-dot::after,
@@ -670,32 +672,6 @@
   color: var(--color-danger);
 }
 
-/* The run's foot, in the steps' columns: Orchestrating, Earlier, Total. */
-.factory .run-foot {
-  margin: 10px 0 0 86px;
-  padding-top: 8px;
-  border-top: 1px solid var(--color-border);
-}
-
-.factory .sumrow .tl-step {
-  color: var(--color-ink-dim);
-}
-
-.factory details.earlier > summary {
-  list-style: none;
-  cursor: pointer;
-}
-
-.factory details.earlier > summary::-webkit-details-marker {
-  display: none;
-}
-
-.factory .sumrow.total .tl-step,
-.factory .sumrow.total .tl-cost {
-  color: var(--color-ink);
-  font-weight: 600;
-}
-
 /* Too narrow for the columns: a row's fact goes below its name. */
 @container (max-width: 640px) {
   .factory .tl-line {
@@ -722,7 +698,7 @@
   }
 }
 
-/* No room for the model: the Summary card names them. */
+/* No room for the model: the Cost card names them. */
 @container (max-width: 420px) {
   .factory .tl-line,
   .factory .subs .tl-line {
@@ -735,12 +711,28 @@
   .factory .subs .tl-cost {
     grid-column: 3;
   }
-  .factory .run-foot {
-    margin-left: 0;
-  }
 }
 
-/* The Summary card's model rows. */
+/* The Cost card: the total beside its name, what it is made of below. */
+.factory .cost-card > .box-h {
+  align-items: baseline;
+}
+
+.factory .cost-total {
+  color: var(--color-ink);
+  font-size: 1.25rem;
+  font-weight: 400;
+  line-height: 26px;
+  font-variant-numeric: tabular-nums;
+}
+
+.factory .cost-card > .stale-hint {
+  margin: 0;
+  padding: 0 14px 4px;
+  text-align: right;
+}
+
+/* Its model rows. */
 .factory .brk {
   padding: 10px 14px 12px;
   border-top: 1px solid var(--color-border);
@@ -1036,6 +1028,11 @@
 .factory .d-side .brk {
   padding: 4px 0 0;
   border: 0;
+}
+
+.factory .d-side > .cost-card > .brk:not(details) {
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
 }
 
 .factory .d-side > .card-do {

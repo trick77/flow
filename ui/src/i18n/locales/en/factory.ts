@@ -32,9 +32,9 @@ export const factory = {
   orchestrating: "Orchestrating",
   orchestratingHint:
     "The orchestrator's own work in and between the steps, and your requests",
+  betweenSteps: "Between the steps",
   // A mock's cost is in the plan's amount.
   costIn: "cost in {{step}}",
-  total: "Total",
   // A plan's row: its approval has a row of its own.
   proposed: "Proposed",
   // The owner's fixed decisions, a row each between the steps: as given, and
@@ -64,9 +64,11 @@ export const factory = {
   step: "Step",
   sessions: "Sessions",
   duration: "Duration",
+  // The Cost card.
   cost: "Cost",
   couldNotRefresh: "Could not refresh",
-  costByModel: "Cost by model",
+  steps: "Steps",
+  costByModel: "By model",
   roles: "Who does what",
   // The Next card and the conversation.
   next: "Next",

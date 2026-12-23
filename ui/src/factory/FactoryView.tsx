@@ -11,7 +11,7 @@ import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
 import { Icon } from "../shell/Icon";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { Run } from "./Run";
-import { Summary, useRunStatus } from "./Summary";
+import { CostCard, Summary, useRunStatus } from "./Summary";
 import { Word } from "./Word";
 import { BREAKDOWN, type RunModel, type latest } from "./model";
 import "../signals/signals.css";
@@ -196,16 +196,17 @@ export function FactoryView({
                   ) : undefined
                 }
                 hold={Boolean(cards)}
+                asked={latest.you?.ts}
+                turnAt={session.turnStartedAt}
                 catalog={catalog}
               />
             </div>
             <div className="d-side">
               <RecapNote recap={recap} />
-              <Summary
-                session={session}
+              <Summary session={session} run={run} at={step} />
+              <CostCard
                 run={run}
                 usage={usage}
-                at={step}
                 roles={roles}
                 catalog={catalog}
               />

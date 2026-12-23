@@ -293,6 +293,12 @@ const figures = (row: HTMLElement) =>
     (cell) => row.querySelector(cell)?.textContent,
   );
 
+// The side column's Cost card: its total, and an amount by its name.
+const costTotal = () => document.querySelector(".cost-total") as HTMLElement;
+const costOf = (name: string) =>
+  screen.getByText(name, { selector: ".cost-card dt" })
+    .nextSibling as HTMLElement;
+
 function stepRow(name: string): HTMLElement {
   const el = screen.getByText(name, {
     selector: ".tl-step, .row-open",
@@ -579,18 +585,11 @@ describe("FactoryView", () => {
     expect(within(units).queryByRole("button")).toBeNull();
   });
 
-  it("shows Orchestrating, Earlier only with earlier cycles, and Total", () => {
+  it("shows what the cost is made of, earlier cycles only with some", () => {
     const { rerender } = render(view());
-    expect(screen.getByText("Orchestrating")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "The orchestrator's own work in and between the steps, and your requests",
-      ),
-    ).toBeInTheDocument();
-    const own = screen.getByText("Orchestrating").closest(".sumrow");
-    expect(figures(own as HTMLElement)).toEqual(["", "Fable 5.2", "$0.54"]);
-    const total = screen.getByText("Total").closest(".sumrow") as HTMLElement;
-    expect(within(total).getByText("$6.82")).toBeInTheDocument();
+    expect(costOf("Steps")).toHaveTextContent(/^\$2\.08$/);
+    expect(costOf("Orchestrating")).toHaveTextContent(/^\$0\.54$/);
+    expect(costTotal()).toHaveTextContent(/^\$6\.82$/);
     expect(screen.queryByText(/Earlier:/)).toBeNull();
 
     const run = builtRun();
@@ -599,11 +598,10 @@ describe("FactoryView", () => {
       cost: { usd: 1.2, atLeast: false },
     };
     rerender(view({ run }));
-    expect(screen.getByText("Earlier: 2 cycles")).toBeInTheDocument();
-    expect(screen.getByText("$1.20")).toBeInTheDocument();
+    expect(costOf("Earlier: 2 cycles")).toHaveTextContent(/^\$1\.20$/);
   });
 
-  it("shows Summary with stale hint and cost by model, its cost without a time", () => {
+  it("shows Summary, and Cost by model with a stale hint", () => {
     const { rerender } = render(view());
     const summary = screen
       .getByText("Summary")
@@ -611,24 +609,17 @@ describe("FactoryView", () => {
     expect(within(summary).getByText("Step")).toBeInTheDocument();
     expect(within(summary).getByText("Sessions")).toBeInTheDocument();
     expect(within(summary).getByText("Duration")).toBeInTheDocument();
-    expect(within(summary).getByText("Cost")).toBeInTheDocument();
-    expect(within(summary).getByText("Cost").nextSibling).toHaveTextContent(
-      /^\$6\.82$/,
-    );
-    expect(within(summary).getByText("Cost by model")).toBeInTheDocument();
-    expect(within(summary).getByText("Sonnet 5.5")).toBeInTheDocument();
-    expect(within(summary).getByText("$3.12")).toBeInTheDocument();
-    expect(within(summary).getByText("Fable 5.2")).toBeInTheDocument();
-    expect(within(summary).getByText("$1.58")).toBeInTheDocument();
-    expect(within(summary).queryByText(/could not refresh/i)).toBeNull();
+    expect(within(summary).queryByText("Cost")).toBeNull();
+    const cost = document.querySelector(".cost-card") as HTMLElement;
+    expect(within(cost).getByText("By model")).toBeInTheDocument();
+    expect(within(cost).getByText("Sonnet 5.5")).toBeInTheDocument();
+    expect(within(cost).getByText("$3.12")).toBeInTheDocument();
+    expect(within(cost).getByText("Fable 5.2")).toBeInTheDocument();
+    expect(within(cost).getByText("$1.58")).toBeInTheDocument();
+    expect(within(cost).queryByText(/could not refresh/i)).toBeNull();
 
     rerender(view({ usage: { stale: true, failed: true } }));
-    const staleSummary = screen
-      .getByText("Summary")
-      .closest(".box-card") as HTMLElement;
-    expect(
-      within(staleSummary).getByText(/Could not refresh/),
-    ).toBeInTheDocument();
+    expect(within(cost).getByText(/Could not refresh/)).toBeInTheDocument();
   });
 
   it.each([
@@ -952,10 +943,10 @@ describe("FactoryView", () => {
         stepLine(step("code_review", "pending")),
       ],
     });
-    const orchestratingDot = () =>
+    const ownRow = () =>
       screen
-        .getByText("Orchestrating", { selector: ".tl-step" })
-        .querySelector(".fdot.run");
+        .queryByText("Orchestrating", { selector: ".tl-step" })
+        ?.closest("li") ?? null;
 
     it("pulses at a step whose first pass is still to begin", () => {
       const now = { mode: "work", why: "working", step: units } as const;
@@ -965,7 +956,7 @@ describe("FactoryView", () => {
       expect(within(stepRow("Build")).queryByText("not yet")).toBeNull();
       expect(stepRow("Code review")).toHaveClass("skip");
       expect(stepRow("Code review")).not.toHaveClass("live");
-      expect(orchestratingDot()).toBeNull();
+      expect(ownRow()).toBeNull();
     });
 
     it("stands still while it waits on the owner, until the reply is sent", () => {
@@ -991,10 +982,83 @@ describe("FactoryView", () => {
       expect(row.querySelector(".ftag.hint")).toBeInTheDocument();
     });
 
-    it("pulses at Orchestrating without a step to stand at", () => {
-      render(view({ run: fresh(), now: undefined }));
-      expect(orchestratingDot()).toBeInTheDocument();
-      expect(document.querySelector(".tl-row.live")).toBeNull();
+    it("has a row for the orchestrator's own work, after the last step begun", () => {
+      const { rerender } = render(view({ run: fresh(), now: undefined }));
+      const row = ownRow() as HTMLElement;
+      expect(row).toHaveClass("run", "live");
+      expect(document.querySelectorAll(".tl-row.live")).toHaveLength(1);
+      expect(row.nextElementSibling).toBe(stepRow("Build"));
+      // Since the owner's message, the last thing that happened.
+      expect(row.querySelector(".tl-time")).toHaveTextContent(
+        formatTime(new Date(at(13, 58))),
+      );
+      // The word stays at the step before it.
+      expect(row.previousElementSibling).toContainElement(word());
+
+      // Before any step it comes first.
+      const run = fresh();
+      run.steps = run.steps.slice(1);
+      rerender(view({ run, now: undefined }));
+      expect(ownRow()?.previousElementSibling).toBeNull();
+    });
+
+    describe("before a merge without a go", () => {
+      const merge = step("merge", "pending");
+      const run = (more: Partial<StepLine> = {}): RunModel => ({
+        ...builtRun(),
+        steps: [
+          stepLine(step("gate", "done"), {
+            at: at(13, 40),
+            ms: 2 * 60_000,
+            ...more,
+          }),
+          stepLine(merge),
+        ],
+      });
+      const work = { mode: "work", why: "working", step: merge } as const;
+      const since = () => ownRow()?.querySelector(".tl-time");
+
+      it("counts from the turn's start, whoever began it", () => {
+        const s = session({ turnStartedAt: at(14, 30) });
+        render(view({ run: run(), now: work, session: s }));
+        expect(since()).toHaveTextContent(formatTime(new Date(at(14, 30))));
+      });
+
+      it("counts to the end of what ended, not of what still runs", () => {
+        const kid = {
+          kind: "session",
+          id: "k",
+          state: "running",
+          at: at(13, 41),
+          ms: 3 * 3_600_000,
+        } as const;
+        render(view({ run: run({ runs: [kid] }), now: work }));
+        expect(since()).toHaveTextContent(formatTime(new Date(at(13, 58))));
+      });
+
+      it.each(["children", "background"] as const)(
+        "is not at work while only its %s are",
+        (why) => {
+          render(view({ run: run(), now: { ...work, why } }));
+          expect(ownRow()).toBeNull();
+        },
+      );
+
+      it("shows a card where the run waits, not where the word stood", () => {
+        const cards = <div>Approval card</div>;
+        const waits = { mode: "you", why: "approval", step: merge } as const;
+        const { rerender } = render(view({ run: run(), now: work }));
+        expect(word().closest("li")).toBe(stepRow("Gate"));
+        rerender(view({ run: run(), now: waits, cards }));
+        expect(word().closest("li")).toBe(stepRow("Merge"));
+
+        // The card can come before the word that the run waits.
+        rerender(view({ run: run(), now: work }));
+        expect(word().closest("li")).toBe(stepRow("Gate"));
+        rerender(view({ run: run(), now: work, cards }));
+        rerender(view({ run: run(), now: waits, cards }));
+        expect(word().closest("li")).toBe(stepRow("Merge"));
+      });
     });
 
     it("prepares a merge on the owner's word only", () => {
@@ -1004,12 +1068,12 @@ describe("FactoryView", () => {
       const { rerender } = render(view({ run, now }));
       expect(stepRow("Merge")).toHaveClass("skip");
       expect(stepRow("Merge")).not.toHaveClass("live");
-      expect(orchestratingDot()).toBeInTheDocument();
+      expect(ownRow()).toBeInTheDocument();
 
       const go = session({ course: { ...course, go: { through: "merge" } } });
       rerender(view({ run, now, session: go }));
       expect(stepRow("Merge")).toHaveClass("run", "live");
-      expect(orchestratingDot()).toBeNull();
+      expect(ownRow()).toBeNull();
     });
 
     it("leaves the pulse to the release CI cuts, not to the deploy after it", () => {
@@ -1021,7 +1085,7 @@ describe("FactoryView", () => {
       render(view({ run, now: { mode: "machine", why: "ci", step: deploy } }));
       expect(stepRow("Release")).toHaveClass("run");
       expect(stepRow("Deploy")).toHaveClass("skip");
-      expect(orchestratingDot()).toBeNull();
+      expect(ownRow()).toBeNull();
     });
 
     it("stands at the breakdown, not the units, while the work is split", () => {
@@ -1294,21 +1358,18 @@ describe("FactoryView", () => {
       expect(stepRow("Build")).toHaveTextContent("≈$2.10");
       for (const name of ["Breakdown", "Code review", "Gate"])
         expect(figures(stepRow(name)).slice(1)).toEqual(["", ""]);
-      expect(
-        screen.getByText("Orchestrating").closest(".sumrow"),
-      ).toHaveTextContent("≈$0.95");
+      expect(costOf("Orchestrating")).toHaveTextContent("≈$0.95");
+      expect(costOf("Steps")).toHaveTextContent("≈$3.50");
       expect(stepRow("Plan").querySelector(".tl-cost")).toHaveTextContent(
         /^\$1\.40$/,
       );
-      const total = () =>
-        screen.getByText("Total").closest(".sumrow") as HTMLElement;
-      expect(total()).toHaveTextContent("≈$4.45");
+      expect(costTotal()).toHaveTextContent("≈$4.45");
 
       // The same rows, once the turn has ended.
       const before = amounts();
       rerender(shown(build("pending"), ended, now));
       expect(amounts()).toEqual(before.map((text) => text.replace("≈", "")));
-      expect(total()).toHaveTextContent("$4.45");
+      expect(costTotal()).toHaveTextContent("$4.45");
       expect(document.body).not.toHaveTextContent("≈");
     });
 
@@ -1358,11 +1419,12 @@ describe("FactoryView", () => {
         decisions: [{ kind: "go", at: at(10, 52), through: "deploy" }],
       });
       render(shown(s, ended));
-      expect(names().slice(-4)).toEqual([
+      expect(names().slice(-5)).toEqual([
         "Gate",
         "You said go through deploy",
         "Merge",
         "Deploy",
+        "Orchestrating",
       ]);
       const go = stepRow("You said go through deploy");
       expect(go.querySelector(".tl-time")).toHaveTextContent(
@@ -1387,11 +1449,12 @@ describe("FactoryView", () => {
         "Plan",
         "You approved Plan v1",
       ]);
-      expect(names().slice(-4)).toEqual([
+      expect(names().slice(-5)).toEqual([
         "Gate",
         "You let the merge through without Gate",
         "Merge",
         "Deploy",
+        "Orchestrating",
       ]);
       expect(stepRow("Mock")).toHaveTextContent("cost in Plan");
     });
