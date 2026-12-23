@@ -41,6 +41,8 @@ func (f *Fold) nextRound(m mark) bool {
 func (f *Fold) openCycle(m mark, planned bool, turn string) {
 	f.closeCycle(m.seq)
 	f.goW = nil // the owner's go was for the closing cycle's steps
+	f.decisions = nil
+	clear(f.refusals)
 	// The gate the closing cycle kept sits in its Earlier entry now: the new one reads git as before.
 	f.gateKept, f.pushedOk = nil, false
 	f.cycleHeads = nil

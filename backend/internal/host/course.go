@@ -430,7 +430,7 @@ func (h *Host) courseNow() event.CourseUpdated {
 		GateLine: h.course.GateLine(h.courseGit),
 		Pull:     h.course.Pull(), Release: h.course.Release(), Pulls: h.course.Pulls(), Releases: h.course.Releases(),
 		Earlier: h.course.Earlier(), Ship: h.course.Ship(), Work: h.course.Work(h.courseGit),
-		Deploy: h.course.Deploy(), Go: h.course.Go(), Deployable: h.deployable()}
+		Deploy: h.course.Deploy(), Go: h.course.Go(), Decisions: h.course.Decisions(), Deployable: h.deployable()}
 }
 
 // deployable reports whether the agent is offered the deploy tool (adapter.go's condition), its project has a target

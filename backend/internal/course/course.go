@@ -356,6 +356,10 @@ type Fold struct {
 	// goW is the owner's go in force (go.go), nil when none; turnSeq the seq of the latest turn.started.
 	goW     *goWord
 	turnSeq int
+	// decisions is what the owner decided in this cycle (Decisions); refusals the cycle's last refused merge by head,
+	// which an override of that head names.
+	decisions []event.CourseOwnerDecision
+	refusals  map[string]refusal
 }
 
 // startOf is where the tool call began; the current event when the fold never saw its start.
@@ -565,7 +569,7 @@ func New() *Fold {
 		deployRuns: map[string]deployCall{}, runsSeen: map[string]time.Time{},
 		ownRuns: map[string]bool{}, images: map[string]string{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
-		pushing: map[string]time.Time{}, backs: map[way]int{},
+		pushing: map[string]time.Time{}, backs: map[way]int{}, refusals: map[string]refusal{},
 		mergedHeads: map[string]string{}, landed: map[string]*landing{}, landFailed: map[string]bool{}, checked: map[string]string{}, pushRepos: map[string]string{},
 		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}, gates: map[string]gateRun{}}
 	for _, id := range event.CourseStepIdValues {
@@ -1008,6 +1012,7 @@ func (f *Fold) apply(e event.Event) {
 		if m, ok := f.merging(p.Command, "", "", false); ok && !m.PRMerge && !m.DefaultPush {
 			break
 		}
+		f.refusals[p.Head] = refusal{p.Repo, slices.Clone(p.Missing)}
 		if o := f.join(p.Repo); o != nil {
 			o.merge.state, o.merge.at, o.merge.commit = event.CourseStateRefused, at, p.Head
 			o.merge.rounds = max(o.merge.rounds, 1)
@@ -1047,6 +1052,8 @@ func (f *Fold) apply(e event.Event) {
 		}
 	case *event.CourseOverridden:
 		f.overrides[p.Head] = true
+		r := f.refusals[p.Head]
+		f.decided(event.CourseOwnerDecision{Kind: event.CourseOwnerDecisionKindOverride, At: at, Repo: r.repo, Missing: r.missing})
 	case *event.CourseRepo:
 		f.SawRepo(p.Path, p.Repo, p.Default)
 	case *event.CoursePinned:
