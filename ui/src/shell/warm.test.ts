@@ -5,6 +5,7 @@ import type { SessionSummary } from "../api/types.gen";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { viewSession } from "../timeline/sessionStreams";
 import { clearSessionStreamCache } from "../timeline/useSessionStream";
+import { setTalksOf, talksOf } from "./talks";
 import { cancelWarmView, forgetView, useWarmWaiting, warmView } from "./warm";
 
 vi.mock("../api", { spy: true });
@@ -136,8 +137,10 @@ describe("warmView", () => {
     warm(s("a"));
     finish("a");
     expect(viewSession("a").snapshot().lastSeq).toBe(3);
+    setTalksOf("a", true);
     forgetView("a");
     expect(viewSession("a").snapshot().lastSeq).toBe(0);
+    expect(talksOf("a")).toBe(false);
     warm(s("a"));
     expect(streams("a")).toHaveLength(2);
   });

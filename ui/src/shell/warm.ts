@@ -10,6 +10,7 @@ import { cancelWarm, forgetSession, warmSession } from "../timeline";
 import { viewSession } from "../timeline/sessionStreams";
 import { warmDetail } from "./diffPanel";
 import { forgetReads } from "./lastRead";
+import { forgetTalks } from "./talks";
 
 // What a session's view reads, read ahead of it: a click then finds its data.
 
@@ -80,6 +81,7 @@ export function cancelWarmView(sessionId: string): void {
 export function forgetView(sessionId: string): void {
   forgetSession(sessionId);
   forgetReads(sessionId);
+  forgetTalks(sessionId);
   warmed.delete(sessionId);
 }
 
