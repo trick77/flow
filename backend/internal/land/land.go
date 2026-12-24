@@ -54,6 +54,8 @@ type pull struct {
 	Branch string `json:"headRefName"`
 	Head   string `json:"headRefOid"`
 	Base   string `json:"baseRefName"`
+	// local is the branch this worktree has it on: Branch, or its new name when it was renamed after the push.
+	local string
 }
 
 // hub is GitHub.
@@ -179,7 +181,7 @@ func (l *lander) land(ctx context.Context, pr int, method string) error {
 		if err != nil {
 			return err
 		}
-		if err := l.still(ctx, p.Branch, head); err != nil {
+		if err := l.still(ctx, p.local, head); err != nil {
 			return err
 		}
 		both := shared(mine, theirs)
@@ -260,7 +262,7 @@ func (l *lander) ready(ctx context.Context, pr int) (p pull, head string, err er
 		return p, "", fmt.Errorf("#%d is a draft", pr)
 	case p.Fork:
 		return p, "", fmt.Errorf("#%d comes from a fork: merge it with gh pr merge", pr)
-	case branch != p.Branch:
+	case branch != p.Branch && !l.renamed(ctx, p.Branch, branch):
 		return p, "", fmt.Errorf("this worktree is on %s, #%d is %s: run it in that branch's worktree", branch, pr, p.Branch)
 	}
 	if dirty, err := l.git(ctx, "status", "--porcelain", "--untracked-files=no"); err != nil {
@@ -271,10 +273,24 @@ func (l *lander) ready(ctx context.Context, pr int) (p pull, head string, err er
 	if head, err = l.git(ctx, "rev-parse", "HEAD"); err != nil {
 		return p, "", err
 	}
+	p.local = branch
 	if !l.had(ctx, p) {
 		return p, "", fmt.Errorf("#%d has commits this branch never had: git fetch origin and take them in first", pr)
 	}
 	return p, head, l.gated(ctx)
+}
+
+// renamed reports whether the local branch had the pull request's name when it was pushed: git branch -m writes it into
+// the reflog it moves along. The upstream would say it too, but a branch started off another's has that one's. A name
+// made again since is a branch of its own, and git branch -c copies the reflog: the line must name both, as in
+// turnfacts.renamedTo.
+func (l *lander) renamed(ctx context.Context, from, to string) bool {
+	if _, err := l.git(ctx, "rev-parse", "--verify", "--quiet", "refs/heads/"+from); err == nil {
+		return false
+	}
+	log, err := l.git(ctx, "log", "-g", "--format=%gs", "refs/heads/"+to, "--")
+	return err == nil && slices.Contains(strings.Split(log, "\n"),
+		"Branch: renamed refs/heads/"+from+" to refs/heads/"+to)
 }
 
 // had reports whether the pull request's head is this branch's own: in its history, or where it stood before a rebase
@@ -284,7 +300,7 @@ func (l *lander) had(ctx context.Context, p pull) bool {
 	if _, err := l.git(ctx, "merge-base", "--is-ancestor", p.Head, "HEAD"); err == nil {
 		return true
 	}
-	was, err := l.git(ctx, "log", "-g", "--format=%H", "refs/heads/"+p.Branch, "--")
+	was, err := l.git(ctx, "log", "-g", "--format=%H", "refs/heads/"+p.local, "--")
 	return err == nil && slices.Contains(strings.Fields(was), p.Head)
 }
 
@@ -351,7 +367,7 @@ func (l *lander) push(ctx context.Context, p pull, head, repo string) (string, e
 	if err := l.fetch(ctx, p.Base); err != nil {
 		return "", err
 	}
-	if err := l.still(ctx, p.Branch, head); err != nil {
+	if err := l.still(ctx, p.local, head); err != nil {
 		return "", err
 	}
 	if _, err := l.git(ctx, "rebase", base); err != nil {
