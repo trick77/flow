@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"path/filepath"
 	"slices"
@@ -89,6 +90,26 @@ func (r *svcRig) nextEvent(t *testing.T, kind apitypes.AppEventKind) apitypes.Ap
 		t.Fatalf("event %+v, want %s", e, kind)
 	}
 	return e
+}
+
+// genHost is a generated name's host under domain: a hash-like first label with i's hex in it (i below 256), so
+// Group shares one *.domain pattern per domain.
+func genHost(i int, domain string) string {
+	return fmt.Sprintf("a0119a4fb6d6bb%02x64e70e569004.%s", i, domain)
+}
+
+// putFailStore is a RuleStore whose PutRule fails while fail is on: the one grouping attempt must count even when
+// it fails.
+type putFailStore struct {
+	RuleStore
+	fail bool
+}
+
+func (s *putFailStore) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+	if s.fail {
+		return RuleRow{}, errors.New("store down")
+	}
+	return s.RuleStore.PutRule(ctx, r)
 }
 
 // A rule put again replaces the verdict and keeps the first asker; the project's delete takes the rules it asked.
@@ -430,5 +451,170 @@ func TestService_loadReadsTheStore(t *testing.T) {
 	}
 	if v := Decide("l.example", 443, svc.Policy()); v != Deny {
 		t.Errorf("l.example %s (strict)", v)
+	}
+}
+
+// A generated name's question offers its *.domain pattern at once, no sibling needed.
+func TestService_generatedPatternOfferedAtOnce(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	r.hold(t.Context(), genHost(0, "dns4.ipverse.net"), 443, Origin{}, time.Hour)
+	q := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk
+	if q.Pattern != "*.ipverse.net" {
+		t.Errorf("pattern %q, want *.ipverse.net", q.Pattern)
+	}
+}
+
+// Answering pattern on one question among many generated names stores one *.domain rule and settles them all; the
+// rule allows the domain's next name on 443 and 80.
+func TestService_answerPatternForGeneratedNames(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	var held []<-chan Verdict
+	var ids []string
+	for i := range 50 {
+		sub := "dns4"
+		if i%2 == 1 {
+			sub = "dns6"
+		}
+		held = append(held, r.hold(t.Context(), genHost(i, sub+".ipverse.net"), 443, Origin{}, time.Hour))
+		ids = append(ids, r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk.ID)
+	}
+	if err := r.svc.Answer(t.Context(), ids[7], AnswerPattern); err != nil {
+		t.Fatal(err)
+	}
+	for _, ch := range held {
+		if v := waittest.Recv(t, "verdict", ch); v != Allow {
+			t.Errorf("verdict %s, want allow", v)
+		}
+	}
+	rules := r.svc.RuleList()
+	if len(rules) != 1 || rules[0].Pattern != "*.ipverse.net" || rules[0].Port != 0 || rules[0].Verdict != Allow {
+		t.Fatalf("rules %+v, want the one *.ipverse.net", rules)
+	}
+	for _, host := range []string{genHost(51, "dns4.ipverse.net"), genHost(52, "dns6.ipverse.net")} {
+		for _, port := range []int{443, 80} {
+			if v := Decide(host, port, r.svc.Policy()); v != Allow {
+				t.Errorf("Decide(%s, %d) = %s", host, port, v)
+			}
+		}
+	}
+}
+
+// One push note per pattern and port while questions are open: the next oldest gets one when a question closes
+// without a pattern.
+func TestService_oneNotePerPattern(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	notes := make(chan Ask, 8)
+	r.svc.Asked = func(a Ask) { notes <- a }
+	var ids []string
+	for i := range 20 {
+		r.advance(time.Second)
+		r.hold(t.Context(), genHost(i, "dns4.ipverse.net"), 443, Origin{}, time.Hour)
+		ids = append(ids, r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk.ID)
+	}
+	if a := waittest.Recv(t, "note", notes); a.Host != genHost(0, "dns4.ipverse.net") {
+		t.Errorf("first note %+v", a)
+	}
+	select {
+	case a := <-notes:
+		t.Fatalf("a second note at once: %+v", a)
+	default:
+	}
+	// The first answered with a single-host rule: the next oldest gets the note.
+	if err := r.svc.Answer(t.Context(), ids[0], AnswerAlways); err != nil {
+		t.Fatal(err)
+	}
+	if a := waittest.Recv(t, "note", notes); a.Host != genHost(1, "dns4.ipverse.net") {
+		t.Errorf("next note %+v", a)
+	}
+	select {
+	case a := <-notes:
+		t.Fatalf("a third note: %+v", a)
+	default:
+	}
+}
+
+// GroupStored groups the stored single-host allow rules of generated names into one *.domain rule once ever; a
+// deny rule and named hosts stand, and a single-host rule stored later is never widened by itself.
+func TestService_groupStored(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	for i := range 180 {
+		if _, err := r.svc.Put(ctx, RuleRow{Pattern: genHost(i, "dns4.ipverse.net"), Verdict: Allow,
+			ProjectID: "p1", SessionID: "s1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, row := range []RuleRow{
+		{Pattern: genHost(200, "dns6.ipverse.net"), Verdict: Deny},
+		{Pattern: "web.example.com", Verdict: Allow},
+		{Pattern: "node-1.example.com", Verdict: Allow},
+	} {
+		if _, err := r.svc.Put(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.svc.GroupStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rules := r.svc.RuleList()
+	got := map[string]RuleRow{}
+	for _, rule := range rules {
+		got[rule.Pattern] = rule
+	}
+	if len(rules) != 4 || got["*.ipverse.net"].Port != 0 || got["*.ipverse.net"].Verdict != Allow ||
+		got[genHost(200, "dns6.ipverse.net")].Verdict != Deny || got["web.example.com"].Verdict != Allow ||
+		got["node-1.example.com"].Verdict != Allow {
+		t.Fatalf("rules after the grouping %+v", rules)
+	}
+	// A second run changes nothing; a single-host rule stored after the first is never widened by itself.
+	if err := r.svc.GroupStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Put(ctx, RuleRow{Pattern: genHost(5, "gvt1.com"), Verdict: Allow}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.GroupStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rules := r.svc.RuleList(); len(rules) != 5 {
+		t.Fatalf("rules after the second run %+v", rules)
+	}
+	for _, rule := range r.svc.RuleList() {
+		if rule.Pattern == "*.gvt1.com" {
+			t.Errorf("a single-host rule stored after the grouping was widened: %+v", rule)
+		}
+	}
+}
+
+// A grouping whose Put fails counts as the one attempt: a later run groups nothing, so a deliberate single-host
+// rule is never widened by a second try (the overview's merge keeps offering the group).
+func TestService_groupStoredFailsOnce(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	fail := &putFailStore{RuleStore: SQL{DB: r.db}}
+	svc := &Service{Store: fail, Log: slog.New(slog.DiscardHandler), Now: r.clock}
+	if err := svc.Load(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := svc.Put(ctx, RuleRow{Pattern: genHost(i, "dns4.ipverse.net"), Verdict: Allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fail.fail = true
+	if err := svc.GroupStored(ctx); err != nil {
+		t.Fatalf("GroupStored: %v", err)
+	}
+	fail.fail = false
+	if err := svc.GroupStored(ctx); err != nil {
+		t.Fatalf("second GroupStored: %v", err)
+	}
+	for _, rule := range svc.RuleList() {
+		if rule.Pattern == "*.ipverse.net" {
+			t.Errorf("grouped after a failed attempt: %+v", rule)
+		}
+	}
+	if n := len(svc.RuleList()); n != 3 {
+		t.Errorf("%d rules, want the 3 single ones", n)
 	}
 }

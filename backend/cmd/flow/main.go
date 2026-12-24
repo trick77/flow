@@ -374,6 +374,9 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 		return nil, err
 	}
 	eg.svc.Hosts = eg.hosts
+	if err := eg.svc.GroupStored(ctx); err != nil {
+		log.Warn("egress: stored rules not grouped, left to the overview's merge", "err", err)
+	}
 	eg.svc.Forget = func(ctx context.Context, match func(string, int) bool, at time.Time) {
 		if err := eg.rec.Forget(ctx, match, at); err != nil {
 			log.Warn("egress log: a removed rule's hosts not forgotten yet, again at the next write", "err", err)

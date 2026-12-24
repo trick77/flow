@@ -849,6 +849,7 @@ Go types:
 | `egress_mode` | TEXT | no | `'off'` |  |
 | `sandbox_auto_update` | INTEGER | no | `1` |  |
 | `egress_seen_at` | TEXT | yes |  |  |
+| `egress_grouped_at` | TEXT | yes |  |  |
 
 Checks:
 
@@ -2013,6 +2014,7 @@ erDiagram
         TEXT egress_mode
         INTEGER sandbox_auto_update
         TEXT egress_seen_at
+        TEXT egress_grouped_at
     }
     project_cleanups {
         TEXT project_dir PK

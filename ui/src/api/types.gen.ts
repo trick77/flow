@@ -627,7 +627,10 @@ export interface EgressOverview {
 }
 
 export interface EgressMerge {
-  /** The label glob: the rules' first label with its one run of digits as *. */
+  /**
+   * The *.domain pattern of generated names, else the label glob: the rules' first label with its one
+   * run of digits as *.
+   */
   pattern: string;
   /** Absent: 443 and 80. */
   port?: number;
@@ -708,6 +711,12 @@ export const EGRESS_RESULT_VALUES: readonly EgressResult[] = ["builtin", "allowe
 
 export interface EgressLogEntry {
   host: string;
+  /**
+   * The *.domain pattern a generated host name's siblings share (registered domain, the host's parent or
+   * grandparent); absent for any other host. A client groups entries by it and the port;
+   * createEgressRule with it allows them all.
+   */
+  pattern?: string;
   /** A rule can name it; false for an address or a single-label name, which the proxy refuses anyway. */
   ruleable: boolean;
   port: number;
@@ -772,9 +781,10 @@ export interface EgressAsk {
   /** When the question closes unanswered. */
   expiresAt: string;
   /**
-   * A label glob to allow instead of the host (answer pattern): the host's first label with its one run
-   * of digits as *, offered while an allowing rule for the port or another open question shares it and
-   * no rule names it yet.
+   * A pattern to allow instead of the host (answer pattern): for a generated name the *.domain pattern
+   * its siblings share, offered at once while no rule names it for the port; else the label glob (the
+   * host's first label with its one run of digits as *), offered while an allowing rule for the port or
+   * another open question shares it and no rule names it yet.
    */
   pattern?: string;
   /**

@@ -69,3 +69,40 @@ func TestLabelGlob(t *testing.T) {
 		}
 	}
 }
+
+// A generated name's siblings share the *.domain pattern of its registered domain (parent or grandparent); any
+// other name has no group.
+func TestGroup(t *testing.T) {
+	for host, want := range map[string]string{
+		"a0119a4fb6d6bb64e70e569004.dns4.ipverse.net": "*.ipverse.net",
+		"19269ca5f18ad533da2b216902.dns6.ipverse.net": "*.ipverse.net",
+		"rr4---sn-ajaig5-52.gvt1.com":                 "*.gvt1.com",
+		"rr2---sn-4g5lzns7.gvt1.com":                  "*.gvt1.com",
+		"rr3---sn-aj4g55-jc.gvt1.com":                 "*.gvt1.com",
+		"rr1---sn-apaapm4g-apae.gvt1.com":             "*.gvt1.com",
+		// Not generated: the first label is short or switches too little between a letter and a digit.
+		"web-01-02-03.example.com":          "",
+		"node-1-2-3.example.com":            "",
+		"ip-10-0-0-1.example.com":           "",
+		"s3-us-west-2.example.com":          "",
+		"k8s-1.example.com":                 "",
+		"clients2.example.com":              "",
+		"registry-1.example.com":            "",
+		"productionresultssa31.example.com": "",
+		"osv-vulnerabilities.example.com":   "",
+		"token-plan-sgp.example.com":        "",
+		"accounts.example.com":              "",
+		"api.example.com":                   "",
+		"redirector.example.com":            "",
+		"accounts.google.com":               "",
+		"api.deepseek.com":                  "",
+		"clients2.google.com":               "",
+		// Deeper than the grandparent; blob.core.windows.net is a registered domain of its own.
+		"a0119a4fb6d6bb64e70e569004.blob.core.windows.net": "",
+		"a0119a4fb6d6bb64e70e569004.a.b.example.com":       "",
+	} {
+		if got := Group(host); got != want {
+			t.Errorf("Group(%s) = %q, want %q", host, got, want)
+		}
+	}
+}
