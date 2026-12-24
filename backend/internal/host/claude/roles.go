@@ -146,7 +146,9 @@ const (
 		"- Spec: the approved spec IS the plan: the owner's first message, or in a session forked from the spec " +
 		"session, the plan approved above; word for word also in `" + SpecFile + "` in the worktrees' parent directory. " +
 		"Never plan again: no `ExitPlanMode`, no plan proposal, no plan check. Brief its units from it at once, the " +
-		"waves as its unit table has them. Mock files: `.scratch/mock/` in the worktree's parent directory.\n" +
+		"waves as its unit table has them. Mock files: `.scratch/mock/` in the worktree's parent directory. " +
+		"The owner asks for a mock: brief it as a unit without a commit; then its `preview` address in your answer " +
+		"and, below it, your question.\n" +
 		"- Precondition: a spec with a `## Precondition` section → check it before the first brief. Not met: build " +
 		"nothing, not even parts that look independent; tell the owner what is missing and end the turn.\n" +
 		"- Spec wrong: follow corrections. A change of scope: stop and tell the owner to revise the spec; revision " +

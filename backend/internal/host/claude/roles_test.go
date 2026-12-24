@@ -449,7 +449,8 @@ func TestRole_fromSpec(t *testing.T) {
 		"or after it when it needs the units' code"}
 	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
 		"Brief its units from it at once, the waves as its unit table has them.",
-		"Mock files: `.scratch/mock/` in the worktree's parent directory.", "A change of scope: stop and tell the owner to revise the spec",
+		"Mock files: `.scratch/mock/` in the worktree's parent directory.",
+		"then its `preview` address in your answer and, below it, your question", "A change of scope: stop and tell the owner to revise the spec",
 		"never resolve one silently"}
 	for _, tc := range []struct {
 		agents      []flowdproto.AgentSpec
