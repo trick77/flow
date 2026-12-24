@@ -759,7 +759,8 @@ type EgressOverview struct {
 
 // EgressMerge is part of the contract.
 type EgressMerge struct {
-	// The label glob: the rules' first label with its one run of digits as *.
+	// The *.domain pattern of generated names, else the label glob: the rules' first label with its one run of
+	// digits as *.
 	Pattern string `json:"pattern"`
 	// Absent: 443 and 80.
 	Port    int           `json:"port,omitempty"`
@@ -862,6 +863,10 @@ var EgressResultValues = []EgressResult{EgressResultBuiltin, EgressResultAllowed
 // EgressLogEntry is part of the contract.
 type EgressLogEntry struct {
 	Host string `json:"host"`
+	// The *.domain pattern a generated host name's siblings share (registered domain, the host's parent or
+	// grandparent); absent for any other host. A client groups entries by it and the port; createEgressRule with it
+	// allows them all.
+	Pattern string `json:"pattern,omitempty"`
 	// A rule can name it; false for an address or a single-label name, which the proxy refuses anyway.
 	Ruleable bool         `json:"ruleable"`
 	Port     int          `json:"port"`
@@ -920,8 +925,10 @@ type EgressAsk struct {
 	AskedAt      time.Time `json:"askedAt"`
 	// When the question closes unanswered.
 	ExpiresAt time.Time `json:"expiresAt"`
-	// A label glob to allow instead of the host (answer pattern): the host's first label with its one run of digits
-	// as *, offered while an allowing rule for the port or another open question shares it and no rule names it yet.
+	// A pattern to allow instead of the host (answer pattern): for a generated name the *.domain pattern its
+	// siblings share, offered at once while no rule names it for the port; else the label glob (the host's first
+	// label with its one run of digits as *), offered while an allowing rule for the port or another open question
+	// shares it and no rule names it yet.
 	Pattern string `json:"pattern,omitempty"`
 	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
 	// or was not asked yet.

@@ -31,7 +31,7 @@ const (
 type Answer string
 
 // Answers: a rule that allows, an allowance for an hour kept in memory only, a rule that denies, a rule that allows
-// the question's suggested label glob.
+// the question's suggested pattern (a *.domain pattern or a label glob).
 const (
 	AnswerAlways  Answer = "always"
 	AnswerHour    Answer = "hour"
@@ -48,8 +48,10 @@ type Ask struct {
 	ProjectID, SessionID      string
 	ProjectName, SessionTitle string
 	AskedAt, ExpiresAt        time.Time
-	// Pattern is the label glob suggested for the host (SuggestGlob), read anew from the rules and open questions
-	// each time the question is read: set while an allowing rule for the port or another open question shares it.
+	// Pattern is what to offer to allow instead of the host (AnswerPattern), read anew from the rules and open
+	// questions each time the question is read: for a generated name the *.domain pattern its siblings share
+	// (Group), while no rule names it for the port; else the label glob (SuggestGlob), set while an allowing rule
+	// for the port or another open question shares it.
 	Pattern string
 }
 
@@ -117,6 +119,9 @@ type ask struct {
 	done    chan struct{}
 	verdict Verdict
 	timer   *time.Timer
+	// noted: its push note went out (or is on its way out); one note per suggested pattern and port, the state
+	// dies with the question.
+	noted bool
 }
 
 // Service holds the sandbox's rules, mode and open questions: the proxy's policy (read per connection from memory)
@@ -280,9 +285,21 @@ func (s *Service) Asks() []Ask {
 	return out
 }
 
-// suggestLocked is the label glob to offer for a's host: its SuggestGlob, when no rule names that glob yet and an
-// allowing host rule for the same port or another open question shares it. Empty otherwise.
+// suggestLocked is what to offer to allow instead of a's host: for a generated name the *.domain pattern its
+// siblings share (Group), while no rule names it for the port — offered on its first question, no sibling needed
+// (a lens run resolved 180, then 265 hash names under one domain, a question each); else the label glob of
+// SuggestGlob, when no rule names that glob yet and an allowing host rule for the same port or another open
+// question shares it. Empty otherwise.
 func (s *Service) suggestLocked(a *ask) string {
+	if g := Group(a.Host); g != "" {
+		port := RulePort(a.Port)
+		for _, r := range s.rules {
+			if r.Kind == KindHost && r.Pattern == g && r.Port == port {
+				return ""
+			}
+		}
+		return g
+	}
 	g := SuggestGlob(a.Host)
 	if g == "" {
 		return ""
@@ -305,6 +322,30 @@ func (s *Service) suggestLocked(a *ask) string {
 		return ""
 	}
 	return g
+}
+
+// notePattern is the pattern push notes group by, read from the host alone: Group, else SuggestGlob. Unlike
+// suggestLocked it does not turn empty once a rule names the pattern: what groups a note must not flip.
+func notePattern(host string) string {
+	if g := Group(host); g != "" {
+		return g
+	}
+	return SuggestGlob(host)
+}
+
+// noteWantedLocked reports whether a's push note goes out: no other open question shares its pattern and port
+// (notePattern). A question with no pattern at all gets a note of its own.
+func (s *Service) noteWantedLocked(a *ask) bool {
+	p := notePattern(a.Host)
+	if p == "" {
+		return true
+	}
+	for _, o := range s.asks {
+		if o != a && RulePort(o.Port) == RulePort(a.Port) && notePattern(o.Host) == p {
+			return false
+		}
+	}
+	return true
 }
 
 // Hold asks the owner about host:port (or joins the open question for it) and waits up to wait, or until ctx ends,
@@ -347,7 +388,8 @@ func (s *Service) Hold(ctx context.Context, host string, port int, o Origin, wai
 	return Deny
 }
 
-// announce names the question's project and session, then publishes it, unless it was settled meanwhile.
+// announce names the question's project and session, then publishes it and hands out its push note — one per
+// suggested pattern and port while questions are open — unless it was settled meanwhile.
 func (s *Service) announce(ctx context.Context, a *ask) {
 	var project, session string
 	if s.Names != nil && (a.ProjectID != "" || a.SessionID != "") {
@@ -365,12 +407,14 @@ func (s *Service) announce(ctx context.Context, a *ask) {
 	a.ProjectName, a.SessionTitle = project, session
 	snap := a.Ask
 	snap.Pattern = s.suggestLocked(a)
+	note := !a.noted && s.noteWantedLocked(a)
+	a.noted = a.noted || note
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressAsked, EgressAsk: askView(snap, desc)})
 	s.mu.Unlock()
 	s.changed()
 	s.log().Info("egress asked", "host", snap.Host, "port", snap.Port, "project", snap.ProjectID,
 		"session", snap.SessionID)
-	if s.Asked != nil {
+	if note && s.Asked != nil {
 		s.Asked(snap)
 	}
 }
@@ -395,7 +439,9 @@ func (s *Service) expire(a *ask) {
 	}
 }
 
-// settleLocked closes the question: the connections waiting on it get v.
+// settleLocked closes the question: the connections waiting on it get v. A question sharing its pattern and port
+// that stays open without a note then gets one — dispatched on a goroutine: Asked is called without the lock, and
+// several questions can close under one lock hold (a pattern stored settles them all at once).
 func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome) {
 	delete(s.asks, hostPort{a.Host, a.Port})
 	a.timer.Stop()
@@ -404,6 +450,53 @@ func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressSettled, EgressAskID: a.ID,
 		EgressOutcome: outcome})
 	s.changed()
+	if next := s.noteNextLocked(a); next != nil {
+		go s.deliverNote(next)
+	}
+}
+
+// noteNextLocked is the question to note once a closed: when questions sharing its pattern and port (notePattern)
+// stay open and none of them was noted, the oldest of them (AskedAt, then ID); it is marked noted at once, so the
+// note after its own close goes to the next one only. nil when none is due.
+func (s *Service) noteNextLocked(a *ask) *ask {
+	p := notePattern(a.Host)
+	if p == "" {
+		return nil
+	}
+	port := RulePort(a.Port)
+	var oldest *ask
+	noted := false
+	for _, o := range s.asks {
+		if RulePort(o.Port) != port || notePattern(o.Host) != p {
+			continue
+		}
+		noted = noted || o.noted
+		if oldest == nil || o.AskedAt.Before(oldest.AskedAt) ||
+			o.AskedAt.Equal(oldest.AskedAt) && o.ID < oldest.ID {
+			oldest = o
+		}
+	}
+	if noted || oldest == nil {
+		return nil
+	}
+	oldest.noted = true
+	return oldest
+}
+
+// deliverNote hands the owner the push note for a: without the lock (Asked's contract), and not at all when the
+// question closed meanwhile — a note after its answer would ask again about something already decided.
+func (s *Service) deliverNote(a *ask) {
+	s.mu.Lock()
+	if s.asks[hostPort{a.Host, a.Port}] != a {
+		s.mu.Unlock()
+		return
+	}
+	snap := a.Ask
+	snap.Pattern = s.suggestLocked(a)
+	s.mu.Unlock()
+	if s.Asked != nil {
+		s.Asked(snap)
+	}
 }
 
 // resettleLocked settles every open question the policy now decides.
@@ -425,9 +518,10 @@ func (s *Service) resettleLocked() {
 }
 
 // Answer answers the open question id. ErrNotFound when it is not open (answered, expired), ErrInvalid for an
-// unknown answer, or pattern for a question with no suggestion. always and block store a rule for the host and port,
-// pattern an allowing rule for the suggested glob (it replaces the rules it covers), the question's project its first
-// asker (none when that project was deleted meanwhile); hour allows it for HourAllow in memory.
+// unknown answer, or pattern for a question with no suggestion. always and block store a rule for the host and
+// port, pattern an allowing rule for the suggested pattern, a *.domain pattern or a label glob (it replaces the
+// rules it covers), the question's project its first asker (none when that project was deleted meanwhile); hour
+// allows it for HourAllow in memory.
 func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 	if ans != AnswerAlways && ans != AnswerHour && ans != AnswerBlock && ans != AnswerPattern {
 		return ErrInvalid{Field: "answer"}
@@ -503,7 +597,8 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 		return RuleRow{}, ErrInvalid{Field: "verdict"}
 	}
 	r.Port = RulePort(r.Port)
-	// One write at a time: the rules a glob replaces are picked and deleted without another write changing them.
+	// One write at a time: the rules a glob or *.domain replaces are picked and deleted without another write
+	// changing them.
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 	covered := s.covered(r)
@@ -590,10 +685,10 @@ func ruleName(pattern string, port int) string {
 	return pattern + ":" + strconv.Itoa(port)
 }
 
-// withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the glob keeps a project only
-// when every rule it replaces had that one (r's own, when it names one), or one project's delete would take rules
-// another project or the owner by hand added. Its session is r's, else the oldest covered rule's (RuleList is newest
-// first). Asked when r or any covered rule was.
+// withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the pattern keeps a project
+// only when every rule it replaces had that one (r's own, when it names one), or one project's delete would take
+// rules another project or the owner by hand added. Its session is r's, else the oldest covered rule's (RuleList is
+// newest first). Asked when r or any covered rule was.
 func withOwner(r RuleRow, covered []RuleRow) RuleRow {
 	if len(covered) == 0 {
 		return r
@@ -617,10 +712,10 @@ func withOwner(r RuleRow, covered []RuleRow) RuleRow {
 	return r
 }
 
-// covered is what a label glob rule replaces: the stored host rules with its verdict and port whose single host it
-// matches, newest first. Nothing for any other rule.
+// covered is what a label glob or *.domain rule replaces: the stored single-host rules (no '*' in the pattern) with
+// its verdict and port whose host it matches, newest first. Nothing for any other rule.
 func (s *Service) covered(r RuleRow) []RuleRow {
-	if !IsLabelGlob(r.Pattern) {
+	if !IsLabelGlob(r.Pattern) && !strings.HasPrefix(r.Pattern, "*.") {
 		return nil
 	}
 	rule := r.Rule()
@@ -681,6 +776,50 @@ func (s *Service) SetMode(ctx context.Context, m Mode) error {
 	s.resettleLocked()
 	s.mu.Unlock()
 	s.changed()
+	return nil
+}
+
+// GroupStored groups the stored single-host allow rules of generated host names into their *.domain pattern
+// (Put replaces the single rules it covers). Once ever: the mark is set before the attempt, so exactly one runs —
+// a single-host rule stored later is deliberate and must never be widened by itself. A failed Put is left to the
+// overview's merge, which keeps offering the group. Deny rules are never grouped.
+func (s *Service) GroupStored(ctx context.Context) error {
+	if _, ok, err := s.Store.GroupedAt(ctx); err != nil || ok {
+		return err
+	}
+	if err := s.Store.SetGroupedAt(ctx, s.now()); err != nil {
+		return err
+	}
+	type key struct {
+		pattern string
+		port    int
+	}
+	done := map[key]bool{}
+	rules := s.RuleList()
+	for _, r := range rules {
+		if r.Kind != KindHost || r.Verdict != Allow || strings.Contains(r.Pattern, "*") {
+			continue
+		}
+		g := Group(r.Pattern)
+		if g == "" {
+			continue
+		}
+		k := key{g, r.Port}
+		if done[k] {
+			continue
+		}
+		done[k] = true
+		if slices.ContainsFunc(rules, func(c RuleRow) bool {
+			return c.Kind == KindHost && c.Pattern == g && c.Port == r.Port && c.Verdict == Deny
+		}) {
+			// Put would turn that rule's verdict: the deny keeps the whole group out. An allow naming the pattern
+			// is stored again below, so the single rules it covers go.
+			continue
+		}
+		if _, err := s.Put(ctx, RuleRow{Pattern: g, Port: r.Port, Verdict: Allow}); err != nil {
+			s.log().Warn("egress: stored rules not grouped", "pattern", g, "port", r.Port, "err", err)
+		}
+	}
 	return nil
 }
 

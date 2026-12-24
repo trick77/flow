@@ -1585,7 +1585,7 @@
       "EgressMerge": {
         "type": "object", "required": ["pattern", "verdict", "count"],
         "properties": {
-          "pattern": { "type": "string", "description": "The label glob: the rules' first label with its one run of digits as *." },
+          "pattern": { "type": "string", "description": "The *.domain pattern of generated names, else the label glob: the rules' first label with its one run of digits as *." },
           "port": { "type": "integer", "description": "Absent: 443 and 80." },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "count": { "type": "integer", "description": "Rules it would replace (createEgressRule with the pattern does)." }
@@ -1634,6 +1634,7 @@
         "type": "object", "required": ["host", "port", "result", "projectIds", "count", "firstSeen", "lastSeen", "ruleable"],
         "properties": {
           "host": { "type": "string" },
+          "pattern": { "type": "string", "description": "The *.domain pattern a generated host name's siblings share (registered domain, the host's parent or grandparent); absent for any other host. A client groups entries by it and the port; createEgressRule with it allows them all." },
           "ruleable": { "type": "boolean", "description": "A rule can name it; false for an address or a single-label name, which the proxy refuses anyway." },
           "port": { "type": "integer" },
           "result": { "$ref": "#/components/schemas/EgressResult" },
@@ -1673,7 +1674,7 @@
           "sessionTitle": { "type": "string" },
           "askedAt": { "type": "string", "format": "date-time" },
           "expiresAt": { "type": "string", "format": "date-time", "description": "When the question closes unanswered." },
-          "pattern": { "type": "string", "description": "A label glob to allow instead of the host (answer pattern): the host's first label with its one run of digits as *, offered while an allowing rule for the port or another open question shares it and no rule names it yet." },
+          "pattern": { "type": "string", "description": "A pattern to allow instead of the host (answer pattern): for a generated name the *.domain pattern its siblings share, offered at once while no rule names it for the port; else the label glob (the host's first label with its one run of digits as *), offered while an allowing rule for the port or another open question shares it and no rule names it yet." },
           "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
         }
       },

@@ -4,6 +4,8 @@ package egress
 
 import (
 	"strings"
+
+	"golang.org/x/net/publicsuffix"
 )
 
 // Mode is what happens to a host no rule names, for the whole sandbox.
@@ -157,6 +159,63 @@ func SuggestGlob(host string) string {
 		return ""
 	}
 	return g
+}
+
+// generatedLen is how long a machine-generated first label is at least, generatedSwitches how often it switches
+// between a letter and a digit beside its hyphens (Group).
+const (
+	generatedLen      = 16
+	generatedSwitches = 3
+)
+
+// Group is the *.domain pattern a machine-generated host name's siblings share (a hash or a CDN's shard under one
+// registered domain: a0119a4fb6d6bb64e70e569004.dns4.ipverse.net → *.ipverse.net), else "". A name is generated
+// when its first label is at least generatedLen characters and, hyphens aside, switches at least generatedSwitches
+// times between a letter and a digit. The pattern names the registered domain (public suffix list) when that is the
+// host's parent or grandparent: a deeper name is not grouped (no *.windows.net for x.blob.core.windows.net), nor the
+// registered domain itself, nor anything publicsuffix will not name.
+func Group(host string) string {
+	first, _, ok := strings.Cut(host, ".")
+	if !ok || !generatedLabel(first) || strings.Contains(host, "*") {
+		return ""
+	}
+	d, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return ""
+	}
+	if n := strings.Count(host, ".") - strings.Count(d, "."); n != 1 && n != 2 {
+		return ""
+	}
+	g := "*." + d
+	if !ValidPattern(g) {
+		return ""
+	}
+	return g
+}
+
+// generatedLabel reports whether a host's first label is machine-generated (Group).
+func generatedLabel(label string) bool {
+	if len(label) < generatedLen {
+		return false
+	}
+	n, prev := 0, byte(0)
+	for i := range len(label) {
+		var class byte // 1: letter, 2: digit, 0: neither (a hyphen or another sign)
+		switch c := label[i]; {
+		case c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z':
+			class = 1
+		case c >= '0' && c <= '9':
+			class = 2
+		}
+		if class == 0 {
+			continue
+		}
+		if prev != 0 && prev != class {
+			n++
+		}
+		prev = class
+	}
+	return n >= generatedSwitches
 }
 
 func validName(name string) bool {

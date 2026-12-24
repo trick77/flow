@@ -34,6 +34,11 @@ type RuleStore interface {
 	SeenAt(ctx context.Context) (t time.Time, ok bool, err error)
 	// SetSeenAt moves that mark to t, forward only.
 	SetSeenAt(ctx context.Context, t time.Time) error
+	// GroupedAt is when the stored single-host rules of generated names were grouped into their *.domain pattern
+	// once (Service.GroupStored); ok false: never.
+	GroupedAt(ctx context.Context) (t time.Time, ok bool, err error)
+	// SetGroupedAt marks that grouping as attempted, before the attempt (plain set).
+	SetGroupedAt(ctx context.Context, t time.Time) error
 	// LogSince reads the target log from day (YYYY-MM-DD) on.
 	LogSince(ctx context.Context, day string) ([]LogRow, error)
 }
@@ -158,6 +163,24 @@ func (s SQL) SetSeenAt(ctx context.Context, t time.Time) error {
 	at := store.Format(t)
 	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_seen_at = ?
 		WHERE egress_seen_at IS NULL OR egress_seen_at < ?`, at, at)
+	return err
+}
+
+// GroupedAt implements RuleStore.
+func (s SQL) GroupedAt(ctx context.Context) (time.Time, bool, error) {
+	var at sql.NullString
+	if err := s.DB.QueryRowContext(ctx, `SELECT egress_grouped_at FROM owner_profile`).Scan(&at); err != nil {
+		return time.Time{}, false, err
+	}
+	if !at.Valid {
+		return time.Time{}, false, nil
+	}
+	return store.Parse(at.String), true, nil
+}
+
+// SetGroupedAt implements RuleStore: plain set, the one attempt counts even when it fails.
+func (s SQL) SetGroupedAt(ctx context.Context, t time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_grouped_at = ?`, store.Format(t))
 	return err
 }
 

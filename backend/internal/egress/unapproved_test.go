@@ -455,3 +455,28 @@ func TestAPI_unseenEvents(t *testing.T) {
 	}
 	next(0)
 }
+
+// A generated name's entry carries its *.domain pattern; an allowing rule for the pattern takes those hosts out of
+// the Unapproved list.
+func TestAPI_unapprovedCarriesThePattern(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	gen := genHost(3, "dns4.ipverse.net")
+	u.record(gen, 443, Unlisted, -time.Minute)
+	u.record("plain.example", 443, Unlisted, -time.Minute)
+	u.flush(t)
+	patterns := map[string]string{}
+	for _, e := range u.unapproved(t).Entries {
+		patterns[e.Host] = e.Pattern
+	}
+	if patterns[gen] != "*.ipverse.net" || patterns["plain.example"] != "" {
+		t.Errorf("patterns %v", patterns)
+	}
+	if _, err := u.svc.Put(t.Context(), RuleRow{Pattern: "*.ipverse.net", Verdict: Allow}); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range u.unapproved(t).Entries {
+		if e.Host == gen {
+			t.Errorf("still unapproved: %+v", e)
+		}
+	}
+}
