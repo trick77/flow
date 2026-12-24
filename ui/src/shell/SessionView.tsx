@@ -143,6 +143,7 @@ import { Segment } from "./Segment";
 import { useSessionTitle } from "./sessionTitle";
 import { setTalksOf, talksOf } from "./talks";
 import { useMarkSeen } from "./useMarkSeen";
+import { useEscapeClose } from "./useEscapeClose";
 import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
 import { useSandboxStep } from "./sandboxStep";
@@ -265,7 +266,7 @@ function ArchiveLoss({
 }
 
 // ArchiveConfirm asks before an archive that would lose work: what it
-// would lose (check), Archive and Cancel. A
+// would lose (check), Archive and Cancel (Escape too). A
 // session view that cannot render shows it too, so the session can still go.
 export function ArchiveConfirm({
   title,
@@ -281,8 +282,11 @@ export function ArchiveConfirm({
   onCancel: () => void;
 }) {
   const { t } = useTranslation("shell");
+  const box = useRef<HTMLDivElement>(null);
+  useEscapeClose(box, onCancel);
   return (
     <div
+      ref={box}
       className="confirm hdr-confirm"
       role="alertdialog"
       aria-label={t("archive")}
@@ -1998,6 +2002,7 @@ function MainView({
           revisionId={links.openRevision?.id}
           sessionId={session.id}
           running={running}
+          turnStartedAt={folded.turnStartedAt}
           onRevise={
             onRevise && links.buildId ? () => onRevise(sessionId) : undefined
           }

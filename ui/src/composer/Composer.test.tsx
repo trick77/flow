@@ -5,6 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 
 import type { AgentCatalog } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -571,6 +572,70 @@ describe("Composer", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       en.errors.not_implemented,
     );
+  });
+
+  describe("Escape", () => {
+    const inView = (node: ReactNode) =>
+      render(<section className="view">{node}</section>);
+    const esc = (el: Element) => fireEvent.keyDown(el, { key: "Escape" });
+
+    it("stops the running turn once and keeps the draft", async () => {
+      let answer!: (r: Response) => void;
+      fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
+      inView(<Composer sessionId="s1" running background />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      const stop = screen.getByRole("button", { name: en.composer.stop });
+      expect(stop).toHaveAttribute("title", en.composer.stopTitle);
+      fireEvent.change(box, { target: { value: "Next" } });
+      esc(box);
+      // Again while the stop is under way.
+      esc(box);
+      expect(fetchMock.mock.calls.map((c) => [c[0], c[1]?.body])).toEqual([
+        ["/api/sessions/s1/interrupt", undefined],
+      ]);
+      expect(box).toHaveValue("Next");
+      answer(reply(204));
+      await waitFor(() => expect(stop).toBeEnabled());
+      // Answered, the turn still winding down: a queued message's may follow.
+      esc(box);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(stop).not.toHaveAttribute("title");
+    });
+
+    it("closes the command list and leaves bash mode first", async () => {
+      fetchMock.mockResolvedValue(reply(204));
+      const { container } = inView(
+        <Composer sessionId="s1" project={{ id: "p1" }} running />,
+      );
+      const box = container.querySelector("textarea")!;
+      fireEvent.change(box, { target: { value: "/" } });
+      expect(screen.getByRole("listbox")).toBeInTheDocument();
+      esc(box);
+      expect(screen.queryByRole("listbox")).toBeNull();
+      fireEvent.change(box, { target: { value: "" } });
+      fireEvent.change(box, { target: { value: "!" } });
+      esc(box);
+      expect(container.querySelector(".composer")).not.toHaveClass("bash");
+      expect(fetchMock).not.toHaveBeenCalled();
+      esc(box);
+      expect(fetchMock).toHaveBeenCalledOnce();
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: en.composer.stop }),
+        ).toBeEnabled(),
+      );
+    });
+
+    it("leaves background work and shell commands to the button", () => {
+      inView(
+        <Composer sessionId="s1" running={false} background shellRunning />,
+      );
+      esc(screen.getByLabelText(en.composer.placeholder));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(
+        screen.getByRole("button", { name: en.composer.stopBackground }),
+      ).not.toHaveAttribute("title");
+    });
   });
 
   it("answers the waiting question instead of sending a message", async () => {

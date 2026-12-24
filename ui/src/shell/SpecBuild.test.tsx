@@ -276,7 +276,12 @@ describe("a built spec", () => {
         mk("turn.started", { messageId: "m2" }, { seq: 8, turn: "t2" }),
       );
     });
-    fireEvent.click(await screen.findByRole("button", stop));
+    const button = await screen.findByRole("button", stop);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(api.interruptTurn).toHaveBeenCalledWith(s.id);
+    await waitFor(() => expect(button).toBeEnabled());
+    vi.mocked(api.interruptTurn).mockClear();
+    fireEvent.click(button);
     expect(api.interruptTurn).toHaveBeenCalledWith(s.id);
     act(() => {
       es.emit(

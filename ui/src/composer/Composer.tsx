@@ -62,6 +62,7 @@ import {
   type SettingsPatch,
 } from "./SessionPickers";
 import { UsageButton } from "./UsageButton";
+import { useEscapeStop, useStoppedTurn } from "./useEscapeStop";
 import { useShiftTabToggle } from "./useShiftTabToggle";
 import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
@@ -87,7 +88,7 @@ export interface FailedSend {
 
 // Composer: the message box of a session. Enter sends, Shift+Enter breaks
 // the line. While a turn runs a message queues (the server decides) and a
-// stop button interrupts the turn; the queue shows above the box. With an
+// stop button or Esc interrupts the turn; the queue shows above the box. With an
 // agent that can (capability steer) a plain message goes into the running
 // turn instead; Alt+Enter or the button next to send queues it. While the
 // agent waits on a question, the message answers it instead (the reply's
@@ -568,16 +569,28 @@ export function Composer({
     onDraftTaken?.();
   });
 
+  const [stopped, markStopped] = useStoppedTurn(running, turn.startedAt);
   const stop = () => {
+    const ofTurn = running && !shellStop;
     clear(stopSlot);
     setStopping(true);
+    if (ofTurn) markStopped(true);
     interruptTurn(
       sessionId,
       shellStop ? { shells: true } : { background: !running && background },
     )
-      .catch((err: unknown) => showFailure(stopSlot, { code: errorCode(err) }))
+      .catch((err: unknown) => {
+        if (ofTurn) markStopped(false);
+        showFailure(stopSlot, { code: errorCode(err) });
+      })
       .finally(() => setStopping(false));
   };
+
+  // Esc stops only the turn: background work and shell commands end by the
+  // button alone, and so does a turn that goes on after a stop. In bash mode
+  // Esc leaves that mode.
+  const escStops = running && !bash && !stopped;
+  useEscapeStop(dockRef, escStops ? stop : undefined);
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -750,6 +763,7 @@ export function Composer({
               className="send stop"
               type="button"
               aria-label={stopName}
+              title={escStops ? t("stopTitle") : undefined}
               disabled={stopping}
               onClick={stop}
             >

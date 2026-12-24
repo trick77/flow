@@ -13,6 +13,7 @@ import type { AgentCatalog, ErrorCode, Provider } from "../api/types.gen";
 import type { TurnOrigin } from "../contract/events.gen";
 import { formatClock, formatNumber } from "../i18n/format";
 import { Icon, type IconName } from "../shell/Icon";
+import { useEscapeClose } from "../shell/useEscapeClose";
 import { usePopup } from "../shell/useMenu";
 import type { BackgroundKind, BackgroundTask } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
@@ -182,6 +183,12 @@ export function BackgroundChip({
     if (active === null || active === document.body) chip.current?.focus();
   }, [open, allStoppable]);
 
+  const close = () => {
+    setOpen(false);
+    chip.current?.focus();
+  };
+  useEscapeClose(wrap, open ? close : undefined);
+
   const n = tasks.length;
   if (n === 0 && !(open && detail !== null)) return null;
 
@@ -199,10 +206,6 @@ export function BackgroundChip({
     (task) => canStop(task) && !stops.stopping.has(task.taskId),
   );
 
-  const close = () => {
-    setOpen(false);
-    chip.current?.focus();
-  };
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!open || e.key !== "Escape") return;
     e.preventDefault();
