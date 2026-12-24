@@ -398,6 +398,7 @@ func testFailures(t *testing.T, cases []failure) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel() // each case migrates a database of its own, seconds under -race
 			r := newRig(t)
 			log, lines := logtest.New()
 			r.svc.Log = log
