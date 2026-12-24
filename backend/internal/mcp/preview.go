@@ -72,11 +72,31 @@ func (c previewConfig) origin(short string, port int) string {
 
 // sessionSpec is the part of the session's spec (layout.SessionSpecFile, host.Spec) the preview tool reads.
 type sessionSpec struct {
-	Dir       string `json:"dir"`
-	Cwd       string `json:"cwd"`
-	Worktrees []struct {
-		Path string `json:"path"`
-	} `json:"worktrees"`
+	Dir       string         `json:"dir"`
+	Cwd       string         `json:"cwd"`
+	Worktrees []specWorktree `json:"worktrees"`
+	// Shared are the worktrees of the session this one works in (Session.WorkIn).
+	Shared  []specWorktree `json:"shared"`
+	Session struct {
+		WorkIn string `json:"workIn"`
+	} `json:"session"`
+}
+
+type specWorktree struct {
+	Path string `json:"path"`
+}
+
+// workplace is sp with the directory and worktrees the agent works in: another session's for one that works there
+// (its own directory is empty), which flowd's files route serves under this session's address too.
+func (sp sessionSpec) workplace() sessionSpec {
+	if sp.Session.WorkIn == "" || sp.Cwd == "" {
+		return sp
+	}
+	sp.Dir, sp.Worktrees = sp.Cwd, sp.Shared
+	if len(sp.Shared) > 0 {
+		sp.Dir = filepath.Dir(filepath.Clean(sp.Shared[0].Path)) // worktrees lie directly in the session directory
+	}
+	return sp
 }
 
 // previewTool turns a port the agent's dev server listens on, or files it wrote into the session's directory, into
@@ -271,7 +291,8 @@ func (s *server) readPreviewConfig() (previewConfig, string) {
 	return c, ""
 }
 
-// readSessionSpec reads the session's spec; ok is false without a readable one.
+// readSessionSpec reads the session's spec, its directories those it works in (workplace); ok is false without a
+// readable one.
 func (s *server) readSessionSpec() (sessionSpec, bool) {
 	data, err := os.ReadFile(s.specFile(s.sessionID))
 	if err != nil {
@@ -281,7 +302,7 @@ func (s *server) readSessionSpec() (sessionSpec, bool) {
 	if json.Unmarshal(data, &sp) != nil {
 		return sessionSpec{}, false
 	}
-	return sp, true
+	return sp.workplace(), true
 }
 
 // agentUID is the uid flowd serves files of, the same rule as flowd's files route (the supervisor's agentFileUID,
@@ -345,13 +366,6 @@ func (sp sessionSpec) locate(p string) (rel, msg string) {
 				return "index.html", ""
 			}
 			return escapePath(inside, dir), ""
-		}
-		if _, own := relInside(root, filepath.Clean(cwd)); !own && len(sp.Worktrees) == 0 {
-			// The session works in another session's directory, or in a worktree directly inside it: the files beside
-			// cwd are that session's too.
-			if _, ok := relInside(filepath.Dir(filepath.Clean(cwd)), p); ok {
-				return "", "`" + p + "` belongs to the session this one works in; previews of it open from that session."
-			}
 		}
 	}
 	return "", outsideSession(p)

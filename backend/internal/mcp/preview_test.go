@@ -109,7 +109,7 @@ func jsonString(s string) string {
 }
 
 // One refusal per rule: arguments, .git, outside the session, a link out of its worktree, a linked worktree, the
-// reserved name, a session that works in another's directory.
+// reserved name.
 func TestPreviewErrors(t *testing.T) {
 	s, dir := previewServer(t, prodPreview)
 	out := filepath.Join(filepath.Dir(dir), "out.html")
@@ -149,17 +149,58 @@ func TestPreviewErrors(t *testing.T) {
 			t.Errorf("%s: %+v, want %q", args, res, want)
 		}
 	}
+}
 
-	spec := filepath.Join(t.TempDir(), "spec.json")
-	if err := os.WriteFile(spec, []byte(`{"dir":`+jsonString(t.TempDir())+`,"cwd":`+jsonString(web)+`}`),
-		0o600); err != nil {
-		t.Fatal(err)
-	}
-	s.specFile = func(string) string { return spec }
-	writeFile(t, filepath.Join(web, "page.html"))
-	res := callWith(t, s, previewCall(`{"paths":["page.html"]}`))
-	if res.IsError == nil || !strings.Contains(res.Content[0].Text, "belongs to the session this one works in") {
-		t.Errorf("another session's directory: %+v", res)
+// A session that works in another one (a build forked from its spec session) gets addresses of its own for the files
+// there, in the worktrees and beside them; its own directory is not served.
+func TestPreviewWorkIn(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cwd    string // below the other session's directory
+		shared []string
+		want   map[string]string
+	}{
+		"one worktree": {"web", []string{"web"}, map[string]string{
+			"page.html": "web/page.html", "../.scratch/mock/m.html": ".scratch/mock/m.html"}},
+		"several": {"", []string{"web", "api"}, map[string]string{
+			"api/page.html": "api/page.html", ".scratch/mock/m.html": ".scratch/mock/m.html"}},
+		"none": {"", nil, map[string]string{".scratch/mock/m.html": ".scratch/mock/m.html"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, dir := previewServer(t, prodPreview)
+			if err := os.MkdirAll(filepath.Join(dir, ".scratch", "mock"), 0o750); err != nil {
+				t.Fatal(err)
+			}
+			for _, f := range []string{"web/page.html", "api/page.html", ".scratch/mock/m.html"} {
+				writeFile(t, filepath.Join(dir, f))
+			}
+			own := t.TempDir()
+			writeFile(t, filepath.Join(own, "own.html"))
+			shared := []map[string]string{}
+			for _, wt := range tc.shared {
+				shared = append(shared, map[string]string{"path": filepath.Join(dir, wt)})
+			}
+			b, err := json.Marshal(map[string]any{"dir": own, "cwd": filepath.Join(dir, tc.cwd), "worktrees": nil,
+				"shared": shared, "session": map[string]string{"workIn": "other"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			spec := filepath.Join(t.TempDir(), "spec.json")
+			if err := os.WriteFile(spec, b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			s.specFile = func(string) string { return spec }
+			for p, rel := range tc.want {
+				res := callWith(t, s, previewCall(`{"paths":[`+jsonString(p)+`]}`))
+				want := p + ": https://preview-6f1d2a3b4c5d-0.preview.example.com/" + rel
+				if res.IsError != nil || res.Content[0].Text != want {
+					t.Errorf("%s: %+v, want %q", p, res, want)
+				}
+			}
+			res := callWith(t, s, previewCall(`{"paths":[`+jsonString(filepath.Join(own, "own.html"))+`]}`))
+			if res.IsError == nil || !strings.Contains(res.Content[0].Text, "outside the session's directory") {
+				t.Errorf("own directory: %+v", res)
+			}
+		})
 	}
 }
 

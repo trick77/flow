@@ -183,6 +183,53 @@ func TestFiles(t *testing.T) {
 	}
 }
 
+// A session that works in another one serves that one's directory and worktrees under its own id: a build forked from
+// its spec session, and a worker of that build two hops away. Nothing once the directory is another session's.
+func TestFiles_workIn(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	fork := workIn("s2", "build", "s1")
+	fork.ForkOf, fork.SpecID, fork.FromSpec = "s1", "s1", true
+	worker := workIn("s3", "impl", "s2")
+	worker.ParentID = "s2"
+	ensure(t, r, sessionSpec("s1", "lead", "trick77/toolkit"), fork, worker)
+	mock := filepath.Join(r.root, layout.SessionScratch(testPD, "lead"), "mock")
+	if err := os.MkdirAll(mock, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(mock, "m.html"), "mock")
+	writeFile(t, filepath.Join(r.root, layout.Worktree(testPD, "lead", "toolkit"), "page.html"), "page")
+	get := func(id, p string) (int, string) {
+		t.Helper()
+		front := httptest.NewServer(r.api.Files(id))
+		defer front.Close()
+		resp, err := http.Get(front.URL + p) //nolint:noctx // the test's own server, closed below
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	for _, id := range []string{"s2", "s3"} {
+		for p, want := range map[string]string{"/.scratch/mock/m.html": "mock", "/toolkit/page.html": "page"} {
+			if code, body := get(id, p); code != http.StatusOK || body != want {
+				t.Errorf("%s %s: %d %q, want %q", id, p, code, body, want)
+			}
+		}
+		if code, _ := get(id, "/toolkit/.git"); code != http.StatusNotFound {
+			t.Errorf("%s .git: %d", id, code)
+		}
+	}
+	claim := filepath.Join(r.root, layout.SessionClaim(testPD, "lead"))
+	if err := os.WriteFile(claim, []byte("s9"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := get("s2", "/.scratch/mock/m.html"); code != http.StatusNotFound {
+		t.Errorf("directory claimed by another session: %d", code)
+	}
+}
+
 // The files route serves a chat's own directory (layout.ChatDir of its id): a file of a session-shaped directory
 // under its name is never the chat's.
 func TestFiles_chatDir(t *testing.T) {
