@@ -49,6 +49,96 @@ describe("Notifications", () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 
+  it("closes on a click anywhere on it, but not on its actions", () => {
+    const run = vi.fn();
+    const onDismiss = vi.fn();
+    render(<Notifications />);
+    put(
+      "a",
+      {
+        title: "New signal",
+        body: "Tidy seen",
+        icon: "shield",
+        actions: [{ label: "Open", run }],
+      },
+      { ms: null, onDismiss },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Tidy seen"));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("status"));
+    expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+
+  it("stays up when the click ends a text selection in it", () => {
+    const onDismiss = vi.fn();
+    render(<Notifications />);
+    put("a", failed, { onDismiss });
+    const text = screen.getByText(failed.body);
+    window.getSelection()?.selectAllChildren(text);
+    fireEvent.click(text);
+    expect(onDismiss).not.toHaveBeenCalled();
+    window.getSelection()?.removeAllRanges();
+    fireEvent.click(text);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays up when a press on a button is let go beside it", () => {
+    const onDismiss = vi.fn();
+    render(<Notifications />);
+    put(
+      "a",
+      { ...failed, actions: [{ label: "Open", run: vi.fn() }] },
+      { onDismiss },
+    );
+    const toast = screen.getByRole("alert");
+    fireEvent.mouseDown(screen.getByRole("button", { name: "Open" }));
+    fireEvent.click(toast);
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.mouseDown(toast);
+    fireEvent.click(toast);
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays up on a click beside the Undo and on a double click's second half", () => {
+    const onDismiss = vi.fn();
+    render(<Notifications />);
+    put(
+      "a",
+      { title: "Archived", body: "", icon: "archive", undo: vi.fn() },
+      { onDismiss },
+    );
+    const undo = screen.getByRole("button", { name: en.undo });
+    fireEvent.click(undo.parentElement!);
+    fireEvent.click(screen.getByText("Archived"), { detail: 2 });
+    expect(onDismiss).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("Archived"), { detail: 1 });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+
+  it("hands focus on when the closing press took it from the toast", () => {
+    render(<Notifications />);
+    put("keep", failed);
+    put(
+      "a",
+      { title: "Archived", body: "", icon: "archive", undo: vi.fn() },
+      { ms: null },
+    );
+    const undo = screen.getByRole("button", { name: en.undo });
+    undo.focus();
+    const title = screen.getByText("Archived");
+    fireEvent.mouseDown(title);
+    undo.blur();
+    fireEvent.click(title);
+    expect(
+      within(screen.getByRole("alert")).getByRole("button", {
+        name: en.dismiss,
+      }),
+    ).toHaveFocus();
+  });
+
   it("shows an error as an alert that Escape from anywhere dismisses", () => {
     const onDismiss = vi.fn();
     render(<Notifications />);

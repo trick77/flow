@@ -19,8 +19,8 @@ import "./notify.css";
 // bottom, at most MAX at once: older ones wait until room frees up. Each
 // toast: the icon in a tile, a title line (what was done, or that it
 // failed) and the full text below it, wrapped, never cut; its Undo while
-// the action can be taken back, then its other actions. Escape or the
-// close button dismisses it; the newest error, which stays until
+// the action can be taken back, then its other actions. Escape, the close
+// button or a click anywhere but its actions dismisses it; the newest error, which stays until
 // dismissed, goes on Escape from anywhere. Each showing (notice.seq)
 // enters anew: the animation replays, an error is announced again.
 //
@@ -47,6 +47,12 @@ function shown(all: NoticeView[]): NoticeView[] {
 // root is the toast around a control inside it.
 const root = (el: HTMLElement) => el.closest<HTMLElement>(".sb-toast");
 
+// onControl is whether target is a button of a toast, or the row around an
+// Undo: closing an archive's notice sends it, so a tap that just misses the
+// Undo must not close.
+const onControl = (target: EventTarget) =>
+  target instanceof Element && target.closest("button, .has-undo") !== null;
+
 // Channel is a slot fed from a component's state (a row's actions): it
 // renders in the same commit as the state that made it, so the code that
 // acted can put focus on its Undo at once; the store gets it too, which
@@ -65,10 +71,14 @@ export function Notifications({ channel }: { channel?: Channel } = {}) {
   // The toast that went with focus inside; the next render places focus.
   const inside = useRef<string | null>(null);
 
-  // note records that the toast id leaves with focus in box.
-  const note = useCallback((id: string, box: HTMLElement | null) => {
-    if (box?.contains(document.activeElement)) inside.current = id;
-  }, []);
+  // note records that the toast id leaves with focus in box; had: focus
+  // was in it until the press that closes it.
+  const note = useCallback(
+    (id: string, box: HTMLElement | null, had = false) => {
+      if (had || box?.contains(document.activeElement)) inside.current = id;
+    },
+    [],
+  );
 
   const keys = visible.map((v) => `${v.id}:${v.notice.seq ?? 0}`).join(" ");
   useEffect(() => {
@@ -167,10 +177,14 @@ function Toast({
   note,
 }: {
   view: NoticeView;
-  note: (id: string, box: HTMLElement | null) => void;
+  note: (id: string, box: HTMLElement | null, had?: boolean) => void;
 }) {
   const { t } = useTranslation("notify");
   const { id, notice, dismiss } = view;
+
+  // The mouse press a click on the toast ends: whether it began on a control,
+  // and whether focus was in the toast (the press itself blurs it).
+  const press = useRef({ control: false, focused: false });
 
   // leaving notes whether focus is in the toast, then acts.
   const leaving = (box: HTMLElement | null, then: () => void) => {
@@ -201,6 +215,33 @@ function Toast({
         e.stopPropagation();
         leaving(e.currentTarget, dismiss);
       }}
+      onMouseDown={(e) => {
+        press.current = {
+          control: onControl(e.target),
+          focused: e.currentTarget.contains(document.activeElement),
+        };
+      }}
+      onClick={(e) => {
+        const { control, focused } = press.current;
+        press.current = { control: false, focused: false };
+        // The buttons act for themselves. A press on one let go beside it
+        // was called off: its click lands on what holds both.
+        if (control || onControl(e.target)) return;
+        // A double click's second half hits the toast that took the closed
+        // one's place.
+        if (e.detail > 1) return;
+        // A drag that marked text to copy ends in a click too.
+        const marked = window.getSelection();
+        if (
+          marked !== null &&
+          !marked.isCollapsed &&
+          (e.currentTarget.contains(marked.anchorNode) ||
+            e.currentTarget.contains(marked.focusNode))
+        )
+          return;
+        note(id, e.currentTarget, focused);
+        dismiss();
+      }}
     >
       <div className="tile">
         <Icon name={notice.icon} />
@@ -209,7 +250,7 @@ function Toast({
         <div className="tt">{notice.title}</div>
         {notice.body !== "" && <div className="tx">{notice.body}</div>}
         {(undo || actions.length > 0) && (
-          <div className="acts">
+          <div className={undo ? "acts has-undo" : "acts"}>
             {undo && (
               <button
                 type="button"
