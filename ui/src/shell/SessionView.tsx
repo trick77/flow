@@ -141,6 +141,7 @@ import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { Segment } from "./Segment";
 import { useSessionTitle } from "./sessionTitle";
+import { setTalksOf, talksOf } from "./talks";
 import { useMarkSeen } from "./useMarkSeen";
 import { useMenu } from "./useMenu";
 import { NARROW, useMediaQuery } from "./useMediaQuery";
@@ -1537,9 +1538,10 @@ function MainView({
   // conversation takes its place on the header's switch, and on a message
   // written in the composer (owner decision). A button (an answer, a go) does
   // not switch, nor does anything switch back by itself: the owner may be
-  // reading. Undefined: a spec session whose log is not read back yet.
-  const [talks, setTalks] = useState(
-    session.kind === "spec" ? undefined : false,
+  // reading. Undefined: a spec session whose log is not read back yet. One
+  // left on the conversation opens on it again (talks.ts).
+  const [talks, setTalks] = useState(() =>
+    talksOf(session.id) ? true : session.kind === "spec" ? undefined : false,
   );
   // Where these views show what waits on the owner: the requests at the
   // run's station, the course's asks in Next. The timeline owns both.
@@ -1816,6 +1818,14 @@ function MainView({
   );
   // A view stands beside the conversation: the switch leads between them.
   const paged = orchestrator || doc !== undefined;
+  // The page shown is kept for the next view of the session, once there is a
+  // choice and it is made: a spec session without a plan, or with its log
+  // still being read, talks for want of a page, not on the owner's word. What
+  // was kept outlasts a view left before its plan is read.
+  const settled = paged && talks !== undefined;
+  useEffect(() => {
+    if (settled) setTalksOf(sessionId, talking);
+  }, [settled, sessionId, talking]);
   const shownKey = doc?.plan.key;
   const specPlans = useMemo<SpecPlansView | null>(
     () =>

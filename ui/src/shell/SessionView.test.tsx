@@ -2091,6 +2091,154 @@ describe("SessionView", () => {
     });
   });
 
+  describe("left and opened again", () => {
+    const factory = (id: string) =>
+      ({
+        ...session,
+        id,
+        role: "orchestrator",
+        course: { steps: [] },
+      }) as unknown as SessionSummary;
+    const specOf = (id: string) =>
+      ({ ...session, id, kind: "spec" }) as SessionSummary;
+    const plan = mk(
+      "plan.proposed",
+      { requestId: "p1", plan: "# A careful plan" },
+      { seq: 5 },
+    );
+    const option = (name: "Factory" | "Spec" | "Conversation") =>
+      screen.getByRole("radio", { name });
+    // visit opens the session's view with its log not read yet: feed brings
+    // events, read says that was all.
+    const visit = (s: SessionSummary) => {
+      clearSessionStreamCache();
+      FakeEventSource.reset();
+      const { unmount } = render(
+        <SessionView
+          session={s}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
+      act(() => es.open());
+      const feed = (...events: TypedEvent[]) =>
+        act(() => {
+          for (const e of events) es.emit("flow", e);
+        });
+      const read = (seq: number) => act(() => es.caughtUp(seq));
+      return { unmount, feed, read };
+    };
+    // visitRead opens it with its log read.
+    const visitRead = (s: SessionSummary, ...events: TypedEvent[]) => {
+      const v = visit(s);
+      v.feed(...events);
+      v.read(events.length);
+      return v;
+    };
+
+    it("shows an orchestrator's conversation again, then its factory", async () => {
+      const s = factory("again-factory");
+      const first = visitRead(s, ...older);
+      await screen.findByText("Run");
+      fireEvent.click(option("Conversation"));
+      first.unmount();
+
+      const second = visitRead(s, ...older);
+      expect(option("Conversation")).toBeChecked();
+      expect(screen.getByRole("log")).toBeVisible();
+      fireEvent.click(option("Factory"));
+      second.unmount();
+
+      visitRead(s, ...older);
+      expect(option("Factory")).toBeChecked();
+      expect(await screen.findByText("Run")).toBeVisible();
+    });
+
+    it("shows a spec's conversation again, its plan at no time before, then its plan", async () => {
+      const s = specOf("again-spec");
+      const first = visitRead(s, ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+      fireEvent.click(option("Conversation"));
+      first.unmount();
+
+      const second = visit(s);
+      expect(screen.queryByRole("radio", { name: "Spec" })).toBeNull();
+      expect(screen.getByRole("log")).toBeVisible();
+      second.feed(...older, plan);
+      await screen.findByRole("radio", { name: "Spec" });
+      expect(option("Conversation")).toBeChecked();
+      second.read(5);
+      expect(option("Conversation")).toBeChecked();
+      expect(screen.getByRole("log")).toBeVisible();
+      fireEvent.click(option("Spec"));
+      second.unmount();
+
+      visitRead(s, ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+    });
+
+    it("keeps a spec's conversation over a view left before its plan is read", async () => {
+      const s = specOf("again-early");
+      const first = visitRead(s, ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+      fireEvent.click(option("Conversation"));
+      first.unmount();
+      visit(s).unmount();
+
+      visitRead(s, ...older, plan);
+      await screen.findByRole("radio", { name: "Spec" });
+      expect(option("Conversation")).toBeChecked();
+    });
+
+    it("opens a spec on the plan that came after a message", async () => {
+      vi.mocked(api.sendMessage).mockResolvedValue({
+        messageId: "m1",
+        queued: false,
+      });
+      const s = specOf("again-sent");
+      const first = visitRead(s, ...older);
+      const box = screen.getByRole("textbox");
+      fireEvent.change(box, { target: { value: "Plan it" } });
+      await act(async () => {
+        fireEvent.submit(box.closest("form") as HTMLFormElement);
+      });
+      expect(api.sendMessage).toHaveBeenCalled();
+      expect(screen.queryByRole("radio", { name: "Spec" })).toBeNull();
+      first.unmount();
+
+      visitRead(s, ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+    });
+
+    it("opens a spec on its plan after a view left while its log was read", async () => {
+      const s = specOf("again-reading");
+      const first = visit(s);
+      first.feed(...older, plan);
+      // Nothing is decided yet: the conversation stands in.
+      expect(
+        await screen.findByRole("radio", { name: "Conversation" }),
+      ).toBeChecked();
+      first.unmount();
+
+      visitRead(s, ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+    });
+
+    it("leaves another session on its own page", async () => {
+      const first = visitRead(factory("again-a"), ...older);
+      await screen.findByText("Run");
+      fireEvent.click(option("Conversation"));
+      first.unmount();
+
+      const other = visitRead(factory("again-b"), ...older);
+      expect(option("Factory")).toBeChecked();
+      other.unmount();
+      visitRead(specOf("again-c"), ...older, plan);
+      await waitFor(() => expect(option("Spec")).toBeChecked());
+    });
+  });
+
   it("reads the diff of a build forked from its spec in the spec session's worktrees", async () => {
     const build = {
       ...session,
