@@ -107,7 +107,7 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   path beside the worktrees `<path>: <port-0 origin>/<path in the session directory>`, for the session directory itself
   `<port-0 origin>/index.html` (segments escaped), the origin built as `preview.URL` builds it (`preview-<short>-<port>.<domain>`, `:<port>` in dev
   mode). Read-only (`readOnlyHint`), no channel to Flow: it reads `/run/flow/preview.json` and
-  the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees) fresh on every call, and only
+  the session's spec (`layout.SessionSpecFile`, for `cwd`/`dir` and the worktrees; with `workIn` the directory it works in and `shared`) fresh on every call, and only
   builds addresses; whether something listens is the proxy's business. Errors: none of `port`, `paths`, `requests`,
   `errors` without `requests`, a port out of range, no `preview.json` (previews off), one that does not parse, a session id without a short id or without a
   readable spec, a path that is not a regular file, or outside the session's directory after symlinks are resolved (a link

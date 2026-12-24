@@ -26,6 +26,8 @@ import (
 // (agentFileUID); every open goes through an os.Root of it (no way out by .. or a link); and a file is served only
 // when the agent owns it, checked on the opened file. Whatever else is reachable, a root-only file included, answers
 // 404, as do a .git segment (also behind a link), a FIFO or device. Nothing is created.
+// A session that works in another one (WorkIn) has an empty directory of its own: it serves the directory and the
+// worktrees it works in, found and checked as its start does (sharedCwd), 404 once they can no longer be lent.
 func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	sp, err := s.readSpec(id)
@@ -40,6 +42,12 @@ func (s *Supervisor) filesRoute(w http.ResponseWriter, r *http.Request) {
 	if name == "." || slices.Contains(strings.Split(raw, "/"), ".git") {
 		notFound()
 		return
+	}
+	if sp.Session.WorkIn != "" {
+		if _, sp, _, err = s.sharedCwd(sp.Session); err != nil {
+			notFound()
+			return
+		}
 	}
 	segs := strings.Split(name, "/")
 	dir, ok := specSessionDir(sp) // a chat's own directory (layout.ChatDir), else the session's

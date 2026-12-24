@@ -44,8 +44,10 @@ nothing (owner decision).
 - Port 0: the files of the session's directory, for HTML an agent wrote without a dev server. Served through flowd's
   `GET /v1/sessions/{id}/files/{path...}`; a first segment naming a worktree of the session makes that worktree the
   root (its directory missing: 404, no fall back), otherwise the root is the session directory and the whole path lies
-  in it, the first segment not checked as a name. `/` itself is still a 404 page; an implementer session's own
-  directory is empty, so its port 0 serves nothing. Read-only: GET and HEAD (else a 405 page), no `.git` segment, through a link neither, no listing, a directory
+  in it, the first segment not checked as a name. `/` itself is still a 404 page; a session that works in
+  another one (a build forked from its spec session, an implementer) has an empty directory of its own, so its port 0
+  serves the one it works in (`sharedCwd`), under its own host: the header's list, the cards and the request log know
+  only that host. Read-only: GET and HEAD (else a 405 page), no `.git` segment, through a link neither, no listing, a directory
   redirects to its slash (a relative `./<name>/`) and serves its `index.html`, `Cache-Control: no-store`. flowd runs
   as root, while the agent owns the session directory and can rewrite spec.json: either root comes from the
   layout (session's validated project dir and name, + the first segment for a worktree), never the spec's path; it must be a real
