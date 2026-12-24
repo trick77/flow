@@ -70,6 +70,8 @@ after another:
 - The queue is a directory in the clone's git directory (`flow-land/`), the one place every session's worktree of the
   project shares. A landing takes a numbered ticket with the files it changes and waits while a lower one shares a file
   with it, or a directory of numbered migrations (their numbers clash though no file does). What shares nothing passes.
+- The worktree is on the pull request's branch, or on the one that branch was renamed to since the push (its reflog
+  says so); a push goes to the pull request's name.
 - Its turn: when the default branch took nothing of its files since the fork and HEAD is what the pull request holds, it
   merges at once, with no gate. Otherwise it rebases, pushes through the hook, looks again and merges that very commit
   (`--match-head-commit`). A merge past the queue (by hand, from another machine, `gh pr merge`) costs another round, at

@@ -487,6 +487,42 @@ func TestLand_rebasedByHand(t *testing.T) {
 	}
 }
 
+// Flow renames a session's branch to its title: one pushed under the old name still lands its pull request, through the
+// gate too. A branch started off another's has that one as upstream, and is not it.
+func TestLand_renamedSincePushed(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	r.git(dir, "branch", "-m", "pr1", "title")
+	r.foreign(map[string]string{"a.txt": "one\n", "b.txt": "theirs\n"})
+	r.write(dir, "c.txt", "c\n")
+	r.commit(dir, "more")
+	if err := r.land(dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.gates(); len(g) != 1 || !slices.Equal(r.merges(), []int{1}) {
+		t.Fatalf("gates %v, merges %v", g, r.merges())
+	}
+	if got := r.git(dir, "rev-parse", "--abbrev-ref", "HEAD"); got != "title" {
+		t.Errorf("worktree on %q", got)
+	}
+
+	// Neither is a copy of the renamed branch, whose reflog came along, nor the renamed one once the name is taken again.
+	third := r.open(3, map[string]string{"e.txt": "mine\n"})
+	r.git(third, "branch", "-m", "pr3", "third")
+	r.git(third, "checkout", "-q", "-b", "tmp")
+	r.git(third, "branch", "-c", "third", "copy")
+	r.git(third, "checkout", "-q", "copy")
+	wantErr(t, r.land(third, 3), "this worktree is on copy")
+	r.git(third, "checkout", "-q", "third")
+	r.git(third, "branch", "pr3", "origin/master")
+	wantErr(t, r.land(third, 3), "this worktree is on third")
+
+	other := r.open(2, map[string]string{"d.txt": "mine\n"})
+	r.git(other, "fetch", "-q", "origin")
+	r.git(other, "checkout", "-q", "-b", "stacked", "--track", "origin/pr2")
+	wantErr(t, r.land(other, 2), "this worktree is on stacked")
+}
+
 // What the session commits or checks out while its landing waits is not merged with it.
 func TestLand_worktreeMovedWhileWaiting(t *testing.T) {
 	for name, move := range map[string]func(r *rig, dir string){
