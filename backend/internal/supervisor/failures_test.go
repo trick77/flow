@@ -299,7 +299,7 @@ func TestDrops_blocked(t *testing.T) {
 		drop             func(s *Supervisor)
 		kv               []string
 	}{
-		{"preview log", layout.PreviewLogDir,"session preview log not removed",
+		{"preview log", layout.PreviewLogDir, "session preview log not removed",
 			func(s *Supervisor) { s.dropPreviewLog("s1") }, nil},
 		{"secrets", layout.SecretsDir, "session secrets not removed", func(s *Supervisor) { s.dropSecrets("s1") }, nil},
 		{"Claude transcripts", layout.ClaudeConfig + "/projects", "Claude state not listed",
