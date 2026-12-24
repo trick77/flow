@@ -274,14 +274,16 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 		zero := 0
 		m.Background, m.At = &zero, se.LastActivityAt
 	}
-	if cut {
-		m.Status, m.Unseen, m.At = string(event.SessionStatusFailed), true, time.Time{}
-		m.WaitingFor, m.SetWaitingFor = "", true
-		// No turn.ended comes until the sandbox's next start: the rename that waited for one is dropped, the branch
-		// keeps its name.
+	if cut || m.Background != nil {
+		// Neither a turn.ended nor the tasks' end comes: the rename that waited for one is dropped, the branch keeps
+		// its name.
 		s.mu.Lock()
 		delete(s.renames, se.ID)
 		s.mu.Unlock()
+	}
+	if cut {
+		m.Status, m.Unseen, m.At = string(event.SessionStatusFailed), true, time.Time{}
+		m.WaitingFor, m.SetWaitingFor = "", true
 	}
 	if !cut && m.Background == nil {
 		return
@@ -545,8 +547,11 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 		if m.TurnEnded || m.Status == string(event.SessionStatusDone) { // its status comes after its end
 			s.pullsAgain(se.ID)
 		}
-		if m.TurnEnded {
+		// The last background task ending within a turn arms nothing: that turn's end does.
+		if m.TurnEnded || !turnOpen && m.Background != nil && *m.Background == 0 {
 			s.armRename(se.ID, ns)
+		}
+		if m.TurnEnded {
 			if se.RevisionOf != nil {
 				// An approval waits for its turn's end (deliverRevision); beside the mirror, as below.
 				s.reviewing.Go(func() { s.deliverRevision(ctx, se.ID) })

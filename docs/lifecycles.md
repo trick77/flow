@@ -259,8 +259,8 @@ short title from the message's first 2000 characters (20 s, no retry); the answe
 replaces the title only while `title_source` is still derived, in the UPDATE's own guard (an owner's rename in the
 meantime wins), published as `session.updated`. Name and directories are not renamed: the host, the claim and the
 agent's working directory use them by then. The branch is: once the helper's title is stored, and only while the
-sandbox runs (a title starts nothing) and no turn runs (a commit racing `git branch -m` could bring the old ref
-back, an agent told the branch may push the old name; a running turn's end does it once no queued turn started within 3 s, a wait kept in memory only and dropped when a
+sandbox runs (a title starts nothing) and neither a turn nor a background task runs (a commit racing `git branch -m` could bring the old ref
+back, an agent told the branch may push the old name, and a push in the background outlives its turn by the minutes its gate takes, unseen on origin until then; the end of the turn or the last task does it; accepted: a dev server left running keeps the old name, nothing says which task may push once no queued turn started within 3 s, a wait kept in memory only and dropped when a
 sandbox stop cuts the turn off),
 Flow asks flowd to rename `flow/<name>` to `flow/<slug of the title>` (or its first suffix no other session of the
 project is on) (Branch

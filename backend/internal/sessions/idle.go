@@ -227,6 +227,7 @@ func (s *Service) clearDeadHost(ctx context.Context, api flowdproto.API, id stri
 	if err := s.Store.ApplyMirror(ctx, id, Mirror{Background: &zero, At: se.LastActivityAt}); err != nil {
 		return err
 	}
+	s.renameAfterTurn(id) // no session.background comes to do it
 	s.Publish(ctx, id)
 	return nil
 }

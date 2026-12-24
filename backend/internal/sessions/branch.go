@@ -61,20 +61,22 @@ func (s *Service) retitle(id, projectID, text string) {
 	})
 }
 
-// renameWhenIdle runs renameBranch at once while no turn runs, else at the turn's end (renameAfterTurn): a commit
-// racing git branch -m can bring the old ref back, and an agent told its branch at the turn's start may push the old
-// name. The open turn is the row's, as the follower mirrored it. The wait lives in memory only: a restart loses it,
+// renameWhenIdle runs renameBranch at once while neither a turn nor a background task runs, else at their end
+// (renameAfterTurn): a commit racing git branch -m can bring the old ref back, and an agent told its branch at the
+// turn's start may push the old name. A push in the background outlives its turn by the minutes its gate takes, and
+// flowd sees no trace of it on origin until it is through: the pull request then had the old name, the worktree the
+// new one. Both are the row's, as the follower mirrored it. The wait lives in memory only: a restart loses it,
 // the branch then keeps its name.
 func (s *Service) renameWhenIdle(ctx context.Context, id, title string) {
-	if s.turnOpen(ctx, id) {
+	if s.branchInUse(ctx, id) {
 		s.mu.Lock()
 		if s.renames == nil {
 			s.renames = map[string]string{}
 		}
 		s.renames[id] = title
 		s.mu.Unlock()
-		// The turn may have ended between the look and the note, its turn.ended finding nothing to do.
-		if s.turnOpen(ctx, id) {
+		// They may have ended between the look and the note, the mirrored end finding nothing to do.
+		if s.branchInUse(ctx, id) {
 			return
 		}
 		s.mu.Lock()
@@ -89,7 +91,8 @@ func (s *Service) renameWhenIdle(ctx context.Context, id, title string) {
 }
 
 // renameAfterTurn starts the branch rename that waited for the session's turn (renameWhenIdle), once the follower
-// mirrored its end and no turn followed for renameQuiet (armRename); a turn open on the row then makes it wait again.
+// mirrored its end, or that of the last background task, and no turn followed for renameQuiet (armRename); a turn or
+// task the row shows then makes it wait again.
 func (s *Service) renameAfterTurn(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -916,11 +916,11 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	return s.Describe(ctx, se)
 }
 
-// turnOpen reports whether the session's row shows a turn running (or one a sandbox stop cut off, closed at the
-// sandbox's next start).
-func (s *Service) turnOpen(ctx context.Context, id string) bool {
+// branchInUse reports whether the session's row shows a turn (or one a sandbox stop cut off, closed at the sandbox's
+// next start) or a background task running: either may commit to the branch or push it.
+func (s *Service) branchInUse(ctx context.Context, id string) bool {
 	se, err := s.Store.Get(ctx, id)
-	return err == nil && se.TurnStartedAt != nil
+	return err == nil && (se.TurnStartedAt != nil || se.BackgroundTasks > 0)
 }
 
 func (s *Service) now() time.Time {
