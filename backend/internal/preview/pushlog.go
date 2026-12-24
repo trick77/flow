@@ -8,6 +8,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -197,7 +199,7 @@ func (s *Service) warnPush(ctx context.Context, id string, err error) {
 	held := s.pushHeld
 	s.pushWarnAt, s.pushHeld = now, 0
 	s.mu.Unlock()
-	attrs := []any{"session", id, "err", err}
+	attrs := []any{"session", id, logging.Err(err)}
 	if held > 0 {
 		attrs = append(attrs, "suppressed", held)
 	}

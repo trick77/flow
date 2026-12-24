@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -112,7 +114,7 @@ func Run(ctx context.Context, args []string, log *slog.Logger) error {
 	}
 	srv := NewServer(sh, Info{ID: *id, Session: *session, Dir: *dir, Size: size}, RingSize)
 	go func() { _ = srv.Serve(l) }()
-	log.InfoContext(ctx, "terminal started", "id", *id, "pid", sh.Pid())
+	log.InfoContext(ctx, "terminal started", "terminal", *id, "pid", sh.Pid())
 	select {
 	case <-srv.Done():
 	case <-ctx.Done():
@@ -121,20 +123,20 @@ func Run(ctx context.Context, args []string, log *slog.Logger) error {
 		case <-srv.Done():
 		case <-time.After(hangupWait):
 			// A shell that ignores SIGHUP would hold the stop until systemd's own timeout (90 s), with no exit recorded.
-			log.Warn("shell ignored the hangup, killing it", "id", *id)
+			log.Warn("shell ignored the hangup, killing it", "terminal", *id)
 			sh.Kill()
 			<-srv.Done()
 		}
 	}
 	code := srv.Code()
 	if err := writeExit(*exitFile, code); err != nil {
-		log.Warn("recording the exit status", "id", *id, "err", err)
+		log.Warn("recording the exit status", "terminal", *id, logging.Err(err))
 	}
 	// The clients' queues (up to maxQueued each) go out before the process ends and takes them along: a client
 	// taking frames finishes, one that takes none for writeWait is dropped; flushWait caps a trickling one.
 	srv.Flush(flushWait)
 	_ = l.Close()
-	log.Info("terminal ended", "id", *id, "code", code)
+	log.Info("terminal ended", "terminal", *id, "exit_code", code)
 	return nil
 }
 

@@ -24,7 +24,7 @@ func (s *Supervisor) newEgress() *egressd.Manager {
 			_, err := s.o.Run.Run(ctx, Cmd{Name: "networkctl", Args: []string{"reload"}})
 			return err
 		},
-		Log: s.o.Log.With("area", "egress"),
+		Log: s.areaLog("egress"),
 	})
 	// opencode serve's environment follows the engaged setting (openCodeEnvPlan).
 	m.Changed = s.kickOpenCode

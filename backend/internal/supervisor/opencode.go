@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -402,9 +404,9 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 	if running && !owed {
 		return nil
 	}
-	verb, done, why := "restart", "restarted", "changed"
+	verb, why := "restart", "changed"
 	if !has {
-		verb, done, why = "stop", "stopped", "went away"
+		verb, why = "stop", "went away"
 	}
 	var over time.Duration
 	if running {
@@ -414,7 +416,7 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		}
 		if held {
 			if newHold {
-				s.o.Log.Info("opencode serve " + verb + " held back by a running turn")
+				s.o.Log.Info("opencode serve change held back by a running turn", "action", verb)
 			}
 			return nil
 		}
@@ -435,8 +437,8 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		return err
 	}
 	if over > 0 {
-		s.o.Log.Warn("opencode serve " + done + " over a running turn: its keys " + why + " " +
-			over.Round(time.Second).String() + " ago")
+		s.o.Log.Warn("opencode serve changed over a running turn", "action", verb, "keys", why,
+			"keys_age", over.Round(time.Second))
 	}
 	if has {
 		s.o.Log.Info("opencode serve started", "restart", running)
@@ -483,7 +485,7 @@ func (s *Supervisor) openCodeWorker() {
 		if err != nil {
 			if msg := err.Error(); msg != lastErr {
 				lastErr = msg
-				s.o.Log.Error("bringing opencode serve in line", "err", err)
+				s.o.Log.Error("bringing opencode serve in line", logging.Err(err))
 			}
 		} else {
 			lastErr = ""
@@ -608,17 +610,17 @@ func (s *Supervisor) dropOpenCodeSession(ctx context.Context, id string) {
 	err := s.deleteOpenCodeSession(ctx, id)
 	if err == nil {
 		if err := os.Remove(s.p(layout.OpenCodeDropMarker(id))); err != nil && !errors.Is(err, os.ErrNotExist) {
-			s.o.Log.Warn("archive: OpenCode drop marker not removed", "session", id, "err", err)
+			s.areaLog("archive").Warn("OpenCode drop marker not removed", "session", id, logging.Err(err))
 		}
 		return
 	}
-	s.o.Log.Warn("archive: OpenCode session not deleted, marked for a retry", "session", id, "err", err)
+	s.areaLog("archive").Warn("OpenCode session not deleted, marked for a retry", "session", id, logging.Err(err))
 	if _, err := s.rootDir(layout.OpenCodeDrop, 0o700); err != nil {
-		s.o.Log.Warn("archive: OpenCode drop marker not written", "session", id, "err", err)
+		s.areaLog("archive").Warn("OpenCode drop marker not written", "session", id, logging.Err(err))
 		return
 	}
 	if err := writeRootFile(s.p(layout.OpenCodeDropMarker(id)), "", 0o600); err != nil {
-		s.o.Log.Warn("archive: OpenCode drop marker not written", "session", id, "err", err)
+		s.areaLog("archive").Warn("OpenCode drop marker not written", "session", id, logging.Err(err))
 	}
 }
 

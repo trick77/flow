@@ -107,24 +107,25 @@ name: two sessions of one repository share a Compose project name and so a volum
 directory: while it exists the volume stays and its 14 days do not run, so a session's database survives `docker
 compose down`; once the directory is gone (archived) they start. A directory re-created under the same name protects
 again. Never touched: running containers (no `container prune`, no `system prune`), metering. At every start Flow also lists its Incus project and logs every instance no sandbox row names
-(`janitor: orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
+(`orphan instance`), whatever the interval; it never deletes one, since a dev and a production Flow may
 share the project. Everything is best effort and logged. `/tmp` and `/var/tmp` are not the janitor's: the image
 has systemd-tmpfiles age them (files untouched for 7 and 14 days, `/etc/tmpfiles.d/tmp.conf`).
 
 **Server log.** Flow keeps its own log (`internal/logstore`). `http_request` lines are written for every host but
-preview hosts (see previews.md). stderr stays byte for byte what it was; a tee on the
-slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
+preview hosts (see previews.md). stderr carries one ECS Logging JSON object per line (ship's `kit/logging`;
+`service.name` `flow`, `flow-egress-gate`, in the sandbox `flowd`; attrs without an ECS field under `labels`), redacted
+the same way; the table keeps Flow's own names. A tee on the slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
 out) for the `log_records` table, redacted (`internal/redact`: bearer tokens, URL userinfo, `ghp_`/`github_pat_`/
 `sk-ant-`… tokens, Flow API tokens only in their exact shape `flow_` + 52 base32 characters, so `__Host-flow_session`
 stays), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part of the server that
 logged it (`credentials`, `helper`, `configsync`, `github`, `sandboxes`, `sessions`, `auth`, `janitor`, default
 `server`; a record's own `area` beats its logger's); top-level `project`, `sandbox` and `session` attrs fill columns
 of their own. The janitor
-tags each pass's records with a `run` id (`start` after a bring-up). One writer inserts in batches (every second or
+tags each pass's records with a `run_id` (`start` after a bring-up). One writer inserts in batches (every second or
 256 records) and prunes at start and hourly: 14 days, at most 50 000 rows. The queue holds 4096 records and never
 blocks a caller: past it records are dropped, counted, and reported as one `log records dropped` record. Records
 logged before the database opens wait in the queue; without `BACKEND_INCUS_URL` there is no database and no writer.
-The writer's own failures go to stderr only, never through slog. The `logs` area serves them: `GET /api/logs` pages
+The writer's own failures go to stderr only, never through the tee. The `logs` area serves them: `GET /api/logs` pages
 the stored records newest first (`before` id, `limit` up to 500, minimum `level`, exact
 `area`/`project`/`sandbox`/`session`, `q` a substring of msg or an attr value, any case; `more` says older ones
 exist), with `after` oldest first from that id on (`more` says newer ones remain), empty before the database opens.

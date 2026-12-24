@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/sandboxwait"
@@ -47,7 +49,7 @@ func (s *Service) retitle(id, projectID, text string) {
 		applied, err := s.Store.HelperTitle(ctx, id, title)
 		if err != nil {
 			if ctx.Err() == nil {
-				s.Log.Warn("storing the helper title", "session", id, "err", err)
+				s.Log.Warn("storing the helper title", "session", id, logging.Err(err))
 			}
 			s.endTitlePending(ctx, id)
 			return
@@ -130,7 +132,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	}
 	to, err := s.freeBranch(ctx, se, slug)
 	if err != nil {
-		s.Log.Warn("renaming the session branch: reading the project's branches", "session", id, "err", err)
+		s.Log.Warn("renaming the session branch: reading the project's branches", "session", id, logging.Err(err))
 		return
 	}
 	if to == se.Branch {
@@ -141,7 +143,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 		return
 	}
 	if err != nil {
-		s.Log.Warn("renaming the session branch: sandbox", "session", id, "err", err)
+		s.Log.Warn("renaming the session branch: sandbox", "session", id, logging.Err(err))
 		return
 	}
 	cctx, cancel := context.WithTimeout(ctx, renameTimeout)
@@ -149,7 +151,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	cancel()
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("renaming the session branch", "session", id, "to", to, "err", err)
+			s.Log.Warn("renaming the session branch", "session", id, "to", to, logging.Err(err))
 		}
 		return
 	}
@@ -170,7 +172,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	wts, err := s.Store.Worktrees(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reading the worktrees of a renamed session branch", "session", id, "err", err)
+			s.Log.Warn("reading the worktrees of a renamed session branch", "session", id, logging.Err(err))
 		}
 		return
 	}
@@ -199,7 +201,7 @@ func (s *Service) renameBranch(ctx context.Context, id, title string) {
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Error("storing the renamed session branch: the rows keep the old one", "session", id, "to", to,
-				"err", err)
+				logging.Err(err))
 		}
 		return
 	}
@@ -266,7 +268,7 @@ func (s *Service) endTitlePending(ctx context.Context, id string) {
 	ended, err := s.Store.EndTitlePending(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("ending the pending title", "session", id, "err", err)
+			s.Log.Warn("ending the pending title", "session", id, logging.Err(err))
 		}
 		return
 	}

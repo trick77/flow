@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 )
 
@@ -97,9 +99,9 @@ func (d *Describer) Load(ctx context.Context) error {
 		keep = append(keep, r.Pattern)
 	}
 	if n, err := d.Store.PruneHosts(ctx, d.now().Add(-LogKeep), keep); err != nil {
-		d.log().Warn("egress host descriptions not pruned", "err", err)
+		d.log().Warn("egress host descriptions not pruned", logging.Err(err))
 	} else {
-		d.log().Debug("egress host descriptions pruned", "rows", n)
+		d.log().Debug("egress host descriptions pruned", "count", n)
 	}
 	rows, err := d.Store.Hosts(ctx)
 	if err != nil {
@@ -263,7 +265,7 @@ func (d *Describer) drain(ctx context.Context) {
 		}
 		if len(rows) > 0 {
 			if err := d.Store.PutHosts(ctx, rows); err != nil {
-				d.log().Warn("egress host descriptions not stored", "hosts", len(rows), "err", err)
+				d.log().Warn("egress host descriptions not stored", "hosts", len(rows), logging.Err(err))
 				rows = nil
 			}
 		}

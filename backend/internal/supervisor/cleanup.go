@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
@@ -52,7 +54,7 @@ func (s *Supervisor) startCleanup(ctx context.Context, j flowdproto.JobSpec) (fl
 		for _, id := range j.SessionIDs {
 			if err := s.dropSession(ctx, id); errors.Is(err, flowdproto.ErrCleanupIncomplete) {
 				// The host is stopped: a container or process left behind does not hold the project's delete.
-				s.o.Log.Warn("project cleanup: session leftovers not all removed", "session", id, "err", err)
+				s.areaLog("cleanup").Warn("a project's session leftovers not all removed", "session", id, logging.Err(err))
 			} else if err != nil {
 				return nil, nil, fmt.Errorf("session %s: %w", id, err)
 			}
@@ -174,7 +176,7 @@ func (s *Supervisor) stopJobUnit(ctx context.Context, id string) error {
 	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
 		return fmt.Errorf("setup job %s still runs (%s) after its stop", id, st)
 	}
-	s.o.Log.Info("cleanup: setup job stopped", "job", id)
+	s.areaLog("cleanup").Info("setup job stopped", "job", id)
 	return nil
 }
 
@@ -188,13 +190,13 @@ func (s *Supervisor) dropArchivedSession(ctx context.Context, id string) error {
 	sp, err := s.readSpec(id)
 	if err != nil {
 		if !errors.Is(err, flowdproto.ErrNotFound) {
-			s.o.Log.Warn("repo cleanup: session spec unreadable: only what its id names goes", "session", id,
-				"err", err)
+			s.areaLog("cleanup").Warn("session spec unreadable: only what its id names goes", "session", id,
+				logging.Err(err))
 		}
 		return s.dropSessionByID(ctx, id, true)
 	}
 	if s.inUseByAnother(ctx, id, sp) {
-		s.o.Log.Warn("repo cleanup: session directory belongs to another session: only what its id names goes",
+		s.areaLog("cleanup").Warn("session directory belongs to another session: only what its id names goes",
 			"session", id, "dir", sp.Dir)
 		return s.dropSessionByID(ctx, id, sp.Session.Provider == event.ProviderOpencode)
 	}
@@ -202,7 +204,7 @@ func (s *Supervisor) dropArchivedSession(ctx context.Context, id string) error {
 	switch err := s.StopSession(ctx, id, true); {
 	case err == nil, errors.Is(err, flowdproto.ErrNotFound):
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
-		s.o.Log.Warn("repo cleanup: session leftovers not all removed", "session", id, "err", err)
+		s.areaLog("cleanup").Warn("a repository's session leftovers not all removed", "session", id, logging.Err(err))
 	default:
 		return err
 	}

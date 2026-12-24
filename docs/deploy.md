@@ -213,13 +213,13 @@ docker compose ps
 ```
 
 `docker compose up -d --build` builds the image from this checkout instead of pulling it. The container is
-healthy within seconds; `docker compose logs flow` shows `oidc sign-in` and `listening`. Flow fails to start, and
+healthy within seconds; `docker compose logs flow` shows `OIDC sign-in` and `started`. Flow fails to start, and
 says why, when a setting is missing or wrong, or when it cannot reach the provider's discovery document.
 
 ## 6. First sign-in
 
 Open `https://<PUBLIC_FQDN>/` and sign in. Without a known subject: set only
-`BACKEND_OIDC_ALLOWED_GROUP`, or a placeholder subject, sign in once, read `sub` from the log line
+`BACKEND_OIDC_ALLOWED_GROUP`, or a placeholder subject, sign in once, read `labels.sub` from the log line
 `sign-in refused: not the configured owner` (`docker compose logs flow`), put it into
 `BACKEND_OIDC_ALLOWED_SUBJECT` and `docker compose up -d` again.
 

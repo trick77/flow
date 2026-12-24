@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"golang.org/x/sys/unix"
@@ -69,8 +71,9 @@ func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (
 		s.pruneCaches(ctx, o.CacheLimitBytes, &r)
 		diskMu.Unlock()
 	}
-	s.o.Log.Info("janitor", "releasesRemoved", r.ReleasesRemoved, "freedBytes", r.FreedBytes, "docker", r.Docker,
-		"openCodeDropped", r.OpenCodeDropped, "cachesEmptied", r.CachesEmptied, "cachesDeferred", r.CachesDeferred)
+	s.areaLog("janitor").Info("janitor", "releases_removed", r.ReleasesRemoved, "freed_bytes", r.FreedBytes,
+		"docker", r.Docker, "opencode_dropped", r.OpenCodeDropped, "caches_emptied", r.CachesEmptied,
+		"caches_deferred", r.CachesDeferred)
 	return r, ctx.Err()
 }
 
@@ -90,14 +93,14 @@ func (s *Supervisor) pruneCaches(ctx context.Context, limit int64, r *flowdproto
 	parent, err := openDirNoLink(s.p(path.Dir(layout.CacheTrash)))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("janitor: opening the caches", "err", err)
+			s.areaLog("janitor").Warn("opening the caches", logging.Err(err))
 			deferCaches(r, s.cachesOver...)
 		}
 		return
 	}
 	defer func() { _ = parent.Close() }()
 	if trash, err := openTrash(parent, trashName, false); err != nil {
-		s.o.Log.Warn("janitor: opening the cache trash", "err", err)
+		s.areaLog("janitor").Warn("opening the cache trash", logging.Err(err))
 	} else if trash != nil {
 		s.clearTrash(parent, trash, trashName, r)
 		_ = trash.Close()
@@ -122,7 +125,7 @@ func (s *Supervisor) pruneCaches(ctx context.Context, limit int64, r *flowdproto
 	}
 	trash, err := openTrash(parent, trashName, true)
 	if err != nil {
-		s.o.Log.Warn("janitor: opening the cache trash", "err", err)
+		s.areaLog("janitor").Warn("opening the cache trash", logging.Err(err))
 		deferCaches(r, over...)
 		return
 	}
@@ -133,7 +136,7 @@ func (s *Supervisor) pruneCaches(ctx context.Context, limit int64, r *flowdproto
 			break
 		}
 		if err := moveToTrash(parent, trash, name); err != nil {
-			s.o.Log.Warn("janitor: moving a cache's entries to the trash", "cache", name, "err", err)
+			s.areaLog("janitor").Warn("moving a cache's entries to the trash", "cache", name, logging.Err(err))
 			deferCaches(r, name)
 			continue
 		}
@@ -273,13 +276,13 @@ func moveToTrash(parent, trash *os.Root, name string) error {
 func (s *Supervisor) clearTrash(parent, trash *os.Root, name string, r *flowdproto.JanitorReport) {
 	f, err := trash.Open(".")
 	if err != nil {
-		s.o.Log.Warn("janitor: listing the cache trash", "err", err)
+		s.areaLog("janitor").Warn("listing the cache trash", logging.Err(err))
 		return
 	}
 	names, err := f.Readdirnames(-1)
 	_ = f.Close()
 	if err != nil {
-		s.o.Log.Warn("janitor: listing the cache trash", "err", err)
+		s.areaLog("janitor").Warn("listing the cache trash", logging.Err(err))
 		return
 	}
 	left := false
@@ -295,7 +298,7 @@ func (s *Supervisor) clearTrash(parent, trash *os.Root, name string, r *flowdpro
 			if i := strings.LastIndex(n, "-"); i > 0 {
 				cache = n[:i]
 			}
-			s.o.Log.Warn("janitor: deleting the cache trash", "cache", cache, "err", err)
+			s.areaLog("janitor").Warn("deleting the cache trash", "cache", cache, logging.Err(err))
 			deferCaches(r, cache)
 			left = true
 			continue
@@ -309,7 +312,7 @@ func (s *Supervisor) clearTrash(parent, trash *os.Root, name string, r *flowdpro
 	if mine, err := trash.Stat("."); err == nil {
 		if there, err := parent.Lstat(name); err == nil && os.SameFile(mine, there) {
 			if err := parent.Remove(name); err != nil {
-				s.o.Log.Warn("janitor: removing the cache trash", "err", err)
+				s.areaLog("janitor").Warn("removing the cache trash", logging.Err(err))
 			}
 		}
 	}
@@ -428,14 +431,14 @@ func (s *Supervisor) openCodeBuilding() bool {
 func (s *Supervisor) pruneReleases(ctx context.Context, r *flowdproto.JanitorReport) {
 	keep, err := s.keptReleases(ctx)
 	if err != nil {
-		s.o.Log.Warn("janitor: releases left alone", "err", err)
+		s.areaLog("janitor").Warn("releases left alone", logging.Err(err))
 		return
 	}
 	root := s.p(layout.Releases)
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("janitor: listing releases", "err", err)
+			s.areaLog("janitor").Warn("listing releases", logging.Err(err))
 		}
 		return
 	}
@@ -451,7 +454,7 @@ func (s *Supervisor) pruneReleases(ctx context.Context, r *flowdproto.JanitorRep
 		dir := filepath.Join(root, e.Name())
 		size := dirSize(dir)
 		if err := os.RemoveAll(dir); err != nil {
-			s.o.Log.Warn("janitor: removing release", "release", e.Name(), "err", err)
+			s.areaLog("janitor").Warn("removing release", "release", e.Name(), logging.Err(err))
 			continue
 		}
 		r.ReleasesRemoved = append(r.ReleasesRemoved, e.Name())
@@ -632,7 +635,7 @@ func (s *Supervisor) pruneDocker(ctx context.Context) string {
 		what := args[0] + " prune"
 		out, err := s.o.Run.Run(ctx, docker(args...))
 		if err != nil {
-			s.o.Log.Warn("janitor: docker "+what, "err", err)
+			s.areaLog("janitor").Warn("docker prune failed", "kind", args[0], logging.Err(err))
 			lines = append(lines, what+": failed")
 			continue
 		}
@@ -661,7 +664,7 @@ func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 	entries, err := os.ReadDir(s.p(layout.OpenCodeDrop))
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("janitor: listing OpenCode drop markers", "err", err)
+			s.areaLog("janitor").Warn("listing OpenCode drop markers", logging.Err(err))
 		}
 		return 0
 	}
@@ -671,7 +674,7 @@ func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 	// Serve down is the usual state between OpenCode sessions: no delete can succeed, and a warning per marker every
 	// pass would say only that.
 	if st, err := s.o.Units.State(ctx, layout.OpenCodeUnit); err == nil && st != flowdproto.UnitActive {
-		s.o.Log.Debug("janitor: opencode serve not running, OpenCode drops wait", "state", st, "markers", len(entries))
+		s.areaLog("janitor").Debug("opencode serve not running, OpenCode drops wait", "state", st, "markers", len(entries))
 		return 0
 	}
 	n := 0
@@ -681,11 +684,11 @@ func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 			continue
 		}
 		if err := s.deleteOpenCodeSession(ctx, id); err != nil {
-			s.o.Log.Warn("janitor: OpenCode session still not deleted", "session", id, "err", err)
+			s.areaLog("janitor").Warn("OpenCode session still not deleted", "session", id, logging.Err(err))
 			continue
 		}
 		if err := os.Remove(s.p(layout.OpenCodeDropMarker(id))); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("janitor: OpenCode drop marker not removed", "session", id, "err", err)
+			s.areaLog("janitor").Warn("OpenCode drop marker not removed", "session", id, logging.Err(err))
 		}
 		n++
 	}

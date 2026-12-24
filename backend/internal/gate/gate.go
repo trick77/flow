@@ -152,7 +152,7 @@ type waiter struct {
 func (w *waiter) admitted() []any {
 	attrs := []any{"session", w.req.Session, "running", w.beside, "reason", w.why}
 	if w.read {
-		attrs = append(attrs, "cpuSomeAvg10", w.sample.CPUSomeAvg10)
+		attrs = append(attrs, "cpu_some_avg10", w.sample.CPUSomeAvg10)
 	}
 	return attrs
 }
@@ -221,7 +221,7 @@ func (a *Admitter) Admit(ctx context.Context, req Request) (*Ticket, error) {
 			"reason", "settle")
 	case held:
 		a.log.Info("gate holds a call", "session", req.Session, "command", head(segs), "running", running,
-			"reason", "pressure", "cpuSomeAvg10", sample.CPUSomeAvg10)
+			"reason", "pressure", "cpu_some_avg10", sample.CPUSomeAvg10)
 	}
 	shown := 0
 	show := func(p int) {
@@ -506,8 +506,8 @@ func (t *Ticket) end(learn bool) {
 		a.mu.Unlock()
 		switch {
 		case changed:
-			a.log.Info("gate learnt", "command", keyHead(t.learn.key), "run", used.Round(time.Second),
-				"coreSeconds", now)
+			a.log.Info("gate learnt", "command", keyHead(t.learn.key), "took", used.Round(time.Second),
+				"core_seconds", now)
 			a.persist()
 		case learn && t.overlapped && t.learn.key != "" && (t.heavy || t.learn.listed):
 			a.log.Info("gate learns nothing: another run overlapped in its unit", "command", keyHead(t.learn.key))

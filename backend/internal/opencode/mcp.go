@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
@@ -196,7 +198,7 @@ type mcpCalls struct {
 // registerFlow registers the flow tool server; true when serve took it.
 func (c mcpCalls) registerFlow(ctx context.Context) bool {
 	if err := c.client.RegisterMCP(ctx, c.cfg.dir, mcpName, c.cfg.command, c.cfg.env); err != nil {
-		c.log.Warn("opencode flow tool server not registered", "err", err)
+		c.log.Warn("opencode flow tool server not registered", logging.Err(err))
 		return false
 	}
 	return true
@@ -250,7 +252,7 @@ func remoteErr(err error) []any {
 	if errors.As(err, &ae) {
 		return []any{"status", ae.Status, "tag", ae.Tag}
 	}
-	return []any{"err", err}
+	return []any{logging.Err(err)}
 }
 
 // registerMCP registers the flow tool server with serve for the session's directory, off the frame path (the call is
@@ -375,7 +377,7 @@ func (m *mcpServers) syncPlan(ctx context.Context, mode event.PermissionMode) {
 	m.planHint = want
 	if err != nil {
 		m.planHint = hintUnknown
-		m.calls.log.Warn("opencode plan instruction not updated", "set", want == hintSet, "err", err)
+		m.calls.log.Warn("opencode plan instruction not updated", "set", want == hintSet, logging.Err(err))
 	}
 }
 
@@ -400,7 +402,7 @@ func (m *mcpServers) syncMCP(mode event.PermissionMode) {
 		m.mcpHint = hintRemoved
 		if err := m.calls.client.RemoveInstruction(m.ctx, m.sid, toolsInstructionKey); err != nil {
 			m.mcpHint = hintUnknown
-			m.calls.log.Warn("opencode flow tools instruction not removed", "err", err)
+			m.calls.log.Warn("opencode flow tools instruction not removed", logging.Err(err))
 		}
 		return
 	}
@@ -410,7 +412,7 @@ func (m *mcpServers) syncMCP(mode event.PermissionMode) {
 	m.mcpHint = hintSet
 	if err := m.calls.client.SetInstruction(m.ctx, m.sid, toolsInstructionKey, m.calls.cfg.toolsText); err != nil {
 		m.mcpHint = hintUnknown
-		m.calls.log.Warn("opencode flow tools instruction not set", "err", err)
+		m.calls.log.Warn("opencode flow tools instruction not set", logging.Err(err))
 	}
 }
 
@@ -426,7 +428,7 @@ func (m *mcpServers) adopt(mode event.PermissionMode) {
 	// A session without the server registered must not be told of it. The entry is only a hint, so a failed removal does
 	// not stop the turn: the session then merely keeps it.
 	if err := m.calls.client.RemoveInstruction(m.ctx, m.sid, toolsInstructionKey); err != nil {
-		m.calls.log.Warn("opencode flow tools instruction not removed", "err", err)
+		m.calls.log.Warn("opencode flow tools instruction not removed", logging.Err(err))
 	}
 	m.syncPlan(m.ctx, mode)
 }
@@ -480,7 +482,7 @@ func (m *mcpServers) unregister() {
 	defer cancel()
 	if m.calls.cfg.command != nil {
 		if err := m.calls.client.UnregisterMCP(ctx, m.calls.cfg.dir, mcpName); err != nil {
-			m.calls.log.Debug("opencode flow tool server not unregistered", "err", err)
+			m.calls.log.Debug("opencode flow tool server not unregistered", logging.Err(err))
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(m.remoteDone)) {
@@ -708,13 +710,13 @@ func (m *mcpServers) foreignAnswered(a mcpStatusAnswer) bool {
 func (m *mcpServers) applyForeign(rules, childRules []Rule, children []string) bool {
 	m.foreignUnset = true
 	if err := m.calls.client.SetPermissions(m.ctx, m.sid, rules); err != nil {
-		m.calls.log.Warn("opencode implementer rules with the directory's MCP servers not set", "err", err)
+		m.calls.log.Warn("opencode implementer rules with the directory's MCP servers not set", logging.Err(err))
 		return false
 	}
 	taken := true
 	for _, id := range children {
 		if err := m.calls.client.SetPermissions(m.ctx, id, childRules); err != nil && !IsNotFound(err) {
-			m.calls.log.Warn("opencode subagent rules not set", "session", id, "err", err)
+			m.calls.log.Warn("opencode subagent rules not set", "session", id, logging.Err(err))
 			taken = false
 		}
 	}

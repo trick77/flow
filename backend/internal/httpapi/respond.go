@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
 )
@@ -30,7 +31,7 @@ func WriteJSON(w http.ResponseWriter, status int, v any) { httpx.WriteJSON(w, st
 func WriteError(w http.ResponseWriter, err error) {
 	var e *apitypes.Error
 	if !errors.As(err, &e) {
-		slog.Error("unhandled", "err", err)
+		slog.Error("unhandled", logging.Err(err))
 		e = apitypes.Fail(apitypes.ErrorCodeInternal, "")
 	}
 	httpx.WriteJSON(w, e.Code.Status(), e)

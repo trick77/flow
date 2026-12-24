@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
@@ -798,8 +800,8 @@ func (s *Service) startChild(ctx context.Context, caller Session, create apitype
 	if _, err := s.Command(ctx, caller.ID, "child-"+child.ID, event.CmdChildStart, event.ChildStart{
 		Session: child.ID, Title: child.Title, Repos: info.Repos, Mode: event.PermissionMode(child.Mode),
 		Provider: event.Provider(child.Provider), Model: child.Model}); err != nil {
-		s.Log.Warn("control: telling the parent of its started session", "session", caller.ID, "child", child.ID,
-			"err", err)
+		s.partLog("control").Warn("telling the parent of its started session", "session", caller.ID, "child", child.ID,
+			logging.Err(err))
 	}
 	return info, id, nil
 }
@@ -811,7 +813,7 @@ func (s *Service) endRound(ctx context.Context, caller string, ids []string) {
 		func() {
 			defer s.Lock(id)()
 			if err := s.endLocked(ctx, id); err != nil {
-				s.Log.Warn("ending a review session of a failed round", "session", caller, "review", id, "err", err)
+				s.Log.Warn("ending a review session of a failed round", "session", caller, "review", id, logging.Err(err))
 			}
 		}()
 	}
@@ -941,7 +943,7 @@ func (s *Service) endSpecReview(ctx context.Context, id string) bool {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reading a spec session's review session to end", "session", id, "err", err)
+			s.Log.Warn("reading a spec session's review session to end", "session", id, logging.Err(err))
 		}
 		return ctx.Err() != nil
 	}
@@ -953,7 +955,7 @@ func (s *Service) endSpecReview(ctx context.Context, id string) bool {
 		func() {
 			defer s.Lock(c.ID)()
 			if err := s.endLocked(ctx, c.ID); err != nil && ctx.Err() == nil {
-				s.Log.Warn("ending an approved spec's review session", "session", id, "review", c.ID, "err", err)
+				s.Log.Warn("ending an approved spec's review session", "session", id, "review", c.ID, logging.Err(err))
 				ok = false
 			}
 		}()
@@ -1026,14 +1028,14 @@ func (s *Service) stopWorkers(ctx context.Context, id string) bool {
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("stopping an orchestrator's implementers for plan", "session", id, "err", err)
+			s.Log.Warn("stopping an orchestrator's implementers for plan", "session", id, logging.Err(err))
 		}
 		return ctx.Err() != nil
 	}
 	ok := true
 	for _, c := range workers {
 		if err := s.stopWorker(ctx, api, c.ID); err != nil && ctx.Err() == nil {
-			s.Log.Warn("stopping an implementer for plan", "session", c.ID, "err", err)
+			s.Log.Warn("stopping an implementer for plan", "session", c.ID, logging.Err(err))
 			ok = false
 		}
 	}
@@ -1292,7 +1294,7 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("control: reading the open turn from the log", "session", se.ID, "err", err)
+			s.partLog("control").Warn("reading the open turn from the log", "session", se.ID, logging.Err(err))
 		}
 		return time.Time{}, false
 	}
@@ -1341,7 +1343,7 @@ func (s *Service) addRequest(ctx context.Context, reqID string, caller, target S
 // dropRequest takes back a request whose message was not sent, also when ctx ended; a failure is logged.
 func (s *Service) dropRequest(ctx context.Context, id string) {
 	if err := s.Store.DropRequest(context.WithoutCancel(ctx), id); err != nil {
-		s.Log.Warn("control: dropping a request", "request", id, "err", err)
+		s.partLog("control").Warn("dropping a request", "request", id, logging.Err(err))
 	}
 }
 
@@ -1419,7 +1421,7 @@ func (s *Service) modeNow(ctx context.Context, se Session) event.PermissionMode 
 	}
 	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		if ctx.Err() == nil {
-			s.Log.Warn("control: reading the mode from the log", "session", se.ID, "err", err)
+			s.partLog("control").Warn("reading the mode from the log", "session", se.ID, logging.Err(err))
 		}
 		return event.PermissionModePlan
 	}
@@ -1571,7 +1573,7 @@ func (s *Service) endUnlessLoss(ctx context.Context, id string) (stopped bool, e
 	if errors.As(err, &ae) {
 		fail = *ae
 	} else {
-		s.Log.Error("control: ending a started session", "session", id, "err", err)
+		s.partLog("control").Error("ending a started session", "session", id, logging.Err(err))
 	}
 	if fail.Code == apitypes.ErrorCodeWorkWouldBeLost && fail.ArchiveCheck != nil {
 		fail.Detail = lossText(id, *fail.ArchiveCheck)
@@ -1715,7 +1717,7 @@ func (s *Service) withdrawReports(ctx context.Context, reqID, parent string, chi
 	defer cancel()
 	if _, _, err := s.CommandIfRunning(sendCtx, parent, "withdraw-"+reqID, event.CmdReportWithdraw,
 		event.ReportWithdraw{Sessions: children}); err != nil {
-		s.Log.Warn("withdrawing queued reports", "parent", parent, "sessions", children, "err", err)
+		s.Log.Warn("withdrawing queued reports", "parent", parent, "sessions", children, logging.Err(err))
 	}
 }
 
@@ -1736,7 +1738,7 @@ func (s *Service) holdReports(ids []string) {
 func (s *Service) releaseReports(ctx context.Context, ids []string, seen map[string]int64) {
 	for id, seq := range seen {
 		if err := s.Store.MarkReported(context.WithoutCancel(ctx), id, seq); err != nil {
-			s.Log.Warn("marking a session told", "session", id, "err", err)
+			s.Log.Warn("marking a session told", "session", id, logging.Err(err))
 		}
 	}
 	s.mu.Lock()
@@ -1930,6 +1932,6 @@ func (s *Service) recordChildWait(ctx context.Context, caller Session, startedAt
 	id := caller.ID
 	if err := s.RecordWait(context.WithoutCancel(ctx), metering.Wait{SessionID: &id, ProjectID: caller.ProjectID,
 		Reason: metering.WaitStartedSessions, StartedAt: startedAt, EndedAt: time.Now()}); err != nil {
-		s.Log.Warn("control: recording a wait", "session", caller.ID, "err", err)
+		s.partLog("control").Warn("recording a wait", "session", caller.ID, logging.Err(err))
 	}
 }

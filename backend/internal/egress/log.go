@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -183,7 +185,7 @@ func (r *Recorder) flush(ctx context.Context) (wrote bool, _ error) {
 	r.pending, r.dropped = nil, 0
 	r.mu.Unlock()
 	if dropped > 0 {
-		r.Log.Warn("egress log: rows dropped, too many distinct targets between two writes", "dropped", dropped)
+		r.Log.Warn("egress log rows dropped, too many distinct targets between two writes", "dropped", dropped)
 	}
 	if len(batch) == 0 {
 		return false, ferr
@@ -236,14 +238,14 @@ func (r *Recorder) Run(ctx context.Context) {
 			fctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 			defer cancel()
 			if err := r.Flush(fctx); err != nil {
-				r.Log.Warn("egress log: final write", "err", err)
+				r.Log.Warn("final egress log write failed", logging.Err(err))
 			}
 			return
 		case <-t.C:
 		}
 		wrote, err := r.flush(ctx)
 		if err != nil {
-			r.Log.Warn("egress log: write", "err", err)
+			r.Log.Warn("egress log write failed", logging.Err(err))
 		}
 		if wrote && r.Flushed != nil {
 			r.Flushed()
@@ -251,11 +253,11 @@ func (r *Recorder) Run(ctx context.Context) {
 		if today := time.Now().UTC().Format(time.DateOnly); today != pruned {
 			cut := time.Now().UTC().Add(-LogKeep).Format(time.DateOnly)
 			if n, err := r.Store.Prune(ctx, cut); err != nil {
-				r.Log.Warn("egress log: prune", "err", err)
+				r.Log.Warn("egress log prune failed", logging.Err(err))
 			} else {
 				pruned = today
 				if n > 0 {
-					r.Log.Info("egress log pruned", "rows", n, "before", cut)
+					r.Log.Info("egress log pruned", "count", n, "before", cut)
 				}
 			}
 		}

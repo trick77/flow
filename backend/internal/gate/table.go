@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // entry is what the table knows of a key: the CPU time its runs use (EWMA) and when one last ended.
@@ -66,7 +68,7 @@ func (a *Admitter) persist() {
 		err = writeAtomic(a.path, b)
 	}
 	if err != nil {
-		a.log.Warn("gate table not written", "path", a.path, "err", err)
+		a.log.Warn("gate table not written", "path", a.path, logging.Err(err))
 	}
 }
 

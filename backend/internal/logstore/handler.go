@@ -48,6 +48,7 @@ type columns struct {
 // Handler returns a handler that passes every record to next and queues the info-and-above ones for the database
 // (Attach writes them). It never blocks: with the queue full a record is dropped and counted.
 func (s *Store) Handler(next slog.Handler) slog.Handler {
+	s.own.Store(slog.New(next))
 	return &tee{s: s, next: next}
 }
 

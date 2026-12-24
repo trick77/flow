@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // The egress gate is the proxy in a process of its own (`flow egress-gate`), so the sandbox's connections outlive a
@@ -193,7 +195,7 @@ func (g *GateServer) Run(ctx context.Context) {
 			if g.Optional {
 				level = slog.LevelDebug
 			}
-			g.Log.Log(ctx, level, "not listening for the egress gate, retrying every 5 s", "socket", path, "err", err)
+			g.Log.Log(ctx, level, "not listening for the egress gate, retrying every 5 s", "socket", path, logging.Err(err))
 		}
 		select {
 		case <-ctx.Done():
@@ -363,7 +365,7 @@ func (c *GateClient) Answer(ctx context.Context, t Target) (Grant, error) {
 		if ctx.Err() != nil {
 			return Grant{}, ctx.Err()
 		}
-		c.Log.Warn("egress refused, Flow is away", "host", t.Host, "port", t.Port, "err", err)
+		c.Log.Warn("egress refused, Flow is away", "host", t.Host, "port", t.Port, logging.Err(err))
 		return Grant{}, ErrFlowAway
 	}
 	if a.Refused != "" {
@@ -418,7 +420,7 @@ func (c *GateClient) Report(ctx context.Context, status func() (bool, error)) {
 			case ctx.Err() != nil:
 				return
 			case err != nil && !away:
-				c.Log.Warn("Flow is away: open connections go on, new ones wait", "err", err)
+				c.Log.Warn("Flow is away: open connections go on, new ones wait", logging.Err(err))
 			case err == nil && away:
 				c.Log.Info("Flow is back")
 			}
@@ -441,6 +443,12 @@ func RunGate(ctx context.Context, listen netip.AddrPort, sandbox netip.Addr, den
 	log *slog.Logger) {
 	c := &GateClient{Dir: dir, Log: log}
 	p := &Proxy{Sandbox: sandbox, Decider: c, Ready: c.Ready, Targets: Targets{Deny: deny}, Log: log}
+	var up sync.Once
+	p.Changed = func() {
+		if on, _ := p.Status(); on {
+			up.Do(func() { log.Info("started", "addr", listen.String()) })
+		}
+	}
 	var wg sync.WaitGroup
 	wg.Go(func() { c.Report(ctx, p.Status) })
 	p.Run(ctx, listen.String())

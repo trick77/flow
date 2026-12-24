@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -140,7 +142,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 			return
 		case err != nil:
 			// A transient store error (locked, I/O): try again after the wait rather than freeze the sidebar status.
-			s.Log.Warn("follow: reading the session", "session", id, "err", err)
+			s.partLog("follow").Warn("reading the session", "session", id, logging.Err(err))
 		default:
 			api, err := s.Sandboxes.Warm(ctx)
 			switch {
@@ -226,7 +228,7 @@ func (s *Service) metered(id string, e event.Event, meter string, f *meterFails,
 	log := s.Log.With("meter", meter, "session", id, "seq", e.Seq, "kind", e.Kind)
 	if f.gaveUp != "" {
 		if err == nil && e.Kind == f.gaveUp {
-			log.Info("meter: takes events again")
+			log.Info("the meter takes events again")
 			*f = meterFails{}
 		}
 		return true
@@ -237,14 +239,14 @@ func (s *Service) metered(id string, e event.Event, meter string, f *meterFails,
 	}
 	if f.tries == 0 || f.seq != e.Seq {
 		*f = meterFails{seq: e.Seq, since: s.now()}
-		log.Warn("meter: trying again", "err", err)
+		log.Warn("the meter failed, trying again", logging.Err(err))
 	}
 	f.tries++
 	if f.tries < meterTries || s.now().Sub(f.since) < meterWait {
 		return false
 	}
 	f.gaveUp = e.Kind
-	log.Error("meter: going on without it, its numbers miss events from here", "err", err)
+	log.Error("going on without the meter, its numbers miss events from here", logging.Err(err))
 	return true
 }
 
@@ -289,7 +291,7 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 		return
 	}
 	if err := s.Store.ApplyMirror(ctx, se.ID, m); err != nil {
-		s.Log.Warn("follow: ending the turn of a stopped sandbox", "session", se.ID, "err", err)
+		s.partLog("follow").Warn("ending the turn of a stopped sandbox", "session", se.ID, logging.Err(err))
 		return
 	}
 	// No Notify: the stop ended every running turn at once, the sandbox's own note covers them.
@@ -306,7 +308,7 @@ func (s *Service) dropUnknown(id string, m *Mirror, unknown map[string]bool) {
 		}
 		if key := field + "=" + *v; !unknown[key] {
 			unknown[key] = true
-			s.Log.Warn("follow: value not in the contract, not mirrored", "session", id, "field", field, "value", *v)
+			s.partLog("follow").Warn("value not in the contract, not mirrored", "session", id, "field", field, "value", *v)
 		}
 		*v = ""
 	}
@@ -353,7 +355,7 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 	for e, err := range api.Events(stream, se.ID, last) {
 		if err != nil {
 			if stream.Err() == nil {
-				s.Log.Debug("follow", "session", se.ID, "err", err)
+				s.partLog("follow").Debug("event stream broke", "session", se.ID, logging.Err(err))
 			}
 			return false
 		}
@@ -408,7 +410,7 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 				// A row from before queued_ids: what its log left queued until here. Not readable now: the next queue
 				// event asks again, the count stays 0 meanwhile.
 				if queue, err = loggedQueue(ctx, api, se.ID, e.Seq); err != nil {
-					s.Log.Debug("follow: reading the queue from the log", "session", se.ID, "err", err)
+					s.partLog("follow").Debug("reading the queue from the log", "session", se.ID, logging.Err(err))
 					queue = nil
 					break
 				}
@@ -530,12 +532,12 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 		// Before the apply: one that fails replays the event, which repeats this harmlessly.
 		if err := s.mirrorRequests(ctx, se.ID, e, m); err != nil {
 			if ctx.Err() == nil {
-				s.Log.Error("mirror: requests", "session", se.ID, "seq", e.Seq, "err", err)
+				s.partLog("mirror").Error("storing the requests", "session", se.ID, "seq", e.Seq, logging.Err(err))
 			}
 			return false
 		}
 		if err := s.Store.ApplyMirror(ctx, se.ID, m); err != nil {
-			s.Log.Error("mirror", "session", se.ID, "err", err)
+			s.partLog("mirror").Error("storing the session's row", "session", se.ID, logging.Err(err))
 			return false
 		}
 		// After the apply: a failed one replays the event from the stored seq, which would log it twice.
@@ -634,20 +636,20 @@ func (s *Service) logEvent(se Session, e event.Event, tools map[string]toolInfo)
 	case event.KindTurnEnded:
 		if p, err := e.Payload(); err == nil {
 			te := p.(*event.TurnEnded)
-			attrs = append(attrs, "outcome", te.Outcome, "durationMs", te.DurationMs)
+			attrs = append(attrs, "outcome", te.Outcome, "took", time.Duration(te.DurationMs)*time.Millisecond)
 			if te.ErrorCode != "" {
-				attrs = append(attrs, "errorCode", te.ErrorCode)
+				attrs = append(attrs, "error_code", te.ErrorCode)
 			}
 			if e.Cmd != "" {
 				attrs = append(attrs, "cmd", e.Cmd)
 			}
 			if te.Usage != nil {
-				attrs = append(attrs, "inputTokens", te.Usage.InputTokens, "outputTokens", te.Usage.OutputTokens)
+				attrs = append(attrs, "input_tokens", te.Usage.InputTokens, "output_tokens", te.Usage.OutputTokens)
 				if te.Usage.CacheReadTokens != 0 {
-					attrs = append(attrs, "cacheReadTokens", te.Usage.CacheReadTokens)
+					attrs = append(attrs, "cache_read_tokens", te.Usage.CacheReadTokens)
 				}
 				if te.Usage.CacheWriteTokens != 0 {
-					attrs = append(attrs, "cacheWriteTokens", te.Usage.CacheWriteTokens)
+					attrs = append(attrs, "cache_write_tokens", te.Usage.CacheWriteTokens)
 				}
 			}
 			s.Log.Info("turn ended", attrs...)
@@ -674,7 +676,7 @@ func (s *Service) logEvent(se Session, e event.Event, tools map[string]toolInfo)
 			s.toolSetsMu.Unlock()
 			if !same {
 				s.Log.Info("session tools", append(attrs, "provider", ss.Provider, "tools", len(names),
-					"toolNames", toolNames, "mcpServers", serverNames)...)
+					"tool_names", toolNames, "mcp_servers", serverNames)...)
 			}
 		}
 	case event.KindToolStarted:
@@ -702,9 +704,10 @@ func (s *Service) logEvent(se Session, e event.Event, tools map[string]toolInfo)
 			if dur < slowTool && tf.Status == event.ToolStatusOk {
 				return
 			}
-			attrs = append(attrs, "tool", t.name, "kind", t.kind, "status", tf.Status, "durationMs", dur)
+			attrs = append(attrs, "tool", t.name, "kind", t.kind, "outcome", tf.Status,
+				"took", time.Duration(dur)*time.Millisecond)
 			if tf.Result != nil && tf.Result.ExitCode != 0 {
-				attrs = append(attrs, "exitCode", tf.Result.ExitCode)
+				attrs = append(attrs, "exit_code", tf.Result.ExitCode)
 			}
 			if t.background {
 				attrs = append(attrs, "background", true)

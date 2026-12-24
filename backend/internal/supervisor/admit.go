@@ -15,6 +15,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/gate"
@@ -246,7 +248,7 @@ func (s *Supervisor) relayGateNote(ctx context.Context, c event.Command) {
 	ctx, cancel := context.WithTimeout(ctx, gateNoteTimeout)
 	defer cancel()
 	if _, err := s.Command(ctx, c); err != nil {
-		s.o.Log.Debug("gate.update not delivered", "session", c.Session, "err", err)
+		s.o.Log.Debug("gate.update not delivered", "session", c.Session, logging.Err(err))
 	}
 }
 

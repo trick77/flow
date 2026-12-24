@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/llmwire"
 
 	"github.com/trick77/flow/internal/metering"
@@ -214,7 +215,7 @@ func (s *Service) record(ctx context.Context, row metering.HelperCall) {
 	mctx, cancel := context.WithTimeout(ctx, meterTimeout)
 	defer cancel()
 	if err := s.Meter.RecordHelperCall(mctx, row); err != nil {
-		s.logger().Warn("metering a helper call", "task", row.Task, "err", err)
+		s.logger().Warn("metering a helper call", "task", row.Task, logging.Err(err))
 	}
 }
 

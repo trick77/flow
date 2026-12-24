@@ -9,6 +9,7 @@ import (
 	"time"
 
 	kitauth "github.com/trick77/ship/kit/auth"
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
@@ -166,7 +167,7 @@ func (o *OIDC) AuthCallback(w http.ResponseWriter, r *http.Request) {
 		// The provider's error text comes in on the callback URL: whoever sends it chooses it.
 		o.log.Info("sign-in failed: the provider answered with an error")
 	case err != nil:
-		o.log.Info("sign-in failed", "err", capText(err.Error()))
+		o.log.Info("sign-in failed", logging.Err(errors.New(capText(err.Error()))))
 	case !o.admits(c):
 		o.log.Info("sign-in refused: not the configured owner", "sub", capText(c.Subject))
 	default:

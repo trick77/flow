@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/harness"
 )
 
@@ -87,7 +89,7 @@ func (u *Upstream) fetch(done chan struct{}) {
 	for range fetches {
 		r := <-results
 		if r.err != nil {
-			u.log().Warn("upstream version check failed", "harness", r.id, "err", r.err)
+			u.log().Warn("upstream version check failed", "harness", r.id, logging.Err(r.err))
 			failed = true
 			continue
 		}

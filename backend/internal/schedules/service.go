@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/cron"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -322,7 +323,7 @@ func (s *Service) syncTitles(ctx context.Context, id string) {
 		err = s.Sessions.RetitleForSchedule(ctx, id, sch.Name)
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
-		s.log().Warn("schedules: giving the sessions the schedule's name", "schedule", id, "err", err)
+		s.log().Warn("giving the sessions the schedule's name", "schedule", id, logging.Err(err))
 	}
 }
 
@@ -348,7 +349,7 @@ func (s *Service) askName(id, prompt string) {
 		applied, err := s.Store.HelperName(ctx, id, name, prompt, s.now())
 		if err != nil {
 			if ctx.Err() == nil {
-				s.log().Warn("schedules: storing the helper's name", "schedule", id, "err", err)
+				s.log().Warn("storing the helper's name", "schedule", id, logging.Err(err))
 			}
 			return
 		}
@@ -401,7 +402,7 @@ func (s *Service) readReport(sessionID string, t Target) {
 		}
 		if err != nil {
 			if ctx.Err() == nil {
-				s.log().Warn("schedules: reading a run's report", "target", t.ID, "err", err)
+				s.log().Warn("reading a run's report", "target", t.ID, logging.Err(err))
 			}
 			return
 		}
@@ -675,7 +676,7 @@ func (s *Service) runView(ctx context.Context, run Run) RunView {
 			case err == nil:
 				tv.SessionArchived, tv.Waiting = st.Archived, t.Status == StatusRunning && runs.Waits(st)
 			case !errors.Is(err, sessions.ErrNotFound) && ctx.Err() == nil:
-				s.log().Warn("schedules: reading a target's session", "session", *t.SessionID, "err", err)
+				s.log().Warn("reading a target's session", "session", *t.SessionID, logging.Err(err))
 			}
 		}
 		out.Targets = append(out.Targets, tv)

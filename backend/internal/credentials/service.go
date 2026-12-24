@@ -11,6 +11,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/profile"
@@ -226,7 +228,7 @@ func (s *Service) current(ctx context.Context) (flowdproto.Env, error) {
 		h, err := s.MCPHeaders(ctx)
 		switch {
 		case err != nil:
-			s.log().Warn("reading the MCP servers' headers; the sandboxes keep the ones they hold", "err", err)
+			s.log().Warn("reading the MCP servers' headers; the sandboxes keep the ones they hold", logging.Err(err))
 		case h == nil:
 			e.MCPHeaders = map[string]map[string]string{}
 		default:

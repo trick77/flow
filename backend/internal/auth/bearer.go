@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
@@ -64,7 +66,7 @@ func bearer(w http.ResponseWriter, r *http.Request, next http.Handler, tokens To
 		refuse(apitypes.ErrorCodeUnauthenticated, "unknown", secret)
 		return true
 	case err != nil:
-		log.Error("api token: verifying", "err", err)
+		log.Error("verifying an api token failed", logging.Err(err))
 		httpapi.WriteError(w, err)
 		return true
 	case r.Method != http.MethodGet && r.Method != http.MethodHead:

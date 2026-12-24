@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -538,7 +539,7 @@ func (a *API) ProvideSecret(w http.ResponseWriter, r *http.Request) {
 		// before and the value just staged is a second one nobody reads: it goes. The host removes a staged value
 		// itself when its request ends; this is the drop for the cases it never sees.
 		if derr := api.DropSecret(ctx, se.ID, key); derr != nil {
-			a.Sessions.Log.Warn("dropping a staged secret", "session", se.ID, "request", req, "err", derr)
+			a.Sessions.Log.Warn("dropping a staged secret", "session", se.ID, "request", req, logging.Err(derr))
 		}
 	}
 	if err != nil {

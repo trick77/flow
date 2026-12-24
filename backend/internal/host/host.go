@@ -24,6 +24,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/course"
@@ -413,7 +415,7 @@ func New(cfg Config) (*Host, error) {
 			}
 		}
 		if cfg.Repos != nil {
-			h.tags = newStamper(cfg.Repos, h.courseTagged, cfg.Log)
+			h.tags = newStamper(cfg.Repos, h.courseTagged, h.courseLog())
 			h.tags.ended = h.courseRan
 			go h.tags.run(h.jobsCtx)
 		}
@@ -456,7 +458,7 @@ func New(cfg Config) (*Host, error) {
 		}
 		set := held.Set
 		if err := h.logSettings(held.ID, &set); err != nil {
-			cfg.Log.Warn("held settings not logged", "session", s.Session.ID, "cmd", held.ID, "err", err)
+			cfg.Log.Warn("held settings not logged", "session", s.Session.ID, "cmd", held.ID, logging.Err(err))
 			continue
 		}
 		h.seen[held.ID] = true
@@ -485,7 +487,7 @@ func (h *Host) loadSecrets() {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			h.cfg.Log.Warn("secrets not read", "path", dir, "err", err)
+			h.cfg.Log.Warn("secrets not read", "path", dir, logging.Err(err))
 		}
 		return
 	}
@@ -496,7 +498,7 @@ func (h *Host) loadSecrets() {
 		p := filepath.Join(dir, de.Name())
 		b, err := os.ReadFile(p) //nolint:gosec // the session's own secrets directory, names from ReadDir
 		if err != nil {
-			h.cfg.Log.Warn("secret not read", "path", p, "err", err)
+			h.cfg.Log.Warn("secret not read", "path", p, logging.Err(err))
 			continue
 		}
 		h.secrets.Add(b)
@@ -717,7 +719,7 @@ func (h *Host) Hello(pid int) hostproto.Hello {
 // later steps depend on the event use tryAppend.
 func (h *Host) append(kind event.EventKind, cmd string, payload any) {
 	if err := h.tryAppend(kind, cmd, h.turn, payload); err != nil {
-		h.cfg.Log.Error("append", "kind", kind, "err", err)
+		h.cfg.Log.Error("append", "kind", kind, logging.Err(err))
 	}
 }
 
@@ -733,7 +735,7 @@ func (h *Host) tryAppend(kind event.EventKind, cmd, turn string, payload any) er
 
 func (h *Host) write(e event.Event) {
 	if err := h.tryWrite(e); err != nil {
-		h.cfg.Log.Error("append", "kind", e.Kind, "err", err)
+		h.cfg.Log.Error("append", "kind", e.Kind, logging.Err(err))
 	}
 }
 
@@ -1404,12 +1406,12 @@ func (h *Host) settleOwed() {
 	h.owed = nil
 	if q := o.question; q != nil {
 		if err := h.finishLateQuestion(o.cmd, o.questions, *q); err != nil {
-			h.cfg.Log.Error("late question answer: turn not started", "request", q.RequestID, "err", err)
+			h.cfg.Log.Error("late question answer: turn not started", "request", q.RequestID, logging.Err(err))
 		}
 		return
 	}
 	if err := h.finishLate(o.cmd, o.resolved, capped(h.mode, h.modeCap)); err != nil {
-		h.cfg.Log.Error("late plan answer: turn not started", "request", o.resolved.RequestID, "err", err)
+		h.cfg.Log.Error("late plan answer: turn not started", "request", o.resolved.RequestID, logging.Err(err))
 	}
 }
 
@@ -1437,7 +1439,7 @@ func (h *Host) finishLate(cmd string, resolved event.PlanResolved, before event.
 		}
 		if err != nil {
 			// The approval is logged and its mode in force for the host: the next agent starts in it.
-			h.cfg.Log.Error("late plan approval: mode not sent", "request", resolved.RequestID, "err", err)
+			h.cfg.Log.Error("late plan approval: mode not sent", "request", resolved.RequestID, logging.Err(err))
 		}
 	}
 	// The message's id is the command's, as a report's is: the adapter hears one id for both.
@@ -1674,13 +1676,13 @@ func (h *Host) secretReply(r *event.PermissionRequested, p *event.PermissionRepl
 	to := h.path(layout.SecretFile(id, in.Name))
 	if err := os.Rename(from, to); err != nil {
 		// The error names paths only, never a value.
-		h.cfg.Log.Warn("secret not moved in", "request", r.RequestID, "secret", in.Name, "err", err)
+		h.cfg.Log.Warn("secret not moved in", "request", r.RequestID, "secret", in.Name, logging.Err(err))
 		return &CommandError{Code: hostproto.CodeNotPending, Detail: "no value staged for " + r.RequestID}
 	}
 	// Read where it ended up: the value moved in is the one masked. The secret is granted either way.
 	b, err := os.ReadFile(to) //nolint:gosec // layout path of a validated secret name
 	if err != nil {
-		h.cfg.Log.Warn("secret not read for masking", "request", r.RequestID, "secret", in.Name, "err", err)
+		h.cfg.Log.Warn("secret not read for masking", "request", r.RequestID, "secret", in.Name, logging.Err(err))
 		return nil
 	}
 	h.secrets.Add(b)
@@ -1694,7 +1696,7 @@ func (h *Host) dropStaged(r *event.PermissionRequested) {
 	}
 	p := h.path(layout.SecretPendingFile(h.cfg.Spec.Session.ID, layout.SecretKey(r.RequestID)))
 	if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		h.cfg.Log.Warn("staged secret not removed", "request", r.RequestID, "err", err)
+		h.cfg.Log.Warn("staged secret not removed", "request", r.RequestID, logging.Err(err))
 	}
 }
 
@@ -1707,7 +1709,7 @@ func (h *Host) removeAttachments(as []event.Attachment) {
 			continue
 		}
 		if err := os.Remove(filepath.Join(dir, a.ID)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			h.cfg.Log.Warn("attachment not removed", "attachment", a.ID, "err", err)
+			h.cfg.Log.Warn("attachment not removed", "attachment", a.ID, logging.Err(err))
 		}
 	}
 }
@@ -2007,7 +2009,7 @@ func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.Messag
 		}
 		// The message is logged: the turn runs, a card that cannot be written is only missing.
 		if err := h.tryAppend(event.KindChildReported, cmd, turn, event.ChildReported(*r.Report)); err != nil {
-			h.cfg.Log.Error("child.reported", "message", r.MessageID, "err", err)
+			h.cfg.Log.Error("child.reported", "message", r.MessageID, logging.Err(err))
 		}
 	}
 	h.writeSpec()
@@ -2099,7 +2101,7 @@ func (h *Host) startProviderTurn(fired event.TurnStarted) {
 	if err := h.tryAppend(event.KindTurnStarted, "", turn, event.TurnStarted{Origin: event.TurnOriginProvider,
 		Provider: h.cfg.Spec.Session.Provider, Model: h.model, Effort: h.effort, Trigger: fired.Trigger,
 		ScheduledFor: fired.ScheduledFor}); err != nil {
-		h.cfg.Log.Error("provider turn not logged", "turn", turn, "err", err)
+		h.cfg.Log.Error("provider turn not logged", "turn", turn, logging.Err(err))
 		h.turns--
 		h.turn = ""
 		return
@@ -2268,7 +2270,7 @@ func (h *Host) steeredStart(id string) {
 	}
 	turn := "t-" + strconv.Itoa(h.turns+1)
 	if err := h.tryAppend(event.KindMessageUser, "", turn, loggedMessage(m)); err != nil {
-		h.cfg.Log.Error("starting a steered message", "message", id, "err", err)
+		h.cfg.Log.Error("starting a steered message", "message", id, logging.Err(err))
 		h.drain()
 		return
 	}
@@ -2291,7 +2293,7 @@ func (h *Host) steeredBack(id string) {
 		h.removeQueued(cmd, id)
 	} else if sendingNow {
 		if err := h.sendNow(now, id); err != nil {
-			h.cfg.Log.Error("sending a steered message now", "message", id, "err", err)
+			h.cfg.Log.Error("sending a steered message now", "message", id, logging.Err(err))
 		}
 	} else if i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == id }); i >= 0 {
 		// Logging a message again moves it to the tail (recover): those behind it follow, so the order stands.
@@ -2312,7 +2314,7 @@ func (h *Host) clearHanded() {
 	}
 	for id, cmd := range h.sendingNow {
 		if err := h.toHead(cmd, id); err != nil {
-			h.cfg.Log.Error("sending a steered message now", "message", id, "err", err)
+			h.cfg.Log.Error("sending a steered message now", "message", id, logging.Err(err))
 		}
 	}
 	clear(h.removing)
@@ -2375,7 +2377,7 @@ func (h *Host) drain() {
 		batch := slices.Clone(h.queue[:n])
 		h.queue = slices.Delete(h.queue, 0, n)
 		if err := h.deliverReports("", batch, true); err != nil {
-			h.cfg.Log.Error("starting queued reports", "message", m.MessageID, "err", err)
+			h.cfg.Log.Error("starting queued reports", "message", m.MessageID, logging.Err(err))
 		}
 		return
 	}
@@ -2383,7 +2385,7 @@ func (h *Host) drain() {
 	h.append(event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID, Reason: event.DequeueReasonSent})
 	if err := h.startTurn("", m, nil); err != nil {
 		// It was logged once as queued, so it fits: this is the disk. The owner sees it dequeued without a turn.
-		h.cfg.Log.Error("starting a queued message", "message", m.MessageID, "err", err)
+		h.cfg.Log.Error("starting a queued message", "message", m.MessageID, logging.Err(err))
 	}
 }
 
@@ -2670,7 +2672,7 @@ func (h *Host) request(d event.EventDraft) {
 	err := h.tryWrite(event.Event{V: event.Version, TS: h.cfg.Now().UTC(), Session: h.cfg.Spec.Session.ID, Kind: d.Kind,
 		Turn: h.turn, ParentTool: d.ParentTool, Cmd: d.Cmd, Data: d.Data})
 	if err != nil {
-		h.cfg.Log.Error("adapter request not logged, denied", "kind", d.Kind, "request", req.RequestID, "err", err)
+		h.cfg.Log.Error("adapter request not logged, denied", "kind", d.Kind, "request", req.RequestID, logging.Err(err))
 		h.refuse(d.Kind, req.RequestID)
 		return
 	}
@@ -2703,7 +2705,7 @@ func (h *Host) request(d event.EventDraft) {
 func (h *Host) allowRemembered(requestID string) bool {
 	if err := h.tryAppend(event.KindPermissionResolved, "", h.turn, event.PermissionResolved{RequestID: requestID,
 		Decision: event.PermissionDecisionAllowAlways, Remembered: true}); err != nil {
-		h.cfg.Log.Error("remembered allow not logged; asking the owner", "request", requestID, "err", err)
+		h.cfg.Log.Error("remembered allow not logged; asking the owner", "request", requestID, logging.Err(err))
 		return false
 	}
 	c, err := event.NewCommand("remembered-"+requestID, h.cfg.Spec.Session.ID, event.CmdPermissionReply,

@@ -16,6 +16,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -306,6 +307,9 @@ type Service struct {
 	toolSetsMu sync.Mutex
 	toolSets   map[string]string
 }
+
+// partLog is the log of one part of the sessions' work ("control", "replies"); their area stays "sessions".
+func (s *Service) partLog(part string) *slog.Logger { return s.Log.With("part", part) }
 
 // Lock serializes, per session, whatever starts something of the session in its sandbox (Host, the creation of its
 // terminal) with Archive: a start that read the row before an archive would otherwise recreate the host, worktrees
@@ -864,11 +868,11 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		s.setWorktreesUnsure(se.ID, true)
 		if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
 			if serr := s.stop(ctx, api, se.ID, true); serr != nil {
-				s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, "err", serr)
+				s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, logging.Err(serr))
 			}
 		}
 		if derr := s.Store.Delete(ctx, se.ID); derr != nil {
-			s.Log.Error("removing a failed session", "session", se.ID, "err", derr)
+			s.Log.Error("removing a failed session", "session", se.ID, logging.Err(derr))
 		} else {
 			s.setWorktreesUnsure(se.ID, false) // the row is gone
 			if se.SpecID != nil {
@@ -998,7 +1002,7 @@ func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string
 		s.stoppedSeq[id] = max(s.stoppedSeq[id], st.LastSeq)
 		s.mu.Unlock()
 	} else if !errors.Is(err, flowdproto.ErrNotFound) {
-		s.Log.Warn("reading the log's end after a host stop", "session", id, "err", err)
+		s.Log.Warn("reading the log's end after a host stop", "session", id, logging.Err(err))
 	}
 	s.clearScheduled(ctx, id) // the schedules died with the agent process
 	s.dropChecked(id)
@@ -1122,7 +1126,7 @@ func (s *Service) recoverScheduled(ctx context.Context, api flowdproto.API, id s
 	first := b.wait == recoverRetryFirst
 	s.mu.Unlock()
 	if first {
-		s.Log.Warn("recovering scheduled work; retrying with backoff", "session", id, "err", err)
+		s.Log.Warn("recovering scheduled work; retrying with backoff", "session", id, logging.Err(err))
 	}
 }
 
@@ -1577,7 +1581,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 			return spec, err
 		default:
 			s.Log.Warn("reading the owner's preferences; the session has run, flowd keeps its own", "session", se.ID,
-				"err", err)
+				logging.Err(err))
 		}
 	}
 	for _, w := range wts {
@@ -1707,9 +1711,8 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		if st.Started {
 			s.dropChecked(se.ID) // a new host: its release is asked again
 			s.Log.Info("host started", "session", se.ID, "reason", spec.ResumeReason,
-				"sandbox_ms", sandboxD.Milliseconds(), "spec_ms", specD.Milliseconds(),
-				"project_ms", projectD.Milliseconds(), "config_ms", configD.Milliseconds(),
-				"session_ms", sessionD.Milliseconds(), "total_ms", time.Since(t0).Milliseconds())
+				"sandbox_took", sandboxD, "spec_took", specD, "project_took", projectD, "config_took", configD,
+				"session_took", sessionD, "took", time.Since(t0))
 		}
 		return api, st.Started, nil
 	}
@@ -1729,7 +1732,7 @@ func (s *Service) sendHeldSettings(ctx context.Context, api flowdproto.API, id s
 			err = s.Store.DropPendingSettings(ctx, id, h.ID)
 		}
 		if err != nil {
-			s.Log.Warn("held settings not sent", "session", id, "cmd", h.ID, "err", err)
+			s.Log.Warn("held settings not sent", "session", id, "cmd", h.ID, logging.Err(err))
 			return
 		}
 	}
@@ -1995,7 +1998,7 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 	}
 	if started && stopAfter {
 		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
-			s.Log.Warn("stopping the host started for a command", "session", id, "err", serr)
+			s.Log.Warn("stopping the host started for a command", "session", id, logging.Err(serr))
 		} else {
 			s.hostStopped(ctx, api, id)
 		}
@@ -2056,7 +2059,7 @@ const (
 func (s *Service) CloseLostTurns(ctx context.Context, api flowdproto.API) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {
-		s.Log.Warn("sessions with a lost turn", "err", err)
+		s.Log.Warn("sessions with a lost turn", logging.Err(err))
 		return
 	}
 	sem := make(chan struct{}, lostTurnHosts)
@@ -2087,13 +2090,13 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 	defer s.markSend()()
 	spec, err := s.Spec(ctx, se)
 	if err != nil {
-		s.Log.Warn("starting a host to close a lost turn", "session", id, "err", err)
+		s.Log.Warn("starting a host to close a lost turn", "session", id, logging.Err(err))
 		return
 	}
 	spec.ResumeReason = event.ResumeReasonSandboxStart
 	st, err := api.EnsureSession(ctx, spec)
 	if err != nil {
-		s.Log.Warn("starting a host to close a lost turn", "session", id, "err", err)
+		s.Log.Warn("starting a host to close a lost turn", "session", id, logging.Err(err))
 		return
 	}
 	s.recordWorktrees(ctx, id, st.Worktrees)
@@ -2102,7 +2105,7 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 		return
 	}
 	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-		s.Log.Warn("stopping the host that closed a lost turn", "session", id, "err", err)
+		s.Log.Warn("stopping the host that closed a lost turn", "session", id, logging.Err(err))
 		return
 	}
 	// A schedule the started host logged died with it, as at every stop.
@@ -2164,7 +2167,7 @@ func (s *Service) reconcileBranches(ctx context.Context, id string, wts []Worktr
 	}
 	applied, err := s.Store.SetBranches(ctx, id, branch, byPath)
 	if err != nil {
-		s.Log.Warn("storing the session branch flowd renamed", "session", id, "err", err)
+		s.Log.Warn("storing the session branch flowd renamed", "session", id, logging.Err(err))
 		return
 	}
 	if applied {
@@ -2460,7 +2463,7 @@ func AsksNow(se Session) bool {
 func (s *Service) AsksOwner(ctx context.Context, id string, seq int64) {
 	if err := s.Store.OwnerAsked(ctx, id, seq); err != nil {
 		if ctx.Err() == nil && !errors.Is(err, ErrNotFound) {
-			s.Log.Warn("recording that a reply asks the owner", "session", id, "seq", seq, "err", err)
+			s.Log.Warn("recording that a reply asks the owner", "session", id, "seq", seq, logging.Err(err))
 		}
 		return
 	}

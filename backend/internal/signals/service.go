@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
@@ -223,7 +225,7 @@ func (s *Service) MCPServerID(ctx context.Context) string {
 	st, err := s.Store.Settings(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log().Warn("signals: reading the settings", "err", err)
+			s.log().Warn("reading the settings", logging.Err(err))
 		}
 		return ""
 	}
@@ -328,7 +330,7 @@ func (s *Service) view(ctx context.Context, t Target, findings []Finding) apityp
 		return out
 	case err != nil:
 		if ctx.Err() == nil {
-			s.log().Warn("signals: reading a signal's session", "session", *t.SessionID, "err", err)
+			s.log().Warn("reading a signal's session", "session", *t.SessionID, logging.Err(err))
 		}
 		return out
 	}
@@ -337,7 +339,7 @@ func (s *Service) view(ctx context.Context, t Target, findings []Finding) apityp
 	facts, err := s.Sessions.SignalFacts(ctx, *t.SessionID)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log().Warn("signals: reading a session's facts", "session", *t.SessionID, "err", err)
+			s.log().Warn("reading a session's facts", "session", *t.SessionID, logging.Err(err))
 		}
 		return out
 	}
@@ -391,7 +393,7 @@ func (s *Service) Deployed(ctx context.Context, sessionID string) {
 	id, err := s.Store.Deployed(ctx, sessionID, s.now())
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log().Warn("signals: recording a deploy", "session", sessionID, "err", err)
+			s.log().Warn("recording a deploy", "session", sessionID, logging.Err(err))
 		}
 		return
 	}

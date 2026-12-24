@@ -16,6 +16,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -289,7 +291,7 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 		return t, true, false
 	}
 	if err := s.load(ctx); err != nil {
-		s.log().Error("reading the GitHub connection", "err", err)
+		s.log().Error("reading the GitHub connection", logging.Err(err))
 		t.State = flowdproto.GitHubExpired
 		return t, true, false
 	}
@@ -302,7 +304,7 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 		// Before the lost check: a lost connection whose write failed is stored now, so a restart never sends the
 		// refused refresh token again.
 		if err := s.persist(ctx); err != nil {
-			s.log().Error("storing the renewed GitHub token", "err", err)
+			s.log().Error("storing the renewed GitHub token", logging.Err(err))
 			if !r.lost() {
 				t.State = flowdproto.GitHubExpired
 			}
@@ -395,10 +397,10 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 			// configuration (a wrong BACKEND_GITHUB_CLIENT_ID), not the authorization: kept for when it is fixed.
 			s.retryAt = now.Add(refusalPause)
 			s.log().Warn("GitHub answered the renewal with an unknown error; keeping the authorization, trying again later",
-				"code", oe.Code, "retryAt", s.retryAt)
+				"code", oe.Code, "retry_at", s.retryAt)
 			return keep()
 		}
-		s.log().Warn("renewing the GitHub token failed; trying again", "err", err)
+		s.log().Warn("renewing the GitHub token failed; trying again", logging.Err(err))
 		return keep()
 	}
 	s.failing = false
@@ -406,11 +408,11 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 	s.unsaved = true
 	if err := s.persist(ctx); err != nil {
 		// The old token is dead now: sandboxes must drop it, the new one waits for the write.
-		s.log().Error("storing the renewed GitHub token", "err", err)
+		s.log().Error("storing the renewed GitHub token", logging.Err(err))
 		t.State = flowdproto.GitHubExpired
 		return t, true, true
 	}
-	s.log().Info("GitHub token renewed", "login", r.login, "expiresAt", r.tokens.AccessExpiresAt)
+	s.log().Info("GitHub token renewed", "user", r.login, "expires_at", r.tokens.AccessExpiresAt)
 	t.State, t.Token, t.ExpiresAt = flowdproto.GitHubConnected, r.tokens.AccessToken, r.tokens.AccessExpiresAt
 	return t, true, true
 }
@@ -420,9 +422,9 @@ func (s *Service) tokenOnce(ctx context.Context, run bool) (t credentials.GitHub
 func (s *Service) markLost(ctx context.Context, why string) {
 	s.cur.tokens = credentials.GitHubTokens{AccountID: s.cur.tokens.AccountID}
 	s.unsaved, s.lostNow = true, true
-	s.log().Warn(why+"; connect GitHub again in Settings", "login", s.cur.login)
+	s.log().Warn("GitHub connection lost; connect GitHub again in Settings", "reason", why, "user", s.cur.login)
 	if err := s.persist(ctx); err != nil {
-		s.log().Error("storing the lost GitHub connection", "err", err)
+		s.log().Error("storing the lost GitHub connection", logging.Err(err))
 	}
 }
 
@@ -487,7 +489,7 @@ func (s *Service) connection(ctx context.Context) (c apitypes.GitHubConnection, 
 	}
 	s.mu.Unlock()
 	if err != nil {
-		s.log().Error("reading the GitHub connection", "err", err)
+		s.log().Error("reading the GitHub connection", logging.Err(err))
 	}
 	if !has {
 		return c, false
@@ -541,7 +543,7 @@ func (s *Service) StartDeviceFlow(w http.ResponseWriter, r *http.Request) {
 		dc, err := s.Client.RequestDeviceCode(ctx)
 		cancel()
 		if err != nil {
-			s.log().Warn("GitHub device flow start failed", "err", err)
+			s.log().Warn("GitHub device flow start failed", logging.Err(err))
 			httpapi.WriteError(w, upstream(detail(err)))
 			return
 		}
@@ -645,12 +647,12 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 	case errors.As(err, &oe):
 		// incorrect_device_code, device_flow_disabled, incorrect_client_credentials, ...: this code is done.
 		s.setFlow(nil)
-		s.log().Warn("GitHub device flow failed", "err", err)
+		s.log().Warn("GitHub device flow failed", logging.Err(err))
 		httpapi.WriteError(w, upstream(detail(err)))
 		return
 	default:
 		// GitHub away for a moment: the code stays valid, the next poll asks again.
-		s.log().Warn("GitHub device flow poll failed; trying again", "err", err)
+		s.log().Warn("GitHub device flow poll failed; trying again", logging.Err(err))
 		f.next = now.Add(f.interval)
 		answer(apitypes.GitHubStatePending)
 		return
@@ -667,12 +669,12 @@ func (s *Service) poll(w http.ResponseWriter, r *http.Request) (connected bool) 
 		if refused || !now.Before(f.confirmed.Add(accountWait)) {
 			// GitHub refused the account read, or its API stayed away too long: this code is done.
 			s.setFlow(nil)
-			s.log().Warn("reading the connected GitHub account failed; giving up the code", "err", err)
+			s.log().Warn("reading the connected GitHub account failed; giving up the code", logging.Err(err))
 			httpapi.WriteError(w, upstream(detail(err)))
 			return
 		}
 		// The authorization stays with the flow; the next poll reads the account again.
-		s.log().Warn("reading the connected GitHub account failed; trying again", "err", err)
+		s.log().Warn("reading the connected GitHub account failed; trying again", logging.Err(err))
 		f.next = now.Add(f.interval)
 		answer(apitypes.GitHubStatePending)
 		return
@@ -698,10 +700,10 @@ func (s *Service) connect(ctx context.Context, u User, tok Token, now time.Time)
 	}
 	if err := s.persist(ctx); err != nil {
 		// Kept in memory and written on the next use (token).
-		s.log().Error("storing the GitHub connection", "err", err)
+		s.log().Error("storing the GitHub connection", logging.Err(err))
 		return err
 	}
-	s.log().Info("GitHub connected", "login", u.Login)
+	s.log().Info("GitHub connected", "user", u.Login)
 	return nil
 }
 
@@ -830,7 +832,7 @@ func (s *Service) ListInstallations(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	inst, err := s.Client.Installations(ctx, token, maxInstallationPages)
 	if err != nil {
-		s.log().Warn("listing GitHub installations failed", "err", err)
+		s.log().Warn("listing GitHub installations failed", logging.Err(err))
 		httpapi.WriteError(w, upstream(detail(err)))
 		return
 	}
@@ -904,7 +906,7 @@ func (s *Service) read(ctx context.Context, token string, limit int) ([]Repo, er
 	defer cancel()
 	inst, err := s.Client.Installations(ctx, token, maxInstallationPages)
 	if err != nil {
-		s.log().Warn("listing GitHub installations failed", "err", err)
+		s.log().Warn("listing GitHub installations failed", logging.Err(err))
 		return nil, upstream(detail(err))
 	}
 	seen := map[string]bool{}
@@ -918,7 +920,7 @@ func (s *Service) read(ctx context.Context, token string, limit int) ([]Repo, er
 		}
 		list, err := s.Client.InstallationRepos(ctx, token, in.ID, limit-len(out))
 		if err != nil {
-			s.log().Warn("listing GitHub repositories failed", "err", err)
+			s.log().Warn("listing GitHub repositories failed", logging.Err(err))
 			return nil, upstream(detail(err))
 		}
 		for _, rp := range list {

@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
@@ -116,7 +117,7 @@ func (p *proxyThrottle) failed(ctx context.Context, target string, err error) {
 	held := s.held
 	p.reset(s, now)
 	p.mu.Unlock()
-	attrs := []any{"target", target, "err", err}
+	attrs := []any{"target", target, logging.Err(err)}
 	if held > 0 {
 		attrs = append(attrs, "suppressed", held)
 	}
@@ -135,7 +136,7 @@ func (p *proxyThrottle) flush(target string, gen int) {
 	held, err := s.held, s.err
 	p.reset(s, now)
 	p.mu.Unlock()
-	slog.Warn("flowd proxy", "target", target, "err", err, "suppressed", held)
+	slog.Warn("flowd proxy", "target", target, logging.Err(err), "suppressed", held)
 }
 
 // reset opens a new window at now. Caller holds p.mu.
@@ -684,7 +685,7 @@ func (c *Client) proxy(prefix, rawPrefix, target string) http.Handler {
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			// A browser that went away is not flowd's failure.
 			if r.Context().Err() != nil {
-				slog.DebugContext(r.Context(), "flowd proxy", "target", target, "err", err)
+				slog.DebugContext(r.Context(), "flowd proxy", "target", target, logging.Err(err))
 			} else {
 				c.proxyLog.failed(r.Context(), target, err)
 			}

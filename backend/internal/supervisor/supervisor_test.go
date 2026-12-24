@@ -721,10 +721,14 @@ func TestRun_servesUntilStopped(t *testing.T) {
 		done <- run(ctx, slog.New(slog.NewTextHandler(logged, nil)), "1.2.3", cfg, &Options{Root: dir,
 			Units: newUnits(), Run: ExecRunner{}})
 	}()
-	waittest.For(t, "flowd listening", func() bool { return strings.Contains(logged.String(), "flowd listening") })
+	waittest.For(t, "flowd started", func() bool { return strings.Contains(logged.String(), "msg=started") })
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+	if last := lines[len(lines)-1]; !strings.Contains(last, "msg=stopped") {
+		t.Errorf("last line %q, want stopped", last)
 	}
 }
 

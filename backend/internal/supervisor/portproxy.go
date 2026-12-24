@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -134,7 +136,7 @@ func (c *portCache) proxy(w http.ResponseWriter, r *http.Request) {
 		},
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.DebugContext(r.Context(), "port proxy", "port", port, "err", err)
+			log.DebugContext(r.Context(), "port proxy", "port", port, logging.Err(err))
 			writeErr(w, http.StatusBadGateway, flowdproto.CodeBusy, "port "+raw+" unreachable")
 		},
 	}

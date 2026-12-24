@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/runs"
@@ -46,7 +48,7 @@ const runSuffix = "\n\nThis is an unattended scheduled run. Nobody answers quest
 // RunSchedules runs a pass at once and then every Tick, or sooner when RunNow wakes it, until ctx ends. A failed pass
 // is logged and the next one tries again.
 func (s *Service) RunSchedules(ctx context.Context) {
-	s.loop.Run(ctx, cmp.Or(s.Tick, DefaultTick), s.pass, func(err error) { s.log().Error("schedules pass", "err", err) })
+	s.loop.Run(ctx, cmp.Or(s.Tick, DefaultTick), s.pass, func(err error) { s.log().Error("schedules pass", logging.Err(err)) })
 }
 
 // GoSchedules runs RunSchedules in the background, held for WaitSchedules.
@@ -64,7 +66,7 @@ func (s *Service) WaitSchedules() {
 
 // worker is the shared worker on the schedules' settings as they stand.
 func (s *Service) worker() runs.Worker[Target] {
-	return runs.Worker[Target]{Names: runs.Names{Area: "schedules", One: "schedule", ID: "target"}, Area: area{s},
+	return runs.Worker[Target]{IDAttr: "target", Area: area{s},
 		Store: s.Store, Sessions: s.Sessions, NotFound: ErrNotFound, Cost: s.Cost, Now: s.now, Log: s.log(),
 		Parallel: cmp.Or(s.Parallel, DefaultParallel), RunMax: cmp.Or(s.RunMax, DefaultRunMax)}
 }
@@ -173,7 +175,7 @@ func (a area) Start(ctx context.Context, t Target) error {
 			ClaudeAuth: sch.ClaudeAuth, Mode: sch.Mode})
 	})
 	if code != "" {
-		s.log().Warn("schedule session not created", "schedule", sch.ID, "target", t.ID, "err", err)
+		s.log().Warn("schedule session not created", "schedule", sch.ID, "target", t.ID, logging.Err(err))
 		return fail(code)
 	}
 	if err != nil {
@@ -239,7 +241,7 @@ func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lo
 // SetAside counts the target until the schedule's page was opened.
 func (a area) SetAside(ctx context.Context, t Target) {
 	if err := a.s.Store.MarkSetAside(ctx, t.ID); err != nil && ctx.Err() == nil {
-		a.s.log().Warn("schedules: counting a set-aside session", "target", t.ID, "err", err)
+		a.s.log().Warn("counting a set-aside session", "target", t.ID, logging.Err(err))
 	}
 }
 
@@ -321,7 +323,7 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 	case errors.Is(err, sessions.ErrKept):
 	case err == nil:
 		if err := s.Sessions.MarkAllSeen(ctx, *t.SessionID); err != nil && ctx.Err() == nil {
-			s.log().Warn("schedules: marking a replaced session seen", "session", *t.SessionID, "err", err)
+			s.log().Warn("marking a replaced session seen", "session", *t.SessionID, logging.Err(err))
 		}
 		s.log().Info("schedule session replaced by a later run's", "target", t.ID, "session", *t.SessionID)
 		defer s.publish(t.ScheduleID) // the run history shows it archived
@@ -337,7 +339,7 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		}
 		if tries < runs.MaxArchiveTries {
 			s.log().Info("schedule session not replaced yet", "target", t.ID, "session", *t.SessionID, "tries", tries,
-				"err", err)
+				logging.Err(err))
 			return nil
 		}
 		s.log().Info("schedule session not replaced, its archive keeps failing", "target", t.ID, "session", *t.SessionID)

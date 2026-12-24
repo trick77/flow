@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -223,15 +224,15 @@ func (s *Service) undoCreate(ctx context.Context, id string, attempted bool) {
 	defer cancel()
 	if attempted {
 		if err := s.cleanup(rctx, id); err != nil {
-			s.log().Warn("chat start failed and its sandbox cleanup", "chat", id, "err", err)
+			s.log().Warn("chat start failed and its sandbox cleanup", "chat", id, logging.Err(err))
 			if err := s.Store.SetRemoved(rctx, id, s.now()); err != nil {
-				s.log().Warn("chat start failed and its row could not be marked removed", "chat", id, "err", err)
+				s.log().Warn("chat start failed and its row could not be marked removed", "chat", id, logging.Err(err))
 			}
 			return
 		}
 	}
 	if err := s.Store.Delete(rctx, id); err != nil && !errors.Is(err, ErrNotFound) {
-		s.log().Warn("chat start failed and its row could not go", "chat", id, "err", err)
+		s.log().Warn("chat start failed and its row could not go", "chat", id, logging.Err(err))
 	}
 }
 
@@ -270,14 +271,14 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 			// flowd may hold a unit with no question to answer: it stops before the row goes back.
 			rctx, cancel := rollback(ctx)
 			if serr := s.stopUnit(rctx, id); serr != nil {
-				s.log().Warn("chat ask failed and its unit could not be stopped (trying again)", "chat", id, "err", serr)
+				s.log().Warn("chat ask failed and its unit could not be stopped (trying again)", "chat", id, logging.Err(serr))
 				defer s.stopIdle(id) // once the row is back: it spares a running chat
 			}
 			cancel()
 		}
 		rctx, cancel := rollback(ctx)
 		if rerr := s.Store.Update(rctx, old); rerr != nil {
-			s.log().Warn("chat ask failed and its row could not be put back", "chat", id, "err", rerr)
+			s.log().Warn("chat ask failed and its row could not be put back", "chat", id, logging.Err(rerr))
 		}
 		cancel()
 		return err
@@ -308,7 +309,7 @@ func (s *Service) Interrupt(ctx context.Context, id string) error {
 		return nil
 	}
 	if _, err := api.Command(ctx, c); err != nil {
-		s.log().Warn("interrupting the chat's answer", "chat", id, "err", err)
+		s.log().Warn("interrupting the chat's answer", "chat", id, logging.Err(err))
 	}
 	return nil
 }
@@ -377,7 +378,7 @@ func (s *Service) start(ctx context.Context, id, msg, text string, reason event.
 			return false, err
 		default:
 			s.log().Warn("reading the owner's preferences; the chat has run, flowd keeps its own", "chat", id,
-				"err", err)
+				logging.Err(err))
 		}
 	}
 	var api flowdproto.API

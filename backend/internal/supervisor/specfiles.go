@@ -10,6 +10,8 @@ import (
 	"path"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -57,21 +59,21 @@ func (s *Supervisor) copyFromSpec(sp flowdproto.SessionSpec, projectDir, name st
 	// The scratch directory too: a session started before it had one.
 	for _, d := range []string{path.Dir(dst), dst} {
 		if _, err := mkdirOwnedIn(s.p(path.Dir(d)), path.Base(d)); err != nil {
-			s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, "err", err)
+			s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, logging.Err(err))
 			return err
 		}
 	}
 	copied, left, cut, err := copyTree(s.p(src), s.p(dst), specCopyBudget())
 	if err != nil {
-		s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, "err", err)
+		s.o.Log.Warn("copying the spec session's files", "session", sp.ID, "spec", sp.SpecID, logging.Err(err))
 	}
 	if len(copied) > 0 || left > 0 {
 		s.o.Log.Info("copied the spec session's files", "session", sp.ID, "spec", sp.SpecID, "files", copied,
-			"leftByRule", left)
+			"left_by_rule", left)
 	}
 	if cut > 0 {
 		s.o.Log.Warn("spec session's files not copied: beyond the caps", "session", sp.ID, "spec", sp.SpecID,
-			"atLeast", cut)
+			"at_least", cut)
 		if err == nil {
 			err = fmt.Errorf("%d files or more not copied: beyond the caps", cut)
 		}
@@ -118,7 +120,7 @@ func (s *Supervisor) specMocks(sp flowdproto.SessionSpec) (dir string, ok bool) 
 	}
 	other, err := s.readSpec(sp.SpecID)
 	if err != nil {
-		s.o.Log.Info("spec session's files not copied: no spec of it", "session", sp.ID, "spec", sp.SpecID, "err", err)
+		s.o.Log.Info("spec session's files not copied: no spec of it", "session", sp.ID, "spec", sp.SpecID, logging.Err(err))
 		return "", false
 	}
 	if other.Session.ProjectDir != sp.ProjectDir || other.Session.WorkIn != "" {

@@ -157,7 +157,7 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 	if err := r.m.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	recs := logged.records(t, "janitor: orphan instance")
+	recs := logged.records(t, "orphan instance")
 	if len(recs) != 1 || recs[0]["instance"] != "flow-leftover" {
 		t.Errorf("orphan records %+v", recs)
 	}

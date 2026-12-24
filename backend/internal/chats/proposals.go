@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/ideas"
 	"github.com/trick77/flow/internal/schedules"
@@ -89,7 +91,7 @@ func (s *Service) Apply(ctx context.Context, chatID, id string, items []string) 
 			r.Ok, r.Code = false, codeOf(err)
 			if r.Code == apitypes.ErrorCodeInternal {
 				s.log().Warn("applying a chat proposal's item", "chat", chatID, "proposal", id, "item", it.ID,
-					"err", err)
+					logging.Err(err))
 			}
 		}
 		p.Results = append(p.Results, r)
@@ -97,7 +99,7 @@ func (s *Service) Apply(ctx context.Context, chatID, id string, items []string) 
 	// The items ran: their results are the answer whatever the write does. One that fails leaves the row claimed
 	// without results (read as cut off), never an error that would invite a retry the claim refuses anyway.
 	if err := s.Store.SetProposalResults(ctx, id, p.Results); err != nil && !errors.Is(err, ErrNotFound) {
-		s.log().Error("recording a chat proposal's results", "chat", chatID, "proposal", id, "err", err)
+		s.log().Error("recording a chat proposal's results", "chat", chatID, "proposal", id, logging.Err(err))
 	}
 	s.publish()
 	return p, nil

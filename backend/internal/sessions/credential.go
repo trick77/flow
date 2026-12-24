@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxwait"
@@ -34,14 +36,14 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		if !sandboxwait.NotRunning(err) {
-			s.Log.Warn("asking for a session host's credential", "session", id, "err", err)
+			s.Log.Warn("asking for a session host's credential", "session", id, logging.Err(err))
 		}
 		return func(error) {} // no sandbox, no host: the start takes the current credential
 	}
 	st, err := api.Session(ctx, id)
 	if err != nil {
 		if !errors.Is(err, flowdproto.ErrNotFound) {
-			s.Log.Warn("asking for a session host's credential", "session", id, "err", err)
+			s.Log.Warn("asking for a session host's credential", "session", id, logging.Err(err))
 		}
 		return func(error) {}
 	}
@@ -64,13 +66,13 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartUndoWait)
 		defer cancel()
 		if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			s.Log.Warn("removing the secrets of a session whose restart failed", "session", id, "err", err)
+			s.Log.Warn("removing the secrets of a session whose restart failed", "session", id, logging.Err(err))
 			return
 		}
 		s.hostStopped(ctx, api, id)
 	}
 	if err := api.StopForRestart(ctx, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-		s.Log.Warn("stopping a session host on an old credential", "session", id, "err", err)
+		s.Log.Warn("stopping a session host on an old credential", "session", id, logging.Err(err))
 		return undo // the host may be down all the same: the request went away, the answer was lost
 	}
 	s.hostStopped(ctx, api, id)
@@ -78,7 +80,7 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 		// They died with the host and nothing in the log says so (clearDeadHost).
 		zero := 0
 		if err := s.Store.ApplyMirror(ctx, id, Mirror{Background: &zero, At: se.LastActivityAt}); err != nil {
-			s.Log.Warn("clearing the background tasks of a stopped host", "session", id, "err", err)
+			s.Log.Warn("clearing the background tasks of a stopped host", "session", id, logging.Err(err))
 		}
 		s.renameAfterTurn(id)
 	}

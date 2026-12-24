@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/sessions"
 )
@@ -127,16 +129,11 @@ type Area[T any] interface {
 	Publish(t T)
 }
 
-// Names are the words of an area in the worker's log.
-type Names struct {
-	// Area is the area ("schedules"), One one of its runs ("schedule"), ID the attribute a target's id is logged as.
-	Area, One, ID string
-}
-
 // Worker is the steps the areas' passes share, and the end of a target, which the sessions' note brings too
 // (SessionEnded). It holds no state: an area makes one from its settings as they stand.
 type Worker[T any] struct {
-	Names    Names
+	// IDAttr is the attribute a target's id is logged as.
+	IDAttr   string
 	Area     Area[T]
 	Store    Store[T]
 	Sessions Sessions
@@ -310,7 +307,7 @@ func (w Worker[T]) SessionEnded(ctx context.Context, sessionID string, failed bo
 	}
 	if err != nil {
 		if !errors.Is(err, w.NotFound) && ctx.Err() == nil {
-			w.Log.Warn(w.Names.Area+": reading an ended session's target", "session", sessionID, "err", err)
+			w.Log.Warn("reading an ended session's target", "session", sessionID, logging.Err(err))
 		}
 		return false
 	}
@@ -335,7 +332,7 @@ func (w Worker[T]) SessionEnded(ctx context.Context, sessionID string, failed bo
 	}
 	how := end{failed: failed, code: code, session: sessionID, removed: st.Archived}
 	if err := w.finalize(ctx, t, how); err != nil && ctx.Err() == nil {
-		w.Log.Warn(w.Names.Area+": ending a target", "target", sh.ID, "err", err)
+		w.Log.Warn("ending a target", "target", sh.ID, logging.Err(err))
 	}
 	return true
 }
@@ -396,7 +393,7 @@ func (w Worker[T]) finalize(ctx context.Context, t T, e end) error {
 	if w.Cost != nil && sh.SessionID != nil {
 		// The follower meters a turn before it mirrors its end, so an ended session's cost is complete here.
 		if f.CostUSD, err = w.Cost(ctx, *sh.SessionID); err != nil {
-			w.Log.Warn(w.Names.Area+": reading a session's cost", "session", *sh.SessionID, "err", err)
+			w.Log.Warn("reading a session's cost", "session", *sh.SessionID, logging.Err(err))
 		}
 	}
 	sh.Status, sh.Error = f.Status, f.Error
@@ -410,7 +407,7 @@ func (w Worker[T]) finalize(ctx context.Context, t T, e end) error {
 	if ended, err := w.Store.Target(ctx, sh.ID); err == nil {
 		t = ended
 	} else if !errors.Is(err, w.NotFound) {
-		w.Log.Warn(w.Names.Area+": reading an ended target", "target", sh.ID, "err", err)
+		w.Log.Warn("reading an ended target", "target", sh.ID, logging.Err(err))
 	}
 	switch {
 	case f.Status == StatusNothing:
@@ -470,7 +467,7 @@ func (w Worker[T]) archive(ctx context.Context, t T, tell Tell[T]) error {
 	if err == nil || gone {
 		if !gone {
 			if err := w.Sessions.MarkAllSeen(ctx, *sh.SessionID); err != nil && ctx.Err() == nil {
-				w.Log.Warn(w.Names.Area+": marking an archived session seen", "session", *sh.SessionID, "err", err)
+				w.Log.Warn("marking an archived session seen", "session", *sh.SessionID, logging.Err(err))
 			}
 		}
 		return w.Store.ArchiveDone(ctx, sh.ID)
@@ -485,8 +482,8 @@ func (w Worker[T]) archive(ctx context.Context, t T, tell Tell[T]) error {
 			return terr
 		}
 		if tries < MaxArchiveTries {
-			w.Log.Info(w.Names.One+" session not archived yet", w.Names.ID, sh.ID, "session", *sh.SessionID, "tries",
-				tries, "err", err)
+			w.Log.Info("a target's session not archived yet", w.IDAttr, sh.ID, "session", *sh.SessionID, "tries",
+				tries, logging.Err(err))
 			return nil
 		}
 	}
@@ -514,7 +511,7 @@ func (w Worker[T]) Settle(ctx context.Context, t T) {
 	if err == nil {
 		w.Area.SetAside(ctx, t)
 		if err := w.Sessions.MarkAllSeen(ctx, id); err != nil && ctx.Err() == nil {
-			w.Log.Warn(w.Names.Area+": marking a settled session seen", "session", id, "err", err)
+			w.Log.Warn("marking a settled session seen", "session", id, logging.Err(err))
 		}
 		return
 	}
@@ -524,6 +521,6 @@ func (w Worker[T]) Settle(ctx context.Context, t T) {
 	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeConflict ||
 		ae.Code == apitypes.ErrorCodeSessionArchived):
 	default:
-		w.Log.Warn(w.Names.Area+": setting a changed run's session aside", w.Names.ID, sh.ID, "session", id, "err", err)
+		w.Log.Warn("setting a changed run's session aside", w.IDAttr, sh.ID, "session", id, logging.Err(err))
 	}
 }

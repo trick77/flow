@@ -205,14 +205,14 @@ func TestWorkIn_workerOfFork(t *testing.T) {
 		{"s3", "s2", "", "s1"},
 	} {
 		fields := startedLogFields(t, logs, tc.id)
-		workIn, forkOf := `workIn=""`, `forkOf=""`
+		workIn, forkOf := `work_in=""`, `fork_of=""`
 		if tc.workIn != "" {
-			workIn = "workIn=" + tc.workIn
+			workIn = "work_in=" + tc.workIn
 		}
 		if tc.forkOf != "" {
-			forkOf = "forkOf=" + tc.forkOf
+			forkOf = "fork_of=" + tc.forkOf
 		}
-		for _, want := range []string{workIn, forkOf, "cwdOf=" + tc.cwdOf} {
+		for _, want := range []string{workIn, forkOf, "cwd_of=" + tc.cwdOf} {
 			if !hasLogField(fields, want) {
 				t.Errorf("host started of %s: %v lacks %s", tc.id, fields, want)
 			}

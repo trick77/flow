@@ -22,6 +22,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/egressd"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
@@ -218,6 +220,9 @@ func (l *sessionLog) advance() error {
 	return err
 }
 
+// areaLog is flowd's own log for one subsystem ("janitor", "archive").
+func (s *Supervisor) areaLog(area string) *slog.Logger { return s.o.Log.With("area", area) }
+
 // log is logReader for the events stream, which has answered already: a session whose log directory is gone gets a
 // reader of its own, never cached, on a log that is not there (the stream ends with its client).
 func (s *Supervisor) log(id string) *sessionLog {
@@ -341,7 +346,7 @@ func (s *Supervisor) sessionIDs(ctx context.Context) ([]string, error) {
 func (s *Supervisor) Reattach(ctx context.Context) {
 	ids, err := s.sessionIDs(ctx)
 	if err != nil {
-		s.o.Log.Warn("listing host units", "err", err)
+		s.o.Log.Warn("listing host units", logging.Err(err))
 		return
 	}
 	for _, id := range ids {
@@ -349,7 +354,7 @@ func (s *Supervisor) Reattach(ctx context.Context) {
 		if err != nil {
 			continue
 		}
-		s.o.Log.Info("reattached host", "session", id, "unit", st.Unit, "lastSeq", st.LastSeq, "status", st.Status)
+		s.o.Log.Info("reattached host", "session", id, "unit", st.Unit, "last_seq", st.LastSeq, "state", st.Status)
 	}
 }
 
@@ -450,22 +455,22 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	s.mu.Unlock()
 	if newer {
 		if err := s.writeGitHub(); err != nil {
-			s.o.Log.Error("writing gh's hosts.yml", "err", err)
+			s.o.Log.Error("writing gh's hosts.yml", logging.Err(err))
 		}
 	}
 	if newer || previewOwed {
 		if err := s.writePreview(); err != nil {
-			s.o.Log.Error("writing the preview settings", "err", err)
+			s.o.Log.Error("writing the preview settings", logging.Err(err))
 		}
 	}
 	if listed || projectsOwed {
 		if err := s.writeProjects(); err != nil {
-			s.o.Log.Error("writing the project list", "err", err)
+			s.o.Log.Error("writing the project list", logging.Err(err))
 		}
 	}
 	if newer || owed {
 		if err := s.writeGitIdentity(ctx); err != nil {
-			s.o.Log.Error("writing git identity", "err", err)
+			s.o.Log.Error("writing git identity", logging.Err(err))
 		}
 	}
 	if newer && s.o.Egress != nil {
@@ -895,7 +900,7 @@ func (s *Supervisor) dropWorktree(ctx context.Context, checkout, dir string, exi
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", "--force", dir); err != nil {
-		s.o.Log.Debug("removing a failed worktree", "dir", dir, "err", err)
+		s.o.Log.Debug("removing a failed worktree", "dir", dir, logging.Err(err))
 	}
 	if !existed {
 		// The session directory is the agent's: never removed through a link planted on the way.
@@ -904,11 +909,11 @@ func (s *Supervisor) dropWorktree(ctx context.Context, checkout, dir string, exi
 			err = removeTreeNoFollow(s.o.Root, rel)
 		}
 		if err != nil {
-			s.o.Log.Warn("removing a failed worktree", "dir", dir, "err", err)
+			s.o.Log.Warn("removing a failed worktree", "dir", dir, logging.Err(err))
 		}
 	}
 	if _, err := s.git(ctx, checkout, "worktree", "prune"); err != nil {
-		s.o.Log.Warn("pruning after a failed worktree", "dir", dir, "err", err)
+		s.o.Log.Warn("pruning after a failed worktree", "dir", dir, logging.Err(err))
 	}
 }
 
@@ -1223,7 +1228,7 @@ func (s *Supervisor) setSpecAside(id string, readErr error) error {
 		return fmt.Errorf("session %s: spec unreadable (%w), and setting it aside failed: %w", id, readErr, err)
 	}
 	s.o.Log.Warn("session spec unreadable: set aside, the session starts with what flowd can rebuild (its kept "+
-		"preferences are lost)", "session", id, "err", readErr, "kept", filepath.Base(to))
+		"preferences are lost)", "session", id, logging.Err(readErr), "kept", filepath.Base(to))
 	return nil
 }
 
@@ -1346,7 +1351,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if sp.WorkIn == "" && !sp.Chat {
 		scratch := layout.SessionScratch(sp.ProjectDir, sp.Name)
 		if _, err := mkdirOwnedIn(s.p(path.Dir(scratch)), path.Base(scratch)); err != nil {
-			s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, "err", err)
+			s.o.Log.Warn("scratch directory not made", "session", sp.ID, "dir", scratch, logging.Err(err))
 		} else if sp.SpecID != "" && !spec.SpecFiles && s.copyFromSpec(sp, sp.ProjectDir, sp.Name) == nil {
 			spec.SpecFiles = true
 			if err := s.writeSpec(spec); err != nil {
@@ -1420,8 +1425,8 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	}); err != nil {
 		return flowdproto.SessionState{}, err
 	}
-	s.o.Log.Info("host started", "session", sp.ID, "unit", unit, "workIn", sp.WorkIn, "forkOf", sp.ForkOf,
-		"cwdOf", cwdOf)
+	s.o.Log.Info("host started", "session", sp.ID, "unit", unit, "work_in", sp.WorkIn, "fork_of", sp.ForkOf,
+		"cwd_of", cwdOf)
 	if resumed {
 		// Every spec worktree the log lacks, not only those made by this call: a start that failed after the spec
 		// recorded one (host too slow, request cancelled) announced nothing, and its retry adds nothing new. One
@@ -1532,7 +1537,7 @@ func (s *Supervisor) Session(ctx context.Context, id string) (flowdproto.Session
 			l.mu.Lock()
 			err := l.advance()
 			if err != nil {
-				s.o.Log.Warn("reading a running host's log", "session", id, "err", err)
+				s.o.Log.Warn("reading a running host's log", "session", id, logging.Err(err))
 			}
 			if h.UserRuns == nil {
 				st.UserRuns = len(l.userRuns)
@@ -1687,7 +1692,7 @@ func (s *Supervisor) StopSession(ctx context.Context, id string, remove bool) er
 	}
 	// The log's directory is the agent's (the host writes there): the same guard.
 	if err := removeTreeNoFollow(s.o.Root, path.Join(path.Dir(layout.EventLog(id)), layout.SDKRecording)); err != nil {
-		s.o.Log.Warn("archive: SDK recording not removed", "session", id, "err", err)
+		s.areaLog("archive").Warn("SDK recording not removed", "session", id, logging.Err(err))
 	}
 	return cleanupIncomplete(errs...)
 }
@@ -1751,7 +1756,7 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto
 	}
 	if withSpec {
 		if err := s.writeHistory(id, sp, h); err != nil {
-			s.o.Log.Warn("archive: history not written", "session", id, "err", err)
+			s.areaLog("archive").Warn("history not written", "session", id, logging.Err(err))
 		}
 	}
 	if err := s.dropLogDir(id); err != nil {
@@ -1835,7 +1840,7 @@ func (s *Supervisor) dropClaudeState(id string) {
 	projects := path.Join(layout.ClaudeConfig, "projects")
 	entries, err := os.ReadDir(s.p(projects))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		s.o.Log.Warn("archive: Claude state not listed", "session", id, "err", err)
+		s.areaLog("archive").Warn("Claude state not listed", "session", id, logging.Err(err))
 	}
 	for _, e := range entries {
 		if !e.IsDir() { // a link is no directory here: ReadDir does not follow it
@@ -1848,7 +1853,7 @@ func (s *Supervisor) dropClaudeState(id string) {
 				continue
 			}
 			if err := removeTreeNoFollow(s.o.Root, rel); err != nil {
-				s.o.Log.Warn("archive: Claude state not removed", "session", id, "path", rel, "err", err)
+				s.areaLog("archive").Warn("Claude state not removed", "session", id, "path", rel, logging.Err(err))
 				continue
 			}
 			removed = true
@@ -1858,7 +1863,7 @@ func (s *Supervisor) dropClaudeState(id string) {
 		}
 	}
 	if err := removeTreeNoFollow(s.o.Root, path.Join(layout.ClaudeConfig, "session-env", id)); err != nil {
-		s.o.Log.Warn("archive: Claude session-env not removed", "session", id, "err", err)
+		s.areaLog("archive").Warn("Claude session-env not removed", "session", id, logging.Err(err))
 	}
 }
 
@@ -1926,7 +1931,7 @@ func (s *Supervisor) shutdownHost(ctx context.Context, id string, reason event.S
 		_, err = s.Command(ctx, c)
 	}
 	if err != nil && !errors.Is(err, errHostDown) {
-		s.o.Log.Warn("host shutdown before stop", "session", id, "err", err)
+		s.o.Log.Warn("host shutdown before stop", "session", id, logging.Err(err))
 	}
 }
 
@@ -1949,7 +1954,7 @@ func (s *Supervisor) removeWorktree(ctx context.Context, checkout string, w flow
 				if rerr := removeTreeNoFollow(s.o.Root, rel); rerr != nil {
 					return errors.Join(err, rerr)
 				}
-				s.o.Log.Warn("archive: worktree removed by flowd after git failed", "worktree", rel, "err", err)
+				s.areaLog("archive").Warn("worktree removed by flowd after git failed", "worktree", rel, logging.Err(err))
 			}
 			if err := s.pruneWorktree(ctx, checkout, dir); err != nil {
 				return err

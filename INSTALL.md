@@ -121,7 +121,7 @@ docker compose up -d
 docker compose logs flow | tail -20
 ```
 
-The log shows `oidc sign-in` and `listening`. Flow refuses to start, and says why, when a setting is missing or the
+The log shows `OIDC sign-in` and `started`. Flow refuses to start, and says why, when a setting is missing or the
 provider's discovery document cannot be read.
 
 ## 8. Sign in and run a session

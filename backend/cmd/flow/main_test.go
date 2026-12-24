@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -13,12 +14,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/chattools"
@@ -29,6 +33,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/github"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/logstore"
 	"github.com/trick77/flow/internal/mcpservers"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/notify"
@@ -108,6 +113,44 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	}
 	if runs.Sandbox != sb || runs.Log == nil {
 		t.Errorf("checks sandbox %v, log %v: the gate runs write no flaky tests file", runs.Sandbox, runs.Log)
+	}
+}
+
+// The server's stderr is ECS JSON with the service's name and without Flow's own tokens, also after the setup refused
+// the level it was given; the tee stores the same records.
+func TestSetupLog(t *testing.T) {
+	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stderr, def := os.Stderr, slog.Default()
+	os.Stderr = f
+	t.Cleanup(func() {
+		os.Stderr = stderr
+		slog.SetDefault(def)
+		_ = f.Close()
+	})
+	t.Setenv("BACKEND_LOG_LEVEL", "loud")
+	err = setupLog("flow")
+	if err == nil {
+		t.Fatal("a bad level was taken")
+	}
+	token := "flow_" + strings.Repeat("a2b3c4d5", 6) + "z7q2"
+	slog.New(logstore.New(logstore.Options{}).Handler(slog.Default().Handler())).Error("fatal", logging.Err(err),
+		"token", token)
+	raw, err := os.ReadFile(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line map[string]any
+	if err := json.Unmarshal(raw, &line); err != nil {
+		t.Fatalf("%v: %s", err, raw)
+	}
+	if line["service.name"] != "flow" || line["message"] != "fatal" || line["log.level"] != "error" {
+		t.Errorf("line %s", raw)
+	}
+	if !strings.Contains(string(raw), "BACKEND_LOG_LEVEL") || strings.Contains(string(raw), token) {
+		t.Errorf("line %s, want the variable named and the token gone", raw)
 	}
 }
 

@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
@@ -145,7 +147,7 @@ func (u *userShells) shellAnswered(a shellAnswer) {
 	case a.timedOut && sh.shellID == "":
 		u.closeShell(sh, fmt.Errorf("the command did not start within %s", u.bounds.timeout))
 	case a.err != nil && sh.shellID == "":
-		u.log.Error("opencode shell command failed", "cmd", sh.cmd, "err", a.err)
+		u.log.Error("opencode shell command failed", "cmd", sh.cmd, logging.Err(a.err))
 		u.closeShell(sh, a.err)
 	case sh.unseen:
 		if a.timedOut {
@@ -496,7 +498,7 @@ func (u *userShells) unstartedShells() bool {
 func (u *userShells) killShell(ctx context.Context, sh *userShell) {
 	sh.killRequested = true
 	if err := u.client.KillShell(ctx, sh.shellID); err != nil {
-		u.log.Warn("opencode shell command not killed", "shell", sh.shellID, "err", err)
+		u.log.Warn("opencode shell command not killed", "shell", sh.shellID, logging.Err(err))
 	}
 	if sh.group == nil || sh.termSent || u.rows[sh.shellID] != sh {
 		return
@@ -545,13 +547,13 @@ func (u *userShells) shellGroup(shellID string, data json.RawMessage) *adapterki
 		switch {
 		case err == nil:
 		case !gone && sig == 0:
-			u.log.Warn("opencode shell process group not probed", "shell", shellID, "pid", pgid, "err", err)
+			u.log.Warn("opencode shell process group not probed", "shell", shellID, "pid", pgid, logging.Err(err))
 		case !gone:
 			u.log.Warn("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
-				"err", err)
+				logging.Err(err))
 		case sig != 0: // a probe's answer is no news
 			u.log.Debug("opencode shell command not signalled", "shell", shellID, "pid", pgid, "sig", sig,
-				"err", err)
+				logging.Err(err))
 		}
 		return err
 	}}

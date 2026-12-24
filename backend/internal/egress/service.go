@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
 )
@@ -784,7 +786,7 @@ func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow, clea
 	for _, c := range replaces {
 		if err := s.Store.DeleteRule(ctx, c.ID); err != nil {
 			if !errors.Is(err, ErrNotFound) {
-				s.log().Warn("egress rule not replaced", "pattern", c.Pattern, "by", out.Pattern, "err", err)
+				s.log().Warn("egress rule not replaced", "pattern", c.Pattern, "by", out.Pattern, logging.Err(err))
 			}
 			continue
 		}
@@ -868,7 +870,7 @@ func (s *Service) GroupStored(ctx context.Context) error {
 			continue
 		}
 		if _, err := s.Put(ctx, RuleRow{Pattern: k.pattern, Port: k.port, Verdict: Allow}); err != nil {
-			s.log().Warn("egress: stored rules not grouped", "pattern", k.pattern, "port", k.port, "err", err)
+			s.log().Warn("stored rules not grouped", "pattern", k.pattern, "port", k.port, logging.Err(err))
 		}
 	}
 	return nil

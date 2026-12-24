@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -127,7 +128,7 @@ func (s Stream) Serve(w http.ResponseWriter, r *http.Request, id string) {
 					return
 				}
 				if s.Log != nil {
-					s.Log.Debug("event stream broke", "session", id, "after", last, "err", err)
+					s.Log.Debug("event stream broke", "session", id, "after", last, logging.Err(err))
 				}
 				break
 			}

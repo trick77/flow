@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // OwnEvery is how often Own reads its names again.
@@ -72,7 +74,7 @@ func (o *Own) Refresh(ctx context.Context) {
 			had := len(o.addrs[name]) > 0
 			o.mu.Unlock()
 			if o.Log != nil && (had || name == o.Required) {
-				o.Log.Warn("egress: own address not resolved, keeping the last known", "name", name, "err", err)
+				o.Log.Warn("own address not resolved, keeping the last known", "name", name, logging.Err(err))
 			}
 			continue
 		}

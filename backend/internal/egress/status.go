@@ -318,13 +318,13 @@ func (w *Watch) changed() {
 		}
 		switch state {
 		case apitypes.EgressStateProxyDown:
-			log.Error("egress: the sandbox's way out is broken", "reason", reason)
+			log.Error("the sandbox's way out is broken", "reason", reason)
 		case apitypes.EgressStateNotLocked:
-			log.Warn("egress: not locked", "reason", reason)
+			log.Warn("egress not locked", "reason", reason)
 		case apitypes.EgressStateLocked:
-			log.Info("egress: locked, everything goes through Flow")
+			log.Info("egress locked, everything goes through Flow")
 		default:
-			log.Info("egress: state "+string(state), "reason", reason)
+			log.Info("egress state changed", "state", string(state), "reason", reason)
 		}
 	}
 	if alarm {

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -285,7 +287,7 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 			// PollInterval.
 			if errors.Is(err, errRead) {
 				if failed == 0 {
-					slog.Warn("event log read failed, retrying", "path", r.path, "err", err)
+					slog.Warn("event log read failed, retrying", "path", r.path, logging.Err(err))
 				}
 				if failed++; failed < maxReadFailures {
 					err = nil

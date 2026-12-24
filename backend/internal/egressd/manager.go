@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/miekg/dns"
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/egress"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -153,11 +154,11 @@ func (m *Manager) Start(ctx context.Context) {
 	m.want = kept
 	m.wantPub.Store(cloneEgress(kept))
 	if !m.disengage(m.ctx) {
-		m.o.Log.Error("egress: removing what an earlier flowd set")
+		m.o.Log.Error("removing what an earlier flowd set")
 	}
 	m.mu.Unlock()
 	if kept != nil {
-		m.o.Log.Info("egress: restoring the kept setting", "proxy", kept.Proxy)
+		m.o.Log.Info("restoring the kept setting", "proxy", kept.Proxy)
 	}
 	go m.loop()
 	m.poke()
@@ -190,7 +191,7 @@ func (m *Manager) Set(rev int64, e *flowdproto.Egress) {
 		m.want = cloneEgress(e)
 		m.wantPub.Store(cloneEgress(e))
 		if err := m.keep(e); err != nil {
-			m.o.Log.Error("egress: keeping the setting", "err", err)
+			m.o.Log.Error("keeping the setting", logging.Err(err))
 		}
 	}
 	m.mu.Unlock()
@@ -238,7 +239,7 @@ func (m *Manager) loop() {
 		case <-retry:
 		case <-save.C:
 			if err := m.pool.Save(); err != nil {
-				m.o.Log.Warn("egress: saving the address map", "err", err)
+				m.o.Log.Warn("saving the address map", logging.Err(err))
 			}
 			continue
 		}
@@ -278,14 +279,14 @@ func (m *Manager) sync(ctx context.Context) bool {
 	}
 	if err != nil {
 		if m.lastErr == nil || m.lastErr.Error() != err.Error() {
-			m.o.Log.Error("egress: Flow's proxy not reachable from the sandbox, not engaged (retrying)",
-				"proxy", want.Proxy, "err", err)
+			m.o.Log.Error("Flow's proxy not reachable from the sandbox, not engaged (retrying)",
+				"proxy", want.Proxy, logging.Err(err))
 		}
 		m.lastErr = err
 		return false
 	}
 	if err := m.engage(ctx, want); err != nil {
-		m.o.Log.Error("egress: engaging failed (retrying)", "err", err)
+		m.o.Log.Error("engaging failed (retrying)", logging.Err(err))
 		m.lastErr = err
 		return false
 	}
@@ -332,16 +333,16 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 func (m *Manager) disengage(ctx context.Context) bool {
 	ok := true
 	if err := m.revertResolvers(ctx); err != nil {
-		m.o.Log.Error("egress: resolvers back", "err", err)
+		m.o.Log.Error("resolvers back", logging.Err(err))
 		ok = false
 	}
 	if err := m.o.Firewall.Remove(); err != nil {
 		if m.engaged != nil {
-			m.o.Log.Error("egress: removing the rules", "err", err)
+			m.o.Log.Error("removing the rules", logging.Err(err))
 			ok = false
 		} else {
 			// The cleanup at start, with nothing engaged: a kernel without nf_tables has no rules to remove.
-			m.o.Log.Debug("egress: removing stale rules", "err", err)
+			m.o.Log.Debug("removing stale rules", logging.Err(err))
 		}
 	}
 	if !ok {
@@ -372,7 +373,7 @@ func (m *Manager) startListeners(want *flowdproto.Egress) error {
 	for _, s := range []*dns.Server{m.dnsUDP, m.dnsTCP} {
 		go func() {
 			if err := s.ActivateAndServe(); err != nil {
-				m.o.Log.Debug("egress dns stopped", "err", err)
+				m.o.Log.Debug("egress dns stopped", logging.Err(err))
 			}
 		}()
 	}
@@ -410,7 +411,7 @@ func (m *Manager) interceptorEnded(done chan struct{}, started time.Time, err er
 	m.stopInt()
 	m.stopInt, m.intDone = nil, nil
 	m.lastErr = fmt.Errorf("interception stopped: %w", err)
-	m.o.Log.Error("egress interception stopped (restarting)", "err", err)
+	m.o.Log.Error("egress interception stopped (restarting)", logging.Err(err))
 	if time.Since(started) < m.o.Retry {
 		time.AfterFunc(m.o.Retry, m.poke)
 		return
@@ -486,7 +487,7 @@ func (m *Manager) reloadMarker() string { return m.o.StatePath + ".reload" }
 func (m *Manager) markReload() {
 	m.reloadPending = true
 	if err := writeFileAtomic(m.reloadMarker(), nil, 0o600); err != nil {
-		m.o.Log.Warn("egress: noting the networkd reload", "err", err)
+		m.o.Log.Warn("noting the networkd reload", logging.Err(err))
 	}
 }
 
@@ -505,7 +506,7 @@ func (m *Manager) reloadIfPending(ctx context.Context) error {
 	}
 	m.reloadPending = false
 	if err := os.Remove(m.reloadMarker()); err != nil && !errors.Is(err, os.ErrNotExist) {
-		m.o.Log.Warn("egress: noting the networkd reload", "err", err)
+		m.o.Log.Warn("noting the networkd reload", logging.Err(err))
 	}
 	return nil
 }

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/layout"
@@ -274,7 +276,7 @@ func (q *requests) reject(ctx context.Context, id, sid, message, why string) err
 	q.log.Warn(why, "request", id)
 	err := q.replyTwice(ctx, id, sid, "reject", message)
 	if err != nil {
-		q.log.Warn("opencode permission not refused", "request", id, "err", err)
+		q.log.Warn("opencode permission not refused", "request", id, logging.Err(err))
 	}
 	return err
 }
@@ -428,7 +430,7 @@ func (q *requests) resendPlan(ctx context.Context, id string) (handled bool, err
 		return true, nil
 	}
 	if err := q.replyTwice(ctx, id, q.sid, a.decision, a.message); err != nil {
-		q.log.Warn("opencode plan not answered again", "request", id, "err", err)
+		q.log.Warn("opencode plan not answered again", "request", id, logging.Err(err))
 		return true, err
 	}
 	return true, nil
@@ -794,7 +796,7 @@ func (q *requests) answer(req *entry, call func() error) []event.EventDraft {
 		q.settling = true
 		return nil
 	}
-	q.log.Warn("opencode request not answered", "request", req.id, "err", err)
+	q.log.Warn("opencode request not answered", "request", req.id, logging.Err(err))
 	notice := adapterkit.Draft(event.KindNotice, event.Notice{Code: "reply_failed", Level: event.NoticeLevelError,
 		Params: map[string]string{"requestId": req.id}})
 	return q.next([]event.EventDraft{notice})
@@ -867,7 +869,7 @@ func (q *requests) refuse(ctx context.Context, req *entry) {
 	}
 	// A frame arrives from the stream's reader, which has no caller's context; the client bounds every call.
 	if err := q.replyTwice(ctx, req.id, req.sid, "reject", ""); err != nil {
-		q.log.Warn("opencode permission not refused", "request", req.id, "err", err)
+		q.log.Warn("opencode permission not refused", "request", req.id, logging.Err(err))
 	}
 }
 
@@ -902,7 +904,7 @@ func (q *requests) withdraw(ctx context.Context, sid, id string) error {
 		return nil // already gone: what took it away did what this would
 	}
 	if err != nil {
-		q.log.Warn("opencode form not withdrawn", "form", id, "err", err)
+		q.log.Warn("opencode form not withdrawn", "form", id, logging.Err(err))
 	}
 	return err
 }

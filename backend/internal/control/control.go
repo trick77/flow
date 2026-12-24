@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -87,7 +88,7 @@ func (s *Service) Run(ctx context.Context) {
 			for r, err := range api.Control(ctx) {
 				if err != nil {
 					if ctx.Err() == nil {
-						s.Log.Debug("control stream", "err", err)
+						s.Log.Debug("control stream broke", logging.Err(err))
 					}
 					break
 				}
@@ -99,7 +100,7 @@ func (s *Service) Run(ctx context.Context) {
 				s.Dispatch(ctx, api, r)
 			}
 		case !sandboxwait.NotRunning(err) && ctx.Err() == nil:
-			s.Log.Warn("control: reaching the sandbox", "err", err)
+			s.Log.Warn("reaching the sandbox for its control requests", logging.Err(err))
 		}
 		if got {
 			wait = retry
@@ -197,7 +198,7 @@ func (s *Service) Dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 		}
 		if err != nil && ctx.Err() == nil &&
 			!errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrUnavailable) {
-			s.Log.Warn("control: replying", "request", r.ID, "kind", r.Kind, "err", err)
+			s.Log.Warn("replying to a control request", "request", r.ID, "kind", r.Kind, logging.Err(err))
 		}
 	})
 }
@@ -223,7 +224,7 @@ func (s *Service) decide(ctx context.Context, r flowdproto.ControlRequest) (repl
 	if errors.As(err, &ae) {
 		code, detail = ae.Code, cmp.Or(ae.Detail, ae.Field)
 	} else if ctx.Err() == nil {
-		s.Log.Error("control", "request", r.ID, "kind", r.Kind, "session", r.Session, "err", err)
+		s.Log.Error("control request failed", "request", r.ID, "kind", r.Kind, "session", r.Session, logging.Err(err))
 	}
 	raw, _ := json.Marshal(detail) // a string always marshals
 	return flowdproto.ControlReply{ID: r.ID, Error: string(code), Data: raw}, nil

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -308,7 +310,7 @@ func (s *Service) cutOff(ctx context.Context, started []Session) map[string]int6
 				}
 			}
 		}); err != nil {
-			s.Log.Warn("reading how a stopped session's turn ended", "session", c.ID, "err", err)
+			s.Log.Warn("reading how a stopped session's turn ended", "session", c.ID, logging.Err(err))
 		}
 		if cut {
 			told[c.ID] = max(end, cur.StatusSeq)
@@ -342,7 +344,7 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 	}
 	if err != nil {
 		s.Log.Warn("starting a host to close an archived session's plan or question: left open in its log",
-			"session", id, "err", err)
+			"session", id, logging.Err(err))
 	}
 	return true
 }
@@ -433,7 +435,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 			}
 			pending = true
 			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
-				"err", err)
+				logging.Err(err))
 		}
 	} else if !pending {
 		s.setWorktreesUnsure(id, true) // as above
@@ -443,7 +445,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 			}
 			pending = true
 			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
-				"err", err)
+				logging.Err(err))
 		}
 	}
 	for _, c := range started {
@@ -459,7 +461,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	archived := err == nil
 	s.setWorktreesUnsure(id, false) // archived: never started again
 	if n, err := s.Store.FailRequestsTo(ctx, id, replyArchived); err != nil {
-		s.Log.Warn("answering the messages to an archived session", "session", id, "err", err)
+		s.Log.Warn("answering the messages to an archived session", "session", id, logging.Err(err))
 	} else if n > 0 {
 		s.kickReports()
 	}
@@ -467,7 +469,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		// No final pass runs for it now: closed here, so its log is due and a later switch to recaps finds nothing
 		// open. Rows an earlier run left open stay as they are.
 		if err := s.Store.CloseRecap(ctx, id); err != nil {
-			s.Log.Warn("closing an archived session's recap", "session", id, "err", err)
+			s.Log.Warn("closing an archived session's recap", "session", id, logging.Err(err))
 		}
 	}
 	// The follower goes first: it must never be attached to a log being removed.
@@ -480,7 +482,7 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		cur.Status == string(event.SessionStatusPlan) || cur.Status == string(event.SessionStatusQuestion)) {
 		if err := s.Store.ApplyMirror(ctx, id, Mirror{Status: string(event.SessionStatusDone), At: cur.LastActivityAt,
 			SetWaitingFor: true}); err != nil {
-			s.Log.Warn("closing an archived session's plan on its row", "session", id, "err", err)
+			s.Log.Warn("closing an archived session's plan on its row", "session", id, logging.Err(err))
 		}
 	}
 	if !pending {
@@ -506,7 +508,7 @@ func (s *Service) stopForGood(ctx context.Context, api flowdproto.API, id string
 	err := api.EndSession(ctx, id)
 	switch {
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
-		s.Log.Warn("an ended session left processes or containers, gone with its archive", "session", id, "err", err)
+		s.Log.Warn("an ended session left processes or containers, gone with its archive", "session", id, logging.Err(err))
 	case err != nil && !errors.Is(err, flowdproto.ErrNotFound):
 		return errors.Join(termErr, err)
 	}
@@ -542,7 +544,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 	}
 	s.cutStream(id) // its follower catches up with what the stop logged, then goes
 	if n, err := s.Store.FailRequestsTo(ctx, id, replyArchived); err != nil {
-		s.Log.Warn("answering the messages to an ended session", "session", id, "err", err)
+		s.Log.Warn("answering the messages to an ended session", "session", id, logging.Err(err))
 	} else if n > 0 {
 		s.kickReports()
 	}
@@ -693,15 +695,15 @@ func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
 	defer s.sweeping.Unlock()
 	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
 	if err != nil {
-		s.Log.Warn("archived sessions to clean up", "err", err)
+		s.Log.Warn("archived sessions to clean up", logging.Err(err))
 	}
 	for _, se := range list {
 		if err := s.stop(ctx, api, se.ID, true); err != nil {
-			s.Log.Warn("cleaning up an archived session", "session", se.ID, "err", err)
+			s.Log.Warn("cleaning up an archived session", "session", se.ID, logging.Err(err))
 			continue
 		}
 		if err := s.Store.CleanedUp(ctx, se.ID); err != nil {
-			s.Log.Warn("cleaning up an archived session", "session", se.ID, "err", err)
+			s.Log.Warn("cleaning up an archived session", "session", se.ID, logging.Err(err))
 			continue
 		}
 		s.Log.Info("archived session cleaned up", "session", se.ID)
@@ -735,7 +737,7 @@ func (s *Service) dropLogs(ctx context.Context, api flowdproto.API) {
 	list, err := s.Store.LogsDue(ctx, logDropBatch)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("archived sessions whose log is due", "err", err)
+			s.Log.Warn("archived sessions whose log is due", logging.Err(err))
 		}
 		return
 	}
@@ -746,7 +748,7 @@ func (s *Service) dropLogs(ctx context.Context, api flowdproto.API) {
 		if err := s.dropLog(ctx, api, se); err != nil {
 			if ctx.Err() == nil {
 				s.Log.Warn("dropping archived sessions' logs, the rest waits for the next sweep", "session", se.ID,
-					"left", len(list)-i, "err", err)
+					"left", len(list)-i, logging.Err(err))
 			}
 			return
 		}
@@ -763,7 +765,7 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 	se, err := s.Store.Get(ctx, id)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) && ctx.Err() == nil {
-			s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+			s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))
 		}
 		return
 	}
@@ -777,7 +779,7 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 		return
 	}
 	if err := s.dropLog(ctx, api, se); err != nil && ctx.Err() == nil {
-		s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+		s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))
 	}
 }
 
@@ -792,7 +794,7 @@ func (s *Service) dropLog(ctx context.Context, api flowdproto.API, se Session) e
 	case err == nil || errors.Is(err, flowdproto.ErrNotFound):
 		if err := s.Store.LogDropped(ctx, id); err != nil {
 			if ctx.Err() == nil {
-				s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+				s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))
 			}
 			return nil
 		}
@@ -800,9 +802,9 @@ func (s *Service) dropLog(ctx context.Context, api flowdproto.API, se Session) e
 		return nil
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
 		s.Log.Warn("archived session's cleanup not finished, retried before its log is dropped", "session", id,
-			"err", err)
+			logging.Err(err))
 		if err := s.Store.CleanupAgain(ctx, id); err != nil && ctx.Err() == nil {
-			s.Log.Warn("dropping an archived session's log", "session", id, "err", err)
+			s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))
 		}
 		return nil
 	}

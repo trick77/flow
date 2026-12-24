@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdocs"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
@@ -130,31 +132,31 @@ func (s *Supervisor) prepare(configPath string) error {
 		return fmt.Errorf("%s: %w", configPath, err)
 	}
 	if err := s.writeSettings(); err != nil {
-		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, "err", err)
+		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, logging.Err(err))
 	}
 	// opencode serve reads its config and plugin only at its start, and the unit outlives flowd: a release that
 	// changes either owes it a restart, which the worker carries out once no turn runs.
 	changed := s.differs(filepath.Join(openCodePluginDir, "server.js"), openCodePlugin) ||
 		s.differs(openCodeConfigPath, OpenCodeConfig)
 	if err := s.writeOpenCodePlugin(); err != nil {
-		s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, "err", err)
+		s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, logging.Err(err))
 	}
 	if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
-		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, "err", err)
+		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, logging.Err(err))
 	}
 	if changed {
 		s.ocMu.Lock()
 		_, err := s.oweRestart()
 		s.ocMu.Unlock()
 		if err != nil {
-			s.o.Log.Error("owing opencode serve a restart for its changed config", "err", err)
+			s.o.Log.Error("owing opencode serve a restart for its changed config", logging.Err(err))
 		}
 	}
 	if err := s.unpackSidecar(); err != nil {
-		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), "err", err)
+		s.o.Log.Error("unpacking the sidecar bundle", "release", filepath.Dir(s.o.Exe), logging.Err(err))
 	}
 	if err := s.writeDocs(flowdocs.Files()); err != nil {
-		s.o.Log.Error("writing Flow's docs", "path", layout.FlowDocs, "err", err)
+		s.o.Log.Error("writing Flow's docs", "path", layout.FlowDocs, logging.Err(err))
 	}
 	s.homeDirs()
 	s.workDirs()
@@ -257,12 +259,12 @@ func (s *Supervisor) writeOpenCodePlugin() error {
 // handed to the agent (never recursively), anything that is not a plain directory is left alone and logged.
 func (s *Supervisor) homeDirs() {
 	if err := os.MkdirAll(s.p(layout.HomeVolume), 0o755); err != nil { //nolint:gosec // traversed by the agent
-		s.o.Log.Error("home volume", "path", layout.HomeVolume, "err", err)
+		s.o.Log.Error("home volume", "path", layout.HomeVolume, logging.Err(err))
 		return
 	}
 	for _, d := range layout.HomeDirs {
 		if err := s.homeDir(s.p(d.Path), fs.FileMode(d.Mode)); err != nil {
-			s.o.Log.Error("home volume directory", "path", d.Path, "err", err)
+			s.o.Log.Error("home volume directory", "path", d.Path, logging.Err(err))
 		}
 	}
 }
@@ -271,7 +273,7 @@ func (s *Supervisor) homeDirs() {
 // without them the agent's first clone fails.
 func (s *Supervisor) workDirs() {
 	if err := os.MkdirAll(s.p(layout.WorkVolume), 0o755); err != nil { //nolint:gosec // traversed by the agent
-		s.o.Log.Error("work volume", "path", layout.WorkVolume, "err", err)
+		s.o.Log.Error("work volume", "path", layout.WorkVolume, logging.Err(err))
 		return
 	}
 	for _, d := range layout.WorkDirs {
@@ -280,7 +282,7 @@ func (s *Supervisor) workDirs() {
 			uid, gid = 0, 0
 		}
 		if err := s.ownedDir(s.p(d.Path), fs.FileMode(d.Mode), uid, gid); err != nil {
-			s.o.Log.Error("work volume directory", "path", d.Path, "err", err)
+			s.o.Log.Error("work volume directory", "path", d.Path, logging.Err(err))
 		}
 	}
 }

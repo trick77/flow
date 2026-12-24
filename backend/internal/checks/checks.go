@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -81,7 +83,7 @@ func (r *Recorder) Observe(ctx context.Context, se metering.Session, e event.Eve
 		return err
 	}
 	if err := r.writeFile(ctx, se.ProjectID); err != nil && ctx.Err() == nil {
-		r.log().Warn("flaky tests file", "project", se.ProjectID, "err", err)
+		r.log().Warn("flaky tests file", "project", se.ProjectID, logging.Err(err))
 	}
 	return nil
 }

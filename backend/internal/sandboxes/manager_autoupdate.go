@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // DefaultAutoUpdateDelay is how long after Flow's start the first auto-update pass runs: the sessions' clocks start
@@ -81,11 +83,11 @@ func (m *Manager) AutoUpdatePass(ctx context.Context) {
 	}
 	if err := m.Store.SetAutoUpdateRun(ctx, sb.ID, sb.Harnesses); err != nil {
 		unlock()
-		m.Log.Warn("sandbox auto-update", "sandbox", sb.Instance, "err", err)
+		m.Log.Warn("sandbox auto-update", "sandbox", sb.Instance, logging.Err(err))
 		return
 	}
 	m.Log.Info("sandbox auto-update", "sandbox", sb.Instance)
 	if err := m.rebuildLocked(ctx, unlock); err != nil {
-		m.Log.Warn("sandbox auto-update", "sandbox", sb.Instance, "err", err)
+		m.Log.Warn("sandbox auto-update", "sandbox", sb.Instance, logging.Err(err))
 	}
 }

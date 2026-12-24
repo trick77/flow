@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/deploy"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -70,7 +72,7 @@ func (s *Service) deployOffered(ctx context.Context) bool {
 	ok, err := s.Deploy.Any(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("deploy: reading the deploy servers", "err", err)
+			s.partLog("deploy").Warn("reading the deploy servers", logging.Err(err))
 		}
 		return false
 	}
@@ -91,7 +93,7 @@ func (s *Service) deployTargeted(ctx context.Context, projectID string) bool {
 	ok, err := s.Deploy.Targeted(ctx, projectID)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("deploy: reading the project's targets", "project", projectID, "err", err)
+			s.partLog("deploy").Warn("reading the project's targets", "project", projectID, logging.Err(err))
 		}
 		return false
 	}
@@ -195,7 +197,7 @@ func (s *Service) deployAndWait(ctx context.Context, r flowdproto.ControlRequest
 		case err != nil && bounded.Err() != nil:
 			return runText(sv, run, in), nil // out of time: running
 		case err != nil:
-			s.Log.Warn("deploy: reading a run", "server", sv.Name, "run", run.ID, "err", err)
+			s.partLog("deploy").Warn("reading a run", "server", sv.Name, "run_id", run.ID, logging.Err(err))
 			if pollFinal(err) {
 				return unreadable(err), nil
 			}
@@ -260,7 +262,7 @@ func (s *Service) healthyAnyway(ctx context.Context, pt deploy.ProjectTarget, d 
 	_, run, err := s.Deploy.Status(ctx, pt.Server.ID, d.RunID)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("deploy: reading a run", "server", pt.Server.Name, "run", d.RunID, "err", err)
+			s.partLog("deploy").Warn("reading a run", "server", pt.Server.Name, "run_id", d.RunID, logging.Err(err))
 		}
 		return false
 	}
@@ -272,7 +274,7 @@ func (s *Service) healthyAnyway(ctx context.Context, pt deploy.ProjectTarget, d 
 func (s *Service) ownDeploys(ctx context.Context, sessionID string) []OwnDeploy {
 	own, err := s.Store.Deploys(ctx, sessionID)
 	if err != nil && ctx.Err() == nil {
-		s.Log.Error("deploy: reading a session's own runs", "session", sessionID, "err", err)
+		s.partLog("deploy").Error("reading a session's own runs", "session", sessionID, logging.Err(err))
 	}
 	return own
 }
@@ -285,7 +287,7 @@ func (s *Service) startedDeploy(ctx context.Context, caller Session, d OwnDeploy
 		return
 	}
 	if err := s.Store.AddDeploy(context.WithoutCancel(ctx), caller.ID, d); err != nil {
-		s.Log.Error("deploy: recording a session's own run", "session", caller.ID, "run", d.RunID, "err", err)
+		s.partLog("deploy").Error("recording a session's own run", "session", caller.ID, "run_id", d.RunID, logging.Err(err))
 	}
 }
 
@@ -293,7 +295,7 @@ func (s *Service) startedDeploy(ctx context.Context, caller Session, d OwnDeploy
 // A deleted session's go with its row.
 func (s *Service) forgetDeploys(ctx context.Context, sessionID string) {
 	if err := s.Store.DropDeploys(ctx, sessionID); err != nil {
-		s.Log.Warn("deploy: forgetting a session's own runs", "session", sessionID, "err", err)
+		s.partLog("deploy").Warn("forgetting a session's own runs", "session", sessionID, logging.Err(err))
 	}
 }
 
@@ -467,7 +469,7 @@ func (s *Service) deployErr(ctx context.Context, server string, err error) error
 	case errors.Is(err, deploy.ErrTokenUnreadable):
 		return apitypes.Fail(apitypes.ErrorCodeInternal, "the server's token is unreadable")
 	}
-	s.Log.Warn("deploy: asking a deploy server", "server", server, "err", err)
+	s.partLog("deploy").Warn("asking a deploy server", "server", server, logging.Err(err))
 	return apitypes.Fail(apitypes.ErrorCodeUpstream, "the deploy server could not be asked; Flow's log has the details")
 }
 

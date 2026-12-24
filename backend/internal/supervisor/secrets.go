@@ -7,6 +7,8 @@ import (
 	"os"
 	"path"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -88,7 +90,7 @@ func (s *Supervisor) DropSecret(_ context.Context, sessionID, key string) error 
 func (s *Supervisor) dropSecrets(sessionID string) {
 	defer s.lock(secretsLock(sessionID))()
 	if err := removeTreeNoFollow(s.o.Root, path.Join(layout.SecretsDir, sessionID)); err != nil {
-		s.o.Log.Warn("session secrets not removed", "session", sessionID, "err", err)
+		s.o.Log.Warn("session secrets not removed", "session", sessionID, logging.Err(err))
 	}
 }
 

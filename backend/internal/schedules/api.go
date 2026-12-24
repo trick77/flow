@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/cron"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -70,7 +71,7 @@ func APIError(err error) error { return apiError(err) }
 
 func (a *API) fail(w http.ResponseWriter, err error) {
 	if errors.Is(err, ErrGate) {
-		a.Service.log().Warn("schedules: reading an interval", "err", err)
+		a.Service.log().Warn("reading an interval", logging.Err(err))
 	}
 	httpapi.WriteError(w, apiError(err))
 }
@@ -136,7 +137,7 @@ func (a *API) PublishUpdated(scheduleID string) {
 	v, err := a.Service.Get(ctx, scheduleID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			a.Service.log().Warn("schedules: a change not published", "schedule", scheduleID, "err", err)
+			a.Service.log().Warn("a change not published", "schedule", scheduleID, logging.Err(err))
 		}
 		return
 	}

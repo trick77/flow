@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
@@ -263,7 +265,7 @@ func (s *Supervisor) closeSessionTerminals(ctx context.Context, id string) error
 func (s *Supervisor) ReattachTerminals(ctx context.Context) []flowdproto.TerminalState {
 	list, err := s.Terminals(ctx)
 	if err != nil {
-		s.o.Log.Warn("listing terminal units", "err", err)
+		s.o.Log.Warn("listing terminal units", logging.Err(err))
 		return nil
 	}
 	for _, t := range list {
