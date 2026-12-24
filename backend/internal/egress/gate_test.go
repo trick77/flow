@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -64,6 +65,49 @@ func gateRig(t *testing.T, dir string, wait time.Duration) *rig {
 		p.Targets = Targets{}
 		p.Decider = &GateClient{Dir: dir, Log: p.Log, Wait: wait, WaitIntercepted: wait}
 	})
+}
+
+// lineWriter hands every line logged to a channel.
+type lineWriter chan string
+
+func (w lineWriter) Write(b []byte) (int, error) {
+	w <- string(b)
+	return len(b), nil
+}
+
+// The gate's process says started, once, when it listens, and ends with its context.
+func TestRunGate_saysStartedOnce(t *testing.T) {
+	lines := make(lineWriter, 100)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		RunGate(ctx, netip.MustParseAddrPort("127.0.0.1:0"), netip.MustParseAddr("127.0.0.1"), nil, gateDir(t),
+			slog.New(slog.NewTextHandler(lines, nil)))
+	}()
+	started := 0
+	count := func(line string) {
+		if strings.Contains(line, "msg=started addr=127.0.0.1:0") {
+			started++
+		}
+	}
+	for { // the proxy's own line follows the listen that started stands for
+		line := waittest.Recv(t, "the proxy listening", lines)
+		count(line)
+		if strings.Contains(line, "egress proxy listening") {
+			break
+		}
+	}
+	cancel()
+	waittest.Done(t, "the gate ended", done)
+	close(lines)
+	for line := range lines {
+		count(line)
+	}
+	if started != 1 {
+		t.Errorf("started said %d times, want once", started)
+	}
 }
 
 // The point of the gate: an open tunnel carries on while Flow is gone and after it came back, and a connection opened
