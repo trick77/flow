@@ -78,10 +78,16 @@ export function useAttentionBadge(
   useEffect(() => {
     const base = label ? t("tabTitle", { label, app: name }) : name;
     document.title = count > 0 ? `(${count}) ${base}` : base;
-    return () => {
-      document.title = name;
-    };
   }, [count, label, name, t]);
+
+  // Its own effect: a reset on every change would run before the address
+  // effect's push and leave the entry just left under the app's bare name.
+  useEffect(
+    () => () => {
+      document.title = name;
+    },
+    [name],
+  );
 
   useEffect(() => {
     if (count === 0) return;

@@ -846,17 +846,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     },
     [flush],
   );
-  // The tab says when it is in front (no push then), shows how many sessions
-  // want attention and what the centre shows, and keeps this browser's push
-  // subscription fresh.
+  // The tab says when it is in front (no push then) and keeps this browser's
+  // push subscription fresh.
   usePresence();
-  useAttentionBadge(
-    sessions,
-    egressAsks.asks.length,
-    view === "session"
-      ? selected && titleOf(selected)
-      : t(PAGE_TITLES[view].key, { ns: PAGE_TITLES[view].ns }),
-  );
   usePushSync();
   // A target from Back and Forward, or a message from the service worker
   // when a notification is clicked; it opens as a click in the sidebar or
@@ -1073,6 +1065,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     reads,
     redirected,
   ]);
+  // The tab shows how many sessions want attention and what the centre
+  // shows. After the address effect: the title belongs to the new entry; set
+  // before the push, the entry left would keep it in the browser's history.
+  useAttentionBadge(
+    sessions,
+    egressAsks.asks.length,
+    view === "session"
+      ? selected && titleOf(selected)
+      : t(PAGE_TITLES[view].key, { ns: PAGE_TITLES[view].ns }),
+  );
 
   const back = selected ? () => navigate("session") : undefined;
   // Open main sessions per project, for the Projects page's refusal of a
