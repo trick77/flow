@@ -3,6 +3,8 @@
 export const preview = {
   button: "Preview",
   buttonHint: "Open the session's dev servers in a new tab",
+  // The button's hint with one thing to open (a port or a file's label).
+  openOne: "Open {{target}} in a new tab",
   // A port is an identifier: passed raw, never grouped.
   port: ":{{port}}",
   listLabel: "Open in a new tab",

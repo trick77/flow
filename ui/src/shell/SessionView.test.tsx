@@ -293,6 +293,57 @@ describe("SessionView", () => {
     expect(screen.queryByText(/^The session was not renamed/)).toBeNull();
   });
 
+  it("opens a lone preview from the phone's More menu, several as a list", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({
+      matches: q === "(max-width: 420px)",
+      addEventListener() {},
+      removeEventListener() {},
+    }));
+    const port = (n: number) => ({
+      port: n,
+      url: `https://preview-s1-${n}.example.com/`,
+      listening: true,
+      process: "node",
+    });
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const openTab = vi
+      .spyOn(window, "open")
+      .mockReturnValue(tab as unknown as Window);
+    const ticket = vi.mocked(api.createPreviewTicket).mockResolvedValue({
+      url: "https://t.example/5173",
+      expiresAt: "2026-12-05T10:00:00Z",
+    });
+    const choosePreview = async (id: string) => {
+      const { unmount } = render(
+        <SessionView
+          session={{ ...session, id }}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: shellEn.more }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Preview" }));
+      return unmount;
+    };
+    vi.mocked(api.listPreviews).mockResolvedValue({ items: [port(5173)] });
+    const unmount = await choosePreview("lone");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("button", { name: shellEn.more })).toHaveFocus();
+    await waitFor(() =>
+      expect(tab.location.href).toBe("https://t.example/5173"),
+    );
+    expect(ticket).toHaveBeenCalledWith("lone", 5173, undefined);
+    unmount();
+    vi.mocked(api.listPreviews).mockResolvedValue({
+      items: [port(5173), port(8081)],
+    });
+    await choosePreview("several");
+    expect(screen.getAllByRole("menuitem")).toHaveLength(2);
+    expect(openTab).toHaveBeenCalledTimes(1);
+    openTab.mockRestore();
+    ticket.mockReset();
+  });
+
   it("says in the bar that a child has ended", () => {
     const child = {
       ...session,
