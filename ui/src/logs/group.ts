@@ -5,11 +5,16 @@ import { SEP } from "../i18n/middot";
 
 // The janitor's records (backend sandboxes/manager_janitor.go): one per
 // sandbox and pass, "janitor" with what it removed, or "not reached". A
-// pass's records share the run attr; a run after a sandbox start is "start"
-// and stands alone.
+// pass's records share the run_id attr; a run after a sandbox start is
+// "start" and stands alone. Records stored before 2027 name the attr "run"
+// and prefix the message with "janitor: ".
 const JANITOR_AREA = "janitor";
 const JANITOR_MSG = "janitor";
-const NOT_REACHED_MSG = "janitor: sandbox not reached";
+const NOT_REACHED_MSGS = [
+  "sandbox not reached",
+  "janitor: sandbox not reached",
+];
+const RUN_ATTRS = ["run_id", "run"];
 const START_RUN = "start";
 
 const t = (key: string, options?: Record<string, unknown>): string =>
@@ -40,7 +45,7 @@ function levelRank(level: LogLevel): number {
 // stands alone.
 function passRun(r: LogRecord): string {
   if (r.area !== JANITOR_AREA) return "";
-  const run = r.attrs.run ?? "";
+  const run = r.attrs.run_id ?? r.attrs.run ?? "";
   return run === START_RUN ? "" : run;
 }
 
@@ -101,14 +106,11 @@ const int = (s: string | undefined): number => {
 
 // isJanitorReport says whether r is one of the janitor's per-sandbox records.
 function isJanitorReport(r: LogRecord): boolean {
-  return (
-    r.area === JANITOR_AREA &&
-    (r.msg === JANITOR_MSG || r.msg === NOT_REACHED_MSG)
-  );
+  return r.area === JANITOR_AREA && (r.msg === JANITOR_MSG || notReached(r));
 }
 
 function notReached(r: LogRecord): boolean {
-  return r.area === JANITOR_AREA && r.msg === NOT_REACHED_MSG;
+  return r.area === JANITOR_AREA && NOT_REACHED_MSGS.includes(r.msg);
 }
 
 // janitorText is what one janitor record says about its sandbox, without the
@@ -156,7 +158,7 @@ export function recordSummary(
     return `${r.sandbox || t("unknownSandbox")}: ${janitorText(r)}`;
   }
   return recordPairs(r, projectName)
-    .filter(([k]) => k !== "area" && k !== "run")
+    .filter(([k]) => k !== "area" && !RUN_ATTRS.includes(k))
     .slice(0, MAX_PAIRS)
     .map(([k, v]) => `${k}=${v}`)
     .join(" ");

@@ -128,7 +128,7 @@ describe("LogPage", () => {
         area: "janitor",
         msg: "janitor",
         sandbox,
-        attrs: { run: "r1", releases_removed: "1", freed_bytes: "2000000" },
+        attrs: { run_id: "r1", releases_removed: "1", freed_bytes: "2000000" },
       });
     routeFetch({ "GET /api/logs": page([jan(3, "sb-a"), jan(2, "sb-b")]) });
     renderPage();
