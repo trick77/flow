@@ -220,6 +220,28 @@ func TestAttach_batchInsertAndDrops(t *testing.T) {
 	}
 }
 
+// A database that takes nothing: the writer says so behind the tee, and none of it is queued for the writer again.
+func TestWriter_ownFailuresGoPastTheTee(t *testing.T) {
+	db := openDB(t)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := newRig(Options{})
+	r.log.Info("lost")
+	r.s.Attach(t.Context(), db)
+	r.s.Close() // the writer has ended: out is ours again
+	out := r.out.String()
+	for _, want := range []string{`level=ERROR msg="log records not stored" area=logs count=1 err=`,
+		`level=ERROR msg="pruning log records by age" area=logs err=`} {
+		if strings.Count(out, want) != 1 {
+			t.Errorf("no single %q in:\n%s", want, out)
+		}
+	}
+	if q := r.queued(); len(q) != 0 {
+		t.Errorf("queued again: %+v", q)
+	}
+}
+
 func TestAttach_prunesByAgeAndCount(t *testing.T) {
 	db := openDB(t)
 	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
