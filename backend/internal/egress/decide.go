@@ -168,19 +168,30 @@ const (
 	generatedSwitches = 3
 )
 
+// sharedDomains are shared-hosting registered domains anyone can register a name below: a *.domain rule would
+// allow the other tenants too. The public suffix list does not carry every tenant boundary.
+var sharedDomains = map[string]bool{
+	"amazonaws.com": true, "azure.com": true, "windows.net": true, "azurewebsites.net": true,
+	"azureedge.net": true, "cloudflarestorage.com": true, "cloudfront.net": true, "googleapis.com": true,
+	"googleusercontent.com": true, "appspot.com": true, "akamaihd.net": true, "akamaized.net": true,
+	"fastly.net": true, "digitaloceanspaces.com": true, "backblazeb2.com": true, "herokuapp.com": true,
+	"github.io": true, "pages.dev": true, "workers.dev": true, "vercel.app": true, "netlify.app": true,
+	"ngrok.io": true, "ngrok-free.app": true,
+}
+
 // Group is the *.domain pattern a machine-generated host name's siblings share (a hash or a CDN's shard under one
 // registered domain: a0119a4fb6d6bb64e70e569004.dns4.ipverse.net → *.ipverse.net), else "". A name is generated
 // when its first label is at least generatedLen characters and, hyphens aside, switches at least generatedSwitches
 // times between a letter and a digit. The pattern names the registered domain (public suffix list) when that is the
 // host's parent or grandparent: a deeper name is not grouped (no *.windows.net for x.blob.core.windows.net), nor the
-// registered domain itself, nor anything publicsuffix will not name.
+// registered domain itself, nor anything publicsuffix will not name, nor a name under sharedDomains.
 func Group(host string) string {
 	first, _, ok := strings.Cut(host, ".")
 	if !ok || !generatedLabel(first) || strings.Contains(host, "*") {
 		return ""
 	}
 	d, err := publicsuffix.EffectiveTLDPlusOne(host)
-	if err != nil {
+	if err != nil || sharedDomains[d] {
 		return ""
 	}
 	if n := strings.Count(host, ".") - strings.Count(d, "."); n != 1 && n != 2 {

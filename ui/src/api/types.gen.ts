@@ -628,8 +628,8 @@ export interface EgressOverview {
 
 export interface EgressMerge {
   /**
-   * The *.domain pattern of generated names, else the label glob: the rules' first label with its one
-   * run of digits as *.
+   * The *.domain pattern of generated names (allowing rules only; a block stays per host), else the
+   * label glob: the rules' first label with its one run of digits as *.
    */
   pattern: string;
   /** Absent: 443 and 80. */

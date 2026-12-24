@@ -154,14 +154,15 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   (first label 16 characters or more and three or more letter/digit switches beside the hyphens: a hash or a CDN's
   shard, `rr4---sn-ajaig5-52.gvt1.com`) gets `*.` plus its registered domain (public suffix list) when that is the
   host's parent or grandparent, offered on its first question without a sibling (lens resolved 180, then 265 hash
-  names under `ipverse.net`, a question each). A deeper name never gets one (no `*.windows.net`); the pattern also
-  covers named hosts below the domain, while `hour` and `block` stay per host. A stored `*.domain` removes the
-  single-host rules of its verdict and port it matches, like a glob. One push note per pattern and port while
-  questions are open; the next oldest gets one when the answer stored no pattern. Stored single allow rules are
-  grouped once at the first start (`owner_profile.egress_grouped_at`, set before the attempt: exactly one, so a
-  later deliberate single-host rule is never widened by itself; a failure is left to the overview's `merge`). The
-  Unapproved entries carry the pattern. Every change (answer, rule by hand, removal, mode) settles the open
-  questions it now decides. Questions
+  names under `ipverse.net`, a question each). A deeper name never gets one (no `*.windows.net`), nor a name under
+  a shared-hosting domain the public suffix list misses (`amazonaws.com` and friends, named in `decide.go`); the
+  pattern also covers named hosts below the domain, while `hour` and `block` stay per host. A stored `*.domain`
+  removes the single-host rules of its verdict and port it matches, like a glob. One push note per pattern and port
+  while questions are open; the next oldest gets one when the answer stored no pattern. Two or more stored single
+  allow rules of one pattern and port are grouped once at the first start (`owner_profile.egress_grouped_at`, set
+  before the attempt: exactly one, so a later deliberate single-host rule is never widened by itself; a failure is
+  left to the overview's `merge`). The Unapproved entries carry the pattern. Every change (answer, rule by hand,
+  removal, mode) settles the open questions it now decides. Questions
   block no turn and do not count as busy. Rules and mode are read from memory per connection, written through to
   the database first.
   Descriptions: each host or pattern gets a few words on what runs over it, from the helper model (task

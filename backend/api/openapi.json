@@ -1585,7 +1585,7 @@
       "EgressMerge": {
         "type": "object", "required": ["pattern", "verdict", "count"],
         "properties": {
-          "pattern": { "type": "string", "description": "The *.domain pattern of generated names, else the label glob: the rules' first label with its one run of digits as *." },
+          "pattern": { "type": "string", "description": "The *.domain pattern of generated names (allowing rules only; a block stays per host), else the label glob: the rules' first label with its one run of digits as *." },
           "port": { "type": "integer", "description": "Absent: 443 and 80." },
           "verdict": { "$ref": "#/components/schemas/EgressVerdict" },
           "count": { "type": "integer", "description": "Rules it would replace (createEgressRule with the pattern does)." }

@@ -144,10 +144,11 @@ func (a *API) Overview(ctx context.Context) (apitypes.EgressOverview, error) {
 	return o, nil
 }
 
-// merges groups the single-host rules sharing a pattern (Group for a generated name, else SuggestGlob), verdict and
-// port; groups of two or more, in the order of their newest rule. A pattern any rule for the port already names is
-// not offered: storing it would turn that rule's verdict. Count is what the merge replaces (Service.covered): every
-// single-host rule of the verdict and port the pattern matches, not only the group.
+// merges groups the single-host rules sharing a pattern, verdict and port; groups of two or more, in the order of
+// their newest rule. The pattern is the *.domain of generated names for allowing rules only (a block stays per
+// host), else the label glob. A pattern any rule for the port already names is not offered: storing it would turn
+// that rule's verdict. Count is what the merge replaces (Service.covered): every single-host rule of the verdict
+// and port the pattern matches, not only the group.
 func merges(rules []RuleRow) []apitypes.EgressMerge {
 	type key struct {
 		pattern string
@@ -170,7 +171,10 @@ func merges(rules []RuleRow) []apitypes.EgressMerge {
 		if r.Kind != KindHost {
 			continue
 		}
-		g := Group(r.Pattern)
+		g := ""
+		if r.Verdict == Allow {
+			g = Group(r.Pattern)
+		}
 		if g == "" {
 			g = SuggestGlob(r.Pattern)
 		}
