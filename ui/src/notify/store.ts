@@ -125,7 +125,7 @@ function put(
 // show puts n in the slot id, replacing what was there in place. ms:
 // undefined → NOTICE_MS for a non-error, none for an error; null → stays
 // until cleared or dismissed. onDismiss runs when the owner closes it
-// (close button, Escape); without one the slot is cleared.
+// (a click on it, Escape); without one the slot is cleared.
 export function show(
   id: string,
   n: Notice,
