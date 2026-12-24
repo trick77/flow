@@ -375,3 +375,21 @@ func TestAPI_mergesGeneratedNames(t *testing.T) {
 		}
 	}
 }
+
+// A block stays per host: the merge's *.domain pattern is offered for allowing rules only.
+func TestAPI_mergesTheDomainOnlyToAllow(t *testing.T) {
+	a, r := newAPI(t)
+	for i := range 2 {
+		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: genHost(i, "gvt1.com"), Verdict: Deny}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: genHost(i, "ipverse.net"), Verdict: Allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	o := decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
+	if len(o.Merge) != 1 || o.Merge[0] != (apitypes.EgressMerge{Pattern: "*.ipverse.net",
+		Verdict: apitypes.EgressVerdictAllow, Count: 2}) {
+		t.Errorf("merge %+v, want the *.ipverse.net allow alone", o.Merge)
+	}
+}

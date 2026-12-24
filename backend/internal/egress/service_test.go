@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -289,7 +290,8 @@ func TestService_globReplacesCoveredRules(t *testing.T) {
 	}
 }
 
-// A glob keeps a project only when every rule it replaces had it, the asking one's included.
+// A glob keeps a project only when every rule it replaces had it, the asking one's and the stored rule of its own
+// pattern included; nothing covered, the stored rule keeps its first asker.
 func TestWithOwner(t *testing.T) {
 	p1 := RuleRow{ProjectID: "p1", SessionID: "s-old"}
 	p1new := RuleRow{ProjectID: "p1", SessionID: "s-new"}
@@ -297,16 +299,24 @@ func TestWithOwner(t *testing.T) {
 	for _, c := range []struct {
 		name          string
 		r             RuleRow
+		stored        *RuleRow
 		covered       []RuleRow
 		project, sess string
 	}{
-		{"nothing replaced", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, "p2", "s"},
-		{"one project, by hand", RuleRow{}, []RuleRow{p1new, p1}, "p1", "s-old"},
-		{"one project, asked by it", RuleRow{ProjectID: "p1", SessionID: "s"}, []RuleRow{p1}, "p1", "s"},
-		{"asked by another", RuleRow{ProjectID: "p2", SessionID: "s"}, []RuleRow{p1}, "", ""},
-		{"a rule by hand among them", RuleRow{ProjectID: "p1", SessionID: "s"}, []RuleRow{p1, hand}, "", ""},
+		{"nothing replaced", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, nil, "p2", "s"},
+		{"one project, by hand", RuleRow{}, nil, []RuleRow{p1new, p1}, "p1", "s-old"},
+		{"one project, asked by it", RuleRow{ProjectID: "p1", SessionID: "s"}, nil, []RuleRow{p1}, "p1", "s"},
+		{"asked by another", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, []RuleRow{p1}, "", ""},
+		{"a rule by hand among them", RuleRow{ProjectID: "p1", SessionID: "s"}, nil, []RuleRow{p1, hand}, "", ""},
+		{"the stored rule agrees", RuleRow{},
+			&RuleRow{ProjectID: "p1", SessionID: "s-old"},
+			[]RuleRow{{ProjectID: "p1", SessionID: "s-new", CreatedAt: time.Now()}}, "p1", "s-old"},
+		{"the stored rule disagrees", RuleRow{}, &RuleRow{ProjectID: "p1", SessionID: "s-old"},
+			[]RuleRow{hand}, "", ""},
+		{"the stored rule by hand", RuleRow{ProjectID: "p1", SessionID: "s"}, &hand,
+			[]RuleRow{p1}, "", ""},
 	} {
-		got := withOwner(c.r, c.covered)
+		got := withOwner(c.r, c.stored, c.covered)
 		if got.ProjectID != c.project || got.SessionID != c.sess {
 			t.Errorf("%s: %q %q", c.name, got.ProjectID, got.SessionID)
 		}
@@ -616,5 +626,134 @@ func TestService_groupStoredFailsOnce(t *testing.T) {
 	}
 	if n := len(svc.RuleList()); n != 3 {
 		t.Errorf("%d rules, want the 3 single ones", n)
+	}
+}
+
+// GroupStored groups only what repeats: one lone generated-looking rule stays as it is.
+func TestService_groupStoredKeepsALoneRule(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	if _, err := r.svc.Put(ctx, RuleRow{Pattern: genHost(0, "dns4.ipverse.net"), Verdict: Allow,
+		ProjectID: "p1", SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.GroupStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rules := r.svc.RuleList()
+	if len(rules) != 1 || rules[0].Pattern != genHost(0, "dns4.ipverse.net") {
+		t.Errorf("rules %+v, want the lone rule unchanged", rules)
+	}
+}
+
+// Siblings inserted before either of their announcements ran still get one push note between them: the note and
+// its mark are decided under one lock hold.
+func TestService_concurrentSiblingsGetOneNote(t *testing.T) {
+	for _, n := range []int{2, 20} {
+		t.Run(fmt.Sprint(n), func(t *testing.T) {
+			r := newSvc(t, ModeAsk)
+			notes := make(chan Ask, 8)
+			r.svc.Asked = func(a Ask) { notes <- a }
+			// Names holds every announcement back until all the questions are inserted.
+			release := make(chan struct{})
+			started := make(chan struct{}, n)
+			r.svc.Names = func(context.Context, string, string) (string, string) {
+				started <- struct{}{}
+				<-release
+				return "loom", "Fix login"
+			}
+			for i := range n {
+				r.hold(t.Context(), genHost(i, "dns4.ipverse.net"), 443, Origin{ProjectID: "p1"}, time.Hour)
+			}
+			for range n {
+				waittest.Recv(t, "names started", started)
+			}
+			close(release)
+			for range n {
+				r.nextEvent(t, apitypes.AppEventKindEgressAsked)
+			}
+			waittest.Recv(t, "note", notes)
+			select {
+			case a := <-notes:
+				t.Fatalf("a second note: %+v", a)
+			default:
+			}
+		})
+	}
+}
+
+// A question that expires passes the note mark on without a push note: N siblings running out one after another
+// keep the one note their first question got.
+func TestService_expiredPassesTheNoteOnWithoutAPush(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvc(t, ModeAsk)
+		notes := make(chan Ask, 8)
+		r.svc.Asked = func(a Ask) { notes <- a }
+		r.svc.Open = 10 * time.Second
+		for i := range 5 {
+			r.hold(t.Context(), genHost(i, "dns4.ipverse.net"), 443, Origin{}, time.Hour)
+			r.nextEvent(t, apitypes.AppEventKindEgressAsked)
+		}
+		waittest.Recv(t, "note", notes)
+		time.Sleep(11 * time.Second) // their timers run out, one after another
+		synctest.Wait()
+		for range 5 {
+			e := r.nextEvent(t, apitypes.AppEventKindEgressSettled)
+			if e.EgressOutcome != apitypes.EgressOutcomeExpired {
+				t.Errorf("settled %+v, want expired", e)
+			}
+		}
+		select {
+		case a := <-notes:
+			t.Fatalf("a note for an expired question: %+v", a)
+		default:
+		}
+	})
+}
+
+// A pattern that covers rules counts its own stored rule's project among the owners: they do not all agree, so
+// the rule ends with no project — one project's delete (cascade) must not take what the owner by hand, another
+// project or a central MCP server set up.
+func TestService_putClearsAConflictingStoredOwner(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	if _, err := r.svc.Put(ctx, RuleRow{Pattern: "*.example.com", Verdict: Allow, ProjectID: "p1",
+		SessionID: "s1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.AllowGlobal(ctx, "mcp.example.com", 443); err != nil {
+		t.Fatal(err)
+	}
+	out, err := r.svc.Put(ctx, RuleRow{Pattern: "*.example.com", Verdict: Allow})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := r.svc.RuleList()
+	if out.ProjectID != "" || len(rules) != 1 || rules[0].Pattern != "*.example.com" ||
+		rules[0].ProjectID != "" || rules[0].SessionID != "" {
+		t.Errorf("out %+v, rules %+v; want the wildcard without a project", out, rules)
+	}
+}
+
+// A wildcard stored without a project stays without one: the covered rules' project must not attach an owner.
+func TestService_groupKeepsAGlobalWildcardGlobal(t *testing.T) {
+	ctx := t.Context()
+	r := newSvc(t, ModeOff)
+	if _, err := r.svc.Put(ctx, RuleRow{Pattern: "*.ipverse.net", Verdict: Allow}); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if _, err := r.svc.Put(ctx, RuleRow{Pattern: genHost(i, "dns4.ipverse.net"), Verdict: Allow,
+			ProjectID: "p1", SessionID: "s1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.svc.GroupStored(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rules := r.svc.RuleList()
+	if len(rules) != 1 || rules[0].Pattern != "*.ipverse.net" || rules[0].ProjectID != "" ||
+		rules[0].SessionID != "" {
+		t.Errorf("rules %+v, want the wildcard without a project", rules)
 	}
 }

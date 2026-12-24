@@ -122,6 +122,9 @@ type ask struct {
 	// noted: its push note went out (or is on its way out); one note per suggested pattern and port, the state
 	// dies with the question.
 	noted bool
+	// noteNext: its answer stores no pattern (always, hour, block): its close hands the push note to the next
+	// oldest sibling. A close by expiry, a rule or the mode only passes the mark on.
+	noteNext bool
 }
 
 // Service holds the sandbox's rules, mode and open questions: the proxy's policy (read per connection from memory)
@@ -333,15 +336,17 @@ func notePattern(host string) string {
 	return SuggestGlob(host)
 }
 
-// noteWantedLocked reports whether a's push note goes out: no other open question shares its pattern and port
-// (notePattern). A question with no pattern at all gets a note of its own.
+// noteWantedLocked reports whether a's push note goes out: when no sibling of the same pattern and port
+// (notePattern) holds the mark yet. The decision and the mark happen in one lock hold, so two questions
+// inserted before either of their announcements ran still give exactly one note. A question with no pattern
+// at all gets a note of its own.
 func (s *Service) noteWantedLocked(a *ask) bool {
 	p := notePattern(a.Host)
 	if p == "" {
 		return true
 	}
 	for _, o := range s.asks {
-		if o != a && RulePort(o.Port) == RulePort(a.Port) && notePattern(o.Host) == p {
+		if o != a && o.noted && RulePort(o.Port) == RulePort(a.Port) && notePattern(o.Host) == p {
 			return false
 		}
 	}
@@ -440,8 +445,10 @@ func (s *Service) expire(a *ask) {
 }
 
 // settleLocked closes the question: the connections waiting on it get v. A question sharing its pattern and port
-// that stays open without a note then gets one — dispatched on a goroutine: Asked is called without the lock, and
-// several questions can close under one lock hold (a pattern stored settles them all at once).
+// that stays open without a note gets the mark — and the push note with it when the close was an answer that
+// stored no pattern (siblings stay open; dispatched on a goroutine: Asked is called without the lock, and several
+// questions can close under one lock hold). An expired close passes the mark on without the push: a note for a
+// question already gone only asks again about something decided.
 func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome) {
 	delete(s.asks, hostPort{a.Host, a.Port})
 	a.timer.Stop()
@@ -450,7 +457,7 @@ func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressSettled, EgressAskID: a.ID,
 		EgressOutcome: outcome})
 	s.changed()
-	if next := s.noteNextLocked(a); next != nil {
+	if next := s.noteNextLocked(a); next != nil && a.noteNext && outcome != apitypes.EgressOutcomeExpired {
 		go s.deliverNote(next)
 	}
 }
@@ -536,6 +543,9 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 	pattern := ""
 	if a != nil {
 		pattern = s.suggestLocked(a)
+		if ans != AnswerPattern {
+			a.noteNext = true // its close hands the next oldest sibling the note
+		}
 	}
 	s.mu.Unlock()
 	if a == nil {
@@ -585,7 +595,7 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 			return RuleRow{}, ErrInvalid{Field: "port", Why: "an address rule covers every port"}
 		}
 		r.Kind, r.Pattern = KindNet, p.String()
-		return s.store(ctx, r, nil)
+		return s.store(ctx, r, nil, false)
 	}
 	r.Kind = KindHost
 	switch {
@@ -601,13 +611,18 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 	// changing them.
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	stored := s.storedRule(r)
 	covered := s.covered(r)
-	owned := withOwner(r, covered)
-	out, err := s.store(ctx, owned, covered)
+	owned := withOwner(r, stored, covered)
+	// A stored rule keeps its owner by coalesce (PutRule); one the decision over the covered rules clears goes
+	// through the global put. Nothing covered: no decision, the stored rule keeps its first asker.
+	clearOwner := len(covered) > 0 && stored != nil && owned.ProjectID == "" &&
+		(stored.ProjectID != "" || stored.SessionID != "")
+	out, err := s.store(ctx, owned, covered, clearOwner)
 	if errors.Is(err, ErrNoProject) && r.ProjectID == "" && owned.ProjectID != "" {
 		// The inherited asker's project went meanwhile (its rules with it): stored without one.
 		r.Asked = owned.Asked
-		out, err = s.store(ctx, r, s.covered(r))
+		out, err = s.store(ctx, r, s.covered(r), false)
 	}
 	if err == nil {
 		s.Hosts.Want(out.Pattern)
@@ -687,14 +702,21 @@ func ruleName(pattern string, port int) string {
 
 // withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the pattern keeps a project
 // only when every rule it replaces had that one (r's own, when it names one), or one project's delete would take
-// rules another project or the owner by hand added. Its session is r's, else the oldest covered rule's (RuleList is
-// newest first). Asked when r or any covered rule was.
-func withOwner(r RuleRow, covered []RuleRow) RuleRow {
+// rules another project or the owner by hand added. The stored rule of r's own pattern and port (stored) counts
+// among them when the pattern covers rules: PutRule keeps its owner by coalesce, so a mismatch must clear it (the
+// global put). Its session is the oldest counted rule's (newest first). Asked when r or any counted rule was.
+func withOwner(r RuleRow, stored *RuleRow, covered []RuleRow) RuleRow {
 	if len(covered) == 0 {
+		// Nothing covered: the stored rule keeps its first asker (PutRule's coalesce).
 		return r
 	}
-	project, session := covered[len(covered)-1].ProjectID, covered[len(covered)-1].SessionID
-	for _, c := range covered {
+	all := covered
+	if stored != nil {
+		all = append(slices.Clone(covered), *stored)
+		slices.SortStableFunc(all, func(a, b RuleRow) int { return b.CreatedAt.Compare(a.CreatedAt) })
+	}
+	project, session := all[len(all)-1].ProjectID, all[len(all)-1].SessionID
+	for _, c := range all {
 		r.Asked = r.Asked || c.Asked
 		if c.ProjectID != project {
 			project = ""
@@ -729,13 +751,31 @@ func (s *Service) covered(r RuleRow) []RuleRow {
 	return out
 }
 
-// store puts r, then removes the rules it replaces, then reloads once. A removal that fails is only logged: r is
-// stored and decides their hosts already, the rule left over is redundant, not wrong.
-func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow) (RuleRow, error) {
+// storedRule is the rule of r's own pattern and port already stored (nil: none): the rule r replaces in place,
+// counted in the owner decision like the rules it covers.
+func (s *Service) storedRule(r RuleRow) *RuleRow {
+	for _, c := range s.RuleList() {
+		if c.Kind == KindHost && c.Pattern == r.Pattern && c.Port == r.Port {
+			return &c
+		}
+	}
+	return nil
+}
+
+// store puts r — the global put when clearOwner, the rule it replaces in place must lose the project PutRule
+// keeps by coalesce — then removes the rules it replaces, then reloads once. A removal that fails is only logged:
+// r is stored and decides their hosts already, the rule left over is redundant, not wrong.
+func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow, clearOwner bool) (RuleRow, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = s.now()
 	}
-	out, err := s.Store.PutRule(ctx, r)
+	var out RuleRow
+	var err error
+	if clearOwner {
+		out, err = s.Store.PutGlobalRule(ctx, r)
+	} else {
+		out, err = s.Store.PutRule(ctx, r)
+	}
 	if err != nil {
 		return RuleRow{}, err
 	}
@@ -780,9 +820,11 @@ func (s *Service) SetMode(ctx context.Context, m Mode) error {
 }
 
 // GroupStored groups the stored single-host allow rules of generated host names into their *.domain pattern
-// (Put replaces the single rules it covers). Once ever: the mark is set before the attempt, so exactly one runs —
-// a single-host rule stored later is deliberate and must never be widened by itself. A failed Put is left to the
-// overview's merge, which keeps offering the group. Deny rules are never grouped.
+// (Put replaces the single rules it covers). Only what repeats: two or more single rules per pattern and port,
+// or one beside an allow rule that already names the pattern (its covered rules are just replaced); a lone rule
+// stays as it is — grouping must never widen a single host. Once ever: the mark is set before the attempt, so
+// exactly one runs. A failed Put is left to the overview's merge, which keeps offering the group. Deny rules are
+// never grouped.
 func (s *Service) GroupStored(ctx context.Context) error {
 	if _, ok, err := s.Store.GroupedAt(ctx); err != nil || ok {
 		return err
@@ -794,7 +836,8 @@ func (s *Service) GroupStored(ctx context.Context) error {
 		pattern string
 		port    int
 	}
-	done := map[key]bool{}
+	singles := map[key][]RuleRow{}
+	var keys []key
 	rules := s.RuleList()
 	for _, r := range rules {
 		if r.Kind != KindHost || r.Verdict != Allow || strings.Contains(r.Pattern, "*") {
@@ -805,19 +848,27 @@ func (s *Service) GroupStored(ctx context.Context) error {
 			continue
 		}
 		k := key{g, r.Port}
-		if done[k] {
-			continue
+		if _, seen := singles[k]; !seen {
+			keys = append(keys, k)
 		}
-		done[k] = true
+		singles[k] = append(singles[k], r)
+	}
+	for _, k := range keys {
 		if slices.ContainsFunc(rules, func(c RuleRow) bool {
-			return c.Kind == KindHost && c.Pattern == g && c.Port == r.Port && c.Verdict == Deny
+			return c.Kind == KindHost && c.Pattern == k.pattern && c.Port == k.port && c.Verdict == Deny
 		}) {
 			// Put would turn that rule's verdict: the deny keeps the whole group out. An allow naming the pattern
 			// is stored again below, so the single rules it covers go.
 			continue
 		}
-		if _, err := s.Put(ctx, RuleRow{Pattern: g, Port: r.Port, Verdict: Allow}); err != nil {
-			s.log().Warn("egress: stored rules not grouped", "pattern", g, "port", r.Port, "err", err)
+		naming := slices.ContainsFunc(rules, func(c RuleRow) bool {
+			return c.Kind == KindHost && c.Pattern == k.pattern && c.Port == k.port && c.Verdict == Allow
+		})
+		if len(singles[k]) < 2 && !naming {
+			continue
+		}
+		if _, err := s.Put(ctx, RuleRow{Pattern: k.pattern, Port: k.port, Verdict: Allow}); err != nil {
+			s.log().Warn("egress: stored rules not grouped", "pattern", k.pattern, "port", k.port, "err", err)
 		}
 	}
 	return nil

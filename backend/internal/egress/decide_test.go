@@ -100,6 +100,10 @@ func TestGroup(t *testing.T) {
 		// Deeper than the grandparent; blob.core.windows.net is a registered domain of its own.
 		"a0119a4fb6d6bb64e70e569004.blob.core.windows.net": "",
 		"a0119a4fb6d6bb64e70e569004.a.b.example.com":       "",
+		// Shared hosting: anyone registers a name there, a *.domain would allow the other tenants.
+		"a0119a4fb6d6bb64e70e569004.documents.azure.com":         "",
+		"a0119a4fb6d6bb64e70e569004.r2.cloudflarestorage.com":    "",
+		"a0119a4fb6d6bb64e70e569004.s3-accelerate.amazonaws.com": "",
 	} {
 		if got := Group(host); got != want {
 			t.Errorf("Group(%s) = %q, want %q", host, got, want)
