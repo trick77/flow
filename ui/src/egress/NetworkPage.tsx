@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useRef,
@@ -339,6 +340,17 @@ export function NetworkPage({
             nameOf={nameOf}
             busy={busy}
             onRule={onRule}
+            grouped
+            onPattern={(pattern, port, projectId) =>
+              act(() =>
+                createEgressRule({
+                  pattern,
+                  port,
+                  verdict: "allow",
+                  ...(projectId ? { projectId } : {}),
+                }),
+              )
+            }
           />
         )}
         {tab === "recent" && (
@@ -587,7 +599,10 @@ function AddRule({
 
 // Recent is hosts of the last 7 days with their result (every one, or the
 // unapproved ones); a host not allowed by a rule gets Allow, one not blocked
-// by a rule Block. capped says the list is cut short.
+// by a rule Block. capped says the list is cut short. grouped: the generated
+// names sharing a pattern and port stand as one row where their first entry
+// stood — its Allow stores the pattern (onPattern) — opened to their host rows
+// below it; a lone name stays a host row.
 function Recent({
   log,
   empty,
@@ -596,6 +611,8 @@ function Recent({
   nameOf,
   busy,
   onRule,
+  grouped = false,
+  onPattern,
 }: {
   log: EgressLogEntry[];
   empty: string;
@@ -604,8 +621,175 @@ function Recent({
   nameOf: (id?: string) => string | undefined;
   busy: boolean;
   onRule: (e: EgressLogEntry, verdict: EgressVerdict) => void;
+  grouped?: boolean;
+  onPattern?: (pattern: string, port: number, projectId?: string) => void;
 }) {
   const { t } = useTranslation("egress");
+  const [open, setOpen] = useState<Record<string, boolean>>({});
+
+  // rows is what stands in the list, in the entries' order: the members of a
+  // group (pattern set, ruleable, two or more) leave it for their group's row.
+  const keyOf = (e: EgressLogEntry) => `${e.pattern}:${e.port}`;
+  const members = new Map<string, EgressLogEntry[]>();
+  if (grouped) {
+    for (const e of log) {
+      if (!e.pattern || !e.ruleable) continue;
+      const k = keyOf(e);
+      const list = members.get(k);
+      if (list) list.push(e);
+      else members.set(k, [e]);
+    }
+  }
+  type Row =
+    { entry: EgressLogEntry } | { group: string; entries: EgressLogEntry[] };
+  const rows: Row[] = [];
+  const stood = new Set<string>();
+  for (const e of log) {
+    const k = e.pattern && e.ruleable ? keyOf(e) : "";
+    const entries = k === "" ? undefined : members.get(k);
+    if (entries && entries.length > 1) {
+      if (!stood.has(k)) {
+        stood.add(k);
+        rows.push({ group: k, entries });
+      }
+      continue;
+    }
+    rows.push({ entry: e });
+  }
+
+  const entryRow = (e: EgressLogEntry, indented?: boolean) => {
+    // An address or a single-label name: no rule can name it.
+    const canAllow =
+      e.ruleable && e.result !== "allowed" && e.result !== "builtin";
+    const canBlock =
+      e.ruleable && e.result !== "blocked" && e.result !== "builtin";
+    return (
+      <tr
+        key={`${e.host}:${e.port}`}
+        className={indented ? "eg-grouped" : undefined}
+      >
+        <td>
+          <code className="eg-host">{e.host}</code>
+          {e.description && (
+            <span className="eg-sub eg-what">{e.description}</span>
+          )}
+          <span className="eg-sub">{t("port", { port: e.port })}</span>
+        </td>
+        <td>
+          <span className={`label-pill ${resultPill[e.result]}`}>
+            {t(resultText[e.result])}
+          </span>
+        </td>
+        <td>
+          {e.projectIds.length > 0
+            ? e.projectIds.map((id) => nameOf(id)).join(", ")
+            : t("fromUnknown")}
+        </td>
+        <td className="num">{formatNumber(e.count)}</td>
+        <td>{formatDateTime(new Date(e.lastSeen))}</td>
+        <td className="eg-acts">
+          {canAllow && (
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy}
+              onClick={() => onRule(e, "allow")}
+            >
+              {t("allow")}
+            </button>
+          )}
+          {canBlock && (
+            <button
+              type="button"
+              className="btn sm ghost"
+              disabled={busy}
+              onClick={() => onRule(e, "deny")}
+            >
+              {t("block")}
+            </button>
+          )}
+        </td>
+      </tr>
+    );
+  };
+
+  // groupRow is one pattern's hosts: the pattern's row (its toggle, the count,
+  // the union of their projects, the sum and the newest) and, once opened, the
+  // host rows. The result pill shows when they all share one result. Allow
+  // takes the pattern, the one project every host names included.
+  const groupRow = (g: string, entries: EgressLogEntry[]) => {
+    const pattern = entries[0].pattern ?? "";
+    const shown = open[g] === true;
+    const results = new Set(entries.map((e) => e.result));
+    const one = results.size === 1 ? entries[0].result : undefined;
+    const from = [
+      ...new Set(entries.flatMap((e) => e.projectIds.map((id) => nameOf(id)))),
+    ].filter((n): n is string => n !== undefined);
+    const count = entries.reduce((n, e) => n + e.count, 0);
+    const newest = entries.reduce((a, b) =>
+      a.lastSeen >= b.lastSeen ? a : b,
+    ).lastSeen;
+    const first = entries[0].projectIds;
+    const project =
+      first.length === 1 &&
+      entries.every(
+        (e) => e.projectIds.length === 1 && e.projectIds[0] === first[0],
+      )
+        ? first[0]
+        : undefined;
+    return (
+      <Fragment key={g}>
+        <tr>
+          <td>
+            <button
+              type="button"
+              className="eg-fold"
+              aria-expanded={shown}
+              aria-label={t(shown ? "groupHide" : "groupShow", { pattern })}
+              onClick={() => setOpen((o) => ({ ...o, [g]: !o[g] }))}
+            >
+              <span className="chev" />
+            </button>
+            <code className="eg-host">{pattern}</code>
+            <span className="eg-sub">
+              {t("groupHosts", {
+                count: entries.length,
+                n: formatNumber(entries.length),
+              })}
+            </span>
+            <span className="eg-sub">
+              {t("port", { port: entries[0].port })}
+            </span>
+          </td>
+          <td>
+            {one && (
+              <span className={`label-pill ${resultPill[one]}`}>
+                {t(resultText[one])}
+              </span>
+            )}
+          </td>
+          <td>{from.length > 0 ? from.join(", ") : t("fromUnknown")}</td>
+          <td className="num">{formatNumber(count)}</td>
+          <td>{formatDateTime(new Date(newest))}</td>
+          <td className="eg-acts">
+            {onPattern && (
+              <button
+                type="button"
+                className="btn sm"
+                disabled={busy}
+                aria-label={t("allowPattern", { pattern })}
+                onClick={() => onPattern(pattern, entries[0].port, project)}
+              >
+                {t("allow")}
+              </button>
+            )}
+          </td>
+        </tr>
+        {shown && entries.map((e) => entryRow(e, true))}
+      </Fragment>
+    );
+  };
+
   return (
     <>
       {log.length === 0 ? (
@@ -625,60 +809,9 @@ function Recent({
             </tr>
           </thead>
           <tbody>
-            {log.map((e) => {
-              // An address or a single-label name: no rule can name it.
-              const canAllow =
-                e.ruleable && e.result !== "allowed" && e.result !== "builtin";
-              const canBlock =
-                e.ruleable && e.result !== "blocked" && e.result !== "builtin";
-              return (
-                <tr key={`${e.host}:${e.port}`}>
-                  <td>
-                    <code className="eg-host">{e.host}</code>
-                    {e.description && (
-                      <span className="eg-sub eg-what">{e.description}</span>
-                    )}
-                    <span className="eg-sub">
-                      {t("port", { port: e.port })}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`label-pill ${resultPill[e.result]}`}>
-                      {t(resultText[e.result])}
-                    </span>
-                  </td>
-                  <td>
-                    {e.projectIds.length > 0
-                      ? e.projectIds.map((id) => nameOf(id)).join(", ")
-                      : t("fromUnknown")}
-                  </td>
-                  <td className="num">{formatNumber(e.count)}</td>
-                  <td>{formatDateTime(new Date(e.lastSeen))}</td>
-                  <td className="eg-acts">
-                    {canAllow && (
-                      <button
-                        type="button"
-                        className="btn sm"
-                        disabled={busy}
-                        onClick={() => onRule(e, "allow")}
-                      >
-                        {t("allow")}
-                      </button>
-                    )}
-                    {canBlock && (
-                      <button
-                        type="button"
-                        className="btn sm ghost"
-                        disabled={busy}
-                        onClick={() => onRule(e, "deny")}
-                      >
-                        {t("block")}
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
+            {rows.map((r) =>
+              "entry" in r ? entryRow(r.entry) : groupRow(r.group, r.entries),
+            )}
           </tbody>
         </table>
       )}

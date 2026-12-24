@@ -111,8 +111,14 @@ export const egress = {
     "Every host the sandbox reached or tried, per day, kept 30 days; this list shows the last 7.",
   emptyUnapproved: "No host without a rule in the last 7 days.",
   unapprovedNote:
-    "Hosts without a rule from the last 7 days: let through unlisted, refused or waiting for an answer. Allow or block them here.",
+    "Hosts without a rule from the last 7 days: let through unlisted, refused or waiting for an answer. Allow or block them here. Generated host names of one domain stand as one row; Allow there allows the whole pattern.",
   unapprovedCapped: "Showing {{shown}} of {{total}}.",
+  // One row for the generated names of one domain and port, opened by its toggle.
+  groupHosts_one: "{{n}} host",
+  groupHosts_other: "{{n}} hosts",
+  groupShow: "Show hosts of {{pattern}}",
+  groupHide: "Hide hosts of {{pattern}}",
+  allowPattern: "Allow {{pattern}}",
   resultBuiltin: "built-in",
   resultAllowed: "allowed",
   resultUnlisted: "unlisted",
@@ -132,9 +138,10 @@ export const egress = {
   askDetailSandbox:
     "No session named itself (OpenCode, Docker or flowd). Saved without a project.",
   always: "Always allow",
-  // Offered when an allowed host or another question differs only in a
-  // number in its first label.
+  // Offered for a generated host name at once, or when an allowed host or
+  // another question differs only in a number in its first label.
   alwaysPattern: "Always allow {{pattern}}",
+  onlyHost: "Only this host",
   hour: "Allow for 1 h",
   answerBlock: "Block",
   left: "{{time}} left",
