@@ -1808,7 +1808,11 @@ function MainView({
       down: down || echo !== undefined,
       kind: orchestrator ? "orchestrator" : spec ? "spec" : "standard",
       log: { ended: read, previewing },
-      decided: talks !== undefined || rested,
+      // A spec left on the conversation knows its page at mount, but not yet
+      // whether it has a plan: the header's switch would come in late.
+      decided:
+        (talks !== undefined && (!spec || doc !== undefined || noDoc)) ||
+        rested,
       usage: orchestrator ? usageState : undefined,
       deploys: deploysOn ? deploysState : undefined,
       detail: detailState,
@@ -1819,9 +1823,11 @@ function MainView({
   // A view stands beside the conversation: the switch leads between them.
   const paged = orchestrator || doc !== undefined;
   // The page shown is kept for the next view of the session, once there is a
-  // choice and it is made: a spec session without a plan, or with its log
-  // still being read, talks for want of a page, not on the owner's word. What
-  // was kept outlasts a view left before its plan is read.
+  // choice and it is made: not for a spec session without a plan, or with its
+  // log still being read. A plan that comes while the conversation shows does
+  // not pull the owner back, and a session left that way opens on the
+  // conversation again (owner decision). What was kept outlasts a view left
+  // before its plan is read.
   const settled = paged && talks !== undefined;
   useEffect(() => {
     if (settled) setTalksOf(sessionId, talking);

@@ -2110,7 +2110,7 @@ describe("SessionView", () => {
       screen.getByRole("radio", { name });
     // visit opens the session's view with its log not read yet: feed brings
     // events, read says that was all.
-    const visit = (s: SessionSummary) => {
+    const visit = (s: SessionSummary, onReady?: () => void) => {
       clearSessionStreamCache();
       FakeEventSource.reset();
       const { unmount } = render(
@@ -2118,6 +2118,7 @@ describe("SessionView", () => {
           session={s}
           sandbox={{ state: "warm" }}
           EventSource={FakeEventSource}
+          onReady={onReady}
         />,
       );
       const es = FakeEventSource.forUrl(`/api/sessions/${s.id}/events`)[0];
@@ -2136,6 +2137,11 @@ describe("SessionView", () => {
       v.read(events.length);
       return v;
     };
+    const wait = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    afterEach(() => vi.useRealTimers());
 
     it("shows an orchestrator's conversation again, then its factory", async () => {
       const s = factory("again-factory");
@@ -2212,17 +2218,63 @@ describe("SessionView", () => {
     });
 
     it("opens a spec on its plan after a view left while its log was read", async () => {
+      vi.useFakeTimers();
       const s = specOf("again-reading");
       const first = visit(s);
       first.feed(...older, plan);
-      // Nothing is decided yet: the conversation stands in.
+      // The hold's pause is over, the quiet gap is not: nothing is decided
+      // yet, the conversation stands in.
+      await wait(600);
+      expect(option("Conversation")).toBeChecked();
+      first.unmount();
+
+      visitRead(s, ...older, plan);
+      await wait(0);
+      expect(option("Spec")).toBeChecked();
+    });
+
+    it("opens a spec on the conversation its plan came in on", async () => {
+      const s = specOf("again-live");
+      const first = visitRead(s, ...older);
+      expect(screen.queryByRole("radio", { name: "Spec" })).toBeNull();
+      first.feed(plan);
       expect(
         await screen.findByRole("radio", { name: "Conversation" }),
       ).toBeChecked();
       first.unmount();
 
       visitRead(s, ...older, plan);
-      await waitFor(() => expect(option("Spec")).toBeChecked());
+      await screen.findByRole("radio", { name: "Spec" });
+      expect(option("Conversation")).toBeChecked();
+      expect(screen.getByRole("log")).toBeVisible();
+    });
+
+    it("shows a spec left on its conversation once its plan is known", async () => {
+      vi.useFakeTimers();
+      const s = specOf("again-long");
+      const first = visitRead(s, ...older, plan);
+      await wait(0);
+      fireEvent.click(option("Conversation"));
+      first.unmount();
+
+      // The long log's end holds no plan.
+      const end = older.map((e, i) => ({ ...e, seq: 1997 + i }) as TypedEvent);
+      vi.mocked(api.readSessionLogBefore).mockResolvedValueOnce({
+        events: end,
+      } as unknown as Awaited<ReturnType<typeof api.readSessionLogBefore>>);
+      const onReady = vi.fn();
+      const second = visit({ ...s, lastSeq: 2000 }, onReady);
+      await wait(100);
+      expect(screen.getByText("First")).toBeInTheDocument();
+      expect(screen.queryByRole("radio", { name: "Spec" })).toBeNull();
+      expect(onReady).not.toHaveBeenCalled();
+
+      second.feed(...older, plan, ...end);
+      second.read(2000);
+      await wait(0);
+      expect(onReady).toHaveBeenCalledTimes(1);
+      expect(option("Spec")).toBeInTheDocument();
+      expect(option("Conversation")).toBeChecked();
     });
 
     it("leaves another session on its own page", async () => {
