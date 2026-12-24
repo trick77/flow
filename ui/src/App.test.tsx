@@ -871,6 +871,81 @@ describe("App address", () => {
   });
 });
 
+describe("App: the tab title", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    clearSessionStreamCache();
+    window.localStorage.clear();
+    document.title = "";
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const EN = String.fromCharCode(0x2002);
+  const titled = (label: string) => `${label}${EN}·${EN}Flow`;
+  const tab = (want: string) =>
+    waitFor(() => expect(document.title).toBe(want));
+  const first = () => summary({ title: "First one" });
+  // open renders the app signed in on the first session's address.
+  const open = (sessions: SessionSummary[]) => {
+    window.history.replaceState(null, "", "/session/s-done");
+    serve({ sessions, projects: [project], calls: [] });
+    renderSignedIn();
+  };
+
+  it("names the open session and follows its new title", async () => {
+    open([first()]);
+    await tab(titled("First one"));
+    const [es] = FakeEventSource.forUrl("/api/events");
+    act(() => {
+      es.open();
+      es.emit("app", {
+        kind: "session.updated",
+        session: { ...first(), title: "Renamed & <done>" },
+      });
+    });
+    await tab(titled("Renamed & <done>"));
+  });
+
+  it("follows a click in the sidebar, the count before it", async () => {
+    open([
+      first(),
+      summary({ id: "s2", title: "Second one" }),
+      summary({ id: "s3", title: "Third one", status: "approval" }),
+    ]);
+    await tab(`(1) ${titled("First one")}`);
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).getByRole("button", { name: /Second one/ }),
+    );
+    await tab(`(1) ${titled("Second one")}`);
+  });
+
+  it("names a page", async () => {
+    open([first()]);
+    await tab(titled("First one"));
+    openPage(en.shell.settings);
+    await tab(titled("Settings"));
+  });
+
+  it("shows the placeholder while a session is being named", async () => {
+    open([summary({ title: "fix the thing", titlePending: true })]);
+    await tab(titled("New session"));
+  });
+
+  it("is the app alone without a session", async () => {
+    window.history.replaceState(null, "", "/");
+    serve({ sessions: [], projects: [], calls: [] });
+    render(<App EventSource={FakeEventSource} />);
+    await screen.findByText(en.shell.empty);
+    expect(document.title).toBe("Flow");
+  });
+});
+
 describe("App: a session on the stage", () => {
   const A = summary({ id: "a", title: "Alpha", status: "approval" });
   const B = summary({ id: "b", title: "Beta", unseen: true, lastSeq: 1 });

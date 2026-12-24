@@ -62,11 +62,13 @@ function drawBadge(icon: CanvasImageSource, label: string): string | null {
 
 // useAttentionBadge shows how much wants attention in the tab: the sessions
 // (attentionCount) and the open network questions (asks), one each. The
-// title reads "(3) Flow" and the favicon carries a red dot with the number.
-// At zero, and when unmounted, both are as the page shipped them.
+// title reads "(3) <session or page> · Flow" (no label: "(3) Flow") and the
+// favicon carries a red dot with the number. At zero the title has no number
+// and the favicon is as the page shipped it; unmounted, both are.
 export function useAttentionBadge(
   sessions: readonly SessionSummary[],
   asks = 0,
+  label?: string,
 ): number {
   const { t } = useTranslation("common");
   const waiting = useMemo(() => attentionCount(sessions), [sessions]);
@@ -74,11 +76,12 @@ export function useAttentionBadge(
   const name = t("appName");
 
   useEffect(() => {
-    document.title = count > 0 ? `(${count}) ${name}` : name;
+    const base = label ? t("tabTitle", { label, app: name }) : name;
+    document.title = count > 0 ? `(${count}) ${base}` : base;
     return () => {
       document.title = name;
     };
-  }, [count, name]);
+  }, [count, label, name, t]);
 
   useEffect(() => {
     if (count === 0) return;

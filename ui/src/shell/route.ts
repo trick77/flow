@@ -1,3 +1,5 @@
+import type { startResources } from "../i18n/start";
+
 // View is what the centre column shows: a session, the start of a new one,
 // or one of the pages.
 export type View =
@@ -12,6 +14,27 @@ export type View =
   | "logs"
   | "usage"
   | "system";
+
+type StartTexts = (typeof startResources)["en"];
+type PageTitle = {
+  [N in keyof StartTexts]: { ns: N; key: keyof StartTexts[N] };
+}[keyof StartTexts];
+
+// PAGE_TITLES is each page's name in the tab title; a new View without one
+// does not compile. Only namespaces the app starts with: the title stands
+// before a lazy page's chunk, and its texts, are there.
+export const PAGE_TITLES = {
+  new: { ns: "common", key: "newSession" },
+  projects: { ns: "shell", key: "projects" },
+  settings: { ns: "shell", key: "settings" },
+  network: { ns: "egress", key: "title" },
+  archived: { ns: "sidebar", key: "archived" },
+  schedules: { ns: "schedules", key: "title" },
+  signals: { ns: "signals", key: "title" },
+  logs: { ns: "shell", key: "log" },
+  usage: { ns: "usage", key: "title" },
+  system: { ns: "shell", key: "system" },
+} as const satisfies Record<Exclude<View, "session">, PageTitle>;
 
 // NETWORK_PATH is the network page's address, a page under Settings.
 const NETWORK_PATH = "/settings/network";

@@ -1,10 +1,34 @@
+import i18n from "../i18n";
+import { startResources } from "../i18n/start";
 import {
+  PAGE_TITLES,
   pathForRoute,
   routeFromLocation,
   routeFromPath,
   specFromSearch,
   type Route,
 } from "./route";
+
+describe("PAGE_TITLES", () => {
+  it("names every page, from the texts the app starts with", () => {
+    const names = Object.entries(PAGE_TITLES).map(([view, { ns, key }]) => {
+      expect(Object.keys(startResources.en)).toContain(ns);
+      return [view, i18n.t(key, { ns })];
+    });
+    expect(Object.fromEntries(names)).toEqual({
+      new: "New session",
+      projects: "Projects",
+      settings: "Settings",
+      network: "Network",
+      archived: "Archived sessions",
+      schedules: "Schedules",
+      signals: "Signals",
+      logs: "Log",
+      usage: "Usage",
+      system: "System",
+    });
+  });
+});
 
 describe("route", () => {
   it("round-trips every view", () => {
