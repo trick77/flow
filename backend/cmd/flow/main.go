@@ -55,6 +55,7 @@ import (
 	"github.com/trick77/flow/internal/preview"
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/review"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandbox/incus"
@@ -111,12 +112,9 @@ func main() {
 		}
 		return
 	}
-	// The server's own log: stderr as it was, its last lines in memory, the records from info up in the database once
-	// it is open.
+	// The server's own log: stderr, and the records from info up in the database once it is open.
 	logs := logstore.New(logstore.Options{Keep: 14 * 24 * time.Hour, MaxRows: 50000})
-	// A bad BACKEND_LOG_LEVEL fails boot instead of logging at info.
-	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL",
-		Writer: os.Stderr}); err != nil {
+	if err := setupLog("flow"); err != nil {
 		slog.Error("fatal", logging.Err(err))
 		os.Exit(1)
 	}
@@ -127,15 +125,28 @@ func main() {
 		}
 		os.Exit(1)
 	}
+	slog.Info("stopped")
+}
+
+// setupLog makes slog's default the ECS log of service on stderr. First at the default level: the error of a bad
+// BACKEND_LOG_LEVEL, which fails boot instead of logging at info, is a line of that log too.
+func setupLog(service string) error {
+	o := logging.Options{LevelVar: "BACKEND_LOG_LEVEL", Writer: os.Stderr, Format: logging.ECS, Service: service,
+		Redact: redact.String}
+	if _, err := logging.Setup(o); err != nil {
+		return err
+	}
+	o.Level = os.Getenv("BACKEND_LOG_LEVEL")
+	_, err := logging.Setup(o)
+	return err
 }
 
 // egressGate runs `flow egress-gate` until SIGTERM (egress.RunGate).
 func egressGate() error {
-	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL",
-		Writer: os.Stderr}); err != nil {
+	if err := setupLog("flow-egress-gate"); err != nil {
 		return err
 	}
-	slog.Info("starting the egress gate", "version", version.String())
+	slog.Info("starting", "version", version.String())
 	cfg, err := config.LoadGate(os.Getenv)
 	if err != nil {
 		return err
@@ -143,6 +154,7 @@ func egressGate() error {
 	ctx, stop := run.Context(context.Background())
 	defer stop()
 	egress.RunGate(ctx, cfg.Listen, cfg.Sandbox, []netip.Prefix{cfg.Subnet}, cfg.Dir, slog.Default())
+	slog.Info("stopped")
 	return nil
 }
 
@@ -153,7 +165,7 @@ func (e fatalLogged) Unwrap() error { return e.error }
 
 func serve(logs *logstore.Store) (err error) {
 	// First, so the running build is identifiable even when startup fails later.
-	slog.Info("starting flow", "version", version.String())
+	slog.Info("starting", "version", version.String())
 	cfg, err := config.Load(os.Getenv)
 	if err != nil {
 		return err
@@ -181,7 +193,7 @@ func serve(logs *logstore.Store) (err error) {
 			return err
 		}
 		oidc.SetLog(slog.Default().With("area", "auth"))
-		slog.Info("oidc sign-in", "issuer", cfg.OIDC.Issuer, "public_url", cfg.OIDC.PublicURL)
+		slog.Info("OIDC sign-in", "issuer", cfg.OIDC.Issuer, "public_url", cfg.OIDC.PublicURL)
 		opts.Guard, opts.Areas.Auth = oidc, oidc
 	}
 	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
@@ -320,7 +332,7 @@ func serve(logs *logstore.Store) (err error) {
 	srv.BaseContext = func(net.Listener) context.Context { return base }
 	srv.RegisterOnShutdown(cancel)
 	srv.RegisterOnShutdown(hub.Close)
-	slog.Info("listening", "addr", cfg.Addr)
+	slog.Info("started", "addr", cfg.Addr)
 	// Serve stops on SIGINT/SIGTERM (kit's run.Context) and drains.
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
 }
@@ -375,11 +387,11 @@ func newEgress(ctx context.Context, cfg config.Config, db *sql.DB, publish func(
 	}
 	eg.svc.Hosts = eg.hosts
 	if err := eg.svc.GroupStored(ctx); err != nil {
-		log.Warn("egress: stored rules not grouped, left to the overview's merge", "err", err)
+		log.Warn("stored rules not grouped, left to the overview's merge", logging.Err(err))
 	}
 	eg.svc.Forget = func(ctx context.Context, match func(string, int) bool, at time.Time) {
 		if err := eg.rec.Forget(ctx, match, at); err != nil {
-			log.Warn("egress log: a removed rule's hosts not forgotten yet, again at the next write", "err", err)
+			log.Warn("a removed rule's hosts not forgotten in the egress log yet, again at the next write", logging.Err(err))
 		}
 	}
 	if cfg.Egress.Listen.IsValid() {
@@ -478,7 +490,7 @@ func logHelperOff(log *slog.Logger) {
 
 // logDecisionsOff says at start that the decision model has no key; logged with or without Incus.
 func logDecisionsOff(log *slog.Logger) {
-	log.Info("decision model off: " + decide.KeyEnv + " unset, no session shows \"asks you\"")
+	log.Info("decision model off: its key is unset, no session shows \"asks you\"", "key_env", decide.KeyEnv)
 }
 
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
@@ -615,7 +627,7 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 	}
 	v, err := webpush.DeriveVAPID(cfg.SealKey, subject)
 	if err != nil {
-		log.Error("push notifications off: deriving the VAPID key", "err", err)
+		log.Error("push notifications off: deriving the VAPID key", logging.Err(err))
 		return svc
 	}
 	svc.Sender = webpush.NewSender(v)
@@ -669,7 +681,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	gh.RenewalFailed = func(class string) {
 		if err := meter.RecordCounter(context.WithoutCancel(ctx), metering.Counter{
 			Counter: metering.CounterRenewalFailure, Class: class, At: time.Now()}); err != nil {
-			slog.Warn("metering a GitHub renewal failure", "err", err)
+			slog.Warn("metering a GitHub renewal failure", logging.Err(err))
 		}
 	}
 	svc := sessionService(db, projectStore, manager, hub, obs)
@@ -872,7 +884,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 			// The delete took the rules the project asked first: the proxy decides without them from now on.
 			if e.Kind == apitypes.AppEventKindProjectRemoved {
 				if err := eg.svc.Reload(context.WithoutCancel(ctx)); err != nil {
-					slog.Error("egress rules not read after a project's delete", "err", err)
+					slog.Error("egress rules not read after a project's delete", logging.Err(err))
 				}
 			}
 		}}
@@ -1107,7 +1119,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 			slog.Warn("no sidecar bundle: Claude sessions cannot start in the sandbox (replay sessions can)",
 				"dir", cfg.SidecarDir)
 		default:
-			slog.Info("sidecar bundle packed", "dir", cfg.SidecarDir, "bytes", len(b), "ms", time.Since(t0).Milliseconds())
+			slog.Info("sidecar bundle packed", "dir", cfg.SidecarDir, "size_bytes", len(b), "took", time.Since(t0))
 		}
 		return b, nil
 	})

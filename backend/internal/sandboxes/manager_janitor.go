@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -91,7 +93,7 @@ func (m *Manager) janitorCaches(ctx context.Context) (deferred, reached bool) {
 	if err != nil {
 		if !errors.Is(err, ErrNotWarm) && !errors.Is(err, ErrMayRun) && !errors.Is(err, ErrNotFound) &&
 			ctx.Err() == nil {
-			m.janitorLog().Warn("janitor: sandbox not reached", "run", run, "sandbox", InstanceName, "err", err)
+			m.janitorLog().Warn("sandbox not reached", "run_id", run, "sandbox", InstanceName, logging.Err(err))
 		}
 		return false, false
 	}
@@ -159,7 +161,7 @@ func (m *Manager) JanitorPass(ctx context.Context) (cachesDeferred, reached bool
 	if err != nil {
 		if !errors.Is(err, ErrNotWarm) && !errors.Is(err, ErrMayRun) && !errors.Is(err, ErrNotFound) &&
 			ctx.Err() == nil {
-			m.janitorLog().Warn("janitor: sandbox not reached", "run", run, "sandbox", InstanceName, "err", err)
+			m.janitorLog().Warn("sandbox not reached", "run_id", run, "sandbox", InstanceName, logging.Err(err))
 		}
 		return false, false
 	}
@@ -217,14 +219,14 @@ func (m *Manager) janitorLocked(ctx context.Context, api flowdproto.API, warm bo
 // after a bring-up.
 func (m *Manager) logJanitor(ctx context.Context, run, instance string, r flowdproto.JanitorReport,
 	took time.Duration, err error) {
-	attrs := []any{"run", run, "sandbox", instance,
+	attrs := []any{"run_id", run, "sandbox", instance,
 		"releases_removed", len(r.ReleasesRemoved), "freed_bytes", r.FreedBytes, "docker", r.Docker, "opencode_dropped", r.OpenCodeDropped,
 		"caches_emptied", r.CachesEmptied, "caches_deferred", r.CachesDeferred,
-		"duration_ms", took.Milliseconds()}
+		"took", took}
 	level := slog.LevelInfo
 	if err != nil {
 		level = slog.LevelWarn
-		attrs = append(attrs, "err", err)
+		attrs = append(attrs, logging.Err(err))
 	}
 	m.janitorLog().Log(ctx, level, "janitor", attrs...)
 }
@@ -235,7 +237,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 	states, err := m.Runtime.List(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			m.janitorLog().Warn("janitor: listing instances", "err", err)
+			m.janitorLog().Warn("listing instances", logging.Err(err))
 		}
 		return
 	}
@@ -244,7 +246,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 	case errors.Is(err, ErrNotFound):
 	case err != nil:
 		if ctx.Err() == nil {
-			m.janitorLog().Warn("janitor: reading the sandbox", "err", err)
+			m.janitorLog().Warn("reading the sandbox", logging.Err(err))
 		}
 		return
 	default:
@@ -252,7 +254,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 	}
 	for _, st := range states {
 		if !known[st.Name] {
-			m.janitorLog().Warn("janitor: orphan instance", "instance", st.Name, "status", st.Status,
+			m.janitorLog().Warn("orphan instance", "instance", st.Name, "state", st.Status,
 				"hint", "no sandbox row: not Flow's or left over; remove it by hand if it is")
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"context"
 	"slices"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/mcpservers"
 )
@@ -32,7 +34,7 @@ func (s *Service) mcpServers(ctx context.Context, se Session) []flowdproto.MCPSe
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Warn("reading the project's MCP servers; the session starts without them", "session", se.ID,
-				"err", err)
+				logging.Err(err))
 		}
 		list = nil
 	}
@@ -49,7 +51,7 @@ func (s *Service) mcpServers(ctx context.Context, se Session) []flowdproto.MCPSe
 			case err != nil:
 				if ctx.Err() == nil {
 					s.Log.Warn("reading the signal's MCP server; the session starts without it", "session", se.ID,
-						"err", err)
+						logging.Err(err))
 				}
 			case ok && sv.Name != mcpservers.ReservedName && !slices.ContainsFunc(out,
 				func(r flowdproto.MCPServerRef) bool { return r.Name == sv.Name }):

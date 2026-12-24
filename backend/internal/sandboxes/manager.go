@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/config"
 	"github.com/trick77/flow/internal/credentials"
@@ -241,7 +243,7 @@ func unitLimits(l config.SessionLimits) flowdproto.Limits {
 func (m *Manager) deriveSession(sandboxMemory int64) {
 	l, err := m.Session.ForSandbox(sandboxMemory)
 	if err != nil {
-		m.Log.Error("session memory bound refused, sessions run without one", "err", err)
+		m.Log.Error("session memory bound refused, sessions run without one", logging.Err(err))
 		l.MemoryBytes = 0
 	}
 	got := unitLimits(l)
@@ -250,7 +252,7 @@ func (m *Manager) deriveSession(sandboxMemory int64) {
 	m.session, m.derived = got, true
 	m.sessionMu.Unlock()
 	if changed && err == nil {
-		m.Log.Info("session memory bound", "sandbox_mib", sandboxMemory>>20, "session_mib", l.MemoryBytes>>20)
+		m.Log.Info("session memory bound", "sandbox_bytes", sandboxMemory, "session_bytes", l.MemoryBytes)
 	}
 }
 
@@ -537,7 +539,7 @@ func (m *Manager) setState(ctx context.Context, sb *Sandbox, state string) {
 	}
 	sb.State, sb.ErrorCode = state, ""
 	if err := m.Store.SetState(ctx, sb.ID, state, ""); err != nil {
-		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
+		m.Log.Error("sandbox state", "sandbox", sb.Instance, logging.Err(err))
 	}
 	m.changed()
 }
@@ -555,7 +557,7 @@ func (m *Manager) settle(ctx context.Context, sb *Sandbox, state, errCode string
 	}
 	sb.State, sb.ErrorCode = state, errCode
 	if err := m.Store.SetState(ctx, sb.ID, state, errCode); err != nil {
-		m.Log.Error("sandbox state", "sandbox", sb.Instance, "err", err)
+		m.Log.Error("sandbox state", "sandbox", sb.Instance, logging.Err(err))
 	}
 	// Stopped or failed: the instance's work ends, every owner's step with it. Warm: the bring-up's own owner ended
 	// before its outcome; a project's sync running under its own lock keeps its step.
@@ -795,7 +797,7 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		return nil, err
 	}
 	if err != nil {
-		m.Log.Error("sandbox setup", "sandbox", sb.Instance, "err", err)
+		m.Log.Error("sandbox setup", "sandbox", sb.Instance, logging.Err(err))
 		// A reconnect that failed leaves a running, warm sandbox warm, whether it was allowed to start or not: the
 		// next call tries again (a fetch that failed, flowd briefly away). Failed is recorded only when the sandbox
 		// was not warm before, or this call had to create, start or move its instance (or found it needs moving).
@@ -863,7 +865,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 		if err != nil {
 			return cachedAPI{}, fmt.Errorf("create: %w", err)
 		}
-		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ms", time.Since(t0).Milliseconds())
+		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "took", time.Since(t0))
 		m.setImageStale(false) // made from the image the alias names now
 		created = true
 		// The run's instance stands even when this bring-up fails past here: the row remembers it (only while a run
@@ -930,7 +932,7 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 				"processes", st.Processes)
 		}
 		if err := m.Runtime.SetLiveLimits(ctx, sb.Instance, live); err != nil {
-			m.Log.Warn("setting sandbox live limits", "sandbox", sb.Instance, "err", err)
+			m.Log.Warn("setting sandbox live limits", "sandbox", sb.Instance, logging.Err(err))
 		}
 	}
 	started := false
@@ -990,7 +992,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 			return nil, fmt.Errorf("deliver flowd: release %s delivered, %q answers", rel, hello.Release)
 		}
 		m.Log.Info("flowd delivered", "sandbox", sb.Instance, "release", rel, "version", hello.Version,
-			"ms", time.Since(t2).Milliseconds())
+			"took", time.Since(t2))
 	}
 	// After any delivery's restart: a restarted flowd holds no set.
 	steps.set(apitypes.SandboxStepEnv, "")
@@ -1002,7 +1004,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	// need the session limits. Unreadable now, the next bring-up reads it again; the sandbox's own limit holds.
 	if !m.sessionDerived() {
 		if mem, err := m.SandboxMemory(ctx); err != nil {
-			m.Log.Warn("session memory bound unknown until the next bring-up", "sandbox", sb.Instance, "err", err)
+			m.Log.Warn("session memory bound unknown until the next bring-up", "sandbox", sb.Instance, logging.Err(err))
 		} else {
 			m.deriveSession(mem)
 		}
@@ -1023,7 +1025,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		case errors.Is(err, flowdproto.ErrUnavailable):
 			return nil, err // flowd went away: the sandbox's trouble
 		default:
-			m.Log.Warn("project setup", "sandbox", sb.Instance, "project", p.ID, "err", err)
+			m.Log.Warn("project setup", "sandbox", sb.Instance, "project", p.ID, logging.Err(err))
 		}
 	}
 	now := time.Now()
@@ -1047,7 +1049,7 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 	steps.end() // the warm event carries no step
 	m.settled()
 	m.Log.Info("sandbox warm", "sandbox", sb.Instance, "address", st.IPv4, "flowd", hello.Version,
-		"ms", time.Since(t0).Milliseconds())
+		"took", time.Since(t0))
 	return api, nil
 }
 
@@ -1068,7 +1070,7 @@ func (m *Manager) start(ctx context.Context, st sandbox.State, nic sandbox.NIC) 
 	if err := m.Runtime.Start(ctx, st.Name); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
-	m.Log.Info("sandbox started", "sandbox", st.Name, "address", nic.Address.Addr(), "ms", time.Since(t1).Milliseconds())
+	m.Log.Info("sandbox started", "sandbox", st.Name, "address", nic.Address.Addr(), "took", time.Since(t1))
 	return nil
 }
 
@@ -1230,7 +1232,7 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 	}
 	refs, err := m.projectRefs(ctx)
 	if err != nil {
-		m.Log.Warn("environment push without the project list", "err", err)
+		m.Log.Warn("environment push without the project list", logging.Err(err))
 	} else {
 		e.Projects = refs
 	}
@@ -1278,7 +1280,7 @@ func (m *Manager) PushProjects(ctx context.Context) {
 	defer m.pushMu.Unlock()
 	refs, err := m.projectRefs(ctx)
 	if err != nil {
-		m.Log.Warn("project list push", "err", err)
+		m.Log.Warn("project list push", logging.Err(err))
 		return
 	}
 	if m.pushedProjects != nil && slices.EqualFunc(m.pushedProjects, refs, sameProjectRef) {
@@ -1311,7 +1313,7 @@ func (m *Manager) pushWarm(ctx context.Context) (done bool) {
 	case errors.Is(err, ErrNotFound), errors.Is(err, ErrNotWarm), errors.Is(err, ErrMayRun):
 		// not warm: its next bring-up pushes
 	default:
-		m.Log.Warn("environment push", "sandbox", InstanceName, "err", err)
+		m.Log.Warn("environment push", "sandbox", InstanceName, logging.Err(err))
 		return false
 	}
 	return true
@@ -1524,7 +1526,7 @@ func (m *Manager) dropInstance(ctx context.Context) error {
 		// The old instance stands: its auto-update run is cut off here at once, so no warm on it can report an
 		// update.
 		if cerr := m.Store.ClearAutoUpdateRun(context.WithoutCancel(ctx), sb.ID); cerr != nil {
-			m.Log.Warn("auto-update run not cleared", "sandbox", sb.Instance, "err", cerr)
+			m.Log.Warn("auto-update run not cleared", "sandbox", sb.Instance, logging.Err(cerr))
 		}
 		// ctx may be what ran out: the failure is recorded all the same.
 		m.settle(context.WithoutCancel(ctx), &sb, StateFailed, string(apitypes.ErrorCodeSandboxUnavailable))
@@ -1547,7 +1549,7 @@ func (m *Manager) refreshImage(ctx context.Context, instance string, log *slog.L
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			log.Warn("sandbox base image not compared", "sandbox", instance, "image", m.Image, "err", err)
+			log.Warn("sandbox base image not compared", "sandbox", instance, "image", m.Image, logging.Err(err))
 		}
 		return false, false
 	}
@@ -1586,7 +1588,7 @@ func (m *Manager) Setup() {
 		defer o.end()
 		// No bound of its own: it would only cut the wait for the lock, whose holders are bounded each.
 		if _, err := m.Ensure(m.base()); err != nil {
-			m.Log.Error("sandbox setup", "err", err)
+			m.Log.Error("sandbox setup", logging.Err(err))
 		}
 	}()
 }
@@ -1605,11 +1607,11 @@ func (m *Manager) SetupProject(projectID string) {
 		defer o.end()
 		ctx := m.base()
 		if _, err := m.Ensure(ctx); err != nil {
-			m.Log.Error("sandbox setup", "project", projectID, "err", err)
+			m.Log.Error("sandbox setup", "project", projectID, logging.Err(err))
 			return
 		}
 		if err := m.setupProject(ctx, projectID); err != nil {
-			m.Log.Error("project setup", "project", projectID, "err", err)
+			m.Log.Error("project setup", "project", projectID, logging.Err(err))
 		}
 	}()
 }
@@ -1649,12 +1651,12 @@ func (m *Manager) markSetup() {
 	case errors.Is(err, ErrNotFound):
 		sb = Sandbox{ID: store.NewID(), Instance: InstanceName, State: StateSetup}
 		if err := m.Store.Put(ctx, sb); err != nil {
-			m.Log.Warn("sandbox row", "err", err)
+			m.Log.Warn("sandbox row", logging.Err(err))
 			return
 		}
 		m.changed()
 	case err != nil:
-		m.Log.Warn("sandbox row", "err", err)
+		m.Log.Warn("sandbox row", logging.Err(err))
 	case sb.State == StateStopped || sb.State == StateFailed || sb.State == StateNone:
 		m.setState(ctx, &sb, StateSetup)
 	}

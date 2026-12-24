@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
@@ -44,7 +46,7 @@ func (r *run) steer(m event.MessageSend) {
 	}
 	id := promptID(m.MessageID)
 	if _, err := r.a.cfg.Client.Steer(r.ctx, r.sid, id, m.Text); err != nil {
-		r.a.cfg.Log.Warn("opencode steered message not posted", "message", m.MessageID, "err", err)
+		r.a.cfg.Log.Warn("opencode steered message not posted", "message", m.MessageID, logging.Err(err))
 		if refused(err) {
 			r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: m.MessageID}))
 			return
@@ -83,7 +85,7 @@ func (r *run) release(h *heldSteer) {
 // that fails leaves it held as it was; the next take-back (a stop, a remove, the wait) tries again.
 func (r *run) cancelSteer(ctx context.Context, h *heldSteer) {
 	if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, h.inbox); err != nil {
-		r.a.cfg.Log.Warn("opencode steered message not taken back", "message", h.message, "err", err)
+		r.a.cfg.Log.Warn("opencode steered message not taken back", "message", h.message, logging.Err(err))
 		return
 	}
 	h.cancelAsked = true
@@ -102,7 +104,7 @@ func (r *run) cancelSteers() {
 func (r *run) removeSteer(c event.Command) {
 	var p event.MessageRemove
 	if err := json.Unmarshal(c.Data, &p); err != nil {
-		r.a.cfg.Log.Warn("opencode message.remove unreadable", "err", err)
+		r.a.cfg.Log.Warn("opencode message.remove unreadable", logging.Err(err))
 		return
 	}
 	if h := r.heldBy(promptID(p.MessageID)); h != nil {
@@ -263,7 +265,7 @@ func (r *run) sweepInbox(ctx context.Context) {
 	}
 	items, err := r.a.cfg.Client.Inbox(ctx, r.sid)
 	if err != nil && !IsNotFound(err) {
-		r.a.cfg.Log.Warn("opencode inbox not read at a life's start", "err", err)
+		r.a.cfg.Log.Warn("opencode inbox not read at a life's start", logging.Err(err))
 		return
 	}
 	r.inboxSwept = true
@@ -272,7 +274,7 @@ func (r *run) sweepInbox(ctx context.Context) {
 			continue
 		}
 		if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, it.ID); err != nil {
-			r.a.cfg.Log.Warn("opencode steered message of an earlier life not taken back", "inbox", it.ID, "err", err)
+			r.a.cfg.Log.Warn("opencode steered message of an earlier life not taken back", "inbox", it.ID, logging.Err(err))
 		}
 	}
 }
@@ -287,7 +289,7 @@ func (r *run) dropSteers() {
 	defer cancel()
 	for _, h := range r.steers {
 		if err := r.a.cfg.Client.CancelPrompt(ctx, r.sid, h.inbox); err != nil {
-			r.a.cfg.Log.Warn("opencode steered message not taken back while stopping", "message", h.message, "err", err)
+			r.a.cfg.Log.Warn("opencode steered message not taken back while stopping", "message", h.message, logging.Err(err))
 		}
 	}
 	r.steers = nil
@@ -373,7 +375,7 @@ func (r *run) verifySteer(ctx context.Context, h *heldSteer, takeBack bool) {
 		return
 	}
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read for a steered message", "message", h.message, logging.Err(err))
 		return
 	}
 	if found {
@@ -389,7 +391,7 @@ func (r *run) verifySteer(ctx context.Context, h *heldSteer, takeBack bool) {
 	}
 	items, err := r.a.cfg.Client.Inbox(ctx, r.sid)
 	if err != nil && !IsNotFound(err) {
-		r.a.cfg.Log.Warn("opencode inbox not read for a steered message", "message", h.message, "err", err)
+		r.a.cfg.Log.Warn("opencode inbox not read for a steered message", "message", h.message, logging.Err(err))
 		return
 	}
 	if slices.ContainsFunc(items, func(it InboxItem) bool { return it.ID == h.inbox }) {

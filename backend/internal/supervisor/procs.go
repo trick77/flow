@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -78,7 +80,7 @@ func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string
 			errs = append(errs, err)
 		}
 	}
-	s.o.Log.Info("archive: ending the session's processes", "unit", unit, "dir", sessionDirs[0], "pids", pids)
+	s.areaLog("archive").Info("ending the session's processes", "unit", unit, "dir", sessionDirs[0], "pids", pids)
 	deadline := time.Now().Add(s.procs.grace)
 	for {
 		left, err := s.sessionProcs(cg, dirs, main)
@@ -103,7 +105,7 @@ func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string
 			errs = append(errs, err)
 		}
 	}
-	s.o.Log.Warn("archive: killed the session's processes that ignored SIGTERM", "unit", unit, "dir", sessionDirs[0],
+	s.areaLog("archive").Warn("killed the session's processes that ignored SIGTERM", "unit", unit, "dir", sessionDirs[0],
 		"pids", pids)
 	return errors.Join(errs...)
 }
@@ -168,7 +170,7 @@ func (s *Supervisor) cgroupPids(cg string) ([]int, error) {
 			return nil
 		}
 		if p != cg && (errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EINVAL)) {
-			s.o.Log.Debug("cgroup.procs not readable: skipped", "cgroup", p, "err", err)
+			s.o.Log.Debug("cgroup.procs not readable: skipped", "cgroup", p, logging.Err(err))
 			return nil
 		}
 		if err != nil {

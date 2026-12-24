@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -171,14 +173,14 @@ func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duratio
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		if !sandboxwait.NotRunning(err) && ctx.Err() == nil {
-			s.Log.Debug("reports: reaching the sandbox", "err", err)
+			s.partLog("reports").Debug("reaching the sandbox", logging.Err(err))
 		}
 		return 0
 	}
 	list, err := s.Store.Unreported(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reports: reading the sessions due", "err", err)
+			s.partLog("reports").Warn("reading the sessions due", logging.Err(err))
 		}
 		return 0
 	}
@@ -304,7 +306,7 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	list, err := s.Store.StuckReviews(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reading the review sessions waiting for the owner", "err", err)
+			s.Log.Warn("reading the review sessions waiting for the owner", logging.Err(err))
 		}
 		return
 	}
@@ -319,7 +321,7 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 			return
 		}
 		if err != nil {
-			s.Log.Warn("ending a review session waiting for the owner", "session", se.ID, "err", err)
+			s.Log.Warn("ending a review session waiting for the owner", "session", se.ID, logging.Err(err))
 		}
 		// Queued took reading the whole log: not again at the next tick.
 		if queued || err != nil {
@@ -360,7 +362,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		return true
 	case err != nil:
 		if ctx.Err() == nil {
-			s.Log.Warn("reports: reading the parent", "session", child.ID, "parent", *child.ParentID, "err", err)
+			s.partLog("reports").Warn("reading the parent", "session", child.ID, "parent", *child.ParentID, logging.Err(err))
 		}
 		return true
 	}
@@ -379,7 +381,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		return true
 	default:
 		if ctx.Err() == nil {
-			s.Log.Warn("reports: sending", "session", child.ID, "parent", parent.ID, "err", err)
+			s.partLog("reports").Warn("sending", "session", child.ID, "parent", parent.ID, logging.Err(err))
 		}
 		return false
 	}
@@ -390,7 +392,7 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 	if _, _, err := s.CommandIfRunning(sendCtx, child.ID, fmt.Sprintf("sent-%s-%d", child.ID, child.StatusSeq),
 		event.CmdReportSent, event.ReportSent{ParentSession: parent.ID, Outcome: outcome}); err != nil &&
 		ctx.Err() == nil {
-		s.Log.Warn("reports: telling the session it reported", "session", child.ID, "err", err)
+		s.partLog("reports").Warn("telling the session it reported", "session", child.ID, logging.Err(err))
 	}
 	return true
 }
@@ -446,7 +448,7 @@ func (s *Service) turnPlan(ctx context.Context, api flowdproto.API, child Sessio
 	})
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reports: reading the plan from the log", "session", child.ID, "err", err)
+			s.partLog("reports").Warn("reading the plan from the log", "session", child.ID, logging.Err(err))
 		}
 		return ""
 	}
@@ -457,7 +459,7 @@ func (s *Service) turnPlan(ctx context.Context, api flowdproto.API, child Sessio
 func (s *Service) markReported(ctx context.Context, child Session) bool {
 	if err := s.Store.MarkReported(ctx, child.ID, child.StatusSeq); err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("reports: marking a session reported", "session", child.ID, "err", err)
+			s.partLog("reports").Warn("marking a session reported", "session", child.ID, logging.Err(err))
 		}
 		return false
 	}

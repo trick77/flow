@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -47,7 +49,7 @@ func (s *Supervisor) DropPreviewLog(_ context.Context, sessionID string) error {
 func (s *Supervisor) dropPreviewLog(sessionID string) {
 	defer s.lock(previewLogLock(sessionID))()
 	if err := s.removePreviewLog(sessionID); err != nil {
-		s.o.Log.Warn("session preview log not removed", "session", sessionID, "err", err)
+		s.o.Log.Warn("session preview log not removed", "session", sessionID, logging.Err(err))
 	}
 }
 

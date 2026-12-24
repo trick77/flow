@@ -94,7 +94,7 @@ func TestFollow_logsWhatTheSessionDoes(t *testing.T) {
 		{`msg="session command"`, "session=" + id, "kind=message.send", "cmd=m1"},
 		{`msg="turn started"`, "session=" + id},
 		{`msg="tool started"`, "tool=Bash", "kind=bash"},
-		{`msg="tool finished"`, "tool=Bash", "status=ok", "durationMs=61000"},
+		{`msg="tool finished"`, "tool=Bash", "outcome=ok", "took=1m1s"},
 		{`msg="turn ended"`, "session=" + id, "outcome="},
 	} {
 		if !has(want...) {
@@ -138,7 +138,7 @@ func TestLogEvent_toolsAndCacheTokens(t *testing.T) {
 	}
 	s.logEvent(se, ev(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted,
 		Usage: &event.Usage{InputTokens: 1, OutputTokens: 2, CacheReadTokens: 30, CacheWriteTokens: 40}}), tools)
-	if !strings.Contains(buf.String(), "cacheReadTokens=30 cacheWriteTokens=40") {
+	if !strings.Contains(buf.String(), "cache_read_tokens=30 cache_write_tokens=40") {
 		t.Errorf("no cache tokens on turn ended:\n%s", buf)
 	}
 }

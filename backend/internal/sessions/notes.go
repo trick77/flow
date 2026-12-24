@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -257,7 +259,7 @@ func (s *Service) turnText(ctx context.Context, api flowdproto.API, id string, n
 	})
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Debug("follow: reading the open turn's text from the log", "session", id, "err", err)
+			s.partLog("follow").Debug("reading the open turn's text from the log", "session", id, logging.Err(err))
 		}
 		return "", false
 	}
@@ -338,8 +340,8 @@ func (s *Service) heldDueLocked(ctx context.Context, id string, ns *noteState) (
 	se, err := s.Store.Get(ctx, id)
 	if err != nil {
 		if ns.fails++; ns.fails >= maxHeldFails {
-			s.Log.Warn("follow: a held note dropped, the session could not be read", "session", id, "note", what,
-				"err", err)
+			s.partLog("follow").Warn("a held note dropped, the session could not be read", "session", id, "note", what,
+				logging.Err(err))
 			ns.clearHeldLocked()
 		}
 		return "", NoteDetail{}

@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
@@ -530,7 +532,7 @@ func (r *run) command(c event.Command) {
 		if r.p == nil {
 			p, err := r.a.spawn()
 			if err != nil {
-				r.a.cfg.Log.Error("sidecar did not start", "err", err)
+				r.a.cfg.Log.Error("sidecar did not start", logging.Err(err))
 				r.endTurn(event.TurnOutcomeError, adapterkit.CodeStart)
 				return
 			}
@@ -733,7 +735,7 @@ func (r *run) ended() {
 		r.shells.restore(s.shell)
 	}
 	r.sentShellLost()
-	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turnOpen", r.turn)
+	r.a.cfg.Log.Warn("sidecar ended", "exit", p.exitText(), "turn_open", r.turn)
 	// The background tasks went with the process. A sidecar that ended its query cleanly reported them itself, and
 	// those ends passed above; the rest get theirs here. Before the turn's end, so they land inside a turn still
 	// open, as the sidecar's own do.
@@ -848,7 +850,7 @@ func (a *Adapter) spawn() (*proc, error) {
 	_ = errW.Close()
 	stdin := inW
 	a.cfg.Log.Info("sidecar started", "pid", cmd.Process.Pid, "resume", st.Resume, "record", a.cfg.RecordPath != "",
-		"forkOf", spec.ForkOf, "role", startRole(spec, a.cfg.Session), "cacheCold", st.CacheCold)
+		"fork_of", spec.ForkOf, "role", startRole(spec, a.cfg.Session), "cache_cold", st.CacheCold)
 	p := &proc{cmd: cmd, stdin: stdin, stdout: outR, stderr: errR, startID: id, session: a.cfg.Session.ID, drafts: make(chan event.EventDraft, 64),
 		exited: make(chan struct{}), quit: make(chan struct{}), inWake: make(chan struct{}, 1),
 		stderrDone: make(chan struct{}), tailWait: a.cfg.StderrTailWait, log: a.cfg.Log}
@@ -936,7 +938,7 @@ func (p *proc) writeLoop() {
 		p.mu.Unlock()
 		for _, line := range q {
 			if _, err := p.stdin.Write(line); err != nil {
-				p.log.Warn("sidecar stdin broken", "err", err)
+				p.log.Warn("sidecar stdin broken", logging.Err(err))
 				p.kill()
 				return
 			}
@@ -966,7 +968,7 @@ func (p *proc) readLoop() {
 		}
 		d, why := parseDraft(line)
 		if why != "" {
-			p.log.Warn("sidecar draft refused", "reason", why, "kind", short(string(d.Kind)), "bytes", len(line))
+			p.log.Warn("sidecar draft refused", "reason", why, "kind", short(string(d.Kind)), "size_bytes", len(line))
 			if d = p.refused(d); d.Kind == "" {
 				return
 			}
@@ -976,10 +978,10 @@ func (p *proc) readLoop() {
 		case <-p.quit:
 		}
 	}, func(n int) {
-		p.log.Warn("sidecar draft refused", "reason", "too_long", "bytes", n)
+		p.log.Warn("sidecar draft refused", "reason", "too_long", "size_bytes", n)
 	})
 	if err != nil && !errors.Is(err, os.ErrClosed) {
-		p.log.Warn("sidecar stdout", "err", err)
+		p.log.Warn("sidecar stdout broken", logging.Err(err))
 	}
 	_ = p.stdout.Close()
 }

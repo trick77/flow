@@ -10,6 +10,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 )
@@ -318,7 +320,7 @@ func (s *Service) askGitHub(ctx context.Context, q pullAsk, before pullRead) pul
 	}
 	now := s.now()
 	if err != nil {
-		s.Log.Debug("asking GitHub", "repo", q.pull.Repo, "number", q.pull.Number, "run", q.run, "err", err)
+		s.Log.Debug("asking GitHub", "repo", q.pull.Repo, "number", q.pull.Number, "workflow_run", q.run, logging.Err(err))
 		before.next = now.Add(pullRetry)
 		if before.failing.IsZero() {
 			before.failing = now
@@ -414,7 +416,7 @@ func (s *Service) RunPulls(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if err := s.readPulls(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Warn("reading the open pull requests", "err", err)
+			s.Log.Warn("reading the open pull requests", logging.Err(err))
 		}
 		select {
 		case <-ctx.Done():

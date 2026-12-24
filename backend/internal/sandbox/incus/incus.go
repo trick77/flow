@@ -28,6 +28,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/sandbox"
 )
 
@@ -361,7 +363,7 @@ func (c *Client) cpuLimit(ctx context.Context, cpus int) (set string, known bool
 	if e := c.cpuSetLocked(); e != nil {
 		return e.set, e.known
 	}
-	log := slog.Default()
+	log := slog.Default().With("area", "sandboxes")
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", false
@@ -371,15 +373,15 @@ func (c *Client) cpuLimit(ctx context.Context, cpus int) (set string, known bool
 			e.until = c.now().Add(cpuRetry)
 		}
 		c.cpuSet = e
-		log.Warn("incus: host threads unknown, CPU limits left as they are and new sandboxes run without a CPU reserve",
-			"err", err, "retry", !forbidden)
+		log.Warn("Incus host threads unknown, CPU limits left as they are and new sandboxes run without a CPU reserve",
+			logging.Err(err), "retry", !forbidden)
 		return "", false
 	}
 	if len(ids) > c.reserved {
 		set = cpuSetString(ids[c.reserved:])
 	} else {
-		log.Warn(fmt.Sprintf("incus: reserve %d of %d threads leaves none: sandboxes run without a CPU reserve",
-			c.reserved, len(ids)))
+		log.Warn("the CPU reserve leaves no threads, sandboxes run without one",
+			"reserved", c.reserved, "threads", len(ids))
 	}
 	c.cpuSet = &cpuSetEntry{set: set, known: true}
 	return set, true
@@ -542,7 +544,7 @@ func (c *Client) SetLiveLimits(ctx context.Context, name string, l sandbox.LiveL
 	if known {
 		config["limits.cpu"] = v
 	} else {
-		slog.Default().Debug("incus: host threads unknown, CPU limit left as it is", "instance", name)
+		slog.Default().Debug("Incus host threads unknown, CPU limit left as it is", "area", "sandboxes", "instance", name)
 	}
 	if l.SetProcesses {
 		config["limits.processes"] = ""

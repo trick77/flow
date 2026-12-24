@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // ProbeHost is the host of flowd's probe, GET http://<ProbeHost>/ through the proxy: answered 204 by the proxy itself,
@@ -121,7 +123,7 @@ func (p *Proxy) Run(ctx context.Context, addr string) {
 			p.setStatus(true, nil)
 			p.Log.Info("egress proxy listening", "addr", addr, "sandbox", p.Sandbox)
 			if err = p.Serve(ctx, l); err != nil {
-				p.Log.Error("egress proxy stopped", "addr", addr, "err", err)
+				p.Log.Error("egress proxy stopped", "addr", addr, logging.Err(err))
 			}
 			if ctx.Err() != nil {
 				// Flow itself stops: every deploy ends here, and no outage may be logged or alarmed for it.
@@ -132,7 +134,7 @@ func (p *Proxy) Run(ctx context.Context, addr string) {
 			p.setStatus(false, err)
 			if err.Error() != lastErr {
 				lastErr = err.Error()
-				p.Log.Error("egress proxy not listening, retrying every 5 s", "addr", addr, "err", err)
+				p.Log.Error("egress proxy not listening, retrying every 5 s", "addr", addr, logging.Err(err))
 			}
 		}
 		select {
@@ -182,7 +184,8 @@ func (f sourceFilter) Accept() (net.Conn, error) {
 		if fromAddr(c.RemoteAddr().String()) == f.allow {
 			return c, nil
 		}
-		f.log.Warn("egress proxy: connection from a foreign address refused", "from", c.RemoteAddr().String())
+		f.log.Warn("egress proxy refused a connection from a foreign address",
+			"ip", fromAddr(c.RemoteAddr().String()))
 		_ = c.Close()
 	}
 }
@@ -205,7 +208,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// flowd's probe: the proxy is reachable from the sandbox, and has someone to decide.
 		if p.Ready != nil {
 			if err := p.Ready(r.Context()); err != nil {
-				p.Log.Warn("egress: the sandbox's probe refused, Flow does not answer", "err", err)
+				p.Log.Warn("the sandbox's egress probe refused, Flow does not answer", logging.Err(err))
 				refuse(w, ErrFlowAway)
 				return
 			}

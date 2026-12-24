@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/profile"
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/webpush"
@@ -191,7 +193,7 @@ func (s *Service) Notify(note Note) {
 		return
 	}
 	if len(s.queue) >= maxQueue {
-		s.log().Warn("push: too many notes waiting, the oldest dropped", "kind", s.queue[0].Kind, "tag", s.queue[0].Tag)
+		s.log().Warn("too many notes waiting, the oldest dropped", "kind", s.queue[0].Kind, "tag", s.queue[0].Tag)
 		s.queue = s.queue[1:]
 	}
 	s.queue = append(s.queue, note)
@@ -315,7 +317,7 @@ func (s *Service) forgetKeptLocked(tag string) {
 func (s *Service) notify(ctx context.Context, note Note) {
 	p, err := s.Profile(ctx)
 	if err != nil {
-		s.log().Warn("push: reading the profile", "err", err)
+		s.log().Warn("reading the profile", logging.Err(err))
 		return
 	}
 	if !wanted(p, note.Kind) {
@@ -330,7 +332,7 @@ func (s *Service) notify(ctx context.Context, note Note) {
 	s.mu.Unlock()
 	subs, err := s.Store.List(ctx)
 	if err != nil {
-		s.log().Warn("push: listing the subscriptions", "err", err)
+		s.log().Warn("listing the subscriptions", logging.Err(err))
 		return
 	}
 	s.deliver(ctx, subs, note)
@@ -432,13 +434,13 @@ func (s *Service) send(ctx context.Context, sub Subscription, msg webpush.Messag
 	switch {
 	case err == nil:
 		if err := s.Store.MarkSent(ctx, sub.Endpoint, s.now()); err != nil {
-			s.log().Warn("push: recording a delivery", "err", err)
+			s.log().Warn("recording a delivery", logging.Err(err))
 		}
 	case errors.Is(err, webpush.ErrGone):
 		s.forget(ctx, sub)
 	default:
 		// webpush's errors name the push service's host, never the endpoint's path; nothing is added that does.
-		s.log().Warn("push delivery", "err", err)
+		s.log().Warn("push delivery", logging.Err(err))
 	}
 	return err
 }
@@ -446,7 +448,7 @@ func (s *Service) send(ctx context.Context, sub Subscription, msg webpush.Messag
 // forget deletes a subscription that is of no use any more, unless the browser renewed it meanwhile.
 func (s *Service) forget(ctx context.Context, sub Subscription) {
 	if err := s.Store.DeleteStale(ctx, sub); err != nil {
-		s.log().Warn("push: forgetting a subscription", "err", err)
+		s.log().Warn("forgetting a subscription", logging.Err(err))
 	}
 }
 

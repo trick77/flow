@@ -409,9 +409,9 @@ func TestStartLog_forksAndRoles(t *testing.T) {
 		want string
 	}{
 		{"orchestrator fork", opts{role: claude.RoleOrchestrator, fromSpec: true, forkOf: "spec1"},
-			"forkOf=spec1 role=orchestrator cacheCold=false"},
-		{"standard fork", opts{fromSpec: true, forkOf: "spec1"}, "forkOf=spec1 role=spec cacheCold=false"},
-		{"plain session", opts{}, `forkOf="" role=standard cacheCold=false`},
+			"fork_of=spec1 role=orchestrator cache_cold=false"},
+		{"standard fork", opts{fromSpec: true, forkOf: "spec1"}, "fork_of=spec1 role=spec cache_cold=false"},
+		{"plain session", opts{}, `fork_of="" role=standard cache_cold=false`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

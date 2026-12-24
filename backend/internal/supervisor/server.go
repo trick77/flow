@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/httpx"
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/secret"
 
 	"github.com/trick77/flow/internal/event"
@@ -250,7 +251,7 @@ func (s *Supervisor) warnRefusedLog(id string, err error) {
 	}
 	s.notices[key] = now
 	s.mu.Unlock()
-	s.o.Log.Warn("event log refused", "session", id, "err", err)
+	s.o.Log.Warn("event log refused", "session", id, logging.Err(err))
 }
 
 func send(sw *ssewire.Writer, e event.Event) error {
@@ -397,7 +398,7 @@ func reply(w http.ResponseWriter, v any, err error) {
 	switch {
 	case errors.Is(err, flowdproto.ErrCleanupIncomplete):
 		// First: it wraps the step's own error, which may match a case below.
-		slog.Warn("flowd request", "err", err)
+		slog.Warn("flowd request", logging.Err(err))
 		writeErr(w, http.StatusInternalServerError, flowdproto.CodeCleanupIncomplete, err.Error())
 	case errors.As(err, &ce) && ce.code == flowdproto.CodeProviderUnavailable:
 		// The request is fine; the sandbox's state refuses it, as one of a broken main checkout is.
@@ -413,7 +414,7 @@ func reply(w http.ResponseWriter, v any, err error) {
 	case errors.Is(err, errHostDown):
 		writeErr(w, http.StatusConflict, flowdproto.CodeBusy, err.Error())
 	default:
-		slog.Error("flowd request", "err", err)
+		slog.Error("flowd request", logging.Err(err))
 		writeErr(w, http.StatusInternalServerError, flowdproto.CodeInternal, err.Error())
 	}
 }
@@ -429,7 +430,7 @@ func Run(ctx context.Context, log *slog.Logger, version string) error {
 }
 
 func run(ctx context.Context, log *slog.Logger, version, configPath string, o *Options) error {
-	log.InfoContext(ctx, "flowd started", "version", version)
+	log.InfoContext(ctx, "starting", "version", version)
 	b, err := os.ReadFile(filepath.Clean(configPath))
 	if err != nil {
 		return err
@@ -468,10 +469,10 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 		defer s.o.Egress.Close()
 	}
 	if err := s.writeGitConfig(ctx); err != nil {
-		log.ErrorContext(ctx, "writing git's system config", "path", layout.SystemGitConfig, "err", err)
+		log.ErrorContext(ctx, "writing git's system config", "path", layout.SystemGitConfig, logging.Err(err))
 	}
 	if err := s.serveCredentials(ctx); err != nil {
-		log.ErrorContext(ctx, "serving git's credential helper", "path", layout.FlowdSocket, "err", err)
+		log.ErrorContext(ctx, "serving git's credential helper", "path", layout.FlowdSocket, logging.Err(err))
 	}
 	s.Reattach(ctx)
 	s.ReattachTerminals(ctx)
@@ -486,10 +487,10 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 		defer cancel()
 		_ = srv.Shutdown(sctx)
 	}()
-	log.InfoContext(ctx, "flowd listening", "addr", l.Addr().String())
+	log.InfoContext(ctx, "started", "addr", l.Addr().String())
 	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	log.InfoContext(context.WithoutCancel(ctx), "flowd stopping", "cause", context.Cause(ctx).Error())
+	log.InfoContext(context.WithoutCancel(ctx), "stopped", "cause", context.Cause(ctx).Error())
 	return nil
 }

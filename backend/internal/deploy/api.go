@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
 )
@@ -145,7 +147,7 @@ func (a *API) StartDeploy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.Service.log().Info("deploy started by the owner", "server", sv.Name, "project", in.Project, "service", in.Service,
-		"version", in.Version, "run", run.ID)
+		"version", in.Version, "run_id", run.ID)
 	httpapi.WriteJSON(w, http.StatusAccepted, runView(run))
 }
 
@@ -179,7 +181,7 @@ func (a *API) fail(w http.ResponseWriter, server string, err error) {
 	case errors.Is(err, ErrTokenUnreadable):
 		code = apitypes.ErrorCodeInternal
 	default:
-		a.Service.log().Warn("deploy: asking a deploy server", "server", server, "err", err)
+		a.Service.log().Warn("asking a deploy server", "server", server, logging.Err(err))
 	}
 	httpapi.WriteError(w, apitypes.Fail(code, detail))
 }

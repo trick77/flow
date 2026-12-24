@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/flow/internal/host"
 	"github.com/trick77/flow/internal/land"
 	"github.com/trick77/flow/internal/mcp"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/supervisor"
 	"github.com/trick77/flow/internal/terminals/term"
 )
@@ -46,7 +47,13 @@ func main() {
 }
 
 func start() error {
-	if _, err := logging.Setup(logging.Options{Level: os.Getenv("BACKEND_LOG_LEVEL"), LevelVar: "BACKEND_LOG_LEVEL"}); err != nil {
+	// First at the default level: the error of a bad BACKEND_LOG_LEVEL is a line of this log too.
+	o := logging.Options{LevelVar: "BACKEND_LOG_LEVEL", Format: logging.ECS, Service: "flowd", Redact: redact.String}
+	if _, err := logging.Setup(o); err != nil {
+		return err
+	}
+	o.Level = os.Getenv("BACKEND_LOG_LEVEL")
+	if _, err := logging.Setup(o); err != nil {
 		return err
 	}
 	ctx, stop := run.Context(context.Background())

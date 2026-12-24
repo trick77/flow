@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -241,21 +243,21 @@ func (s *Service) sendRevision(ctx context.Context, id string) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		s.Log.Warn("revision: copying its files into the build session's scratch directory", "session", id,
-			"build", build.ID, "err", err)
+		s.partLog("revision").Warn("copying its files into the build session's scratch directory", "session", id,
+			"build", build.ID, logging.Err(err))
 		spec.FilesNotCopied = true
 	}
 	msg := revisionMessageID(id, *se.SpecApprovedAt)
 	if _, err := s.Command(ctx, build.ID, msg, event.CmdMessageSend, event.MessageSend{MessageID: msg,
 		Origin: event.MessageOriginUser, Spec: spec}); err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("revision: sending the approved plan to the build session", "session", id, "build", build.ID,
-				"err", err)
+			s.partLog("revision").Warn("sending the approved plan to the build session", "session", id, "build", build.ID,
+				logging.Err(err))
 		}
 		return false
 	}
 	if err := s.Store.RevisionSent(ctx, id, s.now()); err != nil {
-		s.Log.Warn("revision: stamping it sent", "session", id, "err", err)
+		s.partLog("revision").Warn("stamping it sent", "session", id, logging.Err(err))
 		return false
 	}
 	s.Log.Info("revision sent to its build session", "session", id, "build", build.ID)
@@ -270,7 +272,7 @@ func (s *Service) deliverRevisions(ctx context.Context) {
 	list, err := s.Store.RevisionsDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("revisions to send", "err", err)
+			s.Log.Warn("revisions to send", logging.Err(err))
 		}
 		return
 	}

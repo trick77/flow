@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
@@ -192,7 +194,7 @@ func (r *recapRunner) run(ctx context.Context) {
 	for {
 		if n, err := r.pass(ctx); err != nil {
 			if ctx.Err() == nil {
-				r.log.Warn("recap sessions", "err", err)
+				r.log.Warn("recap sessions", logging.Err(err))
 			}
 		} else if n > 0 {
 			r.log.Debug("recapped sessions", "entries", n)
@@ -325,7 +327,7 @@ func (r *recapRunner) recapFailed(id string, seq int64, kind recapFailKind, why 
 	}
 	r.fails[id] = f
 	r.mu.Unlock()
-	attrs := []any{"session", id, "kind", kind.String(), "failures", n, "err", why}
+	attrs := []any{"session", id, "kind", kind.String(), "failures", n, logging.Err(why)}
 	if !f.until.IsZero() {
 		r.log.Warn("session recap paused", append(attrs, "until", f.until)...)
 		return
@@ -382,11 +384,11 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 	if se.ArchivedAt != nil {
 		switch {
 		case errors.Is(err, flowdproto.ErrNotFound):
-			r.log.Warn("session recap: log not found, final pass closed", "session", se.ID, "err", err)
+			r.log.With("part", "recap").Warn("log not found, final pass closed", "session", se.ID, logging.Err(err))
 			r.recapClose(ctx, api, se.ID)
 			return 0
 		case errors.Is(err, errRecapNoTurn) && end:
-			r.log.Debug("session recap: nothing to recap, final pass closed", "session", se.ID,
+			r.log.With("part", "recap").Debug("nothing to recap, final pass closed", "session", se.ID,
 				"from", se.RecapSeq+1)
 			r.recapClose(ctx, api, se.ID)
 			return 0
@@ -394,8 +396,8 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 			// The stream ended before the log's end, failed or ran out of time: no fault of the input, read again,
 			// until the reads went through every pause.
 			if fails.reads+1 >= recapCloseAfterReads {
-				r.log.Warn("session recap: log unreadable through every pause, final pass closed", "session", se.ID,
-					"cursor", se.RecapSeq, "err", err)
+				r.log.With("part", "recap").Warn("log unreadable through every pause, final pass closed", "session", se.ID,
+					"cursor", se.RecapSeq, logging.Err(err))
 				r.recapClose(ctx, api, se.ID)
 				return 0
 			}
@@ -415,8 +417,8 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 	} else if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
 		// Nothing up to turn_end_seq can ever be read (no turn.ended there, or flowd knows no such session or log);
 		// without the move the session would be read every pass.
-		r.log.Warn("session recap: nothing readable in the log, cursor moved", "session", se.ID,
-			"from", se.RecapSeq+1, "to", se.TurnEndSeq, "err", err)
+		r.log.With("part", "recap").Warn("nothing readable in the log, cursor moved", "session", se.ID,
+			"from", se.RecapSeq+1, "to", se.TurnEndSeq, logging.Err(err))
 		if _, err := r.store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, se.TurnEndSeq, "", "",
 			r.now()); err != nil {
 			r.recapStoreFailed(ctx, se.ID, err)
@@ -491,7 +493,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 				break
 			}
 			if skip {
-				r.log.Warn("session recap: stage skipped after failing through every pause", "session", se.ID,
+				r.log.With("part", "recap").Warn("stage skipped after failing through every pause", "session", se.ID,
 					"from", after+1, "to", c.to)
 				r.recapSucceeded(se.ID)
 				skip = false
@@ -564,7 +566,7 @@ func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id str
 // failure.
 func (r *recapRunner) recapStoreFailed(ctx context.Context, id string, err error) {
 	if err != nil && ctx.Err() == nil {
-		r.log.Warn("storing a session recap", "session", id, "err", err)
+		r.log.Warn("storing a session recap", "session", id, logging.Err(err))
 	}
 }
 

@@ -45,7 +45,7 @@ func (s *Supervisor) writeSessionEnv(rel string, sp flowdproto.SessionSpec, sess
 	case value != "":
 		vars = append(vars, [2]string{name, value})
 	case name != "":
-		s.o.Log.Warn("no credential for the session's Claude mode", "session", sp.ID, "claudeAuth", sp.ClaudeAuth)
+		s.o.Log.Warn("no credential for the session's Claude mode", "session", sp.ID, "claude_auth", sp.ClaudeAuth)
 	}
 	// The host's adapter talks to the sandbox's opencode serve, which answers only with this password; flowd makes it
 	// when no sync wrote it yet, so a host started before opencode serve ever ran gets one too. A replay session plays

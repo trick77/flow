@@ -15,6 +15,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -54,12 +56,12 @@ func (s *Supervisor) pruneDockerObjects(ctx context.Context) dockerPruned {
 	hc := dockerClient(sock, dockerListWait)
 	cs, err := listContainers(ctx, hc, true)
 	if err != nil {
-		s.o.Log.Warn("janitor: listing docker containers", "err", err)
+		s.areaLog("janitor").Warn("listing docker containers", logging.Err(err))
 		return dockerPruned{}
 	}
 	live, err := s.liveSessionDirs()
 	if err != nil {
-		s.o.Log.Warn("janitor: session directories unreadable, docker left alone", "err", err)
+		s.areaLog("janitor").Warn("session directories unreadable, docker left alone", logging.Err(err))
 		return dockerPruned{}
 	}
 	now := janitorNow()
@@ -77,7 +79,7 @@ func (s *Supervisor) pruneDockerObjects(ctx context.Context) dockerPruned {
 	}
 	if dirty || !next.equal(st) {
 		if err := s.writeDockerState(next); err != nil {
-			s.o.Log.Warn("janitor: writing docker state", "err", err)
+			s.areaLog("janitor").Warn("writing docker state", logging.Err(err))
 		}
 	}
 	return p
@@ -100,7 +102,7 @@ func (s *Supervisor) pruneContainers(ctx context.Context, hc *http.Client, cs []
 		if !s.composeDirGone(c) {
 			ended, err := containerEnded(ctx, hc, c.ID)
 			if err != nil {
-				s.o.Log.Warn("janitor: inspecting docker container", "container", c.ID, "err", err)
+				s.areaLog("janitor").Warn("inspecting docker container", "container", c.ID, logging.Err(err))
 				continue
 			}
 			if now.Sub(ended) <= dockerStale {
@@ -110,14 +112,14 @@ func (s *Supervisor) pruneContainers(ctx context.Context, hc *http.Client, cs []
 		}
 		err := deleteContainer(ctx, del, c.ID, false, true)
 		if errors.Is(err, errContainerConflict) {
-			s.o.Log.Debug("janitor: docker container in use, skipped", "container", c.ID)
+			s.areaLog("janitor").Debug("docker container in use, skipped", "container", c.ID)
 			continue
 		}
 		if err != nil {
-			s.o.Log.Warn("janitor: removing docker container", "container", c.ID, "err", err)
+			s.areaLog("janitor").Warn("removing docker container", "container", c.ID, logging.Err(err))
 			continue
 		}
-		s.o.Log.Info("janitor: docker container removed", "container", c.ID, "state", c.State, "why", why)
+		s.areaLog("janitor").Info("docker container removed", "container", c.ID, "state", c.State, "why", why)
 		removed[c.ID] = true
 	}
 	return removed
@@ -240,7 +242,7 @@ func (s *Supervisor) pruneVolumes(ctx context.Context, hc *http.Client, cs []con
 	prev map[string]volumeEntry, now time.Time, n *int) (map[string]volumeEntry, bool) {
 	vols, err := listVolumes(ctx, hc)
 	if err != nil {
-		s.o.Log.Warn("janitor: listing docker volumes", "err", err)
+		s.areaLog("janitor").Warn("listing docker volumes", logging.Err(err))
 		return nil, false
 	}
 	refs := map[string]string{} // volume name → session directory of a referencing container, "" for none
@@ -295,15 +297,15 @@ func (s *Supervisor) pruneVolumes(ctx context.Context, hc *http.Client, cs []con
 		status, err := deleteVolume(ctx, del, v.Name)
 		switch {
 		case err != nil:
-			s.o.Log.Warn("janitor: removing docker volume", "volume", v.Name, "err", err)
+			s.areaLog("janitor").Warn("removing docker volume", "volume", v.Name, logging.Err(err))
 			next[v.Name] = e
 		case status/100 == 2:
-			s.o.Log.Info("janitor: docker volume removed", "volume", v.Name)
+			s.areaLog("janitor").Info("docker volume removed", "volume", v.Name)
 			*n++
 		case status == http.StatusNotFound, status == http.StatusConflict:
 			// Gone already, or in use after all: either way not unused since the entry.
 		default:
-			s.o.Log.Warn("janitor: removing docker volume", "volume", v.Name, "status", status)
+			s.areaLog("janitor").Warn("removing docker volume", "volume", v.Name, "status", status)
 			next[v.Name] = e
 		}
 	}
@@ -335,14 +337,14 @@ func (s *Supervisor) readDockerState() (st dockerState, dirty bool) {
 		return dockerState{}, false
 	}
 	if err != nil {
-		s.o.Log.Warn("janitor: docker state unreadable, starting empty", "err", err)
+		s.areaLog("janitor").Warn("docker state unreadable, starting empty", logging.Err(err))
 		return dockerState{}, true
 	}
 	defer func() { _ = f.Close() }()
 	dec := json.NewDecoder(io.LimitReader(f, volumesMax))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&st); err != nil {
-		s.o.Log.Warn("janitor: docker state malformed, starting empty", "err", err)
+		s.areaLog("janitor").Warn("docker state malformed, starting empty", logging.Err(err))
 		return dockerState{}, true
 	}
 	return st, false
@@ -384,7 +386,7 @@ func (s *Supervisor) volumeInUse(mountpoint string, cutoff time.Time) bool {
 	r, err := openRootNoFollow(s.p("/"), mp)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("janitor: docker volume mountpoint not opened, kept", "mountpoint", mp, "err", err)
+			s.areaLog("janitor").Warn("docker volume mountpoint not opened, kept", "mountpoint", mp, logging.Err(err))
 		}
 		return true
 	}
@@ -452,7 +454,7 @@ func (s *Supervisor) pruneNetworks(ctx context.Context, hc *http.Client, cs []co
 	prev map[string]networkEntry, now time.Time, n *int) (map[string]networkEntry, bool) {
 	var nets []dockerNetwork
 	if err := dockerGet(ctx, hc, "/networks", volumesMax, &nets); err != nil {
-		s.o.Log.Warn("janitor: listing docker networks", "err", err)
+		s.areaLog("janitor").Warn("listing docker networks", logging.Err(err))
 		return nil, false
 	}
 	attached := map[string]bool{}
@@ -483,7 +485,7 @@ func (s *Supervisor) pruneNetworks(ctx context.Context, hc *http.Client, cs []co
 		}
 		var detail dockerNetwork
 		if err := dockerGet(ctx, hc, "/networks/"+url.PathEscape(nw.ID), runningContainersMax, &detail); err != nil {
-			s.o.Log.Warn("janitor: inspecting docker network", "network", nw.Name, "err", err)
+			s.areaLog("janitor").Warn("inspecting docker network", "network", nw.Name, logging.Err(err))
 			next[nw.ID] = e
 			continue
 		}
@@ -493,15 +495,15 @@ func (s *Supervisor) pruneNetworks(ctx context.Context, hc *http.Client, cs []co
 		status, err := dockerDelete(ctx, del, "/networks/"+url.PathEscape(nw.ID))
 		switch {
 		case err != nil:
-			s.o.Log.Warn("janitor: removing docker network", "network", nw.Name, "err", err)
+			s.areaLog("janitor").Warn("removing docker network", "network", nw.Name, logging.Err(err))
 			next[nw.ID] = e
 		case status/100 == 2:
-			s.o.Log.Info("janitor: docker network removed", "network", nw.Name)
+			s.areaLog("janitor").Info("docker network removed", "network", nw.Name)
 			*n++
 		case status == http.StatusNotFound, status == http.StatusForbidden, status == http.StatusConflict:
 			// Gone already, or Docker's own or in use after all: starts over.
 		default:
-			s.o.Log.Warn("janitor: removing docker network", "network", nw.Name, "status", status)
+			s.areaLog("janitor").Warn("removing docker network", "network", nw.Name, "status", status)
 			next[nw.ID] = e
 		}
 	}

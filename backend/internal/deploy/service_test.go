@@ -254,7 +254,7 @@ func TestOverview_logsTheCause(t *testing.T) {
 		t.Fatal(err)
 	}
 	line := buf.String()
-	for _, want := range []string{"server=wrong", "code=" + ErrorNotAgent, "error=", ErrNotAgent.Error()} {
+	for _, want := range []string{"server=wrong", "code=" + ErrorNotAgent, "err=", ErrNotAgent.Error()} {
 		if !strings.Contains(line, want) {
 			t.Errorf("log %q lacks %q", line, want)
 		}

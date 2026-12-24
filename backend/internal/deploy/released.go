@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/versions"
 )
 
@@ -149,7 +151,7 @@ func (s *Service) latestOf(ctx context.Context, repo string) releaseAnswer {
 	defer cancel()
 	tag, at, err := s.Releases.LatestRelease(rctx, repo)
 	if err != nil {
-		s.log().Warn("deploy: reading a repository's latest release", "repo", repo, "err", err)
+		s.log().Warn("reading a repository's latest release", "repo", repo, logging.Err(err))
 		tag, at = "", time.Time{}
 	}
 	now := time.Now()

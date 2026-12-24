@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -92,7 +94,7 @@ func (s *Service) specBusy(ctx context.Context, se Session) bool {
 	}
 	queued, err := hasQueued(ctx, api, se.ID)
 	if err != nil && ctx.Err() == nil {
-		s.Log.Warn("spec session: reading its queue", "session", se.ID, "err", err)
+		s.Log.Warn("reading a spec session's queue", "session", se.ID, logging.Err(err))
 	}
 	return queued || err != nil
 }
@@ -132,7 +134,7 @@ func (s *Service) stopFrozen(ctx context.Context, id string) {
 		return
 	}
 	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-		s.Log.Warn("stopping a built spec session's host", "session", id, "err", err)
+		s.Log.Warn("stopping a built spec session's host", "session", id, logging.Err(err))
 		return
 	}
 	s.hostStopped(ctx, api, id)
@@ -158,7 +160,7 @@ func (s *Service) unsettleUnbuilt(ctx context.Context, id string) {
 		err = s.Store.Update(ctx, id, Patch{Settled: &settled})
 	}
 	if err != nil && !errors.Is(err, ErrNotFound) {
-		s.Log.Warn("bringing back a spec whose build failed to start", "session", id, "err", err)
+		s.Log.Warn("bringing back a spec whose build failed to start", "session", id, logging.Err(err))
 	}
 }
 
@@ -178,13 +180,13 @@ func (s *Service) setAside(ctx context.Context, id string) (busy bool) {
 	switch {
 	case err == nil:
 		if err := s.MarkAllSeen(ctx, id); err != nil {
-			s.Log.Warn("marking a spec session set aside seen", "session", id, "err", err)
+			s.Log.Warn("marking a spec session set aside seen", "session", id, logging.Err(err))
 		}
 	case errors.As(err, &ae) && (ae.Code == apitypes.ErrorCodeNotFound || ae.Code == apitypes.ErrorCodeSessionArchived):
 	case errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeConflict && ae.Field == "settled":
 		return true
 	default:
-		s.Log.Warn("setting a built or sent spec session aside", "session", id, "err", err)
+		s.Log.Warn("setting a built or sent spec session aside", "session", id, logging.Err(err))
 	}
 	return false
 }
@@ -232,7 +234,7 @@ func (s *Service) withSpec(ctx context.Context, api flowdproto.API, id string, c
 	}
 	spec := &event.MessageSpec{}
 	if from == nil {
-		s.Log.Warn("from spec: the spec session is deleted, the first message goes without its plan", "session", id)
+		s.partLog("from_spec").Warn("the spec session is deleted, the first message goes without its plan", "session", id)
 		err = errNoSpec
 	} else {
 		spec, err = s.approvedSpec(ctx, api, *from)
@@ -262,7 +264,7 @@ func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID s
 	none := &event.MessageSpec{SessionID: specID}
 	spec, err := s.Store.Get(ctx, specID)
 	if errors.Is(err, ErrNotFound) {
-		s.Log.Warn("from spec: the spec session is deleted, the first message goes without its plan", "spec", specID)
+		s.partLog("from_spec").Warn("the spec session is deleted, the first message goes without its plan", "spec", specID)
 		return none, errNoSpec
 	}
 	if err != nil {
@@ -270,7 +272,7 @@ func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID s
 	}
 	none.Title = spec.Title
 	if spec.LogDropped {
-		s.Log.Warn("from spec: the spec session's log is gone, the first message goes without its plan", "spec", specID)
+		s.partLog("from_spec").Warn("the spec session's log is gone, the first message goes without its plan", "spec", specID)
 		return none, errNoSpec
 	}
 	type proposal struct {
@@ -305,25 +307,25 @@ func (s *Service) approvedSpec(ctx context.Context, api flowdproto.API, specID s
 	})
 	if errors.Is(err, flowdproto.ErrNotFound) {
 		// flowd knows no such session: its log went with the sandbox's.
-		s.Log.Warn("from spec: the spec session's log is not in the sandbox, the first message goes without its plan",
+		s.partLog("from_spec").Warn("the spec session's log is not in the sandbox, the first message goes without its plan",
 			"spec", specID)
 		return none, errNoSpec
 	}
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("from spec: reading the spec session's log", "spec", specID, "err", err)
+			s.partLog("from_spec").Warn("reading the spec session's log", "spec", specID, logging.Err(err))
 		}
 		return nil, err
 	}
 	if approved == nil || approved.plan == "" {
-		s.Log.Warn("from spec: no approved plan in the spec session's log, the first message goes without it",
+		s.partLog("from_spec").Warn("no approved plan in the spec session's log, the first message goes without it",
 			"spec", specID)
 		return none, errNoSpec
 	}
 	// The owner's text fits a log line alone (ValidMessage); together with a plan that does too, the message still
 	// does (event.MaxText is a quarter of a line).
 	if !event.TextFits(approved.plan) {
-		s.Log.Warn("from spec: the approved plan is too long to send along", "spec", specID)
+		s.partLog("from_spec").Warn("the approved plan is too long to send along", "spec", specID)
 		return none, errNoSpec
 	}
 	return &event.MessageSpec{SessionID: specID, Title: spec.Title, Version: approved.version, Plan: approved.plan}, nil

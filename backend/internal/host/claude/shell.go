@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
@@ -191,7 +193,7 @@ func (r *run) shell(c event.Command) {
 		f := event.ToolFinished{ToolID: id, DurationMs: r.a.cfg.Now().Sub(began).Milliseconds()}
 		switch {
 		case err != nil:
-			r.a.cfg.Log.Error("shell run did not start", "cmd", c.ID, "err", err)
+			r.a.cfg.Log.Error("shell run did not start", "cmd", c.ID, logging.Err(err))
 			f.Status, f.Output = event.ToolStatusError, err.Error()
 			res = shellResult{stderr: err.Error(), code: -1}
 		case res.killed:

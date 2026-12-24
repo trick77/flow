@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/toolkit/llmwire"
 
 	"github.com/trick77/flow/internal/helper"
@@ -180,7 +181,7 @@ func (c *Client) Ask(ctx context.Context, task, sessionID, projectID string, q Q
 		mctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), meterTimeout)
 		defer cancel()
 		if merr := c.Meter.RecordHelperCall(mctx, row); merr != nil {
-			c.logger().Warn("decide: metering the call", "task", task, "err", merr)
+			c.logger().Warn("metering the decision call", "task", task, logging.Err(merr))
 		}
 	}
 	return a, err

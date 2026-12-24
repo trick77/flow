@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -58,7 +60,7 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 			unlock()
 			switch {
 			case err != nil:
-				s.o.Log.Warn("session branch not renamed", "session", id, "repo", w.Repo, "branch", r.From, "err", err)
+				s.o.Log.Warn("session branch not renamed", "session", id, "repo", w.Repo, "branch", r.From, logging.Err(err))
 			case to != "":
 				if w.RenamedFrom == "" {
 					w.RenamedFrom = w.Branch
@@ -73,7 +75,7 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 				if running {
 					if err := s.announceWorktree(ctx, id, w); err != nil {
 						// The next start announces it (EnsureSession compares the logged branch).
-						s.o.Log.Warn("renamed branch not logged", "session", id, "repo", w.Repo, "err", err)
+						s.o.Log.Warn("renamed branch not logged", "session", id, "repo", w.Repo, logging.Err(err))
 					}
 				}
 			}

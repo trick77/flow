@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/store"
 )
@@ -143,7 +145,7 @@ func (s *Service) Verify(ctx context.Context, plaintext string) (Token, error) {
 	if t.LastUsedAt == nil || now.Sub(*t.LastUsedAt) >= touchEvery {
 		if err := s.Store.Touch(ctx, t.ID, now); err != nil {
 			// The request is admitted anyway: a missed timestamp costs nothing.
-			s.log().Warn("api token: recording its use", "id", t.ID, "err", err)
+			s.log().Warn("recording an api token's use failed", "id", t.ID, logging.Err(err))
 		} else {
 			at := now.UTC().Truncate(time.Millisecond)
 			t.LastUsedAt = &at

@@ -539,7 +539,7 @@ func runLogged(ctx context.Context, a jobArgs, log *slog.Logger, first string, r
 	if err := writeResult(a.result, r); err != nil {
 		return err
 	}
-	log.Info("job ended", "job", a.id, "exit", code, "timedOut", timedOut, "lines", w.lines)
+	log.Info("job ended", "job", a.id, "exit_code", code, "timed_out", timedOut, "lines", w.lines)
 	return nil
 }
 

@@ -7,6 +7,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/turnfacts"
 )
@@ -128,10 +130,10 @@ func (h *Host) snapshots(turn string, wts []event.WorktreeAdded) func(context.Co
 				// Off from the next turn on; the fact is the host's, not the turn's, so it holds also while this
 				// turn is already gone.
 				h.factsOff[wt.Repo] = true
-				h.cfg.Log.Warn("turn facts off, the snapshot ran into the timeout", "repo", wt.Repo, "err", err)
+				h.cfg.Log.Warn("turn facts off, the snapshot ran into the timeout", "repo", wt.Repo, logging.Err(err))
 			default:
 				// The repo says where it happened; no file paths, and git's own message is the detail.
-				h.cfg.Log.Warn("turn snapshot", "repo", wt.Repo, "err", err)
+				h.cfg.Log.Warn("turn snapshot", "repo", wt.Repo, logging.Err(err))
 			}
 		}
 		switch {
@@ -206,7 +208,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 				// Gate runs are not the turn's change: read with or without a start snapshot.
 				runs, err := h.cfg.Facts.CheckRuns(endCtx, wt.Path, wt.Repo)
 				if err != nil {
-					h.cfg.Log.Warn("check runs", "repo", wt.Repo, "err", err)
+					h.cfg.Log.Warn("check runs", "repo", wt.Repo, logging.Err(err))
 				}
 				got[i].runs = runs
 				start, ok := snaps[wt.Repo]
@@ -219,7 +221,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 				f, c, end, err := h.cfg.Facts.Facts(endCtx, wt.Path, wt.Repo, start, base)
 				if err != nil {
 					// What the failed part left out is missing; a partial result still says what it found.
-					h.cfg.Log.Warn("turn facts", "repo", wt.Repo, "err", err)
+					h.cfg.Log.Warn("turn facts", "repo", wt.Repo, logging.Err(err))
 				}
 				got[i].files, got[i].commits, got[i].end = f, c, end
 			}()
@@ -233,7 +235,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 	defer func() {
 		if len(written) > 0 {
 			if err := h.cfg.Facts.RemoveCheckRuns(written); err != nil {
-				h.cfg.Log.Warn("check runs: remove", "err", err)
+				h.cfg.Log.Warn("check runs: remove", logging.Err(err))
 			}
 		}
 	}()
@@ -257,7 +259,7 @@ func (h *Host) withFacts(ctx context.Context, d event.EventDraft) {
 				// (a full disk) stays for the next turn's end.
 				if run.Event.Repo != "" {
 					if err := h.tryAppend(event.KindCheckRan, "", h.turn, run.Event); err != nil {
-						h.cfg.Log.Error("append", "kind", event.KindCheckRan, "err", err)
+						h.cfg.Log.Error("append", "kind", event.KindCheckRan, logging.Err(err))
 						continue
 					}
 				}

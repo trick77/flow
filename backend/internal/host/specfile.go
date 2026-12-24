@@ -4,6 +4,8 @@ import (
 	"os"
 	"path"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -40,7 +42,7 @@ func (h *Host) writeSpec() {
 		return
 	}
 	if err := writeSpecFile(path.Join(dir, claude.SpecFile), h.specPlan); err != nil {
-		h.cfg.Log.Warn("the approved spec's file not written", "err", err)
+		h.cfg.Log.Warn("the approved spec's file not written", logging.Err(err))
 	}
 }
 

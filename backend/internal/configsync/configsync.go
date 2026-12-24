@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
@@ -245,7 +247,7 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	if current {
 		werr := s.Profile.SetConfigSync(rctx, res)
 		if werr != nil {
-			s.log().Error("config sync not recorded", "job", spec.ID, "err", werr)
+			s.log().Error("config sync not recorded", "job", spec.ID, logging.Err(werr))
 		}
 		// Only a recorded outcome marks: SyncStale answers from the profile row, which must not still read syncing.
 		if werr == nil && res.State != stateFailed && r.gen == s.gen.Load() {
@@ -265,11 +267,11 @@ func (s *Service) run(ctx context.Context, r *run, api flowdproto.API, spec flow
 	}
 	s.mu.Unlock()
 	attrs := []any{"job", spec.ID, "repo", spec.Repo, "state", res.State, "commit", res.Commit, "files", res.Files,
-		"ms", time.Since(t0).Milliseconds()}
+		"took", time.Since(t0)}
 	switch {
 	case rerr != nil:
 		s.publish()
-		s.log().Error("config sync outcome not recorded: profile unreadable", append(attrs, "err", rerr)...)
+		s.log().Error("config sync outcome not recorded: profile unreadable", append(attrs, logging.Err(rerr))...)
 	case !current:
 		s.log().Info("config sync outcome dropped: the repository changed meanwhile", attrs...)
 	case res.State == stateFailed:
@@ -297,7 +299,7 @@ func (s *Service) startFollow(ctx context.Context, f *run) {
 		err = s.launch(context.WithoutCancel(ctx), f, api, p)
 	}
 	if err != nil {
-		s.log().Error("config sync follow-up not started", "err", err)
+		s.log().Error("config sync follow-up not started", logging.Err(err))
 		// The row reads syncing (the run before did not record its outcome): failed, as Recover would at a restart.
 		f.result = s.fail(ctx, f.start)
 		s.publish()
@@ -311,7 +313,7 @@ func (s *Service) fail(ctx context.Context, start profile.ConfigSync) profile.Co
 	res := start
 	res.State, res.ErrorCode = stateFailed, string(apitypes.ErrorCodeInternal)
 	if err := s.Profile.SetConfigSync(ctx, res); err != nil {
-		s.log().Error("config sync failure not recorded", "err", err)
+		s.log().Error("config sync failure not recorded", logging.Err(err))
 	}
 	return res
 }
@@ -322,7 +324,7 @@ func (s *Service) fail(ctx context.Context, start profile.ConfigSync) profile.Co
 func (s *Service) job(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec, prev profile.ConfigSync) profile.ConfigSync {
 	failed := func(code apitypes.ErrorCode, err error) profile.ConfigSync {
 		if err != nil {
-			s.log().Warn("config sync failed", "job", spec.ID, "err", err)
+			s.log().Warn("config sync failed", "job", spec.ID, logging.Err(err))
 		}
 		return profile.ConfigSync{State: stateFailed, Commit: prev.Commit, Files: prev.Files, ErrorCode: string(code)}
 	}

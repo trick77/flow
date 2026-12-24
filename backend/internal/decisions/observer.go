@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/decide"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/metering"
@@ -108,9 +110,9 @@ func (o *Observer) init() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if n, err := o.Store.Interrupt(ctx, o.now()); err != nil {
-			o.logger().Warn("decisions: closing an earlier run's pending questions", "err", err)
+			o.logger().Warn("closing an earlier run's pending questions", logging.Err(err))
 		} else if n > 0 {
-			o.logger().Info("decisions: an earlier run's pending questions closed", "count", n)
+			o.logger().Info("an earlier run's pending questions closed", "count", n)
 		}
 	})
 }
@@ -162,9 +164,9 @@ func (o *Observer) forget(ctx context.Context) {
 	n, err := o.Store.Forget(ctx, o.now().AddDate(0, 0, -TextDays))
 	switch {
 	case err != nil && ctx.Err() == nil:
-		o.logger().Warn("decisions: forgetting old texts", "err", err)
+		o.logger().Warn("forgetting old texts", logging.Err(err))
 	case n > 0:
-		o.logger().Info("decisions: old texts forgotten", "count", n)
+		o.logger().Info("old texts forgotten", "count", n)
 	}
 }
 
@@ -183,7 +185,7 @@ func (o *Observer) ask(ctx context.Context, j job) {
 			class = "timeout"
 		}
 		if ferr := o.Store.Fail(ctx, j.id, class, at); ferr != nil {
-			o.logger().Warn("decisions: recording a failed question", "id", j.id, "err", ferr)
+			o.logger().Warn("recording a failed question", "id", j.id, logging.Err(ferr))
 		}
 		return
 	}
@@ -192,7 +194,7 @@ func (o *Observer) ask(ctx context.Context, j job) {
 		d.Probability = &a.Probability
 	}
 	if err := o.Store.Answer(ctx, d); err != nil {
-		o.logger().Warn("decisions: recording an answer", "id", j.id, "err", err)
+		o.logger().Warn("recording an answer", "id", j.id, logging.Err(err))
 	}
 	if !a.Refused && a.Probability >= threshold && o.AsksOwner != nil {
 		o.AsksOwner(ctx, j.sessionID, j.seq)
@@ -244,7 +246,7 @@ func (o *Observer) state(ctx context.Context, id string) *state {
 	info, err := o.Lookup(ctx, id)
 	if err != nil {
 		if ctx.Err() == nil {
-			o.logger().Debug("decisions: reading the session", "session", id, "err", err)
+			o.logger().Debug("reading the session", "session", id, logging.Err(err))
 		}
 		return nil
 	}
@@ -292,7 +294,7 @@ func (o *Observer) begin(ctx context.Context, info Info, se metering.Session, e 
 		Input: decide.Text(reply), AskedAt: e.TS})
 	if err != nil {
 		if ctx.Err() == nil {
-			o.logger().Warn("decisions: recording a question", "session", se.ID, "seq", e.Seq, "err", err)
+			o.logger().Warn("recording a question", "session", se.ID, "seq", e.Seq, logging.Err(err))
 		}
 		return
 	}
@@ -303,7 +305,7 @@ func (o *Observer) begin(ctx context.Context, info Info, se metering.Session, e 
 	case o.queue <- job{id: id, sessionID: se.ID, projectID: se.ProjectID, seq: e.Seq, input: reply}:
 	default:
 		if err := o.Store.Fail(ctx, id, "dropped", o.now()); err != nil && ctx.Err() == nil {
-			o.logger().Warn("decisions: recording a dropped question", "id", id, "err", err)
+			o.logger().Warn("recording a dropped question", "id", id, logging.Err(err))
 		}
 	}
 }

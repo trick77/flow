@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
@@ -106,6 +109,9 @@ func reposFor(spec Spec) turnfacts.RepoGit {
 	}
 	return turnfacts.Repos{}
 }
+
+// courseLog is the log of the course's reads.
+func (h *Host) courseLog() *slog.Logger { return h.cfg.Log.With("area", "course") }
 
 // courseApply folds one event; course.updated is the fold's own output and changes nothing. A repository the
 // event's command names below the session directory is looked for first (courseDiscover). Callers hold mu (or run
@@ -280,7 +286,7 @@ func (h *Host) discoverRead(roots []string, tops map[string]bool, jobs []discove
 		self, err := h.cfg.Repos.SelfRelease(ctx, j.dir, j.def)
 		cancel()
 		if err != nil {
-			h.cfg.Log.Warn("course: workflows not read", "dir", j.dir, "err", err)
+			h.courseLog().Warn("workflows not read", "dir", j.dir, logging.Err(err))
 		}
 		d.self, d.selfOK = self, err == nil
 		out = append(out, d)
@@ -386,7 +392,7 @@ func (h *Host) coursePin(a course.Awaiting, dir, def string) {
 		defer h.mu.Unlock()
 		if err != nil || tip == "" {
 			if h.jobsCtx.Err() == nil {
-				h.cfg.Log.Warn("course: origin's tip not read", "repo", a.Repo, "err", err)
+				h.courseLog().Warn("origin's tip not read", "repo", a.Repo, logging.Err(err))
 			}
 			delete(h.pinning, key)
 			return
@@ -572,7 +578,7 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 			if _, serr := os.Stat(wt.Path); errors.Is(serr, fs.ErrNotExist) {
 				continue
 			}
-			h.cfg.Log.Warn("course: git not read", "repo", wt.Repo, "err", err)
+			h.courseLog().Warn("git not read", "repo", wt.Repo, logging.Err(err))
 			return nil
 		}
 		out = append(out, course.Git{Repo: wt.Repo, Dir: wt.Path, Branch: s.Branch, Head: s.Head, Pushed: s.Pushed,
@@ -622,7 +628,7 @@ func (h *Host) DeployCheck(ctx context.Context, d hostproto.DeployCheck) bool {
 	for _, r := range releases {
 		run, err := h.cfg.Repos.Run(ctx, r.run)
 		if err != nil {
-			h.cfg.Log.Warn("course: release run not read for a deploy", "run", r.run, "err", err)
+			h.courseLog().Warn("release run not read for a deploy", "workflow_run", r.run, logging.Err(err))
 			continue
 		}
 		if !run.Ended || run.Conclusion != course.RunSuccess || run.Head == "" {
@@ -630,7 +636,7 @@ func (h *Host) DeployCheck(ctx context.Context, d hostproto.DeployCheck) bool {
 		}
 		tags, err := h.cfg.Repos.Tags(ctx, r.dir)
 		if err != nil {
-			h.cfg.Log.Warn("course: origin's tags not read for a deploy", "run", r.run, "err", err)
+			h.courseLog().Warn("origin's tags not read for a deploy", "workflow_run", r.run, logging.Err(err))
 			continue
 		}
 		// The run's version is the one version tag on its commit; with several, one may be another session's run's.

@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -106,7 +108,7 @@ func (s *Service) sweepRequests(ctx context.Context) {
 	list, err := s.Store.StaleRequests(ctx, now.Add(-stale))
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("replies: reading the stale requests", "err", err)
+			s.partLog("replies").Warn("reading the stale requests", logging.Err(err))
 		}
 		return
 	}
@@ -130,7 +132,7 @@ func (s *Service) sweepRequests(ctx context.Context) {
 			err = s.settleFromLog(ctx, api, to, requests)
 		}
 		if err != nil && ctx.Err() == nil {
-			s.Log.Warn("replies: settling stale requests", "session", to, "err", err)
+			s.partLog("replies").Warn("settling stale requests", "session", to, logging.Err(err))
 		}
 	}
 }
@@ -239,7 +241,7 @@ func (s *Service) sendReplies(ctx context.Context) {
 	list, err := s.Store.RequestsDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.Log.Warn("replies: reading the requests due", "err", err)
+			s.partLog("replies").Warn("reading the requests due", logging.Err(err))
 		}
 		return
 	}
@@ -253,7 +255,7 @@ func (s *Service) sendReplies(ctx context.Context) {
 	}
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
 		if !sandboxwait.NotRunning(err) && ctx.Err() == nil {
-			s.Log.Debug("replies: reaching the sandbox", "err", err)
+			s.partLog("replies").Debug("reaching the sandbox", logging.Err(err))
 		}
 		return
 	}
@@ -304,7 +306,7 @@ func (s *Service) reply(ctx context.Context, r Request) bool {
 	defer s.Lock("reply-" + r.ID)()
 	warn := func(what string, err error) bool {
 		if ctx.Err() == nil {
-			s.Log.Warn("replies: "+what, "request", r.ID, "from", r.FromSession, "to", r.ToSession, "err", err)
+			s.partLog("replies").Warn(what, "request", r.ID, "from", r.FromSession, "to", r.ToSession, logging.Err(err))
 		}
 		return false
 	}

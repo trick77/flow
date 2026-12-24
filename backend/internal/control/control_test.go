@@ -291,7 +291,7 @@ func TestDispatch_replyFails(t *testing.T) {
 		if waittest.Recv(t, "after", h.after) {
 			t.Errorf("%v: told as delivered", tc.err)
 		}
-		if logged := strings.Contains(log.String(), "control: replying"); logged != tc.logged {
+		if logged := strings.Contains(log.String(), "replying to a control request"); logged != tc.logged {
 			t.Errorf("%v: log %q", tc.err, log)
 		}
 	}

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
@@ -25,22 +27,22 @@ func (m *Manager) Cleanup(ctx context.Context, api flowdproto.API) {
 	defer m.cleanupMu.Unlock()
 	list, err := m.Projects.Cleanups(ctx)
 	if err != nil {
-		m.Log.Error("project cleanups not read", "err", err)
+		m.Log.Error("project cleanups not read", logging.Err(err))
 	}
 	for _, c := range list {
 		if err := m.cleanup(ctx, api, c); err != nil {
-			m.Log.Warn("project cleanup failed, runs again at the next pass", "projectDir", c.Dir, "err", err)
+			m.Log.Warn("project cleanup failed, runs again at the next pass", "project_dir", c.Dir, logging.Err(err))
 		}
 	}
 	repos, err := m.Projects.RepoCleanups(ctx)
 	if err != nil {
-		m.Log.Error("repository cleanups not read", "err", err)
+		m.Log.Error("repository cleanups not read", logging.Err(err))
 		return
 	}
 	for _, c := range repos {
 		if err := m.repoCleanup(ctx, api, c); err != nil {
-			m.Log.Warn("repository cleanup failed, runs again at the next pass", "projectDir", c.Dir, "repo", c.Repo,
-				"err", err)
+			m.Log.Warn("repository cleanup failed, runs again at the next pass", "project_dir", c.Dir, "repo", c.Repo,
+				logging.Err(err))
 		}
 	}
 }
@@ -110,7 +112,7 @@ func (m *Manager) cleanup(ctx context.Context, api flowdproto.API, c projects.Cl
 	if err != nil {
 		return err
 	}
-	m.Log.Info("project cleanup done", "projectDir", c.Dir, "job", id)
+	m.Log.Info("project cleanup done", "project_dir", c.Dir, "job", id)
 	return nil
 }
 
@@ -134,7 +136,7 @@ func (m *Manager) repoCleanup(ctx context.Context, api flowdproto.API, c project
 			if ctx.Err() != nil {
 				return err
 			}
-			m.Log.Debug("repository cleanup waits: a setup of the project runs", "projectDir", c.Dir, "repo", c.Repo)
+			m.Log.Debug("repository cleanup waits: a setup of the project runs", "project_dir", c.Dir, "repo", c.Repo)
 			return nil
 		}
 		defer unlock()
@@ -184,7 +186,7 @@ func (m *Manager) runRepoCleanup(ctx context.Context, api flowdproto.API, c proj
 	if err != nil {
 		return err
 	}
-	m.Log.Info("repository cleanup done", "projectDir", c.Dir, "repo", c.Repo, "job", id)
+	m.Log.Info("repository cleanup done", "project_dir", c.Dir, "repo", c.Repo, "job", id)
 	return nil
 }
 
@@ -197,7 +199,7 @@ func (m *Manager) cleanupIfWarm() {
 		ctx := m.base()
 		api, err := m.Warm(ctx)
 		if err != nil {
-			m.Log.Debug("cleanup waits for the next bring-up", "err", err)
+			m.Log.Debug("cleanup waits for the next bring-up", logging.Err(err))
 			return
 		}
 		m.Cleanup(ctx, api)

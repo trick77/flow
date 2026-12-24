@@ -343,8 +343,8 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   `claude.Session.ForkOf` → start line `forkOf` on the first start only (no `notice {provider_session}` yet); the
   sidecar then passes `resume` = forkOf, `forkSession`, `sessionId` = the fork's own (the SDK takes `sessionId` with
   `resume` only with `forkSession`), later starts resume the fork's own id. flowd's `host started` log line carries
-  `workIn`, `forkOf`, `cwdOf`; the host's `sidecar started` line carries `forkOf`, `role` (`spec`, `orchestrator`,
-  `chat`, `standard`), `cacheCold`. Same prefix, for a fork that is no orchestrator: the spec session's role text and
+  `work_in`, `fork_of`, `cwd_of`; the host's `sidecar started` line carries `fork_of`, `role` (`spec`, `orchestrator`,
+  `chat`, `standard`), `cache_cold`. Same prefix, for a fork that is no orchestrator: the spec session's role text and
   `mock-writer` (`SpecRole`), the worktree note of its worktrees (flowd hands a works-in session the other's in
   `host.Spec.shared`), flow note, deploy tool and rule, the spec session's kept preferences (flowd, at the fork's
   first start, not the profile's); the model only when the build runs on the spec's. Not: `specSession` (the guard),

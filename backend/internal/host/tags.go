@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/turnfacts"
 )
@@ -183,7 +185,7 @@ func (s *stamper) readRuns(ctx context.Context, all bool) {
 			if ctx.Err() != nil {
 				return
 			}
-			s.warn(ctx, "course: release run not read", w.run, err)
+			s.warn(ctx, "release run not read", slog.String("workflow_run", w.run), err)
 			s.mu.Lock()
 			cur, ok := s.runs[w.run]
 			if ok {
@@ -356,7 +358,7 @@ func (s *stamper) round(ctx context.Context, all bool) {
 func (s *stamper) read(ctx context.Context, w tagWatch) (tag string, checked, ruled []string) {
 	tags, err := s.git.Tags(ctx, w.dir)
 	if err != nil {
-		s.warn(ctx, "course: origin's tags not read", w.repo, err)
+		s.warn(ctx, "origin's tags not read", slog.String("repo", w.repo), err)
 		return "", nil, nil
 	}
 	batch := s.queue(w, tags)
@@ -370,7 +372,7 @@ func (s *stamper) read(ctx context.Context, w tagWatch) (tag string, checked, ru
 		return "", nil, nil
 	}
 	if err := s.git.Fetch(ctx, w.dir, append([]string{w.pin}, fetch...)...); err != nil {
-		s.warn(ctx, "course: tag commits not fetched", w.repo, err)
+		s.warn(ctx, "tag commits not fetched", slog.String("repo", w.repo), err)
 		return "", nil, nil
 	}
 	for _, t := range batch {
@@ -380,7 +382,7 @@ func (s *stamper) read(ctx context.Context, w tagWatch) (tag string, checked, ru
 		}
 		ok, err := s.git.IsAncestor(ctx, w.dir, w.pin, t.SHA)
 		if err != nil {
-			s.warn(ctx, "course: tag not read", w.repo, err)
+			s.warn(ctx, "tag not read", slog.String("repo", w.repo), err)
 			return "", checked, ruled
 		}
 		if ok {
@@ -423,9 +425,9 @@ func (s *stamper) queue(w tagWatch, tags []turnfacts.Tag) []turnfacts.Tag {
 	return slices.Clone(cur.pending[:min(tagBatch, len(cur.pending))])
 }
 
-func (s *stamper) warn(ctx context.Context, msg, repo string, err error) {
+func (s *stamper) warn(ctx context.Context, msg string, on slog.Attr, err error) {
 	if ctx.Err() == nil {
-		s.log.Warn(msg, "repo", repo, "err", err)
+		s.log.Warn(msg, on, logging.Err(err))
 	}
 }
 

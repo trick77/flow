@@ -15,6 +15,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/store"
@@ -299,7 +301,7 @@ func (s *Service) ask(ctx context.Context, list []Server) []ServerView {
 			}
 			out[i].Error = short(err)
 			s.log().Warn("deploy server could not be asked", "server", sv.Name, "code", out[i].Error,
-				"error", err.Error())
+				logging.Err(err))
 		})
 	}
 	wg.Wait()
@@ -428,8 +430,8 @@ func (s *Service) Deploy(ctx context.Context, projectID, server, composeProject,
 		case err != nil:
 			return info(sv), Run{}, err
 		case !replayed:
-			s.log().Error("deploy: a new run for a target missing from the inventory", "server", sv.Name,
-				"project", composeProject, "service", service, "run", r.ID)
+			s.log().Error("a new run for a target missing from the inventory", "server", sv.Name,
+				"project", composeProject, "service", service, "run_id", r.ID)
 			return info(sv), Run{}, errNewRun
 		}
 		return info(sv), r, nil

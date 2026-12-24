@@ -15,6 +15,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -691,7 +693,7 @@ func (r *run) open() {
 		cancel()
 		// A host that stops has nothing to report; the retry still goes in, so a wait for the stream sees ctx end.
 		if !r.openFailed && r.ctx.Err() == nil {
-			r.a.cfg.Log.Warn("opencode event stream not opened", "err", err)
+			r.a.cfg.Log.Warn("opencode event stream not opened", logging.Err(err))
 			r.openFailed = true
 		}
 		r.scheduleRetry()
@@ -713,7 +715,7 @@ func (r *run) read(stctx context.Context, s *Stream, ch chan<- frameMsg) {
 		env, err := s.Next()
 		if err != nil {
 			if errors.Is(err, ErrBadFrame) {
-				r.a.cfg.Log.Debug("opencode event frame skipped", "err", err)
+				r.a.cfg.Log.Debug("opencode event frame skipped", logging.Err(err))
 				continue
 			}
 			select {
@@ -760,7 +762,7 @@ func (r *run) broke(err error) {
 	if r.ctx.Err() != nil {
 		return
 	}
-	r.a.cfg.Log.Warn("opencode event stream ended", "err", err)
+	r.a.cfg.Log.Warn("opencode event stream ended", logging.Err(err))
 	// The owner's commands that run lose their frames with the stream: one whose call returned already ends here.
 	r.shells.shellsUnseen()
 	r.steersUnseen = r.steersUnseen || len(r.steers) > 0
@@ -838,7 +840,7 @@ func (r *run) catchUp(ctx context.Context) {
 	t := r.turn
 	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
 		return
 	}
@@ -890,7 +892,7 @@ func (r *run) coverCatchUp(ctx context.Context) {
 	if runs {
 		msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(ctx, r.sid)
 		if err != nil {
-			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", logging.Err(err))
 			r.stayCatchingUp()
 			return
 		}
@@ -997,7 +999,7 @@ func (r *run) reportRecord(ctx context.Context) (trigger string, rest []Message,
 	}
 	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, r.lastAnchor)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", logging.Err(err))
 		return "", nil, false
 	}
 	if !found {
@@ -1053,7 +1055,7 @@ func (r *run) fromRecord(ctx context.Context, msgs []Message) {
 		// turn from, so the list is read once more.
 		again, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 		if err != nil {
-			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 			r.stayCatchingUp()
 			return
 		}
@@ -1184,7 +1186,7 @@ func (r *run) endFromRecord(ctx context.Context) bool {
 	}
 	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 	}
 	return err == nil && found && r.applyRecord(ctx, msgs)
 }
@@ -1219,7 +1221,7 @@ func (r *run) checkIdle(ctx context.Context) {
 	defer func() { r.muted = nil }()
 	runs, err := r.a.cfg.Client.Running(ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", "err", err)
+		r.a.cfg.Log.Warn("opencode active list not read after a reconnect", logging.Err(err))
 	}
 	if err == nil && !runs {
 		// Whatever end frame the break took, nothing of this session runs now. A muted run's end frame may still come on
@@ -1246,7 +1248,7 @@ func (r *run) jobEndsSinceLastTurn(ctx context.Context) {
 	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, r.lastAnchor)
 	if err != nil || !found {
 		if err != nil {
-			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+			r.a.cfg.Log.Warn("opencode message list not read after a reconnect", logging.Err(err))
 		}
 		return
 	}
@@ -1275,7 +1277,7 @@ func (r *run) jobEndsSinceLastTurn(ctx context.Context) {
 func (r *run) resumeProviderRun(ctx context.Context) bool {
 	msgs, found, err := r.a.cfg.Client.MessagesSinceIdle(ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read after a reconnect", logging.Err(err))
 		return false
 	}
 	if !found {
@@ -1328,7 +1330,7 @@ func (r *run) mutedTrigger(m Message) bool {
 func (r *run) executeRunning(ctx context.Context, t *turn) (runs, ok bool) {
 	runs, err := r.a.cfg.Client.Running(ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode active list not read", "message", t.message, "err", err)
+		r.a.cfg.Log.Warn("opencode active list not read", "message", t.message, logging.Err(err))
 		return false, false
 	}
 	return runs, true
@@ -1415,11 +1417,11 @@ func (r *run) readPending(ctx context.Context, id string, t *turn) (l pendingLis
 	}
 	l.perms, l.permsErr = r.a.cfg.Client.PendingPermissions(ctx, id)
 	if l.permsErr != nil {
-		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, "err", l.permsErr)
+		r.a.cfg.Log.Warn("opencode pending permissions not read", "session", id, "message", message, logging.Err(l.permsErr))
 	}
 	l.forms, l.formsErr = r.a.cfg.Client.PendingForms(ctx, id)
 	if l.formsErr != nil {
-		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, "err", l.formsErr)
+		r.a.cfg.Log.Warn("opencode pending forms not read", "session", id, "message", message, logging.Err(l.formsErr))
 	}
 	return l
 }
@@ -1480,7 +1482,7 @@ func (r *run) ownSessions(ctx context.Context) []string {
 	active, err := r.a.cfg.Client.Active(ctx)
 	cancel()
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode active sessions not listed for the pending requests", "err", err)
+		r.a.cfg.Log.Warn("opencode active sessions not listed for the pending requests", logging.Err(err))
 		return append(ids, idle...)
 	}
 	for _, id := range idle {
@@ -1514,7 +1516,7 @@ func (r *run) deliveryTimeout() {
 		}
 	}
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, "err", err)
+		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 		r.deliverFails++
 		if r.deliverFails < maxDeliveryReads {
 			r.armDelivery()
@@ -1556,7 +1558,7 @@ func (r *run) unsureOf(prompt string) {
 // cannot run any more, so only a cancel that fails leaves it remembered (unsureOf).
 func (r *run) takeBackUnsure(prompt string) {
 	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, prompt); err != nil {
-		r.a.cfg.Log.Warn("opencode prompt not taken back", "inbox", prompt, "err", err)
+		r.a.cfg.Log.Warn("opencode prompt not taken back", "inbox", prompt, logging.Err(err))
 		r.unsureOf(prompt)
 		return
 	}
@@ -2072,7 +2074,7 @@ func (r *run) handOver(ctx context.Context, ds []event.EventDraft, jobs bool) {
 func (r *run) takeBack(ctx context.Context) bool {
 	t := r.turn
 	if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, t.crossed.prompt); err != nil {
-		r.a.cfg.Log.Warn("opencode prompt not cancelled", "message", t.crossed.message, "err", err)
+		r.a.cfg.Log.Warn("opencode prompt not cancelled", "message", t.crossed.message, logging.Err(err))
 		r.stopFailed()
 		return false
 	}
@@ -2265,7 +2267,7 @@ func (r *run) mapRecordChildren(ctx context.Context, calls []recordCall) {
 	jobs, err := r.a.cfg.Client.Jobs(lctx, r.sid)
 	cancel()
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed for a subagent call of the record", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed for a subagent call of the record", logging.Err(err))
 		return
 	}
 	var free []string
@@ -2462,7 +2464,7 @@ func (r *run) endOrphans(ctx context.Context) {
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	cancel()
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed for a deleted subagent's shells", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed for a deleted subagent's shells", logging.Err(err))
 		return
 	}
 	runs := map[string]bool{}
@@ -2639,7 +2641,7 @@ func (r *run) catchUpChildren(ctx context.Context) {
 	active, listErr := r.a.cfg.Client.Active(lctx)
 	cancel()
 	if listErr != nil {
-		r.a.cfg.Log.Warn("opencode active sessions not listed for the subagents", "err", listErr)
+		r.a.cfg.Log.Warn("opencode active sessions not listed for the subagents", logging.Err(listErr))
 	}
 	// Cleared before the children are answered for: one's end may end the turn, whose read of the job list may find a
 	// shell's result that woke another (childWoken), which then stays due.
@@ -2676,7 +2678,7 @@ func (r *run) catchUpChild(ctx context.Context, id string, gone, held bool) bool
 	}
 	msgs, err := r.childRecord(ctx, id)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
+		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, logging.Err(err))
 	}
 	drafts, ended, outcome := s.tr.resyncChild(msgs)
 	r.countChild(&s.tr.steps)
@@ -2709,7 +2711,7 @@ func (r *run) catchUpChild(ctx context.Context, id string, gone, held bool) bool
 func (r *run) nextRound(ctx context.Context, id string, s *subagent) bool {
 	msgs, err := r.a.cfg.Client.MessagesOfLastExecution(ctx, id)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, "err", err)
+		r.a.cfg.Log.Warn("opencode subagent messages not read after a reconnect", "session", id, logging.Err(err))
 		return true
 	}
 	drafts, ended, _ := s.tr.resyncChild(msgs)
@@ -2867,7 +2869,7 @@ func (r *run) muteRun(ctx context.Context) {
 	ok, err := r.interruptSession(writes(ctx))
 	switch {
 	case err != nil && !IsNotFound(err):
-		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", "err", err)
+		r.a.cfg.Log.Warn("opencode run of a cancelled job not stopped", logging.Err(err))
 		r.dirty = true
 		return
 	case err == nil && !ok:
@@ -2891,7 +2893,7 @@ func (r *run) stopJobs() {
 	failed := !r.stopChildren()
 	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed", logging.Err(err))
 		r.stopFailed()
 		return
 	}
@@ -2905,7 +2907,7 @@ func (r *run) stopJobs() {
 			continue
 		}
 		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
-			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, logging.Err(err))
 			failed = true
 			continue
 		}
@@ -2934,7 +2936,7 @@ func (r *run) stopJob(id string) {
 	if r.subs[id] != nil && r.running[id] && !r.stoppedChildren[id] {
 		stopped, err := r.a.cfg.Client.Interrupt(r.ctx, id)
 		if err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, "err", err)
+			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, logging.Err(err))
 			r.stopFailed()
 			return
 		}
@@ -2945,7 +2947,7 @@ func (r *run) stopJob(id string) {
 	}
 	jobs, err := r.a.cfg.Client.Jobs(r.ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed", logging.Err(err))
 		r.stopFailed()
 		return
 	}
@@ -2961,7 +2963,7 @@ func (r *run) stopJob(id string) {
 		return
 	case j.Kind == "subagent":
 		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
-			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, logging.Err(err))
 			r.stopFailed()
 			return
 		}
@@ -2972,7 +2974,7 @@ func (r *run) stopJob(id string) {
 		}
 		r.cancelledJobs[j.ID] = true
 		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
-			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, "err", err)
+			r.a.cfg.Log.Warn("opencode background job not cancelled", "job", j.ID, "kind", j.Kind, logging.Err(err))
 			delete(r.cancelledJobs, j.ID)
 			r.stopFailed()
 		}
@@ -2990,7 +2992,7 @@ func (r *run) stopChildren() bool {
 			continue
 		}
 		if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, "err", err)
+			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, logging.Err(err))
 			ok = false
 			continue
 		}
@@ -3177,7 +3179,7 @@ func (r *run) jobDrafts(ctx context.Context) []event.EventDraft {
 	defer cancel()
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed", logging.Err(err))
 		return nil
 	}
 	r.jobsListed, r.shellSeen = true, false
@@ -3294,7 +3296,7 @@ func (r *run) childShellResult(ctx context.Context, shell string) (ended []event
 	m, found, err := r.a.cfg.Client.JobResult(ctx, child, shell)
 	if err != nil && !IsNotFound(err) {
 		r.a.cfg.Log.Warn("opencode subagent messages not read for its shell's result", "session", child, "shell", shell,
-			"err", err)
+			logging.Err(err))
 		return nil, false, err
 	}
 	if !found {
@@ -3332,7 +3334,7 @@ func (r *run) childWoken(ctx context.Context, child, entry string) {
 			return
 		case err != nil || !found:
 			// Nothing says which is older: the read starts at the subagent's call.
-			r.a.cfg.Log.Warn("opencode subagent messages not compared for its shell's result", "session", child, "err", err)
+			r.a.cfg.Log.Warn("opencode subagent messages not compared for its shell's result", "session", child, logging.Err(err))
 			entry = ""
 		}
 	}
@@ -3366,7 +3368,7 @@ func (r *run) endChildShells(ctx context.Context) {
 	defer cancel()
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed for the subagents' shells", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed for the subagents' shells", logging.Err(err))
 		return
 	}
 	runs := map[string]bool{}
@@ -3784,7 +3786,7 @@ func (r *run) cancelPrompt(ctx context.Context) bool {
 		return true
 	}
 	if err := r.a.cfg.Client.CancelPrompt(writes(ctx), r.sid, r.turn.prompt); err != nil {
-		r.a.cfg.Log.Warn("opencode prompt not cancelled", "err", err)
+		r.a.cfg.Log.Warn("opencode prompt not cancelled", logging.Err(err))
 		return false
 	}
 	return true
@@ -3803,7 +3805,7 @@ func (r *run) command(c event.Command) {
 		if len(c.Data) > 0 {
 			if err := json.Unmarshal(c.Data, &p); err != nil {
 				// A stop that cannot be read still stops: it is taken as the plain one, the turn's.
-				r.a.cfg.Log.Warn("opencode turn.interrupt unreadable, taken as a plain stop", "err", err)
+				r.a.cfg.Log.Warn("opencode turn.interrupt unreadable, taken as a plain stop", logging.Err(err))
 				p = event.TurnInterrupt{}
 			}
 		}
@@ -3841,7 +3843,7 @@ func (r *run) command(c event.Command) {
 func (r *run) permissionReply(c event.Command) {
 	var p event.PermissionReply
 	if err := json.Unmarshal(c.Data, &p); err != nil {
-		r.a.cfg.Log.Error("opencode permission.reply unreadable", "err", err)
+		r.a.cfg.Log.Error("opencode permission.reply unreadable", logging.Err(err))
 		return
 	}
 	r.emitAll(r.requests.permissionReply(r.ctx, p))
@@ -3851,7 +3853,7 @@ func (r *run) permissionReply(c event.Command) {
 func (r *run) questionReply(c event.Command) {
 	var p event.QuestionReply
 	if err := json.Unmarshal(c.Data, &p); err != nil {
-		r.a.cfg.Log.Error("opencode question.reply unreadable", "err", err)
+		r.a.cfg.Log.Error("opencode question.reply unreadable", logging.Err(err))
 		return
 	}
 	r.emitAll(r.requests.questionReply(r.ctx, p))
@@ -3866,7 +3868,7 @@ func (r *run) questionReply(c event.Command) {
 func (r *run) planReply(c event.Command) {
 	var p event.PlanReply
 	if err := json.Unmarshal(c.Data, &p); err != nil {
-		r.a.cfg.Log.Error("opencode plan.reply unreadable", "err", err)
+		r.a.cfg.Log.Error("opencode plan.reply unreadable", logging.Err(err))
 		return
 	}
 	req := r.requests.takePlan(p.RequestID)
@@ -3924,7 +3926,7 @@ func (r *run) switchMode(from, mode event.PermissionMode) error {
 
 // modeRefused reports a mode change the server did not take; back are the settings still in force.
 func (r *run) modeRefused(c event.Command, mode event.PermissionMode, err error, back *event.SessionSettings) {
-	r.a.cfg.Log.Error("opencode mode not set", "mode", mode, "err", err)
+	r.a.cfg.Log.Error("opencode mode not set", "mode", mode, logging.Err(err))
 	r.refused(c, event.Notice{Code: "mode_change_failed", Level: event.NoticeLevelError,
 		Params: map[string]string{"mode": string(mode)}}, back)
 }
@@ -3937,7 +3939,7 @@ func (r *run) modeRefused(c event.Command, mode event.PermissionMode, err error,
 func (r *run) settings(c event.Command) {
 	var s event.SettingsSet
 	if err := json.Unmarshal(c.Data, &s); err != nil {
-		r.a.cfg.Log.Error("opencode settings.set unreadable", "err", err)
+		r.a.cfg.Log.Error("opencode settings.set unreadable", logging.Err(err))
 		return
 	}
 	// The host caps the mode before it sends it, so a cap needs no call of its own: it holds once the mode it pulled
@@ -3983,7 +3985,7 @@ func (r *run) settings(c event.Command) {
 		}
 		return
 	}
-	r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", r.effort, "err", err)
+	r.a.cfg.Log.Error("opencode model not set", "model", model, "effort", r.effort, logging.Err(err))
 	n := event.Notice{Code: "effort_change_failed", Level: event.NoticeLevelError,
 		Params: map[string]string{"effort": string(r.effort)}}
 	var back event.SessionSettings
@@ -4051,7 +4053,7 @@ func (r *run) refused(c event.Command, n event.Notice, s *event.SessionSettings)
 func (r *run) send(c event.Command) {
 	var m event.MessageSend
 	if err := json.Unmarshal(c.Data, &m); err != nil {
-		r.a.cfg.Log.Error("opencode message.send unreadable", "err", err)
+		r.a.cfg.Log.Error("opencode message.send unreadable", logging.Err(err))
 		r.sendFailed()
 		return
 	}
@@ -4076,7 +4078,7 @@ func (r *run) send(c event.Command) {
 	fresh := !r.ensured || r.unposted
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
-			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
+			r.a.cfg.Log.Error("opencode session not ensured", logging.Err(err))
 			r.sendFailed()
 			return
 		}
@@ -4109,7 +4111,7 @@ func (r *run) send(c event.Command) {
 	}
 	if !cross && (fresh || r.dirty || r.unchecked) {
 		if _, err := r.interruptSession(r.ctx); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Error("opencode interrupt before the post failed", "err", err)
+			r.a.cfg.Log.Error("opencode interrupt before the post failed", logging.Err(err))
 			r.sendFailed()
 			return
 		}
@@ -4122,7 +4124,7 @@ func (r *run) send(c event.Command) {
 	files, err := r.a.promptFiles(m.Attachments)
 	if err != nil {
 		// Never a prompt with the images silently dropped: the turn fails before anything is posted.
-		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
+		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, logging.Err(err))
 		r.sendFailed()
 		return
 	}
@@ -4135,7 +4137,7 @@ func (r *run) send(c event.Command) {
 			// session that comes back holds none of this life's settings, so ensure applies them again — agent, rules,
 			// model and the owner's instruction entry.
 			if e := r.ensure(); e != nil {
-				r.a.cfg.Log.Error("opencode session not created again", "err", e)
+				r.a.cfg.Log.Error("opencode session not created again", logging.Err(e))
 				// A create that half finished leaves the session's agent, rules and model unknown, so the next
 				// ensure applies them again instead of trusting a life that may never have been set up.
 				r.ensured = false
@@ -4148,7 +4150,7 @@ func (r *run) send(c event.Command) {
 			r.dirty = true
 			r.takeBackUnsure(posted)
 		}
-		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, "err", err)
+		r.a.cfg.Log.Error("opencode prompt failed", "message", m.MessageID, logging.Err(err))
 		r.sendFailed()
 		return
 	}
@@ -4214,7 +4216,7 @@ func (r *run) sessionStarted() bool {
 func (r *run) shell(c event.Command) {
 	var p event.ShellRun
 	if err := json.Unmarshal(c.Data, &p); err != nil || p.RunID == "" {
-		r.a.cfg.Log.Warn("opencode shell.run unreadable", "cmd", c.ID, "err", err)
+		r.a.cfg.Log.Warn("opencode shell.run unreadable", "cmd", c.ID, logging.Err(err))
 		return
 	}
 	sh := r.shells.addShell(p.RunID, c.ID, p.Command)
@@ -4227,7 +4229,7 @@ func (r *run) shell(c event.Command) {
 	}
 	if !r.ensured {
 		if err := r.ensure(); err != nil {
-			r.a.cfg.Log.Error("opencode session not ensured", "err", err)
+			r.a.cfg.Log.Error("opencode session not ensured", logging.Err(err))
 			r.shells.closeShell(sh, err)
 			return
 		}
@@ -4321,7 +4323,7 @@ func (r *run) adopt() error {
 	// Nothing asked for that entry to be there, so a removal that fails leaves the turn going: there was nothing to set.
 	if r.a.cfg.OwnerPrompt == "" {
 		if err := r.a.cfg.Client.RemoveInstruction(r.ctx, r.sid, ownerInstructionKey); err != nil {
-			r.a.cfg.Log.Warn("opencode owner instruction not removed", "err", err)
+			r.a.cfg.Log.Warn("opencode owner instruction not removed", logging.Err(err))
 		}
 	} else if err := r.a.cfg.Client.SetInstruction(r.ctx, r.sid, ownerInstructionKey,
 		r.a.cfg.OwnerPrompt); err != nil {
@@ -4392,10 +4394,10 @@ func (r *run) removeLegacy() {
 		r.legacyFails >= legacyTries {
 		r.legacyDone = true
 		r.a.cfg.Log.Warn("opencode legacy owner instruction not removed, giving up", "tries", r.legacyFails,
-			"err", err)
+			logging.Err(err))
 		return
 	}
-	r.a.cfg.Log.Warn("opencode legacy owner instruction not removed", "err", err)
+	r.a.cfg.Log.Warn("opencode legacy owner instruction not removed", logging.Err(err))
 }
 
 // ownerInstructionKey is the key of the session instruction entry carrying the owner's preferences. The key reaches
@@ -4493,7 +4495,7 @@ func (r *run) modeToChildren(mode event.PermissionMode) {
 	rules := r.childRules(mode)
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil {
-			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "mode", mode, "err", err)
+			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "mode", mode, logging.Err(err))
 		}
 	}
 	if mode != event.PermissionModePlan {
@@ -4502,7 +4504,7 @@ func (r *run) modeToChildren(mode event.PermissionMode) {
 	failed := false
 	for _, id := range slices.Sorted(maps.Keys(r.running)) {
 		if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent not stopped for plan", "session", id, "err", err)
+			r.a.cfg.Log.Warn("opencode subagent not stopped for plan", "session", id, logging.Err(err))
 			failed = true
 			continue
 		}
@@ -4517,14 +4519,14 @@ func (r *run) modeToChildren(mode event.PermissionMode) {
 // mode in force does not run would hand the owner a session that is not the one Flow reports.
 func (r *run) undoAgent(mode event.PermissionMode) {
 	if err := r.a.cfg.Client.SetAgent(r.ctx, r.sid, agentFor(mode)); err != nil {
-		r.a.cfg.Log.Warn("opencode agent not put back", "err", err)
+		r.a.cfg.Log.Warn("opencode agent not put back", logging.Err(err))
 	}
 }
 
 // undoRules puts the rules of mode back, best effort, for the same reason.
 func (r *run) undoRules(mode event.PermissionMode) {
 	if err := r.a.cfg.Client.SetPermissions(r.ctx, r.sid, r.rules(mode)); err != nil {
-		r.a.cfg.Log.Warn("opencode rules not put back", "err", err)
+		r.a.cfg.Log.Warn("opencode rules not put back", logging.Err(err))
 	}
 }
 
@@ -4612,7 +4614,7 @@ func (r *run) stopOpenTurn(ctx context.Context) bool {
 	ok, err := r.interruptSession(writes(ctx))
 	if err != nil {
 		if IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", "err", err)
+			r.a.cfg.Log.Warn("opencode interrupt: the session is gone", logging.Err(err))
 			if r.turn.hasCrossed() {
 				// The message that crossed the run went with the session: the run ends as the owner's turn.
 				r.turn.adopt()
@@ -4622,7 +4624,7 @@ func (r *run) stopOpenTurn(ctx context.Context) bool {
 			return false
 		}
 		// The agent may still be working: ending the turn as interrupted would say it stopped when it did not.
-		r.a.cfg.Log.Warn("opencode interrupt failed", "err", err)
+		r.a.cfg.Log.Warn("opencode interrupt failed", logging.Err(err))
 		r.stopFailed()
 		return false
 	}
@@ -4641,7 +4643,7 @@ func (r *run) selfStop(ctx context.Context) {
 	t := r.turn
 	ok, err := r.interruptSession(writes(ctx))
 	if err != nil && !IsNotFound(err) {
-		r.a.cfg.Log.Warn("opencode run of a message reported not started not stopped", "err", err)
+		r.a.cfg.Log.Warn("opencode run of a message reported not started not stopped", logging.Err(err))
 		r.dirty = true
 		return
 	}
@@ -4688,7 +4690,7 @@ func (r *run) dropPrompts() {
 	defer cancel()
 	for _, p := range prompts {
 		if err := r.a.cfg.Client.CancelPrompt(ctx, r.sid, p); err != nil {
-			r.a.cfg.Log.Warn("opencode prompt not taken back while stopping", "inbox", p, "err", err)
+			r.a.cfg.Log.Warn("opencode prompt not taken back while stopping", "inbox", p, logging.Err(err))
 		}
 	}
 	r.unsure = nil
@@ -4714,13 +4716,13 @@ func (r *run) stopTurn() {
 	defer cancel()
 	for _, id := range children {
 		if _, err := r.a.cfg.Client.Interrupt(ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Error("opencode subagent interrupt while stopping", "session", id, "err", err)
+			r.a.cfg.Log.Error("opencode subagent interrupt while stopping", "session", id, logging.Err(err))
 		}
 	}
 	r.turn = nil
 	if len(children) == 0 {
 		if _, err := r.interruptSession(ctx); err != nil {
-			r.a.cfg.Log.Error("opencode interrupt while stopping", "err", err)
+			r.a.cfg.Log.Error("opencode interrupt while stopping", logging.Err(err))
 		}
 		return
 	}
@@ -4743,7 +4745,7 @@ func (r *run) stopReportRuns(ctx context.Context, children []string) {
 			return
 		}
 		if time.Since(start) >= r.a.cfg.ReportStopBound {
-			r.a.cfg.Log.Warn("opencode report run of a stopped subagent not confirmed stopped while stopping", "err", err)
+			r.a.cfg.Log.Warn("opencode report run of a stopped subagent not confirmed stopped while stopping", logging.Err(err))
 			return
 		}
 		select {
@@ -4760,7 +4762,7 @@ func (r *run) childJobsGone(ctx context.Context, children []string) bool {
 	jobs, err := r.a.cfg.Client.Jobs(lctx, r.sid)
 	cancel()
 	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed while stopping", "err", err)
+		r.a.cfg.Log.Warn("opencode background jobs not listed while stopping", logging.Err(err))
 		return false
 	}
 	return !slices.ContainsFunc(jobs, func(j Job) bool {

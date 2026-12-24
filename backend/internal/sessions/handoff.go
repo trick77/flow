@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
@@ -132,8 +134,8 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 	if _, err := s.Command(ctx, caller.ID, "child-"+se.ID, event.CmdChildStart, event.ChildStart{
 		Session: se.ID, Title: se.Title, Repos: info.Repos, Mode: event.PermissionMode(se.Mode),
 		Provider: event.Provider(se.Provider), Model: se.Model, Kind: event.SessionKind(in.Kind)}); err != nil {
-		s.Log.Warn("control: telling the source of its handed-over session", "session", caller.ID, "child", se.ID,
-			"err", err)
+		s.partLog("control").Warn("telling the source of its handed-over session", "session", caller.ID, "child", se.ID,
+			logging.Err(err))
 	}
 	s.Publish(ctx, se.ID)
 	return info, nil

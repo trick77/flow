@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
 )
@@ -155,7 +157,7 @@ func (h *Host) taskOutput(ctx context.Context, r hostproto.TaskRead) (*hostproto
 	case errors.Is(err, fs.ErrNotExist):
 		return nil, hostproto.CodeNotFound
 	case err != nil:
-		h.cfg.Log.Warn("task output not read", "task", r.ID, "err", err)
+		h.cfg.Log.Warn("task output not read", "task", r.ID, logging.Err(err))
 		return nil, hostproto.CodeFailed
 	}
 	return &out, ""

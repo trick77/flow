@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -248,7 +250,7 @@ func (s *Service) dropWarm(api flowdproto.API) {
 func (s *Service) session(w http.ResponseWriter, r *http.Request, name string, h Host, gen uint64) (string, bool) {
 	l, err := s.lookup(r.Context(), h.Short, gen)
 	if err != nil {
-		s.log.ErrorContext(r.Context(), "preview session lookup", "host", name, "err", err)
+		s.log.ErrorContext(r.Context(), "preview session lookup", "host", name, logging.Err(err))
 		page(w, http.StatusInternalServerError, "Preview failed", "Flow could not look up this preview's session.")
 		return "", false
 	}

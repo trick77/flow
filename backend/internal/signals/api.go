@@ -7,6 +7,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
 )
@@ -61,7 +63,7 @@ func (a *API) PublishUpdated(signalID string) {
 	d, err := a.Service.Get(ctx, signalID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) {
-			a.Service.log().Warn("signals: a change not published", "signal", signalID, "err", err)
+			a.Service.log().Warn("a change not published", "signal", signalID, logging.Err(err))
 		}
 		return
 	}

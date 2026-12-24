@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
@@ -289,7 +291,7 @@ func (s *Supervisor) dropPendingAttachments(sessionID string) {
 	dir := path.Dir(layout.AttachmentPendingFile(sessionID, "x"))
 	// The log directory is the agent's: never through a link it planted on the way.
 	if err := removeTreeNoFollow(s.o.Root, dir); err != nil {
-		s.o.Log.Warn("archive: pending attachments not removed", "session", sessionID, "err", err)
+		s.areaLog("archive").Warn("pending attachments not removed", "session", sessionID, logging.Err(err))
 	}
 }
 
@@ -303,13 +305,13 @@ func (s *Supervisor) uncommitAttachments(sessionID string, ids []string) {
 	defer s.lock(attachmentsLock(sessionID))()
 	root, err := s.openLogRoot(sessionID)
 	if err != nil {
-		s.o.Log.Warn("attachments not moved back to pending", "session", sessionID, "err", err)
+		s.o.Log.Warn("attachments not moved back to pending", "session", sessionID, logging.Err(err))
 		return
 	}
 	defer func() { _ = root.Close() }()
 	for _, id := range ids {
 		if err := root.Rename(committedRel(id), pendingFileRel(id)); err != nil {
-			s.o.Log.Warn("attachment not moved back to pending", "session", sessionID, "attachment", id, "err", err)
+			s.o.Log.Warn("attachment not moved back to pending", "session", sessionID, "attachment", id, logging.Err(err))
 		}
 	}
 }
@@ -323,7 +325,7 @@ func (s *Supervisor) pruneAttachments(sessionID string) {
 	root, err := s.openLogRoot(sessionID)
 	if err != nil {
 		if !errors.Is(err, flowdproto.ErrNotFound) {
-			s.o.Log.Warn("pending attachments not pruned", "session", sessionID, "err", err)
+			s.o.Log.Warn("pending attachments not pruned", "session", sessionID, logging.Err(err))
 		}
 		return
 	}
@@ -349,7 +351,7 @@ func (s *Supervisor) pruneIn(root *os.Root, sessionID string) {
 		}
 	}
 	if err != nil {
-		s.o.Log.Warn("pending attachments not pruned", "session", sessionID, "err", err)
+		s.o.Log.Warn("pending attachments not pruned", "session", sessionID, logging.Err(err))
 		return
 	}
 	cutoff := time.Now().Add(-flowdproto.AttachmentPendingAge)
@@ -359,7 +361,7 @@ func (s *Supervisor) pruneIn(root *os.Root, sessionID string) {
 			continue
 		}
 		if err := root.Remove(pendingRel + "/" + e.Name()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			s.o.Log.Warn("pending attachment not pruned", "session", sessionID, "file", e.Name(), "err", err)
+			s.o.Log.Warn("pending attachment not pruned", "session", sessionID, "file", e.Name(), logging.Err(err))
 		}
 	}
 }

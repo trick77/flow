@@ -61,7 +61,7 @@ func newClaudeAdapter(spec Spec, paths Paths, logPath, version string, environ [
 	env, ok := claude.Env(environ, s.ClaudeAuth)
 	if !ok {
 		log.Warn("no credential for the session's Claude mode; Claude Code will report itself signed out",
-			"claudeAuth", s.ClaudeAuth, "variable", claude.CredentialVar(s.ClaudeAuth))
+			"claude_auth", s.ClaudeAuth, "variable", claude.CredentialVar(s.ClaudeAuth))
 	}
 	prefs := spec.AgentPreferences()
 	cfg := claude.Config{

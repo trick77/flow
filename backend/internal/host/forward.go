@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -84,7 +86,7 @@ func (h *Host) forward() {
 		}
 		if !j.step {
 			if err := h.cfg.Adapter.Send(j.c); err != nil {
-				h.cfg.Log.Error("adapter send", "kind", j.c.Kind, "err", err)
+				h.cfg.Log.Error("adapter send", "kind", j.c.Kind, logging.Err(err))
 			}
 		}
 		h.jobsMu.Lock()

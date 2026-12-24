@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -394,7 +396,7 @@ func (p portScan) listeners(ctx context.Context) ([]flowdproto.Listener, error) 
 	containers := sync.OnceValue(func() []container {
 		cs, err := p.containers(ctx)
 		if err != nil {
-			p.log.Debug("docker unreachable, published ports stay unattributed", "err", err)
+			p.log.Debug("docker unreachable, published ports stay unattributed", logging.Err(err))
 			return nil
 		}
 		return cs

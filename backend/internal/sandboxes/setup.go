@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
@@ -297,7 +299,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 			}
 			err = fmt.Errorf("its earlier removal from the project has not finished: %w", err)
 			m.noteRepoErr(r.ID, err)
-			m.Log.Warn("checkout held back: project blocked", "project", p.ID, "repo", r.FullName, "err", err)
+			m.Log.Warn("checkout held back: project blocked", "project", p.ID, "repo", r.FullName, logging.Err(err))
 			m.setRepo(ctx, p.ID, &repos[i], "", r.SetupAttempt, projects.SetupFailed)
 			failed = append(failed, fmt.Errorf("%w: checkout of %s: %w", ErrSetupFailed, r.FullName, err))
 			broken[i] = true
@@ -310,7 +312,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		}
 		m.noteRepoErr(r.ID, err)
 		if err != nil {
-			m.Log.Warn("checkout failed: project blocked", "project", p.ID, "repo", r.FullName, "err", err)
+			m.Log.Warn("checkout failed: project blocked", "project", p.ID, "repo", r.FullName, logging.Err(err))
 			m.setRepo(ctx, p.ID, &repos[i], "", r.SetupAttempt, projects.SetupFailed)
 			failed = append(failed, fmt.Errorf("%w: checkout of %s: %w", ErrSetupFailed, r.FullName, err))
 			broken[i] = true
@@ -319,7 +321,7 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		if rs.FetchError != "" {
 			fetched = false
 			m.Log.Warn("fetch failed: the checkout goes on as it was", "project", p.ID, "repo", r.FullName,
-				"err", rs.FetchError)
+				logging.Err(errors.New(rs.FetchError)))
 		}
 		states[i] = rs
 	}
@@ -414,7 +416,7 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 		if r.SetupStatus != projects.SetupRunning {
 			m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
 		}
-		m.Log.Warn("setup job not settled", "project", p.ID, "repo", r.FullName, "job", spec.ID, "err", err)
+		m.Log.Warn("setup job not settled", "project", p.ID, "repo", r.FullName, "job", spec.ID, logging.Err(err))
 		return fmt.Errorf("setup script of %s: %w", r.FullName, err)
 	}
 	status := projects.SetupDone
@@ -431,12 +433,12 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	}
 	if err != nil {
 		m.Log.Warn("setup script failed: project blocked", "project", p.ID, "repo", r.FullName, "job", spec.ID,
-			"err", err)
+			logging.Err(err))
 		return err
 	}
 	if prev != projects.SetupDone || !same {
 		m.Log.Info("setup script done", "project", p.ID, "repo", r.FullName, "job", spec.ID, "commit", st.Commit,
-			"lines", st.Lines, "ms", time.Since(t0).Milliseconds())
+			"lines", st.Lines, "took", time.Since(t0))
 	}
 	return nil
 }
@@ -446,7 +448,7 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 func (m *Manager) setRepo(ctx context.Context, projectID string, r *projects.Repo, hash string, attempt int,
 	status string) {
 	if err := m.Projects.SetRepoSetup(ctx, r.ID, hash, attempt, status); err != nil {
-		m.Log.Error("repo setup state", "project", projectID, "repo", r.FullName, "err", err)
+		m.Log.Error("repo setup state", "project", projectID, "repo", r.FullName, logging.Err(err))
 		return
 	}
 	prev := r.SetupStatus
@@ -657,7 +659,7 @@ func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec f
 		}
 		if err != nil {
 			if perr := m.pushEnv(ctx, api); perr != nil {
-				m.Log.Debug("environment push while waiting for a job", "job", spec.ID, "err", perr)
+				m.Log.Debug("environment push while waiting for a job", "job", spec.ID, logging.Err(perr))
 			}
 			st, err = api.StartJob(ctx, spec)
 		} else {

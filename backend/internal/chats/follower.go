@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
@@ -241,7 +243,7 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 	}
 	if p.s.Meter != nil {
 		if err := p.s.Meter.Observe(p.ctx, p.se, e); err != nil {
-			p.s.log().Warn("metering the chat's event", "chat", p.id, "seq", e.Seq, "err", err)
+			p.s.log().Warn("metering the chat's event", "chat", p.id, "seq", e.Seq, logging.Err(err))
 			return false, true
 		}
 	}
@@ -252,7 +254,7 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 				// with the progress, so a follower a restart starts knows it too.
 				p.f.seenQ = true
 				if err := p.s.Store.SetAsked(p.ctx, p.id, e.Seq); err != nil {
-					p.s.log().Warn("recording the chat's question", "chat", p.id, "seq", e.Seq, "err", err)
+					p.s.log().Warn("recording the chat's question", "chat", p.id, "seq", e.Seq, logging.Err(err))
 					return false, true
 				}
 				p.seq = e.Seq
@@ -264,7 +266,7 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 		if !p.f.seenQ {
 			// The end of a turn of before this question: history, recorded and read on.
 			if err := p.s.Store.SetFollowed(p.ctx, p.id, e.Seq); err != nil {
-				p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, "err", err)
+				p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, logging.Err(err))
 				return false, true
 			}
 			p.seq = e.Seq
@@ -281,7 +283,7 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 		return true, false
 	}
 	if err := p.s.Store.SetFollowed(p.ctx, p.id, e.Seq); err != nil {
-		p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, "err", err)
+		p.s.log().Warn("recording the chat's progress", "chat", p.id, "seq", e.Seq, logging.Err(err))
 		return false, true
 	}
 	p.seq = e.Seq
@@ -345,7 +347,7 @@ func (s *Service) answered(ctx context.Context, id string, seq int64, failed boo
 		return err
 	}
 	if err := s.stopUnit(ctx, id); err != nil {
-		s.log().Warn("stopping the chat's unit after its answer (trying again)", "chat", id, "err", err)
+		s.log().Warn("stopping the chat's unit after its answer (trying again)", "chat", id, logging.Err(err))
 		s.stopIdle(id)
 	}
 	s.publish()
@@ -416,7 +418,7 @@ func (s *Service) stopIdle(id string) {
 				next, wait = wait, min(wait*2, maxRetry)
 			} else {
 				wait = retry
-				s.log().Debug("stopping the idle chat's unit", "chat", id, "err", err)
+				s.log().Debug("stopping the idle chat's unit", "chat", id, logging.Err(err))
 			}
 			sandboxwait.Wait(ctx, changes, next)
 		}
@@ -463,7 +465,7 @@ func (s *Service) evict(ctx context.Context) {
 	for range 2 * maxList {
 		list, err := s.Store.Beyond(ctx, maxList)
 		if err != nil {
-			s.log().Warn("listing the chats to evict", "err", err)
+			s.log().Warn("listing the chats to evict", logging.Err(err))
 			return
 		}
 		if len(list) == 0 {
@@ -486,7 +488,7 @@ func (s *Service) removeChat(ctx context.Context, id string) bool {
 			if err := s.Store.SetRemoved(ctx, id, s.now()); err == nil {
 				removed = true
 			} else {
-				s.log().Warn("removing the oldest chat", "chat", id, "err", err)
+				s.log().Warn("removing the oldest chat", "chat", id, logging.Err(err))
 			}
 		}
 	}
@@ -513,7 +515,7 @@ func containsID(list []Chat, id string) bool {
 func (s *Service) retryCleanups(ctx context.Context) {
 	list, err := s.Store.Removed(ctx)
 	if err != nil {
-		s.log().Warn("listing the removed chats", "err", err)
+		s.log().Warn("listing the removed chats", logging.Err(err))
 		return
 	}
 	for _, c := range list {
@@ -527,7 +529,7 @@ func (s *Service) cleanRemoved(ctx context.Context, id string) {
 	defer s.lock(id)()
 	list, err := s.Store.Removed(ctx)
 	if err != nil {
-		s.log().Warn("listing the removed chats", "err", err)
+		s.log().Warn("listing the removed chats", logging.Err(err))
 		return
 	}
 	if !containsID(list, id) {
@@ -535,7 +537,7 @@ func (s *Service) cleanRemoved(ctx context.Context, id string) {
 	}
 	s.stopFollower(id)
 	if err := s.cleanup(ctx, id); err != nil {
-		s.log().Warn("removed chat's sandbox cleanup", "chat", id, "err", err)
+		s.log().Warn("removed chat's sandbox cleanup", "chat", id, logging.Err(err))
 		return
 	}
 	s.dropRemoved(ctx, id)
@@ -563,6 +565,6 @@ func (s *Service) cleanup(ctx context.Context, id string) error {
 // dropRemoved deletes a removed chat's row once its sandbox cleanup is done.
 func (s *Service) dropRemoved(ctx context.Context, id string) {
 	if err := s.Store.Delete(ctx, id); err != nil && !errors.Is(err, ErrNotFound) {
-		s.log().Warn("dropping the removed chat's row", "chat", id, "err", err)
+		s.log().Warn("dropping the removed chat's row", "chat", id, logging.Err(err))
 	}
 }

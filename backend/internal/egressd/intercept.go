@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/egress"
 )
 
@@ -60,7 +62,7 @@ func (i *Interceptor) Serve(ctx context.Context, l net.Listener) error {
 				return err
 			}
 			wait = min(max(2*wait, 5*time.Millisecond), maxAcceptWait)
-			i.Log.Warn("egress interception: accept failed, trying again", "err", err, "wait", wait)
+			i.Log.Warn("egress interception did not accept a connection, trying again", logging.Err(err), "wait", wait)
 			select {
 			case <-ctx.Done():
 				return nil
@@ -88,13 +90,13 @@ func temporaryAccept(err error) bool {
 func (i *Interceptor) handle(ctx context.Context, c net.Conn) {
 	dst, err := i.OrigDst(c)
 	if err != nil || !PoolPrefix.Contains(dst.Addr()) {
-		i.Log.Debug("egress interception: not a redirected connection", "from", c.RemoteAddr().String(), "err", err)
+		i.Log.Debug("egress interception got a connection that was not redirected", "from", c.RemoteAddr().String(), logging.Err(err))
 		Reset(c)
 		return
 	}
 	name, ok := i.Pool.Name(dst.Addr())
 	if !ok {
-		i.Log.Info("egress interception: fake address of no name", "addr", dst.Addr())
+		i.Log.Info("egress interception got a fake address of no name", "addr", dst.Addr())
 		Reset(c)
 		return
 	}
@@ -110,7 +112,7 @@ func (i *Interceptor) handle(ctx context.Context, c net.Conn) {
 		_ = c.SetReadDeadline(time.Now())
 		<-early.done
 		if ctx.Err() == nil {
-			i.Log.Info("egress interception refused", "target", target, "err", err)
+			i.Log.Info("egress interception refused", "target", target, logging.Err(err))
 		}
 		Reset(c)
 		return

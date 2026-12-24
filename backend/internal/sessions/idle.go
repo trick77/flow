@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxwait"
@@ -44,7 +46,7 @@ func (s *Service) RunSettle(ctx context.Context) {
 	for {
 		if n, err := s.SettleIdle(ctx); err != nil {
 			if ctx.Err() == nil {
-				s.Log.Error("settle idle sessions", "err", err)
+				s.Log.Error("settle idle sessions", logging.Err(err))
 			}
 		} else if n > 0 {
 			s.Log.Info("settled idle sessions", "count", n)
@@ -158,7 +160,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		if release == nil {
 			h, err := api.Hello(ctx)
 			if err != nil {
-				s.Log.Warn("flowd's release for the upgrade stop", "err", err)
+				s.Log.Warn("flowd's release for the upgrade stop", logging.Err(err))
 			}
 			release = &h.Release
 		}
@@ -174,7 +176,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 		idle := s.now().Sub(s.idleClock(se.ID))
 		if idle >= upgradeStopAfter && (se.BackgroundTasks > 0 || s.scheduleKeeps(se.ID)) {
 			if err := s.clearDeadHost(ctx, api, se.ID); err != nil {
-				s.Log.Warn("looking after a session host's own work", "session", se.ID, "err", err)
+				s.Log.Warn("looking after a session host's own work", "session", se.ID, logging.Err(err))
 			}
 		}
 		if se.BackgroundTasks > 0 && idle < backgroundKeep {
@@ -196,7 +198,7 @@ func (s *Service) IdleStop(ctx context.Context) (int, error) {
 			continue
 		}
 		if err != nil {
-			s.Log.Warn(failure, "session", se.ID, "err", err)
+			s.Log.Warn(failure, "session", se.ID, logging.Err(err))
 			continue
 		}
 		if stopped {
@@ -450,7 +452,7 @@ func (s *Service) RunIdle(ctx context.Context) {
 	defer t.Stop()
 	for {
 		if _, err := s.IdleStop(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Warn("stop idle session hosts", "err", err)
+			s.Log.Warn("stop idle session hosts", logging.Err(err))
 		}
 		s.sweepPending(ctx)
 		s.deliverRevisions(ctx) // one the approval's send missed (a sandbox away, a restart in between)
@@ -477,13 +479,13 @@ func (s *Service) sweepPending(ctx context.Context) {
 	s.sweptAt = now
 	list, err := s.Store.List(ctx, ListFilter{Archived: true, CleanupPending: true})
 	if err != nil {
-		s.Log.Warn("archived sessions to clean up", "err", err)
+		s.Log.Warn("archived sessions to clean up", logging.Err(err))
 		return
 	}
 	if len(list) == 0 {
 		logs, err := s.Store.LogsDue(ctx, 1)
 		if err != nil {
-			s.Log.Warn("archived sessions whose log is due", "err", err)
+			s.Log.Warn("archived sessions whose log is due", logging.Err(err))
 			return
 		}
 		if len(logs) == 0 {
@@ -495,7 +497,7 @@ func (s *Service) sweepPending(ctx context.Context) {
 		return // the next bring-up sweeps
 	}
 	if err != nil {
-		s.Log.Warn("archived sessions to clean up", "err", err)
+		s.Log.Warn("archived sessions to clean up", logging.Err(err))
 		return
 	}
 	s.Sweep(ctx, api)

@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/httpapi"
 )
@@ -659,7 +661,7 @@ func (a *API) Run(ctx context.Context) {
 		case <-t.C:
 		}
 		if err := a.refreshUnseen(ctx); err != nil && ctx.Err() == nil {
-			a.Service.log().Warn("egress: unseen targets not counted", "err", err)
+			a.Service.log().Warn("unseen targets not counted", logging.Err(err))
 		}
 	}
 }

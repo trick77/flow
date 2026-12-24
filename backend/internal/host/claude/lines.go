@@ -79,7 +79,7 @@ func logStderr(r io.Reader, maxBytes int64, log *slog.Logger) {
 			case total <= maxBytes:
 				log.Info("sidecar stderr", "line", string(bytes.TrimRight(chunk, "\n")))
 			case dropped == 0:
-				log.Warn("sidecar stderr over its cap, the rest is dropped", "capBytes", maxBytes)
+				log.Warn("sidecar stderr over its cap, the rest is dropped", "cap_bytes", maxBytes)
 				dropped += n
 			default:
 				dropped += n
@@ -87,7 +87,7 @@ func logStderr(r io.Reader, maxBytes int64, log *slog.Logger) {
 		}
 		if err != nil && !errors.Is(err, bufio.ErrBufferFull) {
 			if dropped > 0 {
-				log.Warn("sidecar stderr dropped", "bytes", dropped)
+				log.Warn("sidecar stderr dropped", "size_bytes", dropped)
 			}
 			return
 		}

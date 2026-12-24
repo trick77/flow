@@ -114,7 +114,7 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 	errc := make(chan error, 2)
 	go func() { errc <- h.Serve(ctx, l) }()
 	go func() { errc <- h.Pump(ctx) }()
-	log.Info("host started", "session", *session, "version", version, "lastSeq", h.Hello(0).LastSeq)
+	log.Info("host started", "session", *session, "version", version, "last_seq", h.Hello(0).LastSeq)
 	err = <-errc
 	cancel()
 	err2 := <-errc

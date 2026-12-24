@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/notify"
 	"github.com/trick77/flow/internal/projects"
@@ -46,7 +48,7 @@ const (
 // Run runs a pass at once and then every Tick, or sooner when a push wakes it, until ctx ends. A failed pass is
 // logged and the next one tries again.
 func (s *Service) Run(ctx context.Context) {
-	s.loop.Run(ctx, cmp.Or(s.Tick, DefaultTick), s.pass, func(err error) { s.log().Error("signals pass", "err", err) })
+	s.loop.Run(ctx, cmp.Or(s.Tick, DefaultTick), s.pass, func(err error) { s.log().Error("signals pass", logging.Err(err)) })
 }
 
 // Go runs Run in the background, held for Wait.
@@ -60,7 +62,7 @@ func (s *Service) wake() { s.loop.Wake() }
 
 // worker is the shared worker on the signals' settings as they stand.
 func (s *Service) worker() runs.Worker[Target] {
-	return runs.Worker[Target]{Names: runs.Names{Area: "signals", One: "signal", ID: "signal"}, Area: area{s},
+	return runs.Worker[Target]{IDAttr: "signal", Area: area{s},
 		Store: s.Store, Sessions: s.Sessions, NotFound: ErrNotFound, Cost: s.Cost, Now: s.now, Log: s.log(),
 		Parallel: cmp.Or(s.Parallel, DefaultParallel), RunMax: cmp.Or(s.RunMax, DefaultRunMax)}
 }
@@ -154,7 +156,7 @@ func (a area) Start(ctx context.Context, t Target) error {
 			Prompt: Prompt(PromptInput{Repo: t.Repo, Dir: dir, Findings: list, Ship: ship})})
 	})
 	if code != "" {
-		s.log().Warn("signal session not created", "signal", t.ID, "repo", t.Repo, "err", err)
+		s.log().Warn("signal session not created", "signal", t.ID, "repo", t.Repo, logging.Err(err))
 		return fail(code)
 	}
 	if err != nil {
@@ -184,7 +186,7 @@ func (a area) Progress(ctx context.Context, t Target, st sessions.RunState) {
 	facts, err := s.Sessions.SignalFacts(ctx, *t.SessionID)
 	if err != nil {
 		if ctx.Err() == nil {
-			s.log().Warn("signals: reading a session's facts", "session", *t.SessionID, "err", err)
+			s.log().Warn("reading a session's facts", "session", *t.SessionID, logging.Err(err))
 		}
 		return
 	}
@@ -243,7 +245,7 @@ func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lo
 	if err != nil || !ok {
 		return err
 	}
-	s.log().Info("signal reported nothing, left work", "signal", t.ID, "session", *t.SessionID, "status", status,
+	s.log().Info("signal reported nothing, left work", "signal", t.ID, "session", *t.SessionID, "state", status,
 		"work", lost)
 	t.Status, t.Error = status, code
 	tell(t, status)

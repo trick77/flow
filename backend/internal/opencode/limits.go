@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // modelLimits is what a run knows of the server's model limits, and what it still asks for. The run's loop owns it:
@@ -65,7 +67,7 @@ func (l *modelLimits) answered(a limitsAnswer) bool {
 	l.busy = false
 	if a.err != nil {
 		if !l.logged && l.ctx.Err() == nil {
-			l.log.Warn("opencode model limits not read", "err", a.err)
+			l.log.Warn("opencode model limits not read", logging.Err(a.err))
 			l.logged = true
 		}
 		l.wanted = nil
