@@ -50,6 +50,8 @@ describe("previewLink", () => {
     expect(
       findUrls("See https://a.example/x. And (http://b.example/y), done."),
     ).toEqual(["https://a.example/x", "http://b.example/y"]);
+    const url = "https://a.example/x.html";
+    expect(findUrls(`Does [${url}](${url}) fit?`)).toEqual([url, url]);
   });
 
   it("labels a file by its last two segments, decoded", () => {

@@ -2824,27 +2824,35 @@ export function withPreviews(folded: Folded, short: string): Folded {
 }
 
 // previewFiles lists the mock rounds' written pages (mocks, the course's),
-// newest round first: a later round may touch only some of them. Then the files of a timeline's preview cards, newest first, each
-// path once. The mocks come from what Flow saw: an agent that does not write
-// the address in its text left the header's list empty.
+// newest round first: a later round may touch only some of them. Then the
+// files of a timeline's preview cards and those its questions name on the
+// session's preview host (short: its short id), newest first, each path once.
+// The mocks come from what Flow saw: an agent that does not write the address
+// in its text left the header's list empty. So did one that wrote it into its
+// question alone.
 export function previewFiles(
   items: readonly TimelineItem[],
   mocks: readonly CourseMockFile[] = [],
+  short = "",
 ): { label: string; path: string }[] {
   const out: { label: string; path: string }[] = [];
+  const add = (label: string, path: string) => {
+    if (!out.some((o) => o.path === path)) out.push({ label, path });
+  };
   for (const m of [...mocks].sort((a, b) => b.round - a.round)) {
     if (m.open || m.to === undefined) continue;
-    const path = m.to;
-    if (!out.some((o) => o.path === path)) {
-      out.push({ label: fileLabel(path), path });
-    }
+    add(fileLabel(m.to), m.to);
   }
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
-    if (item.type !== "preview") continue;
-    for (const f of item.files) {
-      if (!out.some((o) => o.path === f.to)) {
-        out.push({ label: f.label, path: f.to });
+    if (item.type === "preview") {
+      for (const f of item.files) add(f.label, f.to);
+    } else if (item.type === "question" && short !== "") {
+      for (const q of item.request.questions) {
+        for (const url of findUrls(q.text)) {
+          const link = parsePreviewLink(url, short);
+          if (link?.port === 0) add(fileLabel(link.to), link.to);
+        }
       }
     }
   }

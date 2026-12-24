@@ -65,6 +65,23 @@ describe("QuestionCard", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it("links the addresses in a question, one or several", () => {
+    const url =
+      "https://preview-0123456789ab-0.example.com/.scratch/mock/a.html";
+    const q = { ...one.questions[0], text: `See ${url}. Which one?` };
+    for (const questions of [[q], [q, two.questions[1]]]) {
+      const { container, unmount } = render(
+        <QuestionCard item={item({ ...one, questions })} sessionId="s1" />,
+      );
+      expect(screen.getByRole("link", { name: url })).toHaveAttribute(
+        "href",
+        url,
+      );
+      expect(container).toHaveTextContent(q.text);
+      unmount();
+    }
+  });
+
   it("asks one question with its options and sends the choice", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<QuestionCard item={item(one)} sessionId="s1" provider="claude" />);

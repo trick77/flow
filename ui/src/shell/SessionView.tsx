@@ -1501,12 +1501,12 @@ function MainView({
       ? previewShown.pendingQuestion
       : folded.pendingQuestion
     : undefined;
-  // The course's mocks and the files of the session's preview cards, in the
-  // header's list.
+  // The course's mocks and the files of the session's preview cards and
+  // questions, in the header's list.
   const mocks = session.course?.mocks;
   const files = useMemo(
-    () => previewFiles(shown.items, mocks),
-    [shown.items, mocks],
+    () => previewFiles(shown.items, mocks, short),
+    [shown.items, mocks, short],
   );
   // The bar follows the sidebar's clock: one truth for both.
   const schedule = shownSchedule(shown, session.scheduled);
