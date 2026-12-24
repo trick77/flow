@@ -145,7 +145,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   session's report is none, nor one steered in before the write; one queued at the host carries no send time, it counts
   when its turn starts. Why: the owner got a dialog about a mock that could not be opened from the header's Preview
   yet. That lists the mock rounds' pages from the course once their run ended, beside the addresses in the agent's text
-  (one in a question makes no preview card). From then on the dialog is wanted at once; the mock review begins with it,
+  and questions (one in a question is a link there, no preview card). From then on the dialog is wanted at once; the mock review begins with it,
   else with the turn's end. Kept in the sidecar's memory: a restart forgets it.
 - Per repository: gate, merge and release are kept per repository, every other step once for the session. Sessions
   routinely work in more than one (a flow session also changing trick77/ship, the base all projects build on); with

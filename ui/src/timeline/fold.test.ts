@@ -2849,4 +2849,25 @@ describe("previewFiles", () => {
       ),
     ).toEqual(["/.scratch/mock/a.html", "/.scratch/shots/a.png"]);
   });
+
+  it("lists the files a question names on the session's own host", () => {
+    const host = (short: string, port: number) =>
+      `https://preview-${short}-${port}.example.com`;
+    const own = "0123456789ab";
+    const question = {
+      type: "question",
+      request: {
+        requestId: "q",
+        questions: [
+          {
+            id: "q0",
+            text: `Mock: ${host(own, 0)}/.scratch/mock/a.html — or ${host(own, 5173)}/ or ${host("ba9876543210", 0)}/b.html?`,
+          },
+        ],
+      },
+    } as unknown as TimelineItem;
+    expect(previewFiles([question], [], own)).toEqual([
+      { label: "mock/a.html", path: "/.scratch/mock/a.html" },
+    ]);
+  });
 });

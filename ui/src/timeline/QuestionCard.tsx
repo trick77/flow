@@ -9,6 +9,7 @@ import { Icon } from "../shell/Icon";
 import { isComposingKey } from "../shell/composingKey";
 import { useAgentName } from "./agentName";
 import type { QuestionItem } from "./fold";
+import { LinkedText } from "./Markdown";
 
 // Claude marks the option it suggests by ending its label with
 // "(Recommended)"; an answer shows that as a badge, not as label text.
@@ -141,7 +142,11 @@ function Choices({
   const label = question.header ?? question.text;
   return (
     <div className="q-block">
-      {showText && <p className="q-text">{question.text}</p>}
+      {showText && (
+        <p className="q-text">
+          <LinkedText text={question.text} />
+        </p>
+      )}
       <div
         className="q-opts"
         role={multi ? "group" : "radiogroup"}
@@ -300,7 +305,9 @@ export function QuestionCard({
       <div className="card-h">
         <Icon name="help" className="file-ic" />
         <div className="grow">
-          <div className="card-title">{title}</div>
+          <div className="card-title q-title">
+            <LinkedText text={title} />
+          </div>
         </div>
         <span className="label-pill pill-sun">{t("question")}</span>
       </div>

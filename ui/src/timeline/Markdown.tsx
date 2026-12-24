@@ -66,6 +66,29 @@ function Link({ href, children }: { href: string; children: ReactNode }) {
   );
 }
 
+// LinkedText is plain text with its bare addresses as links (Link).
+export function LinkedText({ text }: { text: string }) {
+  const out: ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(BARE_URL)) {
+    const url = trimUrl(m[0]);
+    if (url.length <= "https://".length) continue;
+    out.push(
+      text.slice(last, m.index),
+      <Link key={m.index} href={url}>
+        {url}
+      </Link>,
+    );
+    last = m.index + url.length;
+  }
+  return (
+    <>
+      {out}
+      {text.slice(last)}
+    </>
+  );
+}
+
 const HTTP = /^https?:\/\//i;
 
 // MarkdownExtras lets a caller take over an inline code span or an image:

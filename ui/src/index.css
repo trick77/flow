@@ -1635,6 +1635,16 @@ a.spec-mark:hover {
   padding: 0 12px 8px;
   color: var(--color-ink-bright);
 }
+.q-text,
+.q-title {
+  overflow-wrap: anywhere;
+}
+.q-text a,
+.card-h .q-title a {
+  color: var(--color-accent-strong);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
 .q-opts {
   display: flex;
   flex-direction: column;
