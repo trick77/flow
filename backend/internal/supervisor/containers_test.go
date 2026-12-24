@@ -32,8 +32,12 @@ func (r *rig) flowdWith(run Runner, sock string) {
 	if r.over != nil {
 		units = r.over
 	}
+	log := r.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	s := New(Options{Version: "test", Root: r.root, Units: units, Run: run, Exe: "flowd",
-		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler)})
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log})
 	if sock != "" {
 		s.dockerSock = sock
 	}

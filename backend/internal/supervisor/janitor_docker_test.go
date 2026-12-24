@@ -37,7 +37,11 @@ type dockerObjects struct {
 	goneVolumes     []string
 	goneNetworks    []string
 	netAsked        []string
+	// refuse answers a request ("GET /volumes") with this status; noAnswer drops its connection.
+	refuse map[string]int
 }
+
+const noAnswer = -1
 
 func newDockerObjects(t *testing.T) *dockerObjects {
 	t.Helper()
@@ -62,6 +66,14 @@ func (d *dockerObjects) serve(w http.ResponseWriter, r *http.Request) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	p := r.URL.Path
+	switch st := d.refuse[r.Method+" "+p]; st {
+	case 0:
+	case noAnswer:
+		panic(http.ErrAbortHandler)
+	default:
+		http.Error(w, "refused", st)
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && p == "/containers/json":
 		if r.URL.Query().Get("all") != "1" {
