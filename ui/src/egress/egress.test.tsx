@@ -296,6 +296,33 @@ describe("AskBanner", () => {
     expect(calls.map((c) => c.body)).toEqual([{ answer: "pattern" }]);
   });
 
+  it("makes the pattern the primary answer when the ask has one", async () => {
+    const calls = routeFetch({
+      "POST /api/egress/asks/a": json(204),
+      "POST /api/egress/asks/b": json(204),
+    });
+    const answered = vi.fn();
+    render(
+      <AskBanner
+        asks={[ask("a", { pattern: "*.ipverse.net" }), ask("b")]}
+        onAnswered={answered}
+      />,
+    );
+    const banner = screen.getByRole("alert", { name: en.asks });
+    const primary = within(banner).getByRole("button", {
+      name: "Always allow *.ipverse.net",
+    });
+    expect(primary).toHaveClass("btn", "sm", "primary");
+    fireEvent.click(primary);
+    await waitFor(() => expect(answered).toHaveBeenCalledWith("a"));
+    fireEvent.click(within(banner).getByRole("button", { name: en.onlyHost }));
+    await waitFor(() => expect(answered).toHaveBeenCalledTimes(2));
+    expect(calls.map((c) => c.body)).toEqual([
+      { answer: "pattern" },
+      { answer: "always" },
+    ]);
+  });
+
   it("counts from the moment a question arrives, not from the mount", () => {
     vi.useFakeTimers();
     try {
@@ -794,5 +821,112 @@ describe("NetworkPage", () => {
       verdict: "allow",
       projectId: "p1",
     });
+  });
+
+  // The generated names one pattern shares, under the domain of the names
+  // themselves (Group in decide.go).
+  const genHost = (n: number) =>
+    `a0119a4fb6d6bb0${n}64e70e569004.dns4.ipverse.net`;
+  const gen = (n: number, o: Partial<EgressLogEntry> = {}) =>
+    entry(genHost(n), {
+      pattern: "*.ipverse.net",
+      count: 1,
+      projectIds: ["p1"],
+      ...o,
+    });
+
+  it("stands the generated names of one domain as one row and allows its pattern", async () => {
+    const calls = routes({
+      "GET /api/egress/unapproved": [
+        json(
+          200,
+          unapproved({
+            entries: [
+              gen(1),
+              entry("plain.example"),
+              gen(2, { projectIds: [], count: 2 }),
+              gen(3, { count: 4, lastSeen: "2026-12-11T10:30:00Z" }),
+            ],
+            total: 4,
+          }),
+        ),
+        json(200, unapproved({ entries: [entry("plain.example")], total: 1 })),
+      ],
+    });
+    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await screen.findByText("plain.example");
+    // One group row where its first entry stood: the count, the union of the
+    // projects, the sum and the newest last. No Block on it.
+    expect(hostsShown()).toEqual(["*.ipverse.net", "plain.example"]);
+    const row = screen.getByText("3 hosts").closest("tr")!;
+    expect(row).toHaveTextContent("loom");
+    expect(within(row).getAllByRole("cell")[3]).toHaveTextContent("7");
+    expect(within(row).queryByRole("button", { name: en.block })).toBeNull();
+
+    // Opened: its hosts below it, each with Allow and Block.
+    const toggle = within(row).getByRole("button", {
+      name: en.groupShow.replace("{{pattern}}", "*.ipverse.net"),
+    });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(hostsShown()).toEqual([
+      "*.ipverse.net",
+      genHost(1),
+      genHost(2),
+      genHost(3),
+      "plain.example",
+    ]);
+    for (const host of [genHost(1), genHost(2), genHost(3)]) {
+      const r = screen.getByText(host).closest("tr")!;
+      expect(
+        within(r).getByRole("button", { name: en.allow }),
+      ).toBeInTheDocument();
+      expect(
+        within(r).getByRole("button", { name: en.block }),
+      ).toBeInTheDocument();
+    }
+
+    // Allow takes the pattern; the reload without them drops the row.
+    fireEvent.click(
+      within(row).getByRole("button", {
+        name: en.allowPattern.replace("{{pattern}}", "*.ipverse.net"),
+      }),
+    );
+    await waitFor(() => expect(calls.filter(isRulePost)).toHaveLength(1));
+    expect(calls.find(isRulePost)?.body).toEqual({
+      pattern: "*.ipverse.net",
+      port: 443,
+      verdict: "allow",
+    });
+    await waitFor(() => expect(screen.queryByText("3 hosts")).toBeNull());
+    expect(screen.queryByText(genHost(1))).toBeNull();
+  });
+
+  it("keeps a lone patterned entry a host row; the Recent tab does not group", async () => {
+    routes({
+      "GET /api/egress/log": json(200, [gen(1), gen(2)]),
+      "GET /api/egress/unapproved": json(
+        200,
+        unapproved({ entries: [gen(1), entry("plain.example")], total: 2 }),
+      ),
+    });
+    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    await screen.findByText("plain.example");
+    const lone = screen.getByText(genHost(1)).closest("tr")!;
+    expect(
+      within(lone).getByRole("button", { name: en.allow }),
+    ).toBeInTheDocument();
+    expect(
+      within(lone).getByRole("button", { name: en.block }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", {
+        name: en.groupShow.replace("{{pattern}}", "*.ipverse.net"),
+      }),
+    ).toBeNull();
+    // Recent shows the same names as hosts, one row each.
+    fireEvent.click(tab(/Recent 2/));
+    expect(hostsShown()).toEqual([genHost(1), genHost(2)]);
   });
 });

@@ -40,7 +40,9 @@ export function focusAskBanner() {
 }
 
 // AskBanner is the open network questions, the oldest first: who wants to
-// reach which host, the time the question stays open, and the three answers.
+// reach which host, the time the question stays open, and the answers — the
+// pattern first when the question carries one (allowing it takes the whole
+// domain's generated names), then this host alone, the hour and the block.
 // The others wait behind it (their count shows). An answer taken drops the
 // question at once; egress.settled drops it everywhere else.
 export function AskBanner({
@@ -110,22 +112,33 @@ export function AskBanner({
         {failed?.id === ask.id && <p className="page-error">{failed.text}</p>}
       </div>
       <div className="eg-banner-acts">
-        <button
-          type="button"
-          className="btn sm primary"
-          disabled={busy}
-          onClick={() => answer("always")}
-        >
-          {t("always")}
-        </button>
-        {ask.pattern && (
+        {ask.pattern ? (
+          <>
+            <button
+              type="button"
+              className="btn sm primary"
+              disabled={busy}
+              onClick={() => answer("pattern")}
+            >
+              {t("alwaysPattern", { pattern: ask.pattern })}
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={busy}
+              onClick={() => answer("always")}
+            >
+              {t("onlyHost")}
+            </button>
+          </>
+        ) : (
           <button
             type="button"
-            className="btn sm"
+            className="btn sm primary"
             disabled={busy}
-            onClick={() => answer("pattern")}
+            onClick={() => answer("always")}
           >
-            {t("alwaysPattern", { pattern: ask.pattern })}
+            {t("always")}
           </button>
         )}
         <button

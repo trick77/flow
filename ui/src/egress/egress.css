@@ -200,6 +200,22 @@
   color: var(--color-muted);
   font-size: 0.75rem;
 }
+/* The Unapproved tab's group of generated names: its toggle is a plain
+   chevron button beside the pattern, its host rows indented under it. */
+.eg-fold {
+  margin-right: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.eg-fold:hover {
+  color: var(--color-ink);
+}
+.eg-grouped > td:first-child {
+  padding-left: 22px;
+}
 .eg-acts {
   text-align: right;
   white-space: nowrap;
