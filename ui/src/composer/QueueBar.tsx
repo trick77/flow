@@ -1,4 +1,4 @@
-import { Fragment, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
@@ -10,6 +10,7 @@ import type {
 import { formatClock, formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
+import { useEscapeClose } from "../shell/useEscapeClose";
 import { PdfChip } from "../timeline/Attachments";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
@@ -72,6 +73,11 @@ export function QueueBar({
     messageId: string;
     duration: string;
   } | null>(null);
+  const confirmBox = useRef<HTMLDivElement>(null);
+  useEscapeClose(
+    confirmBox,
+    confirming ? () => setConfirming(null) : undefined,
+  );
   // The question is moot once the command finished or its message left the
   // queue: drop it.
   if (
@@ -202,6 +208,7 @@ export function QueueBar({
             {toolSince !== undefined &&
               confirming?.messageId === q.messageId && (
                 <div
+                  ref={confirmBox}
                   className="confirm queue-confirm"
                   role="alertdialog"
                   aria-label={t("interruptConfirmLabel")}

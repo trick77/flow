@@ -9,6 +9,7 @@ import type {
 } from "../api/types.gen";
 import { anyModelLabel, modelLabel } from "../composer/catalog";
 import { ORCHESTRATED, useAgentName } from "./agents";
+import { useEscapeClose } from "./useEscapeClose";
 import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 
 // WayRole is a line of the way's roles: who works, on which model, and how.
@@ -289,6 +290,15 @@ export function WayMeta({
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [floating]);
+  useEscapeClose(
+    wrap,
+    floating
+      ? () => {
+          setOpen(false);
+          button.current?.focus();
+        }
+      : undefined,
+  );
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!floating || e.key !== "Escape") return;
     e.preventDefault();

@@ -2,6 +2,7 @@ import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../shell";
+import { useEscapeClose } from "../shell/useEscapeClose";
 import { usePopup } from "../shell/useMenu";
 import { ChatPanel } from "./ChatPanel";
 import { useChat } from "./ChatProvider";
@@ -22,14 +23,15 @@ export function ChatButton({ hidden = false }: { hidden?: boolean }) {
   });
   const button = useRef<HTMLButtonElement>(null);
   const panelId = useId();
-  if (chat === null) return null;
-  const open = chat.open && !hidden;
   // Closing gives focus back to the icon: the Close button's and Escape's
   // way out, and the icon's own toggle.
   const close = () => {
     setOpen(false);
     button.current?.focus();
   };
+  const open = chat !== null && chat.open && !hidden;
+  useEscapeClose(wrap, open ? close : undefined);
+  if (chat === null) return null;
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (!open || e.key !== "Escape") return;
     e.preventDefault();

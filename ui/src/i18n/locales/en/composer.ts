@@ -14,6 +14,7 @@ export const composer = {
   steer: "Send to the running turn",
   queueInstead: "Queue for after the turn",
   stop: "Stop the running turn",
+  stopTitle: "Stop the running turn (Esc)",
   stopLabel: "Stop",
   stopBackground: "Stop background work",
   queued: "Queued",

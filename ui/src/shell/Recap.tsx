@@ -10,6 +10,7 @@ import { useTranslation } from "react-i18next";
 
 import { timeOf } from "../course/model";
 import { formatDateTime } from "../i18n/format";
+import { useEscapeClose } from "./useEscapeClose";
 import { WayMeta, type WayView } from "./Way";
 
 // Recap is a session's own recap. pinned: the
@@ -181,6 +182,16 @@ export function RecapLine({ recap }: { recap: Recap }) {
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, [floating]);
+
+  useEscapeClose(
+    wrap,
+    floating
+      ? () => {
+          setOpen(false);
+          button.current?.focus();
+        }
+      : undefined,
+  );
 
   if (!recap.text) return null;
 

@@ -2,13 +2,13 @@ import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 
 // An open popup keeps the key: Safari and Firefox leave the focus on body
 // when a button that opened one is clicked.
-const POPUP =
+export const POPUP =
   '[aria-modal="true"], [role="dialog"], [role="alertdialog"], [role="menu"]';
 
 // A view whose composer the owner cannot use: under a page, left for one on
 // the stage, or that one until it shows whole (App.tsx, SessionView.tsx).
 // While one gives way to the other both listen.
-const UNSEEN = "[hidden], [inert], .staged, .filling";
+export const UNSEEN = "[hidden], [inert], .staged, .filling";
 
 // useShiftTabToggle lets Shift+Tab switch a composer's setting (a session's
 // mode, a new session's kind: spec or build) with the focus on nothing,

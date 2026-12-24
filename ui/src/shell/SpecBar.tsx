@@ -1,8 +1,9 @@
-import { useContext, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, interruptTurn } from "../api";
 import type { SessionSummary } from "../api/types.gen";
+import { useEscapeStop, useStoppedTurn } from "../composer/useEscapeStop";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { OpenSession, SessionLink } from "../timeline/SessionLink";
 import { Icon } from "./Icon";
@@ -54,7 +55,7 @@ export function SpecMark({
 // to talk to, lead opens it (its id, the button's words). A built spec's
 // other way out: a revision (the one being written, revisionId, else a new
 // one: onRevise). A turn still open (sessionId, running: one sent just
-// before the freeze) keeps its Stop.
+// before the freeze) keeps its Stop, by the button or Esc.
 export function FrozenBar({
   text,
   lead,
@@ -62,6 +63,7 @@ export function FrozenBar({
   onRevise,
   sessionId,
   running = false,
+  turnStartedAt,
 }: {
   text: string;
   lead?: { id: string; label: string };
@@ -69,22 +71,30 @@ export function FrozenBar({
   onRevise?: () => void;
   sessionId?: string;
   running?: boolean;
+  turnStartedAt?: string;
 }) {
   const { t } = useTranslation("shell");
   const open = useContext(OpenSession);
   const [stopping, setStopping] = useState(false);
   const slot = `frozen-stop-${sessionId ?? ""}`;
   useOwnedSlots(slot);
+  const [stopped, markStopped] = useStoppedTurn(running, turnStartedAt);
   const stop = () => {
     if (!sessionId) return;
+    markStopped(true);
     clear(slot);
     setStopping(true);
     interruptTurn(sessionId)
-      .catch((err: unknown) => showFailure(slot, { code: errorCode(err) }))
+      .catch((err: unknown) => {
+        markStopped(false);
+        showFailure(slot, { code: errorCode(err) });
+      })
       .finally(() => setStopping(false));
   };
+  const dock = useRef<HTMLDivElement>(null);
+  useEscapeStop(dock, running && sessionId && !stopped ? stop : undefined);
   return (
-    <div className="dock-in">
+    <div className="dock-in" ref={dock}>
       <div className="frozen" role="status">
         <Icon name="lock" />
         <span className="frozen-t">{text}</span>
@@ -93,6 +103,7 @@ export function FrozenBar({
             type="button"
             className="btn sm frozen-stop"
             aria-label={t("stop", { ns: "composer" })}
+            title={stopped ? undefined : t("stopTitle", { ns: "composer" })}
             disabled={stopping}
             onClick={stop}
           >

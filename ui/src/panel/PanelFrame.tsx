@@ -11,6 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 
 import { Icon } from "../shell/Icon";
+import { useEscapeClose } from "../shell/useEscapeClose";
 import { readStored, STORAGE_KEYS, writeStored } from "../shell/storage";
 import { clampWidth, PANEL_MIN, panelMax } from "./diff";
 import "./panel.css";
@@ -135,6 +136,7 @@ export function PanelFrame({
     if (overlay) closeBtn.current?.focus();
   }, [overlay]);
 
+  useEscapeClose(panel, overlay ? onClose : undefined);
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (overlay && e.key === "Escape") {
       e.preventDefault();
