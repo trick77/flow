@@ -25,7 +25,12 @@ const jan = (
     msg: "janitor",
     sandbox,
     project: "p1",
-    attrs: { run, releases_removed: "2", freed_bytes: "1500000", ...attrs },
+    attrs: {
+      run_id: run,
+      releases_removed: "2",
+      freed_bytes: "1500000",
+      ...attrs,
+    },
     ...over,
   });
 
@@ -51,6 +56,25 @@ describe("groupRecords", () => {
     if (pass.kind !== "pass") throw new Error("not a pass");
     expect(pass.members.map((m) => m.sandbox)).toEqual(["a", "b", "c"]);
     expect(pass.level).toBe("WARN");
+  });
+
+  it("folds the records of an older server, and tells a sandbox not reached in both wordings", () => {
+    const old = rec({
+      area: "janitor",
+      msg: "janitor: sandbox not reached",
+      sandbox: "a",
+      attrs: { run: "r1" },
+    });
+    const now = rec({
+      area: "janitor",
+      msg: "sandbox not reached",
+      sandbox: "a",
+      attrs: { run_id: "r1" },
+    });
+    for (const r of [old, now]) {
+      expect(groupRecords([r])[0].kind).toBe("pass");
+      expect(recordSummary(r)).toBe("a: not reached");
+    }
   });
 
   it("keeps a pass's key when older members load below", () => {
