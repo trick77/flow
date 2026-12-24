@@ -97,7 +97,8 @@ nothing (owner decision).
   host (any session's host proxies it). The UI keeps a flagged one out of the Preview button, while the timeline's
   cards and links still open it. A ticket's or request's opening is kept in Flow's memory per session, only while the
   scan shows the stray. flowd's own error answer to the scan is `upstream`; a flowd that cannot be reached is
-  `sandbox_unavailable`. The UI shows the list under the header's Preview button.
+  `sandbox_unavailable`. The UI shows the list under the header's Preview button; a lone target (port or file)
+  opens on the button's click without the list, unless a signed-out preview page asked for one (owner decision).
 - Residual risk: a preview page's script can still set a cookie with `Domain=<preview domain>` through
   `document.cookie`, which Flow cannot strip. It reaches every session's previews (one session's app could plant a
   cookie in another's). Under Flow's FQDN that `Domain=<preview domain>` cookie reaches Flow itself as well; inside

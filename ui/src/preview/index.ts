@@ -5,7 +5,9 @@ export {
   PreviewAskNotice,
   PreviewButton,
   PreviewPopup,
+  useLonePreview,
   usePreviewTargets,
+  type LonePreview,
   type PreviewFile,
   type PreviewTargets,
 } from "./PreviewButton";

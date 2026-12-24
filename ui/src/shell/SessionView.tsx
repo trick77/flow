@@ -69,6 +69,7 @@ import {
   PreviewPopup,
   PreviewProvider,
   previewSlot,
+  useLonePreview,
   shortId,
   usePreviewSession,
   usePreviewTargets,
@@ -304,7 +305,7 @@ export function ArchiveConfirm({
 // (while there is something to open: previews), so the session title keeps
 // its room in the header. Choosing an item closes the menu and puts the
 // focus back on its button; Up and Down move, Escape closes. Preview opens
-// its list under the same button.
+// a lone target at once, else its list under the same button.
 function MoreMenu({
   buttonRef,
   panelOpen,
@@ -330,6 +331,7 @@ function MoreMenu({
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
   const previews = usePreviewTargets(sessionId, previewsOn, files);
+  const lone = useLonePreview(sessionId, previews);
   // The list's state is the session's: a card's "+n more" opens it too.
   const pv = usePreviewSession();
   const previewOpen = pv?.listOpen ?? false;
@@ -407,8 +409,13 @@ function MoreMenu({
               type="button"
               className="opt"
               role="menuitem"
-              aria-haspopup="menu"
+              title={lone?.hint}
+              aria-haspopup={lone ? undefined : "menu"}
               onClick={() => {
+                if (lone) {
+                  choose(lone.open);
+                  return;
+                }
                 setOpen(false);
                 setPreviewOpen(true);
               }}

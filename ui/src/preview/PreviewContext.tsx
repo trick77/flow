@@ -35,6 +35,8 @@ export interface PreviewSession {
   // The header's list: open, and the asked target it shows first while open.
   listOpen: boolean;
   ask: PreviewAsk | null;
+  // askPending: an asked target was not answered yet, the list open or not.
+  askPending: boolean;
   // openList opens the list, or while it cannot show puts up the notice.
   openList: () => void;
   // closeList closes the list; the ask goes with it, shown once.
@@ -171,6 +173,7 @@ export function PreviewProvider({
       refresh,
       listOpen,
       ask: listOpen ? shownAsk : null,
+      askPending: shownAsk !== null,
       openList,
       closeList,
       notice:

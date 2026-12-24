@@ -5,7 +5,7 @@ import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { PreviewAskNotice, PreviewButton } from "./PreviewButton";
 import { PreviewProvider } from "./PreviewContext";
-import { POLL_MS } from "./usePreviews";
+import { POLL_MS, RETRY_MS } from "./usePreviews";
 
 const en = resources.en.preview;
 
@@ -147,6 +147,112 @@ describe("PreviewButton", () => {
     expect(calls).toContain(`POST ${ticketURL(8081)}`);
   });
 
+  it("opens a lone port at once, a double click one tab", async () => {
+    const calls = serve(list([vite], () => ticket("https://t.example/5173")));
+    const win = fakeWindow();
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(win as unknown as Window);
+    renderButton();
+    await flush();
+    expect(previewButton()).not.toHaveAttribute("aria-haspopup");
+    fireEvent.click(previewButton());
+    fireEvent.click(previewButton());
+    expect(screen.queryByRole("menu")).toBeNull();
+    await flush();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(win.location.href).toBe("https://t.example/5173");
+    expect(calls).toContain(`POST ${ticketURL(5173)}`);
+    // The ports are read again.
+    expect(gets(calls)).toHaveLength(2);
+  });
+
+  it("opens again while an earlier open still hangs", async () => {
+    serve(list([vite], () => new Promise<Answer>(() => {})));
+    const open = vi
+      .spyOn(window, "open")
+      .mockReturnValue(fakeWindow() as unknown as Window);
+    renderButton();
+    await flush();
+    fireEvent.click(previewButton());
+    await tick(1000);
+    fireEvent.click(previewButton());
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the list while only an earlier view read the ports", async () => {
+    serve(list([vite]));
+    const first = renderButton({ sessionId: "s1" });
+    await flush();
+    first.unmount();
+    let answer: (a: Answer) => void = () => {};
+    serve(() => new Promise<Answer>((done) => (answer = done)));
+    const open = vi.spyOn(window, "open");
+    renderButton();
+    await flush();
+    fireEvent.click(previewButton());
+    expect(screen.getByRole("menuitem", { name: /:5173/ })).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+    answer({ status: 200, body: { items: [api] } });
+    await flush();
+    expect(screen.getByRole("menuitem", { name: /:8081/ })).toBeVisible();
+  });
+
+  it("says of a lone port that it belongs to no session", async () => {
+    serve(list([api]));
+    renderButton();
+    await flush();
+    expect(previewButton().title).toContain(":8081");
+    expect(previewButton().title).toContain(en.sharedHint);
+  });
+
+  it("opens a lone file at once", async () => {
+    const calls = serve(list([], () => ticket("https://t.example/a")));
+    const win = fakeWindow();
+    vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
+    renderButton({ files: [{ label: "a.html", path: "/web/a.html" }] });
+    await flush();
+    fireEvent.click(previewButton());
+    await flush();
+    expect(win.location.href).toBe("https://t.example/a");
+    expect(calls).toContain(`POST ${ticketURL(0)}?to=%2Fweb%2Fa.html`);
+  });
+
+  it("shows the list for a lone file while the ports cannot be read", async () => {
+    serve(() => ({ status: 500, body: { code: "internal" } }));
+    const open = vi.spyOn(window, "open");
+    renderButton({ files: [{ label: "a.html", path: "/web/a.html" }] });
+    await tick(RETRY_MS);
+    fireEvent.click(previewButton());
+    expect(screen.getByRole("menuitem", { name: /a\.html/ })).toBeVisible();
+    expect(screen.getByText(en.readFailed)).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("shows the list with an asked target still pending", async () => {
+    serve(list([vite]));
+    const open = vi.spyOn(window, "open");
+    const ask = { port: 0, to: "/web/a.html" };
+    const tree = (enabled: boolean) => (
+      <PreviewProvider sessionId="s1" enabled={enabled} ask={ask}>
+        <input />
+        <PreviewButton sessionId="s1" sandboxWarm={enabled} />
+      </PreviewProvider>
+    );
+    // The sandbox starts while the owner types: the list does not pop up.
+    const { rerender } = render(tree(false));
+    await flush();
+    screen.getByRole("textbox").focus();
+    rerender(tree(true));
+    await flush();
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(previewButton());
+    expect(open).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("menuitem")[0]).toHaveTextContent(
+      en.asked.replace("{{target}}", "/web/a.html"),
+    );
+  });
+
   it("closes the tab and says so when the ticket is refused", async () => {
     serve(
       list([vite], () => ({ status: 409, body: { code: "session_archived" } })),
@@ -156,14 +262,13 @@ describe("PreviewButton", () => {
     renderButton();
     await flush();
     fireEvent.click(previewButton());
-    fireEvent.click(screen.getByRole("menuitem", { name: /:5173/ }));
     await flush();
     expect(win.close).toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
   });
 
   it("closes on Escape, focus back on the button", async () => {
-    serve(list([vite]));
+    serve(list([vite, api]));
     renderButton();
     await flush();
     fireEvent.click(previewButton());

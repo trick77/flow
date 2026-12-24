@@ -29,6 +29,8 @@ export interface PreviewTargets {
   files: PreviewFile[];
   count: number;
   error?: ErrorCode;
+  // held: the ports an earlier view read, this one has not yet.
+  held?: boolean;
   // refresh reads the ports again at once.
   refresh: () => void;
 }
@@ -62,7 +64,56 @@ export function usePreviewTargets(
   // A stray (no session's, not opened here) is no target: cards and links
   // open it by its address, then it is one.
   const ports = state.items.filter((p) => !p.stray);
-  return { ports, files, count: ports.length + files.length, refresh };
+  return {
+    ports,
+    files,
+    count: ports.length + files.length,
+    held: state.reads === 0,
+    refresh,
+  };
+}
+
+// A second click within this is a double click: one tab. Not until the first
+// open settled: its request can hang, and the button would be dead meanwhile.
+const DOUBLE_CLICK_MS = 1000;
+
+// LonePreview is the one thing to open: hint, what a click does, and open,
+// to be called inside the click.
+export interface LonePreview {
+  hint: string;
+  open: () => void;
+}
+
+// useLonePreview is the session's only target, opened without the list; null
+// when the list has more to say: none or several targets, ports not read by
+// this view yet or not readable, a target a signed-out preview page asked
+// for. The ports may be a slow poll old, so each open reads them again.
+export function useLonePreview(
+  sessionId: string,
+  targets: PreviewTargets | null,
+): LonePreview | null {
+  const { t } = useTranslation("preview");
+  const shared = usePreviewSession();
+  const asked = shared?.sessionId === sessionId && shared.askPending;
+  const preview = useOpenPreview(sessionId);
+  const openedAt = useRef(-Infinity);
+  if (!targets || targets.count !== 1 || asked) return null;
+  if (targets.error || targets.held) return null;
+  const file = targets.files.length > 0 ? targets.files[0] : null;
+  const port = file ? null : targets.ports[0];
+  const hint = t("openOne", {
+    target: file ? file.label : t("port", { port: String(port?.port) }),
+  });
+  return {
+    // The list's badge says it otherwise.
+    hint: port?.shared ? `${hint}. ${t("sharedHint")}` : hint,
+    open: () => {
+      const now = performance.now();
+      if (now - openedAt.current < DOUBLE_CLICK_MS) return;
+      openedAt.current = now;
+      void preview.open(port?.port ?? 0, file?.path).then(targets.refresh);
+    },
+  };
 }
 
 // PreviewPopup is the list of targets under its button (anchor): a row per
@@ -234,8 +285,8 @@ export function PreviewPopup({
 
 // PreviewButton is the session header's Preview: shown while previews are on
 // and read (muted with nothing to open), polling while the session is shown
-// (shown) and its sandbox runs. Its list opens each target in a new tab: Flow
-// never frames a preview.
+// (shown) and its sandbox runs. A lone target opens at once, several from its
+// list, each in a new tab: Flow never frames a preview.
 export function PreviewButton({
   sessionId,
   sandboxWarm,
@@ -312,6 +363,9 @@ function PreviewMenuButton({
     else if (o) ctx.openList();
     else ctx.closeList();
   };
+  // An open list stays a list: the click closes it.
+  const only = useLonePreview(sessionId, targets);
+  const lone = open ? null : only;
   const { ports, files, count } = targets;
   // Nothing to open: a faint button, just its name.
   const idle = count === 0;
@@ -327,10 +381,10 @@ function PreviewMenuButton({
         className={
           idle ? "chip chip-btn pv-btn pv-btn-idle" : "chip chip-btn pv-btn"
         }
-        title={t("buttonHint")}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
+        title={lone ? lone.hint : t("buttonHint")}
+        aria-haspopup={lone ? undefined : "menu"}
+        aria-expanded={lone ? undefined : open}
+        onClick={lone ? lone.open : () => setOpen(!open)}
       >
         {!idle && <span className="chip-dot pv-dot" aria-hidden="true" />}
         <span className="pv-btn-t">{t("button")}</span>
