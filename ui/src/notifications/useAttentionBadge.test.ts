@@ -174,4 +174,41 @@ describe("useAttentionBadge", () => {
     unmount();
     expect(document.title).toBe("Flow");
   });
+
+  // The title of a label, an en space each side of the middot.
+  const EN = String.fromCharCode(0x2002);
+  const titled = (label: string) => `${label}${EN}·${EN}Flow`;
+  const badge = (asks: number, label?: string) =>
+    renderHook(
+      (p: { asks: number; label?: string }) =>
+        useAttentionBadge([], p.asks, p.label),
+      { initialProps: { asks, label } },
+    );
+
+  it("names the label before the app, after the count", () => {
+    const { rerender, unmount } = badge(0, "First");
+    expect(document.title).toBe(titled("First"));
+    rerender({ asks: 2, label: "First" });
+    expect(document.title).toBe(`(2) ${titled("First")}`);
+    rerender({ asks: 2, label: "Second" });
+    expect(document.title).toBe(`(2) ${titled("Second")}`);
+    unmount();
+    expect(document.title).toBe("Flow");
+  });
+
+  it("shows a label as it is written", () => {
+    badge(0, "a & b < c");
+    expect(document.title).toBe(titled("a & b < c"));
+  });
+
+  it("is the app alone without a label", () => {
+    const { rerender } = badge(0, "");
+    expect(document.title).toBe("Flow");
+    rerender({ asks: 1, label: "" });
+    expect(document.title).toBe("(1) Flow");
+    rerender({ asks: 0, label: "First" });
+    expect(document.title).toBe(titled("First"));
+    rerender({ asks: 0, label: undefined });
+    expect(document.title).toBe("Flow");
+  });
 });

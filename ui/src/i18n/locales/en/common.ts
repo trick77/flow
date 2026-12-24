@@ -4,6 +4,8 @@ const EN = String.fromCharCode(0x2002);
 // Strings every area shares.
 export const common = {
   appName: "Flow",
+  // The browser tab's title: what the centre shows, then the app.
+  tabTitle: `{{label}}${EN}·${EN}{{app}}`,
   // A session's title while the helper model is still naming it.
   newSession: "New session",
   // The agents a session runs.

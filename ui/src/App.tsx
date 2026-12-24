@@ -72,6 +72,7 @@ import {
 } from "./shell";
 import { SIDEBAR_ID } from "./shell/drawer";
 import {
+  PAGE_TITLES,
   pathForRoute,
   routeFromLocation,
   routeFromPath,
@@ -174,6 +175,7 @@ interface Center {
 // EventSource is injectable for tests (jsdom has none).
 export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const { t } = useTranslation("shell");
+  const titleOf = useSessionTitle();
   // The schedules follow the stream useSessions holds.
   const sched = useSchedules();
   // So do the signals an outside scanner pushed to Flow.
@@ -845,9 +847,16 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     [flush],
   );
   // The tab says when it is in front (no push then), shows how many sessions
-  // want attention, and keeps this browser's push subscription fresh.
+  // want attention and what the centre shows, and keeps this browser's push
+  // subscription fresh.
   usePresence();
-  useAttentionBadge(sessions, egressAsks.asks.length);
+  useAttentionBadge(
+    sessions,
+    egressAsks.asks.length,
+    view === "session"
+      ? selected && titleOf(selected)
+      : t(PAGE_TITLES[view].key, { ns: PAGE_TITLES[view].ns }),
+  );
   usePushSync();
   // A target from Back and Forward, or a message from the service worker
   // when a notification is clicked; it opens as a click in the sidebar or
