@@ -12,6 +12,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -170,6 +171,51 @@ func TestHostStart_takesTheBranchFlowdRenamed(t *testing.T) {
 	wts, _ := r.svc.Store.Worktrees(t.Context(), id)
 	if se.Branch != "flow/helper-title" || len(wts) != 1 || wts[0].Branch != "flow/helper-title" {
 		t.Errorf("row %q, worktrees %+v", se.Branch, wts)
+	}
+}
+
+// A push in the background goes on after its turn: the branch keeps its name until the last background task ended.
+func TestHelperTitle_branchWaitsForBackgroundTasks(t *testing.T) {
+	r := newRig(t)
+	titles := &fakeTitler{title: "Better name", ok: true, gate: make(chan struct{})}
+	r.svc.Titles = titles
+	updates, unsub, _ := r.hub.Subscribe("")
+	defer unsub()
+	s := createWithMessage(t, r, "rename the project")
+	id := s.Summary.ID
+	// Only now: with a base the create starts a follower, which mirrors the fake host's turn beside this test.
+	r.svc.mu.Lock()
+	r.svc.base = t.Context()
+	r.svc.mu.Unlock()
+	mirror := func(n int) {
+		t.Helper()
+		se, err := r.svc.Store.Get(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: []event.Event{backgroundEvent(t, se.LastSeq+1, n)}}, se,
+			map[string]bool{}, map[string]toolInfo{})
+		if se, _ = r.svc.Store.Get(t.Context(), id); se.BackgroundTasks != n || se.TurnStartedAt != nil {
+			t.Fatalf("row %d background tasks, turn since %v", se.BackgroundTasks, se.TurnStartedAt)
+		}
+	}
+	mirror(1)
+	close(titles.gate)
+	r.svc.titling.Wait()
+	if got := r.sb.api.Renames(); len(got) != 0 {
+		t.Fatalf("renamed while a background task ran: %+v", got)
+	}
+	mirror(0)
+	guard := time.After(waittest.HangGuard)
+	for {
+		select {
+		case e := <-updates:
+			if e.Session != nil && e.SessionID == id && e.Session.Branch == "flow/better-name" {
+				return
+			}
+		case <-guard:
+			t.Fatalf("not renamed after the background task, renames %+v", r.sb.api.Renames())
+		}
 	}
 }
 

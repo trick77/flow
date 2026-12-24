@@ -80,6 +80,7 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 		if err := s.Store.ApplyMirror(ctx, id, Mirror{Background: &zero, At: se.LastActivityAt}); err != nil {
 			s.Log.Warn("clearing the background tasks of a stopped host", "session", id, "err", err)
 		}
+		s.renameAfterTurn(id)
 	}
 	s.Log.Info("session host stopped: credential changed", "session", id)
 	return undo
