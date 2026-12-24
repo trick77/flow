@@ -925,6 +925,32 @@ describe("App: the tab title", () => {
     await tab(`(1) ${titled("Second one")}`);
   });
 
+  it("leaves the entry gone from its own title", async () => {
+    open([first(), summary({ id: "s2", title: "Second one" })]);
+    await tab(titled("First one"));
+    const push = window.history.pushState.bind(window.history);
+    const pushes: { url: unknown; title: string }[] = [];
+    const spy = vi
+      .spyOn(window.history, "pushState")
+      .mockImplementation((state, unused, url) => {
+        pushes.push({ url, title: document.title });
+        push(state, unused, url);
+      });
+    fireEvent.click(
+      within(
+        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
+      ).getByRole("button", { name: /Second one/ }),
+    );
+    await waitFor(() =>
+      expect(pushes.map((p) => p.url)).toContain("/session/s2"),
+    );
+    expect(pushes).toEqual([
+      { url: "/session/s2", title: titled("First one") },
+    ]);
+    await tab(titled("Second one"));
+    spy.mockRestore();
+  });
+
   it("names a page", async () => {
     open([first()]);
     await tab(titled("First one"));
