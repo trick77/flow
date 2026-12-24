@@ -173,38 +173,15 @@ describe("PreviewButton", () => {
     expect(previewButton()).toHaveFocus();
   });
 
-  it("shows a muted chip with Requests while the sandbox does not run", async () => {
-    serve((method, url) => {
-      if (method === "GET" && url.startsWith("/api/sessions/s1/preview-log")) {
-        return {
-          status: 200,
-          body: {
-            log: "l1",
-            items: [
-              {
-                seq: 3,
-                at: "2026-12-05T09:00:00Z",
-                method: "GET",
-                path: "/",
-                port: 5173,
-                status: 503,
-                durationMs: 2,
-              },
-            ],
-          },
-        };
-      }
-      throw new Error(`no answer for ${method} ${url}`);
-    });
-    renderButton({ sandboxWarm: false });
+  it("goes and asks nothing while the sandbox does not run", async () => {
+    const calls = serve(list([vite]));
+    const { container, rerender, props } = renderButton();
     await flush();
-    expect(previewButton()).toHaveClass("pv-btn-idle");
-    fireEvent.click(previewButton());
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Requests/ }));
-    await flush();
-    expect(
-      screen.getByRole("dialog", { name: en.requestsTitle }),
-    ).toBeInTheDocument();
+    expect(previewButton()).toBeInTheDocument();
+    rerender(<PreviewButton {...props} sandboxWarm={false} />);
+    await tick(POLL_MS * 3);
+    expect(container).toBeEmptyDOMElement();
+    expect(calls).toHaveLength(1);
   });
 });
 

@@ -34,7 +34,7 @@ its `begin` window, so one that began before the archive never makes it again; a
 too, the backstop for a session gone without the hook. Each log has a random `log` name:
 a reader holding another one (a restart, a log made again) reads the tail again, as seqs start over. `readPreviewLog`
 (`GET /api/sessions/{id}/preview-log`, `after`/`tail` as the setup log, an API token too) reads it without touching
-the sandbox; the session view's Requests dialog polls it. A request turned away before its session is known (not a
+the sandbox, for the agent's `preview` tool and API clients; the UI does not show it (owner decision). A request turned away before its session is known (not a
 preview host, another site, signed out, no such session) is an INFO `preview refused` (`host`, `status`, `reason`,
 `method`, `path` as stored); a refused ticket stays the WARN it was.
 

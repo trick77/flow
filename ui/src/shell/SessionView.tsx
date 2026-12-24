@@ -75,8 +75,6 @@ import {
   type PreviewAsk,
   type PreviewFile,
 } from "../preview";
-import { useColdRequests } from "../preview/PreviewButton";
-import { PreviewRequestsDialog } from "../preview/PreviewRequests";
 import { usePreviewsReadState } from "../preview/usePreviews";
 import type { SessionPatch } from "../sidebar";
 import { sectionOf, turnOpen } from "../sidebar/group";
@@ -305,9 +303,8 @@ export function ArchiveConfirm({
 // toggle (disabled while the session has no plan) and the Preview list
 // (while there is something to open: previews), so the session title keeps
 // its room in the header. Choosing an item closes the menu and puts the
-// focus back on its button; Up and Down move, Escape
-// closes. Preview opens its list under the same button. While the sandbox
-// does not run, a preview log with requests puts Requests there instead.
+// focus back on its button; Up and Down move, Escape closes. Preview opens
+// its list under the same button.
 function MoreMenu({
   buttonRef,
   panelOpen,
@@ -317,7 +314,6 @@ function MoreMenu({
   onTogglePlan,
   sessionId,
   previewsOn,
-  coldOn,
   files,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>;
@@ -329,14 +325,11 @@ function MoreMenu({
   sessionId: string;
   // previewsOn: the session's ports are read (shared poll).
   previewsOn: boolean;
-  // coldOn: the session is shown and its sandbox does not run.
-  coldOn: boolean;
   files: PreviewFile[];
 }) {
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
   const previews = usePreviewTargets(sessionId, previewsOn, files);
-  const coldRequests = useColdRequests(sessionId, coldOn);
   // The list's state is the session's: a card's "+n more" opens it too.
   const pv = usePreviewSession();
   const previewOpen = pv?.listOpen ?? false;
@@ -422,19 +415,6 @@ function MoreMenu({
             >
               <Icon name="external" />
               <span className="grow">{t("menuItem", { ns: "preview" })}</span>
-            </button>
-          )}
-          {!previews && coldRequests && pv && (
-            <button
-              type="button"
-              className="opt"
-              role="menuitem"
-              onClick={() => choose(pv.openRequests)}
-            >
-              <Icon name="list" />
-              <span className="grow">
-                {t("requestsTitle", { ns: "preview" })}
-              </span>
             </button>
           )}
         </div>
@@ -2241,7 +2221,6 @@ function MainView({
                       onTogglePlan={togglePlan}
                       sessionId={session.id}
                       previewsOn={previewsOn}
-                      coldOn={!warm && !hidden}
                       files={files}
                     />
                   ) : (
@@ -2264,7 +2243,6 @@ function MainView({
             }
           />
           <ViewAskNotice sessionId={session.id} shown={!hidden} />
-          <PreviewRequestsDialog sessionId={session.id} />
           {asking && onConfirmArchive && onCancelArchive && (
             <ArchiveConfirm
               title={titleOf(session)}
