@@ -2218,6 +2218,11 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 	out := make([]event.CourseStep, 0, len(event.CourseStepIdValues))
 	for _, id := range event.CourseStepIdValues {
 		s := *f.steps[id]
+		// The owner's override of the merged HEAD stays told (below).
+		if id == event.CourseStepIdCodeReview &&
+			(!f.overrides[head] || f.steps[event.CourseStepIdMerge].state != event.CourseStateDone) {
+			s = f.reviewStep(all)
+		}
 		if (id == event.CourseStepIdMock || id == event.CourseStepIdMockReview || id == event.CourseStepIdFixes) &&
 			s.rounds == 0 {
 			continue
@@ -2517,7 +2522,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	}
 	repo, known := f.guardRepo(cwd, command, m)
 	if !known && f.multi() {
-		return f.checkEvery(m, git, f.reviewLacks(command))
+		return f.checkEvery(m, git, f.reviewLacks(command, git))
 	}
 	mine := f.unmerged(git, "")
 	if known {
@@ -2542,7 +2547,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	if known {
 		keep = cmp.Or(repo, f.mainRepo())
 	}
-	if merges && f.work(f.unmerged(git, keep)) && f.reviewLacks(command) {
+	if merges && f.work(f.unmerged(git, keep)) && f.reviewLacks(command, git) {
 		v.Missing = append(v.Missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, mine)

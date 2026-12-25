@@ -49,6 +49,7 @@ processes.md, Session role.
    as one brief). 10 or more findings over the worktrees, or a cut output: after the fixes one more review of the
    whole diff, every one of those worktrees (or once from where they were merged into one), at level medium; Flow's
    merge guard refuses the merge until it ended ok and names the worktrees still missing.
+   Once all is merged it is owed no more; a second pull request with fixes still owes it.
    Never a third; the fixes of a review with fewer get no new one.
 6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
    push: an `acceptance-reviewer` subagent, in every composition, reads the spec and the diff and answers per

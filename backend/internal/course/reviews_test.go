@@ -980,18 +980,56 @@ func TestReviewDebt_guard(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateOverridden, 0)
 }
 
-// Work after a merge may go into the cycle's next pull request; only a reset to origin's default branch leaves none.
+// Work after a merge may go into the cycle's next pull request: owed while git shows a branch still to merge. With
+// nothing left the merged cycle stays done, whatever came after it, and so it does where git was not read (a replay).
 func TestReviewDebt_afterAMerge(t *testing.T) {
-	const reset = "git fetch origin && git reset --hard origin/master"
-	ok := event.ToolStatusOk
-	at := func() *log { return builtLog(t).review("r1", result(12)).bash("m", "gh pr merge 7 --rebase", ok) }
-	l := at().bash("s", reset, ok).reviewStep(reviewDone, 12, false).commits("c1").reviewStep(reviewStale, 12, false)
-	if v := l.f.CheckIn("gh pr merge 8", "", pushed); !slices.Contains(v.Missing, event.CourseStepIdCodeReview) {
-		t.Fatalf("the second pull request: missing %v", v.Missing)
+	const reset, merge = "git fetch origin && git reset --hard origin/master", "gh pr merge 8"
+	ok, review := event.ToolStatusOk, event.CourseStepIdCodeReview
+	branch2 := []Git{{Repo: "o/r", Head: "d1", Pushed: "d1", Hook: true, Ahead: 1}}
+	at := func() *log {
+		l := builtLog(t).review("r1", result(12))
+		l.saw(pushed)
+		return l.bash("m", "gh pr merge 7 --rebase", ok)
 	}
-	wantReplay(t, l)
-	at().bash("s", "git reset --hard HEAD~1", ok).reviewStep(reviewStale, 12, false)
-	at().bash("s", reset+" && git cherry-pick a1", ok).reviewStep(reviewStale, 12, false)
+	for name, c := range map[string]struct {
+		work  func(l *log)
+		git   []Git
+		state event.CourseState
+	}{
+		"late commit, nothing left":          {func(l *log) { l.commits("c1") }, []Git{{Repo: "o/r", Head: "d1", Hook: true}}, reviewDone},
+		"late commit, still the merged HEAD": {func(l *log) { l.commits("c1") }, pushed, reviewDone},
+		"late commit, git not read":          {func(l *log) { l.commits("c1") }, nil, reviewDone},
+		"second pull request":                {func(l *log) { l.bash("s", reset, ok).commits("c1") }, branch2, reviewStale},
+		"reset to another commit":            {func(l *log) { l.bash("s", "git reset --hard HEAD~1", ok) }, branch2, reviewStale},
+		"reset and work in one":              {func(l *log) { l.bash("s", reset+" && git cherry-pick a1", ok) }, branch2, reviewStale},
+		"reset alone":                        {func(l *log) { l.bash("s", reset, ok) }, branch2, reviewDone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := at()
+			c.work(l)
+			l.saw(c.git)
+			if s := want(t, l.f.Steps(c.git), review, c.state, 0); s.Count != 12 {
+				t.Errorf("step %+v", s)
+			}
+			if d := l.f.ReviewDebt(); (d != nil) != (c.state == reviewStale) {
+				t.Errorf("debt %+v", d)
+			}
+			if v := l.f.CheckIn(merge, "", c.git); slices.Contains(v.Missing, review) != (c.state == reviewStale) {
+				t.Errorf("missing %v", v.Missing)
+			}
+		})
+	}
+	l := at().bash("s", reset, ok).commits("c1")
+	want(t, l.f.Steps(branch2), review, reviewStale, 0)
+	l.review("r2", result(1))
+	want(t, l.f.Steps(branch2), review, reviewDone, 0)
+
+	// Work before the merge that went in without its further review: the cycle merged through shows no debt either.
+	l = builtLog(t).review("r1", result(12)).commits("c1")
+	l.saw(pushed)
+	want(t, l.f.Steps(pushed), review, reviewStale, 0)
+	l.bash("m", "gh pr merge 7 --rebase", ok)
+	want(t, l.f.Steps(pushed), review, reviewDone, 0)
 }
 
 // The next cycle owes nothing for the last one's review.
@@ -1266,8 +1304,8 @@ func TestReviewDebt_commitAndMergeRefused(t *testing.T) {
 	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStatePending, 0)
 }
 
-// One of two repositories merged, work after it: stale in either, with git read or not, so a replay stamps as the live
-// fold.
+// One of two repositories merged, the other still to merge: work after it is stale in either, whether git was read
+// before it or only now (a replay), and done once both are merged.
 func TestReviewDebt_oneOfTwoMerged(t *testing.T) {
 	for _, read := range []bool{true, false} {
 		for cmd, state := range map[string]event.CourseState{
@@ -1287,8 +1325,17 @@ func TestReviewDebt_oneOfTwoMerged(t *testing.T) {
 				l.saw(twoTreesGit)
 			}
 			l.bashIn("c", cmd, "/w/s/a", event.ToolStatusOk)
-			if s := want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, state, 0); s.Count != 12 {
+			if s := want(t, l.f.Steps(twoTreesGit), event.CourseStepIdCodeReview, state, 0); s.Count != 12 {
 				t.Errorf("%s, git read %v: %+v", cmd, read, s)
+			}
+			v := l.f.CheckIn("gh pr merge 2", "/w/s/b", twoTreesGit)
+			if slices.Contains(v.Missing, event.CourseStepIdCodeReview) != (state == reviewStale) {
+				t.Errorf("%s, git read %v: missing %v", cmd, read, v.Missing)
+			}
+			l.saw(twoTreesGit)
+			l.bashIn("m2", "gh pr merge 2", "/w/s/b", event.ToolStatusOk)
+			if read {
+				want(t, l.f.Steps(twoTreesGit), event.CourseStepIdCodeReview, reviewDone, 0)
 			}
 		}
 	}
