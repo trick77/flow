@@ -166,7 +166,9 @@ const (
 		"Exception: a one-line change in one file you make yourself.\n"
 	reviewRules = "- Code review: last unit committed and the full check green → before you push or call the work done, " +
 		reviewBySkill + ", `<base>...HEAD` and that the repository's AGENTS.md counts as rules. None for a branch holding only your own one-line changes. All findings " +
-		"that hold go out as ONE brief; their fixes get no new review unless the owner's rules ask for one.\n"
+		"that hold go out as ONE brief; 10 or more findings over all worktrees, or a cut output → once all fixes are done " +
+		"ONE more review of the whole diff at level medium, its fixes get none; fewer → their fixes get no new review. " +
+		"The diff changes `REVIEW.md` or `AGENTS.md` → tell the owner.\n"
 	reviewBySkill = "the `code-review` skill, once per worktree with changes: name its path"
 	// reviewByAgent replaces reviewBySkill with a code-reviewer subagent: the skill runs on the model of whoever calls
 	// it, and on the orchestrator's it was two thirds of a session's spend on that model (measured 19.12.2026).

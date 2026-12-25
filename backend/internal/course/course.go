@@ -145,6 +145,7 @@ type begun struct {
 	seq    int                // that pass's seq
 	step   event.CourseStepId // the step it counted for: units or fixes
 	staled bool               // it made the acceptance stale
+	work   int                // the work it counted for the review debt (reviewWork; 0: none)
 }
 
 // run is an implementer Agent call of a cycle with no unit yet: what it writes tells whether it builds a unit or a
@@ -261,6 +262,7 @@ type Fold struct {
 	children   map[string]bool  // implementer sessions started and not ended (done or failed), by session id
 	implement  map[string]Model // implementer sessions ever started, ended too, and their model: a message runs one again
 	review     reviewRound      // the code-review skill calls running side by side (one per worktree)
+	debt       reviewDebt       // the further review a heavy one's fixes need
 	reviewers  map[string]bool  // code-reviewer Agent calls not finished, by tool id
 	checkTool  string           // the open plan-reviewer Agent call
 	checkChild bool             // a plan review session started and not yet waited for
@@ -1711,19 +1713,20 @@ func (f *Fold) unitStarted(m mark, model Model) begun {
 	f.pushElsewhere()
 	at := m.at
 	review := f.steps[event.CourseStepIdCodeReview]
-	id := event.CourseStepIdUnits
+	id, reviewed := event.CourseStepIdUnits, true
 	switch {
-	case review.state == event.CourseStateDone && f.built():
-		id = event.CourseStepIdFixes
+	case (review.state == event.CourseStateDone || f.debt.owed()) && f.built():
+		id = event.CourseStepIdFixes // also while the further review runs
 	case review.state == event.CourseStateDone && !review.at.After(at):
 		// The review ran before any unit: it reviewed none of them. One that ended after the unit's start (a run
 		// counted once its writes told) saw it run.
 		f.reset(event.CourseStepIdCodeReview)
+		reviewed = false
 	}
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
-	b := begun{step: id, staled: f.acceptanceStale()}
+	b := begun{step: id, staled: f.acceptanceStale(), work: f.reviewWork(reviewed)}
 	s := f.steps[id]
 	if s.state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
@@ -1863,6 +1866,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.fixed = s.fixed || f.fixRuns()
 			f.unstarted(s.begun.mended)
 			f.acceptanceHolds(s.begun)
+			f.reviewHolds(s.begun)
 			f.unitEnded(at)
 		}
 	case f.ends[p.ToolID] != "":
@@ -1920,6 +1924,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			f.fixed = c.fixed || f.fixRuns()
 			f.unstarted(c.begun.mended)
 			f.acceptanceHolds(c.begun)
+			f.reviewHolds(c.begun)
 			// The pass its start opened, unless another unit runs in it.
 			if c.begun.pass != "" && !f.unitRuns() {
 				f.dropSpan(c.begun.pass, c.begun.seq)
@@ -1988,6 +1993,7 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	}
 	if changesWork(cmd) {
 		f.acceptanceStale()
+		f.reviewWork(true)
 	}
 	if pushesAny(cmd) {
 		f.pushFailed = false // a push through a wrapper (make push, a script) passed
@@ -2264,6 +2270,7 @@ func (f *Fold) mainSteps(all []Git) []event.CourseStep {
 				switch {
 				case f.overrides[head] && merge.state == event.CourseStateDone:
 					cs.State = event.CourseStateOverridden
+				case s.state == event.CourseStateStale: // refused or not: one ran, its fixes are what is unreviewed
 				case merge.state == event.CourseStateRefused || f.otherRefused():
 					cs.State = event.CourseStateMissing
 				}
