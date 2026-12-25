@@ -578,8 +578,10 @@ count each. Work = a unit or fix run started or ended (one open during a review 
 see), or a git command that changes the branch's own work (as for the acceptance; also in `bash -c "…"`, `eval` or a
 substitution) that ended `ok`, failed with another command after it (`git commit … && git push`, the push refused), or
 whose end was lost with its turn or agent process; told by these events, not by HEAD. A shell call counts from its
-start: one called before a review's round began is no work after or during that round, however late it ends. Work after
-a merge counts, the cycle's next pull request may take it; only a hard reset to origin's default branch is none. The
+start: one called before a review's round began is no work after or during that round, however late it ends. A hard
+reset to origin's default branch is no work. Once the cycle merged, a debt counts only while git shows a worktree with
+commits still to merge (not at the HEAD its repository's merge took) or a merge stands refused: work after the merge
+may go into the cycle's next pull request, a cycle merged through is never `stale` and nothing is refused for it. The
 first work after a heavy review makes the step `stale`; without any it stays `done`. A unit's start that never came
 about puts the stamp back; the build's first unit takes back a review from before it with all it owes.
 

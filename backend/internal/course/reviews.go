@@ -504,7 +504,7 @@ func (f *Fold) reviewShellGone(cmd string, start int) {
 }
 
 // workIn is the commands of a command line and the first that leaves work a review has yet to see, -1: none. Work
-// after a merge counts too: a later pull request of the cycle may take it, the log cannot tell.
+// after a merge counts too: a later pull request of the cycle may take it, git tells when it is read (reviewStep).
 func (f *Fold) workIn(cmd string) (cmds []string, first int) {
 	for _, cmds := range [][]string{commandsIn(cmd), slices.DeleteFunc(adapterkit.Segments(cmd), blank)} {
 		if i := slices.IndexFunc(cmds, f.leavesWork); i >= 0 {
@@ -532,8 +532,8 @@ func (f *Fold) defaults() []string {
 
 // reviewLacks: a merge by command lacks the code review: none stands, or before it merges the command commits what a
 // heavy one's further review has yet to see.
-func (f *Fold) reviewLacks(command string) bool {
-	if f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+func (f *Fold) reviewLacks(command string, git []Git) bool {
+	if f.reviewStep(git).state != event.CourseStateDone {
 		return true
 	}
 	if !f.debt.heavy || f.debt.paid {
@@ -615,9 +615,40 @@ type ReviewDebt struct {
 	Missing []string
 }
 
+// mergedThrough: the cycle merged and git holds nothing it has yet to merge: no worktree has commits of its own but at
+// the HEAD its repository's merge took, and no merge stands refused. Unlike allMerged it sees a second pull request of
+// a merged repository, and one of a repository the log saw no work in. Without git a cycle that merged is through.
+func (f *Fold) mergedThrough(git []Git) bool {
+	if !f.anyMerged() || f.steps[event.CourseStepIdMerge].state == event.CourseStateRefused || f.otherRefused() {
+		return false
+	}
+	return !slices.ContainsFunc(ahead(git), func(g Git) bool {
+		repo := g.Repo
+		if f.otherOf(repo) == nil && !f.known(repo) {
+			repo = f.mainRepo()
+		}
+		return f.mergedHeads[repo] != g.Head
+	})
+}
+
+// reviewStep is the code review's step given what git says now: a debt with nothing left to merge holds nothing up, the
+// step stands as without it. Read anew each time, never kept: a replay has no git.
+func (f *Fold) reviewStep(git []Git) step {
+	s := *f.steps[event.CourseStepIdCodeReview]
+	if s.state != event.CourseStateStale || !f.mergedThrough(git) {
+		return s
+	}
+	was := f.debt.was
+	if f.debt.next != nil {
+		was = *f.debt.next
+	}
+	was.rounds = s.rounds
+	return was
+}
+
 // ReviewDebt is nil when the cycle owes no further review.
 func (f *Fold) ReviewDebt() *ReviewDebt {
-	if !f.debt.owed() {
+	if !f.debt.owed() || f.mergedThrough(f.git) {
 		return nil
 	}
 	return &ReviewDebt{f.debt.count, f.debt.cut, slices.Clone(f.debt.missing)}
