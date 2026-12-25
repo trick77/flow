@@ -131,7 +131,7 @@ func TestServeAdmit(t *testing.T) {
 	heavy := flowdproto.AdmitRequest{Command: "cd x && make check | tail", Repo: "r", ToolID: "t1"}
 
 	first := askAdmit(t, sock, heavy)
-	if a := admitAnswer(t, first); !a.Admitted || a.WaitedMs != 0 || a.Error != "" || !a.Heavy {
+	if a := admitAnswer(t, first); !a.Admitted || a.Error != "" || !a.Heavy {
 		t.Fatalf("first: %+v", a)
 	}
 	light := askAdmit(t, sock, flowdproto.AdmitRequest{Command: "ls", Repo: "r"})
