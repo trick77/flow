@@ -547,8 +547,7 @@
 }
 
 /* Grouped by project: a project's head (its fold button with chevron,
-   badge, name and count; the sandbox dot and the "+" at the right), and
-   the projects without sessions, one line each, at the end. */
+   badge, name and count; the sandbox dot and the "+" at the right). */
 .sb-proj-head {
   display: flex;
   align-items: center;
@@ -577,8 +576,7 @@
 .srow.in-proj .s-title {
   grid-column: 1;
 }
-.sb-proj-h .nm,
-.sb-prow .nm {
+.sb-proj-h .nm {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -598,36 +596,6 @@
   margin-bottom: 0;
   padding-bottom: 1px;
   line-height: 13px;
-}
-.sb-plist {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.sb-prow {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 30px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--color-ink-dim);
-  font-size: 0.8125rem;
-  transition: background-color 0.12s;
-}
-button.sb-prow {
-  width: 100%;
-  border: 0;
-  background: none;
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-button.sb-prow:hover {
-  background: var(--color-raised);
-}
-.sb-prow .nm {
-  flex: 1 1 auto;
 }
 .icon-btn.sb-add {
   width: 24px;
