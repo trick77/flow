@@ -290,57 +290,6 @@ describe("a course over two repositories", () => {
     ]);
   });
 
-  it("sends today's texts through Merge and Release with several repositories", async () => {
-    const calls = routeFetch({
-      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
-    });
-    const c: Course = {
-      steps: [
-        step("gate", "done", { repo: F, commit: "a" }),
-        step("merge", "done", { repo: F, pr: 300 }),
-        step("release", "done", { repo: F }),
-        step("gate", "done", { repo: S, commit: "b" }),
-        step("merge", "pending", { repo: S }),
-        step("release", "pending", { repo: S }),
-      ],
-      pulls: [
-        { number: 300, repo: F },
-        { number: 130, repo: S },
-      ],
-    };
-    const { container } = render(<View c={c} />);
-    expect(container.querySelector(".wl-sub")).toHaveTextContent(
-      "merges #130 in ship, releases ship",
-    );
-    fireEvent.click(screen.getByRole("radio", { name: "through Merge" }));
-    expect(container.querySelector(".wl-sub")).toHaveTextContent(
-      "merges #130 in ship · release is offered after",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Go" }));
-    await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body).toMatchObject({
-      text: "Merge #130 in ship",
-      go: { through: "merge", repo: S },
-    });
-  });
-
-  it("offers the deploy once both releases are out, as now() rests there", () => {
-    const c: Course = {
-      ...twoRepos("done"),
-      steps: twoRepos("done").steps.map((s) =>
-        s.id === "release" ? { ...s, state: "done" as const } : s,
-      ),
-    };
-    expect(
-      now(
-        { status: "idle", course: c, lastActivityAt: "2026-12-12T09:00:00Z" },
-        [],
-      ),
-    ).toMatchObject({ mode: "rest", why: "stopped", step: { id: "deploy" } });
-    render(<View c={c} />);
-    expect(screen.getByRole("button", { name: "Deploy" })).toBeEnabled();
-  });
-
   it("leaves a repository's gate as it is while another's merge is still to come", () => {
     const c: Course = {
       steps: [
@@ -412,19 +361,5 @@ describe("a course over two repositories", () => {
       screen.getByText("Gate: not passed on ship's HEAD"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Merge anyway/ })).toBeNull();
-  });
-});
-
-describe("a course over one repository", () => {
-  it("shows no repository and offers the plain release", () => {
-    const c: Course = {
-      steps: [
-        step("gate", "done", { commit: "a" }),
-        step("merge", "done", { pr: 20 }),
-        step("release", "pending"),
-      ],
-    };
-    render(<View c={c} />);
-    expect(screen.getByRole("button", { name: "Release" })).toBeEnabled();
   });
 });

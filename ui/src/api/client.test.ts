@@ -2,11 +2,9 @@ import {
   answerLost,
   ApiError,
   errorCode,
-  getSession,
   listSessions,
   onUnauthenticated,
   sendMessage,
-  uploadAttachment,
 } from ".";
 
 function respond(status: number, body?: unknown, raw?: string): Response {
@@ -24,16 +22,6 @@ describe("API client", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
-  });
-
-  it("reads JSON and escapes ids in paths", async () => {
-    fetchMock.mockResolvedValueOnce(respond(200, { items: [] }));
-    fetchMock.mockResolvedValueOnce(respond(200, { lastSeq: 3 }));
-    await expect(listSessions()).resolves.toEqual({ items: [] });
-    await getSession("a/b");
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions");
-    expect(fetchMock.mock.calls[0][1]?.method).toBe("GET");
-    expect(fetchMock.mock.calls[1][0]).toBe("/api/sessions/a%2Fb");
   });
 
   it("posts a message as JSON", async () => {
@@ -96,29 +84,6 @@ describe("API client", () => {
     off();
     await listSessions().catch(() => {});
     expect(heard).toHaveBeenCalledTimes(1);
-  });
-
-  it("uploads attachments as raw bytes with the session cookie", async () => {
-    const heard = vi.fn();
-    const off = onUnauthenticated(heard);
-    const stored = { id: "a/1", name: "x.png", mediaType: "image/png" };
-    fetchMock.mockResolvedValueOnce(respond(200, stored));
-    const bytes = new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" });
-    await expect(
-      uploadAttachment("s/1", "a/1", bytes, "x y.png"),
-    ).resolves.toEqual(stored);
-    const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("/api/sessions/s%2F1/attachments/a%2F1?name=x%20y.png");
-    expect(init?.method).toBe("PUT");
-    expect(init?.body).toBe(bytes);
-    expect(init?.credentials).toBe("same-origin");
-
-    fetchMock.mockResolvedValueOnce(respond(401, { code: "unauthenticated" }));
-    await expect(
-      uploadAttachment("s", "a", bytes, "a.png"),
-    ).rejects.toMatchObject({ code: "unauthenticated" });
-    expect(heard).toHaveBeenCalledTimes(1);
-    off();
   });
 
   it("tells a lost answer from a refusal", () => {

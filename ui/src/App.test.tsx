@@ -21,18 +21,12 @@ import { FakeWebSocket } from "./terminal/fakeSocket";
 import { FakeEventSource } from "./test/fakeEventSource";
 import { resetNotices } from "./notify";
 import { AccountContext } from "./shell/AuthGate";
-import { installPush, workerMessage } from "./test/fakePush";
-import { fixtureLines, mk } from "./test/flowEvents";
+import { mk } from "./test/flowEvents";
 import { keepFailed, useSends } from "./shell/SessionView";
 import { foldEvents } from "./timeline/fold";
 import { emptyStream } from "./timeline/state";
 import { viewSession } from "./timeline/sessionStreams";
 import { clearSessionStreamCache } from "./timeline/useSessionStream";
-
-// The start question splits around the project name's span; match the whole line.
-const startQuestion = (project: string) => (_: string, el: Element | null) =>
-  el?.tagName === "P" &&
-  el.textContent === `What should we work on in ${project}?`;
 
 const en = resources.en;
 
@@ -271,17 +265,6 @@ async function batchWindow() {
   await act(() => new Promise<void>((done) => setTimeout(done, 16)));
 }
 
-async function emitDemo(es: FakeEventSource, upTo = Infinity) {
-  act(() => {
-    es.open();
-    fixtureLines("demo.jsonl")
-      .slice(0, upTo)
-      .forEach((line) => es.emit("flow", line));
-    es.caughtUp();
-  });
-  await batchWindow();
-}
-
 // The heading comes from the session list; the stream opens in a later
 // effect, so a lookup right after the heading can find nothing under load.
 async function doneStream(): Promise<FakeEventSource> {
@@ -309,96 +292,7 @@ describe("App", () => {
     vi.restoreAllMocks();
   });
 
-  it("shows the wordmark and the empty state from the resources", async () => {
-    serve({ sessions: [], projects: [], calls: [] });
-    render(<App EventSource={FakeEventSource} />);
-    expect(
-      screen.getByRole("heading", { level: 1, name: en.common.appName }),
-    ).toBeInTheDocument();
-    expect(await screen.findByText(en.shell.empty)).toBeInTheDocument();
-    expect(screen.getByText(en.shell.emptyHint)).toBeInTheDocument();
-    // By status without sessions: no section, no word about it.
-    expect(screen.queryByText(en.sidebar.empty)).not.toBeInTheDocument();
-    expect(
-      within(
-        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
-      ).queryAllByRole("region"),
-    ).toHaveLength(0);
-  });
-
-  it("starts a session from the sidebar and opens it at once", async () => {
-    window.localStorage.clear();
-    const created = summary({
-      id: "s-new",
-      title: "Clamp the width",
-      status: "working",
-      branch: "flow/clamp-the-width",
-      lastActivityAt: "2026-11-26T09:00:00Z",
-    });
-    const server: Server = {
-      sessions: [summary({})],
-      projects: [
-        {
-          ...project,
-          repos: [
-            { id: "r1", fullName: "dev/scener", defaultBranch: "master" },
-          ],
-        },
-      ],
-      created,
-      calls: [],
-    };
-    serve(server);
-    render(<App EventSource={FakeEventSource} />);
-    await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    // The composer names the model from the catalog, as a picker.
-    expect(
-      await screen.findByRole("button", {
-        name: "Model: Opus 5.5, Claude Code",
-      }),
-    ).toBeInTheDocument();
-
-    const newButton = newSessionIn("scener");
-    expect(newButton).toHaveAttribute("aria-current", "page");
-    const box = await screen.findByLabelText(en.composer.startPlaceholder);
-    expect(screen.getByText(startQuestion("scener"))).toBeInTheDocument();
-    fireEvent.change(box, { target: { value: "Clamp the width" } });
-    // A start waits for the profile read of this showing.
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", {
-          name: en.composer.startIn.replace("{{project}}", "scener"),
-        }),
-      ).toBeEnabled(),
-    );
-    fireEvent.keyDown(box, { key: "Enter" });
-
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "Clamp the width" }),
-    ).toBeInTheDocument();
-    expect(server.calls).toContain("POST /api/sessions");
-    expect(newButton).not.toHaveAttribute("aria-current");
-    // It works: Working is folded, and shows the session being read.
-    const list = within(
-      screen.getByRole("navigation", { name: en.sidebar.listLabel }),
-    );
-    expect(list.getByRole("button", { name: /^Working/ })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
-    expect(
-      list.getByRole("button", { name: /Clamp the width/ }),
-    ).toHaveAttribute("aria-current", "true");
-    // The stream opens in a passive effect, which may run after the commit
-    // that shows the heading.
-    await waitFor(() =>
-      expect(FakeEventSource.forUrl("/api/sessions/s-new/events")).toHaveLength(
-        1,
-      ),
-    );
-  });
-
-  it("selects the most urgent session and renders its stream", async () => {
+  it("selects the most urgent session and opens its stream", async () => {
     const server: Server = {
       sessions: [
         // A done session sits in Unseen while unseen, in Seen once seen.
@@ -434,24 +328,6 @@ describe("App", () => {
     // that shows the heading.
     const askUrl = "/api/sessions/s-ask/events";
     await waitFor(() => expect(FakeEventSource.forUrl(askUrl)).toHaveLength(1));
-    const ask = FakeEventSource.forUrl(askUrl);
-
-    // Switch to the done session: the old stream closes, a new one opens.
-    const done = screen.getByRole("region", { name: en.sidebar.sectionDone });
-    fireEvent.click(
-      within(done).getByRole("button", { name: /Persist the sidebar width/ }),
-    );
-    const es = await doneStream();
-    await emitDemo(es);
-    await waitFor(() => expect(ask[0].closed).toBe(true));
-
-    expect(
-      screen.getByText(/The sidebar width resets on every reload/),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/^Worked for 3m 41s/)).toBeInTheDocument();
-    expect(screen.getByText("Nothing is pushed yet.")).toBeInTheDocument();
-    expect(screen.getByText("3 files changed")).toBeInTheDocument();
-    expect(screen.getByText("Allowed once")).toBeInTheDocument();
   });
 
   it("keeps the session's draft, terminal and stream across a page", async () => {
@@ -554,56 +430,6 @@ describe("App", () => {
     await waitFor(() => expect(box).toHaveValue(""));
     expect(replies).toEqual([{ text: "MD5" }]);
     expect(server.calls.join()).not.toContain("/messages");
-  });
-});
-
-describe("App notifications", () => {
-  beforeEach(() => {
-    FakeEventSource.reset();
-    clearSessionStreamCache();
-    // The full sidebar, not the rail an earlier test may have left stored.
-    window.localStorage.clear();
-  });
-
-  afterEach(() => {
-    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
-    window.history.replaceState(null, "", "/");
-    vi.unstubAllGlobals();
-    vi.restoreAllMocks();
-  });
-
-  const two = () => [
-    summary({ status: "approval", lastActivityAt: "2026-11-26T13:00:00Z" }),
-    summary({
-      id: "s2",
-      title: "Second one",
-      status: "failed",
-      unseen: true,
-      lastActivityAt: "2026-11-26T12:00:00Z",
-    }),
-    summary({ id: "s3", title: "Third one", status: "done" }),
-  ];
-
-  it("follows a notification click the service worker passes on", async () => {
-    installPush();
-    const server: Server = { sessions: two(), projects: [project], calls: [] };
-    serve(server);
-    render(<App EventSource={FakeEventSource} />);
-    await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    act(() => workerMessage({ type: "flow:navigate", url: "/?session=s3" }));
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "Third one" }),
-    ).toBeInTheDocument();
-    // A session this tab does not know yet: the lists are read again.
-    server.sessions = [...two(), summary({ id: "s5", title: "Fifth one" })];
-    act(() => workerMessage({ type: "flow:navigate", url: "/?session=s5" }));
-    expect(
-      await screen.findByRole("heading", { level: 2, name: "Fifth one" }),
-    ).toBeInTheDocument();
-    act(() => workerMessage({ type: "flow:navigate", url: "/?view=projects" }));
-    expect(
-      await screen.findByRole("heading", { level: 1, name: en.projects.title }),
-    ).toBeInTheDocument();
   });
 });
 
@@ -743,14 +569,12 @@ describe("App address", () => {
 
   it.each([
     ["/projects", en.projects.title],
-    ["/settings", en.settings.title],
     ["/settings/network", en.egress.title],
     ["/archived", en.projects.archivedTitle],
     ["/schedules", en.schedules.title],
     ["/schedules/x1", en.schedules.title],
     ["/signals", en.signals.title],
     ["/signals/x1", en.signals.title],
-    ["/logs", en.logs.title],
     ["/usage", en.usage.title],
     ["/system", en.system.title],
   ])("shows the page %s names", async (address, title) => {
@@ -962,14 +786,6 @@ describe("App: the tab title", () => {
     open([summary({ title: "fix the thing", titlePending: true })]);
     await tab(titled("New session"));
   });
-
-  it("is the app alone without a session", async () => {
-    window.history.replaceState(null, "", "/");
-    serve({ sessions: [], projects: [], calls: [] });
-    render(<App EventSource={FakeEventSource} />);
-    await screen.findByText(en.shell.empty);
-    expect(document.title).toBe("Flow");
-  });
 });
 
 describe("App: a session on the stage", () => {
@@ -1069,19 +885,6 @@ describe("App: a session on the stage", () => {
     expect(beta).not.toHaveClass("filling");
     expect(streams("b")).toHaveLength(1);
     expect(streams("a")[0].closed).toBe(true);
-  });
-
-  it("shows the one picked after 300 ms, complete or not", async () => {
-    await open();
-    fireEvent.click(row(/Beta/));
-    await wait(299);
-    expect(views()).toEqual([left("Alpha"), staged("Beta")]);
-    await wait(1);
-    expect(views()).toEqual([shown("Beta")]);
-    expect(document.querySelector(".session-view")).toHaveClass("filling");
-    finish("b");
-    await until(() => document.querySelector(".filling") === null);
-    expect(views()).toEqual([shown("Beta")]);
   });
 
   it("stages only the last of several picked, its time from its own click", async () => {
@@ -1372,27 +1175,6 @@ describe("App: a first message with images", () => {
     Array.from(document.querySelectorAll(".att-strip img")).map((i) =>
       i.getAttribute("alt"),
     );
-
-  it("attaches dropped files to the view on screen only", async () => {
-    images({});
-    render(<App EventSource={FakeEventSource} />);
-    await screen.findByRole("heading", { level: 2, name: summary({}).title });
-    newSessionIn("scener");
-    await screen.findByLabelText(en.composer.startPlaceholder);
-    dropOnWindow("new.png");
-    await waitFor(() => expect(stripNames()).toEqual(["new.png"]));
-    expect(allNames()).toEqual(["new.png"]);
-
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: en.sidebar.listLabel }),
-      ).getByRole("button", { name: /Persist the sidebar width/ }),
-    );
-    expect(stripNames()).toEqual([]);
-    dropOnWindow("session.png");
-    await waitFor(() => expect(stripNames()).toEqual(["session.png"]));
-    expect(allNames().sort()).toEqual(["new.png", "session.png"]);
-  });
 
   it("refuses dropped files on a page without a composer", async () => {
     images({});

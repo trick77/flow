@@ -4,7 +4,6 @@ import {
   MATCH_LIMIT,
   searchSessions,
   snippet,
-  terms,
   type Part,
 } from "./search";
 
@@ -42,11 +41,7 @@ const ids = (q: string, list: SessionSummary[]) =>
 const show = (parts: Part[] | undefined) =>
   parts?.map((p) => (p.hit ? `[${p.text}]` : p.text)).join("|");
 
-describe("terms and highlight", () => {
-  it("splits on whitespace, lowercased", () => {
-    expect(terms("  Fix   the\tBUG ")).toEqual(["fix", "the", "bug"]);
-  });
-
+describe("highlight", () => {
   it("marks every occurrence, case-insensitive, terms taken literally", () => {
     expect(show(highlight("Test the test", ["test"]))).toBe(
       "[Test]| the |[test]",

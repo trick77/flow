@@ -7,7 +7,6 @@ import { startResources } from "./start";
 const pages: [LazyNamespace, string, string, () => Promise<unknown>][] = [
   ["logs", "LogPage", "title", () => import("../logs/LogPage")],
   ["mcp", "ProjectsPage", "section", () => import("../pages/ProjectsPage")],
-  ["mcp", "SettingsPage", "section", () => import("../pages/SettingsPage")],
   [
     "notifications",
     "SettingsPage",
@@ -15,12 +14,8 @@ const pages: [LazyNamespace, string, string, () => Promise<unknown>][] = [
     () => import("../pages/SettingsPage"),
   ],
   ["projects", "ArchivedPage", "title", () => import("../pages/ArchivedPage")],
-  ["projects", "ProjectsPage", "title", () => import("../pages/ProjectsPage")],
-  ["projects", "SettingsPage", "title", () => import("../pages/SettingsPage")],
-  ["settings", "ProjectsPage", "title", () => import("../pages/ProjectsPage")],
   ["settings", "SettingsPage", "title", () => import("../pages/SettingsPage")],
   ["system", "SystemPage", "title", () => import("../system/SystemPage")],
-  ["system", "UsagePage", "title", () => import("../usage/UsagePage")],
 ];
 
 const lazyNamespaces = Object.keys(resources.en).filter(

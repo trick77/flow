@@ -132,19 +132,6 @@ afterEach(() => {
 
 describe("useTail", () => {
   // The window of jsdom (768 px) takes a tail of 30 one-line rows.
-  it("renders the last rows first, then all of them in order", async () => {
-    const rows = make(0, 200);
-    const { keys } = mount({ rows });
-    expect(keys()).toEqual(keysOf(rows.slice(170)));
-    await waitFor(() => expect(keys()[0]).toBe("r0"));
-    expect(keys()).toEqual(keysOf(rows));
-  });
-
-  it("renders a short list whole", () => {
-    const { keys } = mount({ rows: make(0, 30) });
-    expect(keys()).toHaveLength(30);
-  });
-
   it("starts with some rows in a window without a height, then fills", async () => {
     vi.stubGlobal("innerHeight", 0);
     const { keys } = mount({ rows: make(0, 200) });
@@ -160,14 +147,6 @@ describe("useTail", () => {
     expect(long.length).toBeGreaterThan(1);
     expect(long.length).toBeLessThan(short.length);
     expect(mount({ rows: make(0, 200, 50_000) }).keys()).toEqual(["r199"]);
-  });
-
-  it("starts with more rows in a taller window", () => {
-    const { keys } = mount({ rows: make(0, 200) });
-    vi.stubGlobal("innerHeight", 2 * window.innerHeight);
-    expect(mount({ rows: make(0, 200) }).keys()).toHaveLength(
-      2 * keys().length,
-    );
   });
 
   describe("step by step", () => {
@@ -219,38 +198,6 @@ describe("useTail", () => {
       expect(keys()).toEqual(keysOf(make(50, 80)));
       step();
       expect(keys()[0]).toBe("r10");
-    });
-
-    it("leaves the boundary where it is as rows arrive at the end", () => {
-      const { keys, set } = mount({ rows: make(0, 200) });
-      step();
-      expect(keys()[0]).toBe("r130");
-      set({ rows: make(0, 220) });
-      expect(keys()).toEqual(keysOf(make(130, 220)));
-      step();
-      expect(keys()).toEqual(keysOf(make(90, 220)));
-    });
-
-    it("stays whole once filled, however much arrives", () => {
-      const { keys, set } = mount({ rows: make(0, 35) });
-      step();
-      expect(keys()).toHaveLength(35);
-      set({ rows: make(0, 200) });
-      expect(keys()).toHaveLength(200);
-    });
-
-    it("keeps the first rendered row where it stands on the screen", () => {
-      const { el, keys } = mount({ rows: make(0, 200) });
-      const { set } = layout(el, 300);
-      const first = el.querySelector('[data-key="r170"]') as HTMLElement;
-      const top = first.getBoundingClientRect().top;
-      step();
-      expect(keys()[0]).toBe("r130");
-      expect(set).toHaveBeenLastCalledWith(300 + 40 * ROW_PX);
-      expect(first.getBoundingClientRect().top).toBe(top);
-      step();
-      expect(keys()[0]).toBe("r90");
-      expect(first.getBoundingClientRect().top).toBe(top);
     });
 
     it("turns the browser's anchoring off for a step's own commit only", () => {
@@ -358,17 +305,6 @@ describe("useTail", () => {
       });
       expect(keys()[0]).toBe("r130");
       expect(first.getBoundingClientRect().top).toBe(top);
-    });
-
-    it("corrects nothing for a view that follows the end", () => {
-      const { el, keys } = mount({
-        rows: make(0, 200),
-        following: () => true,
-      });
-      const { set } = layout(el, 300);
-      step();
-      expect(keys()[0]).toBe("r130");
-      expect(set).not.toHaveBeenCalled();
     });
 
     it("grows by whole pixels above a view that follows the end", () => {

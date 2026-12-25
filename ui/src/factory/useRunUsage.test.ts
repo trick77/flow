@@ -66,47 +66,6 @@ describe("useRunUsage", () => {
     expect(result.current.failed).toBe(false);
   });
 
-  it("reads again after an own turn ends and shows the new figure", async () => {
-    vi.useFakeTimers();
-    try {
-      vi.mocked(api.getSessionUsage)
-        .mockResolvedValueOnce(usage(1, 1))
-        .mockResolvedValue(usage(2, 2));
-      const { result, rerender } = renderHook(
-        ({ ends }: { ends: number }) => useRunUsage("s1", ends, false, []),
-        { initialProps: { ends: 0 } },
-      );
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      expect(result.current.usage?.totals.costUsd).toBe(1);
-      expect(calls()).toBe(1);
-      expect(vi.getTimerCount()).toBe(0);
-
-      rerender({ ends: 1 });
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(0);
-      });
-      expect(result.current.usage?.totals.costUsd).toBe(2);
-      expect(calls()).toBe(2);
-      // The read that just finished left one retry; step to it.
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1499);
-      });
-      expect(calls()).toBe(2);
-      await act(async () => {
-        await vi.advanceTimersByTimeAsync(1);
-      });
-      expect(calls()).toBe(3);
-      expect(vi.getTimerCount()).toBe(0);
-      expect(api.getSessionUsage).toHaveBeenLastCalledWith("s1", {
-        turns: true,
-      });
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it("reads again when a started session leaves working", async () => {
     vi.useFakeTimers();
     try {

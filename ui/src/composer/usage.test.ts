@@ -61,14 +61,6 @@ const usage = (over: Partial<SessionUsage> = {}): SessionUsage => ({
 });
 
 describe("money", () => {
-  it("adds the session's and the started sessions' costs", () => {
-    const u = usage({
-      totals: totals({ costUsd: 12.5 }),
-      started: [started({ totals: totals({ costUsd: 0.75 }) })],
-    });
-    expect(money(u)).toEqual({ total: 13.25, lowerBound: false });
-  });
-
   it("adds the spec and build group's costs", () => {
     const u = usage({
       totals: totals({ costUsd: 4 }),

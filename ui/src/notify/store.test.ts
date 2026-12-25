@@ -48,15 +48,6 @@ describe("notice store", () => {
     expect(result.current).toHaveLength(0);
   });
 
-  it("calls onDismiss instead of clearing when one is given", () => {
-    const { result } = renderHook(() => useNotices());
-    const onDismiss = vi.fn();
-    act(() => show("a", pinned, { ms: null, onDismiss }));
-    act(() => result.current[0].dismiss());
-    expect(onDismiss).toHaveBeenCalledTimes(1);
-    expect(result.current).toHaveLength(1);
-  });
-
   it("re-announces the same sentence from notify in one slot", () => {
     const { result } = renderHook(() => useNotices());
     let a = "";

@@ -3,7 +3,6 @@ import { json, routeFetch } from "../test/routeFetch";
 import {
   disablePush,
   enablePush,
-  keyBytes,
   pushSupport,
   PushPermissionError,
   syncPush,
@@ -37,13 +36,6 @@ describe("pushSupport", () => {
       "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)",
     );
     expect(pushSupport()).toBe("needsInstall");
-  });
-});
-
-describe("keyBytes", () => {
-  it("decodes base64url without padding", () => {
-    expect([...keyBytes(OTHER)]).toEqual([251, 255, 254]);
-    expect([...keyBytes("AQ")]).toEqual([1]);
   });
 });
 

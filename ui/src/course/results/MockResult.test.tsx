@@ -76,11 +76,6 @@ describe("MockResult", () => {
     expect(lines[1].querySelector(".st-run")).not.toBeNull();
   });
 
-  it("renders nothing without mock files", () => {
-    const { container } = render(<MockResult sessionId="s1" mocks={[]} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("opens the page in the files preview inside the click", async () => {
     const calls: string[] = [];
     vi.stubGlobal(

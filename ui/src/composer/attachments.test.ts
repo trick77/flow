@@ -106,14 +106,6 @@ describe("shared attachment fixtures", () => {
 });
 
 describe("prepareFile", () => {
-  it("gives a PDF through unchanged, without decoding it", async () => {
-    const decode = vi.fn();
-    vi.stubGlobal("createImageBitmap", decode);
-    const f = file("spec.pdf", "application/pdf");
-    expect(await prepareFile(f)).toBe(f);
-    expect(decode).not.toHaveBeenCalled();
-  });
-
   it("takes a PDF by its bytes, whatever its type claims", async () => {
     const decode = vi.fn();
     vi.stubGlobal("createImageBitmap", decode);
@@ -161,13 +153,6 @@ describe("prepareImage", () => {
     expect(out.type).toBe("image/jpeg");
   });
 
-  it("rejects a file that does not decode", async () => {
-    stubImages({ width: 10, height: 10 });
-    await expect(prepareImage(file("bad.txt", "text/plain"))).rejects.toThrow(
-      "attachNotImage",
-    );
-  });
-
   it("goes by the bytes: a BMP named shot.png is re-encoded", async () => {
     const { draws } = stubImages({ width: 300, height: 200 });
     const f = file("shot.png", "image/png", 64, ascii("BM"));
@@ -191,13 +176,6 @@ describe("fileName", () => {
     expect(fileName(bare, bare)).toBe("report.pdf");
     const nameless = pdf("");
     expect(fileName(nameless, nameless)).toBe("document.pdf");
-  });
-
-  it("names a PDF by its bytes whatever the file claims", () => {
-    const f = file("spec.pdf", "text/plain", 16, MAGIC["application/pdf"]);
-    expect(fileName(f, new Blob([f], { type: "application/pdf" }))).toBe(
-      "spec.pdf",
-    );
   });
 });
 

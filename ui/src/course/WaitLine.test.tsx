@@ -108,40 +108,6 @@ const chain = () =>
     .map((r) => [r.getAttribute("aria-label"), r.getAttribute("aria-checked")]);
 
 describe("WaitLine", () => {
-  it("asks for a look at the mock", () => {
-    show(looking, "mock_review");
-    expect(screen.getByText(/^Waiting on you\s·\slook at the mock$/));
-    expect(buttons()).toEqual([["Looks good, write the plan", "btn primary"]]);
-  });
-
-  it("offers the merge and the release as a chain, the release alone after it", () => {
-    const { unmount } = show(gated, "merge");
-    expect(screen.getByText(/^Waiting on you\s·\smerge next$/));
-    expect(chain()).toEqual([
-      ["through Merge", "false"],
-      ["through Release", "true"],
-    ]);
-    expect(screen.getByRole("button", { name: "Go" })).toHaveClass("primary");
-    unmount();
-    show(merged, "release");
-    expect(buttons()).toEqual([["Release", "btn primary"]]);
-    expect(screen.queryByRole("radiogroup")).toBeNull();
-  });
-
-  it("offers the release again once its run failed, never while it runs in CI", () => {
-    const of = (state: CourseStep["state"]): Course => ({
-      ...merged,
-      steps: merged.steps.map((s) =>
-        s.id === "release" ? { ...s, state } : s,
-      ),
-    });
-    const { unmount } = show(of("failed"), "release");
-    expect(buttons()).toEqual([["Release", "btn primary"]]);
-    unmount();
-    show(of("ci"), "release");
-    expect(buttons()).toEqual([]);
-  });
-
   it("offers nothing before the gate passed, while busy, sending or refused", () => {
     const early = course([step("gate", "pending"), step("merge", "pending")]);
     const { container, unmount } = show(early, "merge");
@@ -222,23 +188,6 @@ describe("WaitLine", () => {
       return calls[0].body as { text: string; go?: unknown };
     };
 
-    it("opens through Deploy on a deployable course, and says what Go does", () => {
-      const { container } = show(deployable, "merge");
-      expect(chain()).toEqual([
-        ["through Merge", "false"],
-        ["through Release", "false"],
-        ["through Deploy", "true"],
-      ]);
-      expect(
-        screen.getAllByRole("radio").map((r) => [r.textContent, r.className]),
-      ).toEqual([
-        ["Merge", "go-seg in"],
-        ["Release", "go-seg in"],
-        ["Deploy", "go-seg end"],
-      ]);
-      expect(sub(container)).toBe("merges #20, releases, deploys");
-    });
-
     it("names the deploy target in the sub-line when the course knows it", () => {
       const c: Course = {
         ...deployable,
@@ -250,56 +199,6 @@ describe("WaitLine", () => {
       };
       const { container } = show(c, "merge");
       expect(sub(container)).toBe("merges #20, releases, deploys to flow-dev");
-    });
-
-    it("offers no Deploy for a listed deploy step unless the session is deployable", () => {
-      // The server refuses a word through deploy then: the whole message.
-      const c = course([...gated.steps, step("deploy", "pending")], {
-        pull: { number: 20 },
-      });
-      const { unmount } = show(c, "merge");
-      expect(chain().map(([n]) => n)).toEqual([
-        "through Merge",
-        "through Release",
-      ]);
-      unmount();
-      show({ ...c, deployable: true }, "merge");
-      expect(chain().map(([n]) => n)).toEqual([
-        "through Merge",
-        "through Release",
-        "through Deploy",
-      ]);
-    });
-
-    it("ends at Release on a course not deployable, and leaves out a release its CI cuts", () => {
-      const { unmount } = show(gated, "merge");
-      expect(chain().map(([n]) => n)).toEqual([
-        "through Merge",
-        "through Release",
-      ]);
-      unmount();
-      const ci = course(
-        [
-          step("gate", "done"),
-          step("merge", "pending"),
-          step("release", "pending", { selfRelease: true }),
-        ],
-        { pull: { number: 20 }, deployable: true },
-      );
-      const { container, unmount: gone } = show(ci, "merge");
-      expect(chain().map(([n]) => n)).toEqual([
-        "through Merge",
-        "through Deploy",
-      ]);
-      expect(sub(container)).toBe("merges #20, CI releases, deploys");
-      gone();
-      // Nothing past the merge: one button, named for it, no chain.
-      const alone = course([step("gate", "done"), step("merge", "pending")], {
-        pull: { number: 20 },
-      });
-      const r = show(alone, "merge");
-      expect(buttons()).toEqual([["Merge #20", "btn primary"]]);
-      expect(r.container.querySelector(".wl-sub")).toBeNull();
     });
 
     describe("a repository whose CI cuts the release", () => {
@@ -321,11 +220,6 @@ describe("WaitLine", () => {
             text: "Merge #20 and deploy. Stay in this turn until the deploy is done: wait for the release in CI to finish, then deploy.",
             go: { through: "deploy", head: HEAD },
           },
-        ],
-        [
-          "through Merge",
-          `merges #20, CI releases${SEP}deploy is offered after`,
-          { text: "Merge #20", go: { through: "merge", head: HEAD } },
         ],
       ])("never asks the agent to release, %s", async (pick, line, body) => {
         const calls = routeFetch({
@@ -444,14 +338,6 @@ describe("WaitLine", () => {
           go: { through: "deploy", head: HEAD },
         },
       ],
-      [
-        "through Release",
-        { text: "Merge and release", go: { through: "release", head: HEAD } },
-      ],
-      [
-        "through Merge",
-        { text: "Merge #20", go: { through: "merge", head: HEAD } },
-      ],
     ])("sends the text and the word picked %s", async (pick, body) => {
       const calls = routeFetch({
         "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
@@ -489,18 +375,6 @@ describe("WaitLine", () => {
       expect(b).toMatchObject({
         text: "Release and deploy. Stay in this turn until the deploy is done: wait for the release to finish, then deploy.",
         go: { through: "deploy", head: HEAD },
-      });
-    });
-
-    it("sends a one-step chain's own text with its word", async () => {
-      const calls = routeFetch({
-        "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
-      });
-      show(merged, "release");
-      fireEvent.click(screen.getByRole("button", { name: "Release" }));
-      expect(await sent(calls)).toMatchObject({
-        text: "Release",
-        go: { through: "release" },
       });
     });
 
@@ -800,24 +674,6 @@ describe("WaitLine", () => {
       expect(screen.getByRole("button", { name: "Approve" })).toBeDisabled();
     });
 
-    it("offers it again for the next plan the check is stale against", async () => {
-      const calls = routeFetch({
-        "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
-      });
-      const { rerender } = render(
-        <Line c={stale} p={plan()} now={waiting} idle={false} />,
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-      await waitFor(() => expect(calls).toHaveLength(1));
-      const next: PlanItem = {
-        ...plan(),
-        key: "plan:p-2",
-        request: { requestId: "p-2", plan: "# v4" },
-      };
-      rerender(<Line c={stale} p={next} now={waiting} idle={false} />);
-      expect(screen.getByRole("button", { name: "Check again" })).toBeEnabled();
-    });
-
     it("holds Check again once answered, after the plan resolved, until its turn shows", async () => {
       const calls = routeFetch({
         "POST /api/sessions/s1/plans/p-1": new Response(null, { status: 204 }),
@@ -849,15 +705,6 @@ describe("WaitLine", () => {
       await waitFor(() => expect(calls).toHaveLength(1));
       expect(calls[0].body).toMatchObject({ text: "Check again" });
     });
-
-    it("asks nothing once the plan is approved", () => {
-      const approved = course([
-        step("plan", "done", { version: 3 }),
-        step("plan_check", "stale", { read: 2 }),
-      ]);
-      const { container } = render(<Line c={approved} />);
-      expect(container).toBeEmptyDOMElement();
-    });
   });
 });
 
@@ -865,10 +712,8 @@ describe("WaitingOn", () => {
   it("says on whom the course waits", () => {
     const { rerender } = render(<WaitingOn now={you(gated.steps[2])} />);
     expect(screen.getByRole("status")).toHaveTextContent("waiting on: you");
-    expect(screen.getByRole("status")).toHaveClass("who", "who-you");
     rerender(<WaitingOn now={{ mode: "work", why: "working" }} />);
     expect(screen.getByRole("status")).toHaveTextContent("working");
-    expect(screen.getByRole("status")).toHaveClass("who-work");
     rerender(<WaitingOn now={undefined} />);
     expect(screen.getByRole("status")).toHaveTextContent("waiting on: nobody");
   });

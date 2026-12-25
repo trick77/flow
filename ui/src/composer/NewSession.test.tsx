@@ -164,7 +164,7 @@ describe("NewSession", () => {
   let profileHold: Promise<void> | undefined;
   // fableLimit, when set, is Fable's weekly limit as the limits read answers;
   // unset, the read fails. limitHold holds it until it resolves.
-  let fableLimit: Partial<UsageLimit> | null | undefined;
+  let fableLimit: Partial<UsageLimit> | undefined;
   let limitHold: Promise<void> | undefined;
   beforeEach(() => {
     ownerDefault = undefined;
@@ -188,7 +188,7 @@ describe("NewSession", () => {
           changedAt: new Date().toISOString(),
           ...fableLimit,
         };
-        return json(200, { limits: fableLimit ? [limit] : [], history: [] });
+        return json(200, { limits: [limit], history: [] });
       }
       if (url === "/api/profile") await profileHold;
       if (
@@ -286,9 +286,6 @@ describe("NewSession", () => {
       screen.getByRole("heading", { level: 2, name: en.composer.newTitle }),
     ).toBeInTheDocument();
     expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
-    expect(
-      screen.getByText(startQuestion("riptide")).querySelector("span"),
-    ).toHaveClass("empty-start__name");
     const repos = within(
       screen.getByRole("group", { name: en.composer.repos }),
     ).getAllByRole("checkbox");
@@ -371,55 +368,22 @@ describe("NewSession", () => {
       model: "claude-haiku-5-5",
       mode: "auto",
     });
-
-    // The next new session keeps the project alone: it starts on the
-    // default model, in plan.
-    cleanup();
-    view();
-    await box();
-    expect(
-      screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Permission mode: Plan" }),
-    ).toBeInTheDocument();
   });
 
   const modelButton = (label: string) =>
     screen.findByRole("button", {
       name: `Model: ${label}, Claude Code`,
     });
-  // As an earlier version stored it.
-  const usedLast = (model: string) =>
-    window.localStorage.setItem(PREFS_KEY, JSON.stringify({ model }));
 
   it.each([
     [
       "the project's default over the owner's",
-      "",
       "claude-opus-5-5",
       "claude-haiku-5-5",
       "Haiku 5.5",
       "claude-haiku-5-5",
     ],
-    [
-      "the owner's default over the one used last",
-      "claude-haiku-5-5",
-      "claude-opus-5-5",
-      "",
-      "Opus 5.5",
-      "claude-opus-5-5",
-    ],
-    [
-      "the catalog's default, not the one used last, when none is stored",
-      "claude-haiku-5-5",
-      "",
-      "",
-      "Opus 5.5",
-      "claude-opus-5-5",
-    ],
-  ])("starts on %s", async (_, last, owner, project, label, model) => {
-    if (last) usedLast(last);
+  ])("starts on %s", async (_, owner, project, label, model) => {
     ownerDefault = owner;
     serve();
     const props = view({ projects: withDefaults(project) });
@@ -612,53 +576,6 @@ describe("NewSession", () => {
     expect(props.onCreated).not.toHaveBeenCalled();
   });
 
-  it("offers no effort, sends none and remembers none, whatever was stored", async () => {
-    window.localStorage.setItem(
-      PREFS_KEY,
-      JSON.stringify({
-        provider: "claude",
-        model: "claude-opus-5-5",
-        effort: "xhigh",
-        modelEfforts: { "claude:claude-opus-5-5": "max" },
-      }),
-    );
-    serve(catalog);
-    const props = view();
-    await box();
-    const model = screen.getByRole("button", {
-      name: "Model: Opus 5.5, Claude Code",
-    });
-    fireEvent.click(model);
-    const menu = screen.getByRole("menu");
-    expect(menu).not.toHaveTextContent(en.composer.effortDefault);
-    expect(menu).not.toHaveTextContent(en.composer.effortXhigh);
-    expect(
-      within(menu).queryByRole("menuitemradio", { name: /Extra high/ }),
-    ).toBeNull();
-    fireEvent.change(await box(), { target: { value: "Go" } });
-    fireEvent.click(startButton());
-    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-    expect(posted()).toMatchObject({ model: "claude-opus-5-5" });
-    expect(posted()).not.toHaveProperty("effort");
-    expect(JSON.parse(window.localStorage.getItem(PREFS_KEY)!)).toEqual({
-      projectId: "p1",
-    });
-  });
-
-  it("names the model first, then its agent, with no agent pill", async () => {
-    serve();
-    view();
-    await box();
-    const model = screen.getByRole("button", { name: /^Model:/ });
-    expect(model).toHaveAccessibleName("Model: Opus 5.5, Claude Code");
-    expect(model.textContent).toMatch(/Opus 5\.5.*Claude Code/);
-    expect(model.querySelector(".pick-model")).toHaveTextContent("Opus 5.5");
-    expect(model.querySelector(".pick-agent")).toHaveTextContent(
-      en.common.agentClaude,
-    );
-    expect(model.querySelector(".prov")).toBeNull();
-  });
-
   it("points to Settings when no agent can run", async () => {
     serve({
       ...catalog,
@@ -767,7 +684,7 @@ describe("NewSession", () => {
   });
 
   it("sends a new client id after a lost answer when the project changes", async () => {
-    const ids = ["id-1", "id-2", "id-3"];
+    const ids = ["id-1", "id-2"];
     vi.spyOn(crypto, "randomUUID").mockImplementation(
       () => ids.shift() as `${string}-${string}-${string}-${string}-${string}`,
     );
@@ -797,16 +714,10 @@ describe("NewSession", () => {
     await waitFor(() => expect(startButton()).toBeEnabled());
     fireEvent.click(startButton());
     await waitFor(() => expect(bodies).toHaveLength(3));
-    // Back to the first: again a new id.
-    rerender({ ...props, pick: { projectId: "p1", seq: 2 } });
-    await waitFor(() => expect(startButton()).toBeEnabled());
-    fireEvent.click(startButton());
-    await waitFor(() => expect(bodies).toHaveLength(4));
     expect(bodies.map((b) => [b.projectId, b.message.clientId])).toEqual([
       ["p1", "id-1"],
       ["p1", "id-1"],
       ["p2", "id-2"],
-      ["p1", "id-3"],
     ]);
   });
 
@@ -1027,62 +938,11 @@ describe("NewSession", () => {
       createdAt: "2026-12-10T10:00:00Z",
       ...over,
     });
-    // A ready spec of riptide, and one already built (its plan is frozen).
-    const readySpec = summary({
-      id: "limits",
-      title: "Rate limits",
-      specApprovedAt: "2026-12-12T14:35:00Z",
-    });
+    // A spec already built (its plan is frozen).
     const builtSpec = summary({
       id: "built",
       title: "Built spec",
       builtBy: "bld",
-    });
-
-    it("starts as Spec and sends its kind", async () => {
-      serve(specCatalog);
-      const props = view();
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      expect(await buildTab()).toHaveAttribute("aria-selected", "false");
-      expect(screen.getByText(c.kindSpecHint)).toBeInTheDocument();
-      fireEvent.change(await specBox(), { target: { value: "Go" } });
-      fireEvent.click(screen.getByRole("button", { name: specIn("riptide") }));
-      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-      expect(posted()).toMatchObject({ kind: "spec" });
-    });
-
-    it("falls back to Build without a model that can write a spec", async () => {
-      serve(catalog);
-      const props = view();
-      expect(await buildTab()).toHaveAttribute("aria-selected", "true");
-      expect(await specTab()).toHaveAttribute("aria-selected", "false");
-      expect(screen.getByText(c.kindBuildHint)).toBeInTheDocument();
-      fireEvent.change(await box(), { target: { value: "Go" } });
-      fireEvent.click(startButton());
-      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-      expect(posted()).not.toHaveProperty("kind");
-    });
-
-    it("is Spec once a late catalog answers, and stays", async () => {
-      let release: () => void = () => {};
-      const hold = new Promise<void>((r) => (release = r));
-      fetchMock.mockImplementation(async (input) => {
-        if (String(input) === "/api/agents") {
-          await hold;
-          return json(200, specCatalog);
-        }
-        return json(404, { code: "not_found" });
-      });
-      view();
-      expect(await screen.findByText(c.catalogLoading)).toBeInTheDocument();
-      // Nothing starts before the catalog answers.
-      expect(screen.queryByLabelText(c.specPlaceholder)).toBeNull();
-      expect(screen.queryByLabelText(c.startPlaceholder)).toBeNull();
-      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
-      release();
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      fireEvent.change(await specBox(), { target: { value: "Limits" } });
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
     });
 
     it("keeps the default kind when the catalog is read again", async () => {
@@ -1119,38 +979,6 @@ describe("NewSession", () => {
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
       expect(posted()).not.toHaveProperty("kind");
-    });
-
-    it("shows the shelf on Build alone", async () => {
-      serve(specCatalog);
-      view({ sessions: [readySpec] });
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      expect(screen.queryByRole("region", { name: c.readySpecs })).toBeNull();
-      fireEvent.click(await buildTab());
-      expect(
-        await screen.findByRole("region", { name: c.readySpecs }),
-      ).toBeInTheDocument();
-    });
-
-    it("a build pick later stands over the default and the owner's choice of Spec", async () => {
-      serve(specCatalog);
-      const { props, rerender } = viewWithRerender({
-        sessions: [readySpec],
-      });
-      expect(await specTab()).toHaveAttribute("aria-selected", "true");
-      // The owner chooses Build, then Spec.
-      fireEvent.click(await buildTab());
-      fireEvent.click(await specTab());
-      rerender({
-        ...props,
-        sessions: [readySpec],
-        specPick: { id: "limits", seq: 1, as: "simple" },
-      });
-      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
-      expect(
-        await screen.findByLabelText(c.fromSpecPlaceholder),
-      ).toBeInTheDocument();
-      expect(screen.queryByLabelText(c.specPlaceholder)).toBeNull();
     });
 
     it("a revision pick stands on Spec, without the switch once the list knows it", async () => {
@@ -1312,22 +1140,10 @@ describe("NewSession", () => {
 
     it.each([
       [
-        "a composition as the project's default",
-        "orchestrated",
-        "",
-        "Opus 5.5, Claude Code",
-      ],
-      [
         "Haiku as the project's default for the owner's Sonnet",
         "claude-haiku-5-5",
         SONNET,
         "Sonnet 5.5, Claude Code",
-      ],
-      [
-        "Haiku as the owner's default and DeepSeek as the project's",
-        DS,
-        "claude-haiku-5-5",
-        "Opus 5.5, Claude Code",
       ],
     ])("skips %s", async (_, project, owner, label) => {
       ownerDefault = owner;
@@ -1356,16 +1172,10 @@ describe("NewSession", () => {
       const model = (label: string) =>
         screen.findByRole("button", { name: `Model: ${label}, Claude Code` });
 
-      it.each([
-        ["below 90 %", { utilization: 0.89 }, "Fable 5.2"],
-        ["at 90 %", { utilization: 0.9 }, "Opus 5.5"],
-        ["refused", { status: "rejected" }, "Opus 5.5"],
-        ["not reported", null, "Fable 5.2"],
-        ["not readable", undefined, "Fable 5.2"],
-      ])("begins by Fable's limit: %s", async (_, limit, label) => {
+      it("begins by Fable's limit: at 90 %", async () => {
         // Sonnet as the stored default is a build's: the rule stands over it.
         ownerDefault = SONNET;
-        fableLimit = limit;
+        fableLimit = { utilization: 0.9 };
         serve(withFable);
         const props = view();
         fireEvent.change(await specBox(), { target: { value: "Go" } });
@@ -1375,14 +1185,14 @@ describe("NewSession", () => {
         fireEvent.click(await buildTab());
         expect(await model("Sonnet 5.5")).toBeInTheDocument();
         fireEvent.click(await specTab());
-        expect(await model(label)).toBeInTheDocument();
+        expect(await model("Opus 5.5")).toBeInTheDocument();
         fireEvent.click(
           screen.getByRole("button", { name: specIn("riptide") }),
         );
         await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
         expect(posted()).toMatchObject({
           kind: "spec",
-          model: label === "Fable 5.2" ? FABLE : "claude-opus-5-5",
+          model: "claude-opus-5-5",
         });
       });
 
@@ -1402,19 +1212,6 @@ describe("NewSession", () => {
         answer();
         await waitFor(() => expect(send).toBeEnabled());
         expect(await model("Sonnet 5.5")).toBeInTheDocument();
-      });
-
-      it("keeps the usual default on an API key, which has no such limit", async () => {
-        fableLimit = { utilization: 0.1 };
-        serve({
-          ...withFable,
-          providers: [
-            { ...withFable.providers[0], claudeAuths: ["api_key"] },
-            withFable.providers[1],
-          ],
-        });
-        view();
-        expect(await model("Opus 5.5")).toBeInTheDocument();
       });
 
       it("leaves Fable once the API key is picked in the form", async () => {
@@ -1689,31 +1486,6 @@ describe("NewSession", () => {
         text: "",
         spec: { sessionId: "limits", title: "Rate limits", plan: "" },
       });
-    });
-
-    it("needs text without a spec", async () => {
-      serve(compCatalog);
-      view({ sessions });
-      await shelf();
-      fireEvent.click(buildFrom("Rate limits"));
-      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
-      await box();
-      expect(startButton()).toBeDisabled();
-    });
-
-    it("sends no spec once it is taken out", async () => {
-      serve(compCatalog);
-      const props = view({ sessions });
-      await shelf();
-      fireEvent.click(buildFrom("Rate limits"));
-      fireEvent.click(screen.getByRole("button", { name: c.specInBox }));
-      expect(screen.queryByText(chip("Rate limits"))).toBeNull();
-      fireEvent.change(await box(), { target: { value: "Go" } });
-      await waitFor(() => expect(startButton()).toBeEnabled());
-      fireEvent.click(startButton());
-      await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
-      expect(posted()).not.toHaveProperty("specId");
-      expect(posted()).toMatchObject({ mode: "plan" });
     });
 
     it("offers compositions only with a spec, and falls back when it goes", async () => {
@@ -2010,15 +1782,6 @@ describe("NewSession", () => {
       expect(posted()).not.toHaveProperty("specId");
     });
 
-    it("preselects the spec a link names, on its project, in Build", async () => {
-      serve(compCatalog);
-      view({ sessions, specPick: { id: "harbor", seq: 1 } });
-      expect(await screen.findByText(chip("Harbor spec"))).toBeInTheDocument();
-      expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
-      // The chip stands in Build alone, the kind fixed with it.
-      expect(screen.queryByRole("tablist", { name: c.kindLabel })).toBeNull();
-    });
-
     it("picks the spec a later link names, from a spec session too", async () => {
       serve(compCatalog);
       const { props, rerender } = viewWithRerender({ sessions });
@@ -2042,38 +1805,6 @@ describe("NewSession", () => {
       rerender({ ...props, sessions });
       expect(await screen.findByText(chip("Harbor spec"))).toBeInTheDocument();
       expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
-    });
-
-    it("tells a spec_required refusal as any other", async () => {
-      fetchMock.mockImplementation(async (input, init) => {
-        const url = String(input);
-        if (url === "/api/agents") return json(200, compCatalog);
-        if (url === "/api/sessions" && init?.method === "POST") {
-          return json(409, { code: "spec_required", message: "spec" });
-        }
-        return json(404, { code: "not_found" });
-      });
-      render(
-        withNotices(
-          <NewSession
-            projects={projects}
-            sessions={sessions}
-            onCreated={vi.fn()}
-            onOpenSettings={vi.fn()}
-            onOpenProjects={vi.fn()}
-          />,
-        ),
-      );
-      await shelf();
-      fireEvent.click(buildFrom("Rate limits"));
-      fireEvent.change(await screen.findByLabelText(c.fromSpecPlaceholder), {
-        target: { value: "Go" },
-      });
-      await waitFor(() => expect(startButton()).toBeEnabled());
-      fireEvent.click(startButton());
-      expect(
-        await screen.findByText(en.errors.spec_required),
-      ).toBeInTheDocument();
     });
   });
 

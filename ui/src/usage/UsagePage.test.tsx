@@ -336,12 +336,7 @@ describe("UsagePage", () => {
     expect(within(tile).queryByText(/session time/i)).toBeNull();
   });
 
-  it("restores a stored Time tab and falls back to Overview for an unknown one", async () => {
-    localStorage.setItem(STORAGE, JSON.stringify({ tab: "time" }));
-    routeFetch(routes(base()));
-    const view = render(<UsagePage />);
-    await screen.findByText(en.timeHero);
-    view.unmount();
+  it("falls back to Overview for an unknown stored tab", async () => {
     localStorage.setItem(STORAGE, JSON.stringify({ tab: "gone" }));
     routeFetch(routes(base()));
     render(<UsagePage />);

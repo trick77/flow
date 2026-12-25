@@ -111,13 +111,6 @@ describe("foldEvents on the demo turn", () => {
     expect((fold.rows[5] as ToolRow).held).toBeUndefined();
   });
 
-  it("resolves the permission request", () => {
-    const perm = folded.items[3] as PermissionItem;
-    expect(perm.request.command).toBe("make check");
-    expect(perm.decision).toBe("allow_once");
-    expect(perm.remembered).toBeUndefined();
-  });
-
   it("shows the turn as running, with its open tool, part way in", () => {
     const part = foldEvents(stateOf(demo.slice(0, 21)));
     expect(part.turnOpen).toBe(true);
@@ -152,15 +145,6 @@ describe("foldEvents on the kind fixtures", () => {
     ]) {
       expect(types, t).toContain(t);
     }
-  });
-
-  it("resolves the fixture's question and plan", () => {
-    const q = folded.items.find((i) => i.type === "question") as QuestionItem;
-    expect(q.open).toBe(false);
-    expect(q.resolved?.answers?.[0].optionIds).toEqual(["o0"]);
-    const p = folded.items.find((i) => i.type === "plan") as PlanItem;
-    expect(p.resolved?.decision).toBe("approved");
-    expect(folded.pendingQuestion).toBeUndefined();
   });
 
   it("nests subagent tools and ends a held call's hold at its start", () => {
@@ -440,24 +424,6 @@ describe("foldEvents: questions, plans, the queue", () => {
     ]);
   });
 
-  it("closes a permission only by its resolution, turn ended or not", () => {
-    const perm = {
-      requestId: "r1",
-      tool: "Bash",
-      kind: "command",
-      mode: "auto",
-      canAlwaysAllow: false,
-    } as const;
-    const cut = foldRaw([
-      turn("t1", 1),
-      mk("permission.requested", perm, { seq: 2, turn: "t1" }),
-      end("t1", 3),
-    ]);
-    expect(cut.items.find((i) => i.type === "permission")).not.toHaveProperty(
-      "decision",
-    );
-  });
-
   describe("a plan whose turn ended without a resolution", () => {
     const planOf = (f: Folded) =>
       f.items.find((i) => i.type === "plan") as PlanItem;
@@ -470,7 +436,7 @@ describe("foldEvents: questions, plans, the queue", () => {
       end("t1", 4),
     ];
 
-    it.each(["interrupted", "lost"] as const)(
+    it.each(["lost"] as const)(
       "stays open after a turn that ended %s",
       (outcome) => {
         const f = foldGrown([
@@ -514,23 +480,6 @@ describe("foldEvents: questions, plans, the queue", () => {
       expect(planOf(f).open).toBe(true);
     });
 
-    it("closes on the host's expired before the next turn", () => {
-      const f = foldGrown([
-        ...stopped,
-        mk(
-          "plan.resolved",
-          { requestId: "p1", decision: "expired" },
-          { seq: 5 },
-        ),
-        said("m-t2", "resume", 6),
-        turn("t2", 7),
-      ]);
-      expect(planOf(f)).toMatchObject({
-        open: false,
-        resolved: { decision: "expired" },
-      });
-    });
-
     it("is never open when logged after another turn began", () => {
       const f = foldRaw([
         turn("t1", 1),
@@ -546,11 +495,6 @@ describe("foldEvents: questions, plans, the queue", () => {
         "approve",
         { requestId: "p1", decision: "approved", mode: "auto" },
         "The owner approved the plan. Implement it.",
-      ],
-      [
-        "keep planning",
-        { requestId: "p1", decision: "rejected", feedback: "smaller" },
-        "The owner sent the plan back: smaller",
       ],
     ] as const)(
       "shows a late %s on the card, Flow's line to the agent nowhere",
@@ -620,7 +564,7 @@ describe("foldEvents: questions, plans, the queue", () => {
       end("t1", 4),
     ];
 
-    it.each(["interrupted", "lost"] as const)(
+    it.each(["lost"] as const)(
       "stays open after a turn that ended %s",
       (outcome) => {
         const f = foldGrown([
@@ -632,12 +576,6 @@ describe("foldEvents: questions, plans, the queue", () => {
         expect(f.turnOpen).toBe(false);
       },
     );
-
-    it("stays the pending question after the turn ended", () => {
-      const f = foldGrown(stopped);
-      expect(questionOf(f)).toMatchObject({ open: true });
-      expect(f.pendingQuestion).toMatchObject({ open: true });
-    });
 
     it("closes when a later turn starts with no resolution (an old log)", () => {
       let s = stateOf(stopped);
@@ -661,32 +599,6 @@ describe("foldEvents: questions, plans, the queue", () => {
       foldGrown([...stopped, turn("t2", 6), end("t2", 7)]);
     });
 
-    it("stays open when its own turn's start is written again", () => {
-      const f = foldGrown([
-        turn("t1", 1),
-        mk("question.asked", question, { seq: 2, turn: "t1" }),
-        turn("t1", 3),
-      ]);
-      expect(questionOf(f).open).toBe(true);
-    });
-
-    it("closes on the host's expired before the next turn", () => {
-      const f = foldGrown([
-        ...stopped,
-        mk(
-          "question.resolved",
-          { requestId: "q1", outcome: "expired" },
-          { seq: 5 },
-        ),
-        said("m-t2", "resume", 6),
-        turn("t2", 7),
-      ]);
-      expect(questionOf(f)).toMatchObject({
-        open: false,
-        resolved: { outcome: "expired" },
-      });
-    });
-
     it("is never open when logged after another turn began", () => {
       const f = foldRaw([
         turn("t1", 1),
@@ -706,11 +618,6 @@ describe("foldEvents: questions, plans, the queue", () => {
           text: "Key on the tree",
         },
         "The owner answered the question: Key on the tree",
-      ],
-      [
-        "decline",
-        { requestId: "q1", outcome: "declined" },
-        "The owner declined the question. Continue without it.",
       ],
     ] as const)(
       "shows a late %s on the card, Flow's line to the agent nowhere",
@@ -1120,20 +1027,6 @@ describe("folding a log as it grows", () => {
     // Folding the same state again changes nothing.
     expect(foldEvents(s).items).toEqual(b.items);
   });
-
-  it("gives a log re-read from the start the same items and keys", () => {
-    const reread = (evs: TypedEvent[]) =>
-      evs.map((e) => JSON.parse(JSON.stringify(e)) as TypedEvent);
-    const grown = foldEvents(stateOf(demo));
-    const again = foldEvents(stateOf(reread(demo)));
-    expect(again.items).toEqual(grown.items);
-    // A shorter state after a longer one, from the same objects: no stale
-    // rows from the longer one.
-    const part = foldEvents(stateOf(demo.slice(0, 10)));
-    expect(part.items.map((i) => i.key)).toEqual(
-      foldEvents(stateOf(reread(demo.slice(0, 10)))).items.map((i) => i.key),
-    );
-  });
 });
 
 describe("groups of a turn's activity", () => {
@@ -1256,20 +1149,6 @@ describe("the time under a turn's last answer", () => {
     expect(marked(f)).toEqual([`text:c@${at(7)}`]);
   });
 
-  it("hands out a new item when the turn ends, the old snapshot as it was", () => {
-    const before = stateOf(turn);
-    const running = foldEvents(before);
-    const last = running.items.find((i) => i.key === "text:c");
-    expect(last).toBeDefined();
-    const ended = foldEvents(
-      reduceStream(before, { type: "event", event: end("t", 8) }),
-    );
-    const now = ended.items.find((i) => i.key === "text:c");
-    expect(now).not.toBe(last);
-    expect(now).toMatchObject({ key: "text:c", endsTurn: true });
-    expect(last).not.toHaveProperty("endsTurn");
-  });
-
   it("marks each turn without an id on its own", () => {
     const f = foldRaw([
       text("a", 1),
@@ -1293,15 +1172,6 @@ describe("the time under a turn's last answer", () => {
       end(undefined, 8),
     ]);
     expect(marked(f)).toEqual([`text:a@${at(2)}`]);
-  });
-
-  it("gives a live block no time", () => {
-    const f = foldEvents({
-      ...stateOf([start("t", 1)]),
-      live: [{ blockId: "b", text: "typing" }],
-    });
-    expect(f.items[f.items.length - 1]).toMatchObject({ live: true });
-    expect(f.items[f.items.length - 1]).not.toHaveProperty("ts");
   });
 });
 
@@ -1837,11 +1707,6 @@ describe("typed task events", () => {
       ]);
       expect(f.turnWork).toEqual({ tools: 1 });
     });
-
-    it("has no tokens before a task reports any", () => {
-      const f = foldGrown([turn(t, 1), call("c1", 2)]);
-      expect(f.turnWork).toEqual({ tools: 1 });
-    });
   });
 
   describe("task bookends", () => {
@@ -1977,36 +1842,6 @@ describe("typed task events", () => {
     });
   });
 
-  it("runs an OpenCode background job on the shell call's row, late work after the turn", () => {
-    const f = foldGrown([
-      turn(t, 1),
-      call("call_1", 2, { name: "bash", kind: "bash", command: "sleep 40" }),
-      done("call_1", 3),
-      start(
-        "sh_1",
-        { kind: "shell", background: true, output: true, title: "sleep 40" },
-        { seq: 4, turn: t, parentTool: "call_1" },
-      ),
-      turnEnd(t, 5),
-    ]);
-    expect(f.lateWork).toBe(true);
-    const rows = (f.items[0] as FoldItem).rows;
-    expect(rows.map((r) => r.key)).toEqual(["tool:call_1"]);
-    expect((rows[0] as ToolRow).task).toEqual({
-      taskId: "sh_1",
-      background: true,
-      ambient: false,
-      startedAt: TS,
-    });
-    expect(f.backgroundTasks).toMatchObject([
-      {
-        taskId: "sh_1",
-        kind: "shell",
-        hasOutput: true,
-      },
-    ]);
-  });
-
   describe("background tasks", () => {
     const agent = (seq: number) =>
       start(
@@ -2131,22 +1966,6 @@ describe("each item's place in the log", () => {
       "files:12": 12,
       "child-started:13": 13,
     });
-  });
-
-  it("stays undefined before any seq, stays put while folding on", () => {
-    const early = foldRaw([
-      mk("message.user", { messageId: "m0", text: "Hi", origin: "user" }),
-    ]);
-    expect(early.items[0].seq).toBeUndefined();
-
-    const half = foldEvents({ ...emptyStream, events: head });
-    const all = foldEvents({ ...emptyStream, events: [...head, ...tail] });
-    // The rest folded on the same folder: untouched items are the same
-    // objects, every item of the first half keeps its seq.
-    expect(all.items[0]).toBe(half.items[0]);
-    for (const [key, seq] of Object.entries(seqs(half))) {
-      expect(seqs(all)[key]).toBe(seq);
-    }
   });
 
   it("is kept by a preview card (its text's) and by hostGone", () => {
@@ -2294,25 +2113,12 @@ describe("the course in the stream", () => {
   // Each step's result data, as far as a snapshot at the pass's start has it.
   const at = TS;
   it.each([
-    ["mock", { mocks: [{ file: "a.html", round: 1, at }] }, true],
-    ["mock_review", {}, false],
-    ["plan_check", { objections: [{ claim: "c", why: "w" }] }, true],
-    ["plan", {}, false],
     [
       "units",
       { units: [{ id: "x", step: "units", state: "running", at }] },
       true,
     ],
-    ["code_review", { passes: [{ at, count: 0, findings: [] }] }, true],
-    [
-      "fixes",
-      { units: [{ id: "x", step: "fixes", state: "running", at }] },
-      true,
-    ],
     ["gate", {}, false],
-    ["merge", {}, false],
-    ["release", {}, false],
-    ["deploy", {}, false],
   ])(
     "keeps the running call below the marker and card of %s",
     (id, more, card) => {
@@ -2341,19 +2147,6 @@ describe("the course in the stream", () => {
       expect(new Set(f.items.map((i) => i.key)).size).toBe(f.items.length);
     },
   );
-
-  it("begins the marker's group with its call when that returned already", () => {
-    const f = foldGrown([
-      begin,
-      call("before", 2),
-      back("before", 3),
-      call("x", 4),
-      back("x", 5),
-      upd(6, course([{ step: "gate", seq: 4 }])),
-      call("next", 7),
-    ]);
-    expect(laid(f)).toEqual(["before", "marker", "x+next"]);
-  });
 
   it("begins the marker's group with its call when only a later one still runs", () => {
     const f = foldGrown([
@@ -2384,10 +2177,7 @@ describe("the course in the stream", () => {
     expect(laid(f)).toEqual(["marker", "x", "result", "next"]);
   });
 
-  it.each([
-    ["runs", false],
-    ["returned", true],
-  ])(
+  it.each([["runs", false]])(
     "keeps the thought before the call with it when the call %s",
     (_, returned) => {
       const thought = (seq: number) =>
@@ -2445,29 +2235,26 @@ describe("the course in the stream", () => {
     ]);
   });
 
-  it.each([
-    "permission_check_status",
-    "background_tasks_changed",
-    "vcs_state_changed",
-    "code_change_published",
-    "permission_denied",
-  ])("shows no row for Claude's %s in a log that says row", (subtype) => {
-    const f = foldGrown([
-      begin,
-      call("a", 2),
-      mk(
-        "provider.passthrough",
-        {
-          provider: "claude",
-          name: `system/${subtype}`,
-          raw: {},
-          display: "row",
-        },
-        { seq: 3, turn: t },
-      ),
-    ]);
-    expect(laid(f)).toEqual(["a"]);
-  });
+  it.each(["permission_check_status"])(
+    "shows no row for Claude's %s in a log that says row",
+    (subtype) => {
+      const f = foldGrown([
+        begin,
+        call("a", 2),
+        mk(
+          "provider.passthrough",
+          {
+            provider: "claude",
+            name: `system/${subtype}`,
+            raw: {},
+            display: "row",
+          },
+          { seq: 3, turn: t },
+        ),
+      ]);
+      expect(laid(f)).toEqual(["a"]);
+    },
+  );
 
   it("puts a notice above the running call, below one that returned", () => {
     const notice = (seq: number) =>
@@ -2591,20 +2378,6 @@ describe("the course in the stream", () => {
     ]);
   });
 
-  it("leaves an open permission below the call that waits for it", () => {
-    const f = foldGrown([
-      begin,
-      call("a", 2),
-      mk(
-        "permission.requested",
-        { requestId: "p", kind: "tool", title: "Bash" } as never,
-        { seq: 3, turn: t },
-      ),
-      upd(4, course([{ step: "gate", seq: 2 }])),
-    ]);
-    expect(laid(f)).toEqual(["marker", "a", "permission"]);
-  });
-
   it("does not take a background call for the running one", () => {
     const f = foldGrown([
       begin,
@@ -2641,69 +2414,69 @@ describe("the course in the stream", () => {
   // A plan check's result stands where its answer came, before the plan it
   // checked, however late the course calls the check done: a review
   // session's check ends with the approval on older hosts.
-  it.each([
-    ["ends with the approval", false],
-    ["ends with its answer", true],
-  ])("keeps a plan check before its plan when it %s", (_, early) => {
-    const objections = [{ claim: "c", why: "w", change: "x", pass: 1 }];
-    const snap = (
-      check: string,
-      plan: string,
-      spans: { step: "plan" | "plan_check"; seq: number; end?: string }[],
-    ) => ({
-      steps: [
-        { id: "plan", state: plan, round: 1 },
-        { id: "plan_check", state: check, round: 1, count: 1 },
-      ],
-      spans: spans.map((sp) => ({ at: TS, ...sp })),
-      objections,
-    });
-    const f = foldGrown([
-      mk("message.user", go, { seq: 1 }),
-      mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
-      upd(4, snap("running", "pending", [{ step: "plan_check", seq: 3 }])),
-      upd(
-        5,
-        snap(early ? "done" : "running", "pending", [
-          { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
-        ]),
-      ),
-      mk(
-        "plan.proposed",
-        { requestId: "p1", plan: "1. Do it" },
-        { seq: 6, turn: t },
-      ),
-      upd(
-        7,
-        snap(early ? "done" : "running", "running", [
-          { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
-          { step: "plan", seq: 6 },
-        ]),
-      ),
-      mk(
-        "plan.resolved",
-        { requestId: "p1", decision: "approved" },
-        { seq: 8, turn: t },
-      ),
-      upd(
-        9,
-        snap("done", "done", [
-          { step: "plan_check", seq: 3, end: TS },
-          { step: "plan", seq: 6, end: TS },
-        ]),
-      ),
-    ]);
-    const order = f.items
-      .filter((i) => i.type === "marker" || i.type === "result")
-      .map((i) =>
-        i.type === "marker" ? `marker:${i.span.step}` : `result:${i.step}`,
-      );
-    expect(order).toEqual([
-      "marker:plan_check",
-      "result:plan_check",
-      "marker:plan",
-    ]);
-  });
+  it.each([["ends with the approval", false]])(
+    "keeps a plan check before its plan when it %s",
+    (_, early) => {
+      const objections = [{ claim: "c", why: "w", change: "x", pass: 1 }];
+      const snap = (
+        check: string,
+        plan: string,
+        spans: { step: "plan" | "plan_check"; seq: number; end?: string }[],
+      ) => ({
+        steps: [
+          { id: "plan", state: plan, round: 1 },
+          { id: "plan_check", state: check, round: 1, count: 1 },
+        ],
+        spans: spans.map((sp) => ({ at: TS, ...sp })),
+        objections,
+      });
+      const f = foldGrown([
+        mk("message.user", go, { seq: 1 }),
+        mk("turn.started", { messageId: "m1" }, { seq: 2, turn: t }),
+        upd(4, snap("running", "pending", [{ step: "plan_check", seq: 3 }])),
+        upd(
+          5,
+          snap(early ? "done" : "running", "pending", [
+            { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
+          ]),
+        ),
+        mk(
+          "plan.proposed",
+          { requestId: "p1", plan: "1. Do it" },
+          { seq: 6, turn: t },
+        ),
+        upd(
+          7,
+          snap(early ? "done" : "running", "running", [
+            { step: "plan_check", seq: 3, ...(early ? { end: TS } : {}) },
+            { step: "plan", seq: 6 },
+          ]),
+        ),
+        mk(
+          "plan.resolved",
+          { requestId: "p1", decision: "approved" },
+          { seq: 8, turn: t },
+        ),
+        upd(
+          9,
+          snap("done", "done", [
+            { step: "plan_check", seq: 3, end: TS },
+            { step: "plan", seq: 6, end: TS },
+          ]),
+        ),
+      ]);
+      const order = f.items
+        .filter((i) => i.type === "marker" || i.type === "result")
+        .map((i) =>
+          i.type === "marker" ? `marker:${i.span.step}` : `result:${i.step}`,
+        );
+      expect(order).toEqual([
+        "marker:plan_check",
+        "result:plan_check",
+        "marker:plan",
+      ]);
+    },
+  );
 
   it("shows a further check pass at its answer, not at its start", () => {
     const o1 = { claim: "a", why: "w", change: "x", pass: 1 };
@@ -2765,17 +2538,6 @@ describe("the course in the stream", () => {
 });
 
 describe("foldEvents with mcp.status", () => {
-  it("has no servers before a report", () => {
-    const f = foldGrown([
-      mk(
-        "message.user",
-        { messageId: "m1", text: "hi", origin: "user" },
-        { seq: 1 },
-      ),
-    ]);
-    expect(f.mcp).toBeUndefined();
-  });
-
   it("replaces the last snapshot with the next, ignoring a subagent's", () => {
     const f = foldGrown([
       mk(

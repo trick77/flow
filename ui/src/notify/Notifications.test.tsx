@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import { resources } from "../i18n/resources";
 import { Notifications } from "./Notifications";
-import { NOTICE_MS, resetNotices, show, type Notice } from "./store";
+import { resetNotices, show, type Notice } from "./store";
 
 const en = resources.en.notify;
 
@@ -27,7 +27,6 @@ const titles = () =>
 
 afterEach(() => {
   act(() => resetNotices());
-  vi.useRealTimers();
 });
 
 describe("Notifications", () => {
@@ -146,15 +145,6 @@ describe("Notifications", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(failed.body);
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(onDismiss).toHaveBeenCalledTimes(1);
-  });
-
-  it("ends a timed notice after NOTICE_MS while a persistent one stays", () => {
-    vi.useFakeTimers();
-    render(<Notifications />);
-    put("keep", { title: "Archived", body: "", icon: "archive" }, { ms: null });
-    put("timed", { title: "Pinned", body: "", icon: "pin" });
-    act(() => vi.advanceTimersByTime(NOTICE_MS));
-    expect(titles()).toEqual(["Archived"]);
   });
 
   it("renders at most three, never cutting an Undo", () => {

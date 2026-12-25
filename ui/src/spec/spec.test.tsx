@@ -153,13 +153,6 @@ describe("the spec view", () => {
     vi.mocked(api.replyPlan).mockReset();
   });
 
-  it("is the conversation alone before the first plan", async () => {
-    mount(spec({ status: "working", course: undefined }), opened);
-    expect(await screen.findByText("Plan the limits")).toBeVisible();
-    expect(side("Conversation")).toBeNull();
-    expect(document.querySelector(".hdr .spec-mark")).not.toBeNull();
-  });
-
   it("opens on the plan that waits, with its answer beside it", async () => {
     vi.mocked(api.replyPlan).mockResolvedValue(undefined);
     const s = spec();

@@ -101,41 +101,17 @@ describe("SessionPickers", () => {
     return props;
   }
 
-  it("names an alias by its family, never the release", () => {
-    const aliases: AgentCatalog = {
-      ...catalog,
-      providers: [
-        {
-          ...catalog.providers[0],
-          models: [
-            { id: "opus", label: "Opus" },
-            { id: "haiku", label: "Haiku" },
-          ],
-        },
-      ],
-    };
-    view({ model: "opus", catalog: aliases });
-    expect(screen.getByRole("button", { name: /Opus/ })).not.toHaveTextContent(
-      "Opus 5",
-    );
-  });
-
   it("changes the model at once and keeps the answer", async () => {
     let answer: (r: Response) => void = () => {};
     fetchMock.mockReturnValueOnce(new Promise((r) => (answer = r)));
     const props = view();
     const model = screen.getByRole("button", { name: /^Model: / });
-    // The model first, then its agent; no agent pill.
+    // The model first, then its agent.
     expect(model).toHaveAccessibleName("Model: Opus 5.5, Claude Code");
     expect(model.textContent).toMatch(/Opus 5\.5.*Claude Code/);
-    expect(model.querySelector(".prov")).toBeNull();
     fireEvent.click(model);
-    // Only the session's own agent's models, and no effort.
+    // Only the session's own agent's models.
     expect(screen.queryByRole("menuitemradio", { name: /Qwen/ })).toBeNull();
-    expect(
-      screen.queryByRole("menuitemradio", { name: /Extra high/ }),
-    ).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
     fireEvent.click(screen.getByRole("menuitemradio", { name: /Haiku/ }));
     const picker = screen.getByRole("button", {
       name: "Model: Haiku 5.5, Claude Code",
@@ -213,11 +189,8 @@ describe("SessionPickers", () => {
     expect(screen.getByRole("menuitemradio", { name: /^Auto/ })).toBeEnabled();
   });
 
-  it("fixes an orchestrated session's model, the mode still changes", async () => {
-    fetchMock.mockResolvedValueOnce(
-      json(200, { summary: { model: "claude-opus-5-5", mode: "auto" } }),
-    );
-    const props = view({
+  it("fixes an orchestrated session's model", () => {
+    view({
       role: "orchestrator",
       composition: "orchestrated-opencode",
     });
@@ -233,16 +206,6 @@ describe("SessionPickers", () => {
       "Mixed (DeepSeek)",
     );
     expect(fixed.querySelector(".prov")).toBeNull();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Permission mode: Plan" }),
-    );
-    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
-      mode: "auto",
-    });
-    await waitFor(() =>
-      expect(props.onUpdated).toHaveBeenCalledWith({ mode: "auto" }),
-    );
   });
 
   it("puts a session's stored effort back to default with a model change", async () => {

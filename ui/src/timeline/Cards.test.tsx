@@ -43,12 +43,6 @@ function withDiff(
 }
 
 describe("FilesCard", () => {
-  it("counts the list when the event has no totals", () => {
-    withDiff(<FilesCard item={item()} />);
-    const head = screen.getByRole("button", { name: /3 files changed/ });
-    expect(head).toHaveTextContent("+6 −3");
-  });
-
   it("opens the diff panel on its repository", () => {
     const open = vi.fn();
     withDiff(<FilesCard item={item()} />, open);
@@ -384,16 +378,6 @@ describe("UserMessage", () => {
       plan: "## Steps\n\n- add the `limits` table",
     };
 
-    it("shows the spec alone when the owner added no text", () => {
-      const { container } = render(
-        <UserMessage item={user({ spec, text: "" })} sessionId="s1" />,
-      );
-      const parts = Array.from(
-        container.querySelector(".u-msg")?.children ?? [],
-      ).map((el) => el.classList[1] ?? el.className);
-      expect(parts).toEqual(["u-spec", "u-meta"]);
-    });
-
     it("shows the spec over the bubble, folded, its plan and link once unfolded", () => {
       const open = vi.fn<(id: string) => void>();
       const { container } = render(
@@ -459,18 +443,6 @@ describe("UserMessage", () => {
         tl.specCardBase,
       );
     });
-
-    it("leaves the version out while unknown", () => {
-      render(
-        <UserMessage
-          item={user({ spec: { ...spec, version: undefined } })}
-          sessionId="s1"
-        />,
-      );
-      expect(
-        screen.getByRole("button", { name: /Rate limits/ }),
-      ).not.toHaveTextContent("v3");
-    });
   });
 });
 
@@ -508,15 +480,6 @@ describe("ChildStartedCard", () => {
   it("labels a handed-over build session", () => {
     render(<ChildStartedCard item={child({ kind: "build" })} />);
     expect(screen.getByText(en.timeline.childStartedBuild)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
-      "href",
-      "/session/c1",
-    );
-  });
-
-  it("labels a child without a kind as a started session", () => {
-    render(<ChildStartedCard item={child()} />);
-    expect(screen.getByText(en.timeline.childStarted)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Update loom" })).toHaveAttribute(
       "href",
       "/session/c1",

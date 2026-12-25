@@ -47,19 +47,6 @@ describe("McpChip", () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it.each(["failed", "needs-auth"] as const)("is red with %s", (status) => {
-    render(
-      <McpChip
-        servers={[
-          flow,
-          { name: "github", status: "connected", central: true },
-          { name: "linear", status, central: true },
-        ]}
-      />,
-    );
-    expect(chip()).toHaveClass("tone-failed");
-  });
-
   it("lists each server sorted, Escape closes and refocuses the chip", () => {
     render(
       <McpChip

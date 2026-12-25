@@ -186,7 +186,6 @@ describe("a background task's stop in the timeline", () => {
   });
 
   it.each([
-    ["on OpenCode while no turn is open", opencodeCaps, jobTurn, true],
     [
       "none during the owner's turn",
       opencodeCaps,

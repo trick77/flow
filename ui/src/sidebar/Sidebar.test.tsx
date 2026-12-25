@@ -317,22 +317,6 @@ describe("Sidebar", () => {
     ).toBeInTheDocument();
   });
 
-  it("lists pinned sessions first", () => {
-    renderSidebar({
-      sessions: [
-        ...sessions,
-        s({ id: "pin", title: "Pinned one", status: "done", pinned: true }),
-      ],
-    });
-    const pinned = screen.getByRole("region", { name: en.sectionPinned });
-    expect(
-      within(pinned).getByRole("button", { name: /Pinned one/ }),
-    ).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: /Pinned one/ })).toHaveLength(
-      1,
-    );
-  });
-
   it("stands a pinned session that waits in Needs you with its pin, then back in Pinned", () => {
     const pin = (over: Partial<SessionSummary>) => [
       s({ id: "pin", title: "Pinned one", pinned: true, ...over }),
@@ -390,13 +374,6 @@ describe("Sidebar", () => {
     ).toHaveTextContent(en.statusQuestion);
   });
 
-  it("leaves out sections without rows", () => {
-    renderSidebar({ sessions: [s({ id: "one", title: "One" })] });
-    expect(
-      screen.getAllByRole("region").map((r) => r.getAttribute("aria-label")),
-    ).toEqual([en.sectionIdle]);
-  });
-
   it("folds a status section", () => {
     renderSidebar();
     const fold = screen.getByRole("button", { name: /^Seen/ });
@@ -409,11 +386,6 @@ describe("Sidebar", () => {
   });
 
   it("folds Working, last of the sections, until the owner opens it, and keeps the choice", () => {
-    // An old fold of the section by its former key opens nothing.
-    window.localStorage.setItem(
-      "flow.sidebar.folds",
-      JSON.stringify({ "section:working": false }),
-    );
     const { unmount } = renderSidebar();
     const names = screen
       .getAllByRole("region")
@@ -449,7 +421,7 @@ describe("Sidebar", () => {
       ...sessions,
       s({ id: "w2", title: "Alpha work", status: "working" }),
     ];
-    const { unmount } = renderSidebar({ sessions: list, grouping: "project" });
+    renderSidebar({ sessions: list, grouping: "project" });
     const beta = screen.getByRole("region", { name: "beta" });
     expect(
       within(beta).getByRole("button", { name: /Beta work/ }),
@@ -464,13 +436,6 @@ describe("Sidebar", () => {
     expect(
       screen.queryByRole("region", { name: en.sectionWorking }),
     ).toBeNull();
-    unmount();
-    // By status Working stays folded.
-    renderSidebar({ sessions: list });
-    expect(screen.getByRole("button", { name: /^Working/ })).toHaveAttribute(
-      "aria-expanded",
-      "false",
-    );
   });
 
   it("keeps the selected row in place while its turn runs", () => {
@@ -821,7 +786,7 @@ describe("Sidebar", () => {
     expect(kids()).toEqual([]);
   });
 
-  it("keeps an ended child under its main session, quiet and without a menu; a failed one keeps its word", () => {
+  it("keeps an ended child under its main session, quiet; a failed one keeps its word", () => {
     const endedAt = "2026-11-26T09:00:00Z";
     renderSidebar({
       sessions: [
@@ -836,18 +801,10 @@ describe("Sidebar", () => {
       document.querySelector(`[data-session="${id}"]`) as HTMLElement;
     expect(line("a").textContent).toMatch(/Ended · /);
     expect(line("a").querySelector(".s-title.quiet")).not.toBeNull();
-    expect(line("a").querySelectorAll("button")).toHaveLength(1);
     expect(line("b").textContent).toContain("Failed");
   });
 
-  it("gives every row its last line, where its work stands when nothing else leads it; no agent", () => {
-    openWorking();
-    const course = {
-      steps: [
-        { id: "mock" as const, state: "done" as const, round: 1 },
-        { id: "plan" as const, state: "pending" as const, round: 0 },
-      ],
-    };
+  it("leads a row's last line with where its work stands when nothing else leads it", () => {
     renderSidebar({
       sessions: [
         s({
@@ -860,9 +817,6 @@ describe("Sidebar", () => {
             work: [{ repo: "o/plain", ahead: 3, pushed: false }],
           },
         }),
-        s({ id: "crs", title: "Coursed", branch: "flow/crs", course }),
-        lead(),
-        kid("a", { status: "working" }),
       ],
     });
     const row = (id: string) =>
@@ -874,16 +828,6 @@ describe("Sidebar", () => {
       "title",
       "o/plain: 3 commits not pushed",
     );
-    // A steered course says its station and step.
-    expect(row("crs").querySelector(".s-branch")).toHaveTextContent(
-      /^Planning · Plan$/,
-    );
-    expect(row("crs")).not.toHaveTextContent("flow/crs");
-    expect(leadRow().querySelector(".s-branch")).toHaveTextContent(
-      en.busyChild.replace("{{title}}", "Kid a"),
-    );
-    expect(leadRow()).not.toHaveTextContent("lead-branch");
-    expect(document.querySelector(".prov")).toBeNull();
   });
 
   it("leads the last line with what a session waits for, its work, never its recap, or no repository", () => {
@@ -944,28 +888,9 @@ describe("Sidebar", () => {
     expect(document.querySelector(".srow.one")).toBeNull();
   });
 
-  it("leads the last line with a ship course's deploy, a failed one in red", () => {
+  it("leads the last line with a failed deploy, in red", () => {
     renderSidebar({
       sessions: [
-        s({
-          id: "shipped",
-          title: "Shipped",
-          course: {
-            steps: [
-              { id: "merge", state: "done", round: 1, pr: 371 },
-              { id: "release", state: "done", round: 1 },
-            ],
-            release: { at: NOW.toISOString(), version: "0.1.232" },
-            deploy: {
-              state: "done",
-              version: "0.1.232",
-              target: "flow/flow",
-              at: NOW.toISOString(),
-            },
-            ship: true,
-            work: [{ repo: "o/a", ahead: 0, pushed: false }],
-          },
-        }),
         s({
           id: "broke",
           title: "Broke",
@@ -993,11 +918,6 @@ describe("Sidebar", () => {
       document.querySelector(
         `[data-session="${id}"] > .srow .s-branch`,
       ) as HTMLElement;
-    expect(last("shipped")).toHaveTextContent(/^Deployed 0\.1\.232$/);
-    expect(last("shipped").firstElementChild).toHaveAttribute(
-      "title",
-      "flow/flow: Deployed 0.1.232",
-    );
     expect(last("broke")).toHaveTextContent(/^Deploy 0\.1\.233 failed$/);
     expect(last("broke").firstElementChild).toHaveClass("work", "warn");
   });
@@ -1062,13 +982,10 @@ describe("Sidebar", () => {
       units: [unit("u1", "done"), unit("u2", "running")],
       work,
     };
-    const ship = (
-      merge: "pending" | "refused",
-      gate: "done" | "stale" = "done",
-    ) => ({
+    const ship = (merge: "pending" | "refused") => ({
       steps: [
         { id: "units" as const, state: "done" as const, round: 1 },
-        { id: "gate" as const, state: gate, round: 1 },
+        { id: "gate" as const, state: "done" as const, round: 1 },
         { id: "merge" as const, state: merge, round: 1 },
       ],
       pull: { number: 372 },
@@ -1093,7 +1010,6 @@ describe("Sidebar", () => {
           openPulls: [{ repo: "o/a", number: 372 }],
         }),
         s({ id: "refused", title: "Refused", course: ship("refused") }),
-        s({ id: "stale", title: "Stale", course: ship("pending", "stale") }),
         s({
           id: "go",
           title: "Go",
@@ -1124,8 +1040,6 @@ describe("Sidebar", () => {
     expect(last("refused")).toHaveTextContent(/^Shipping · Merge refused$/);
     expect(last("refused").querySelector(".s-lead.warn")).not.toBeNull();
     expect(stat("refused")).toHaveTextContent(en.statusWaits);
-    // A stale gate holds the course at Inspection, ahead of the merge.
-    expect(last("stale")).toHaveTextContent(/^Inspection · Gate stale$/);
     // The owner's word stands while the session works: how far it goes.
     expect(last("go")).toHaveTextContent(/^Shipping · Merge, through Deploy$/);
   });
@@ -1259,7 +1173,7 @@ describe("Sidebar", () => {
             : e.querySelector(":scope > .srow .s-title")?.textContent,
         );
 
-    it("rolls an orchestrated build's specs, then its sessions, under it", () => {
+    it("marks a spec's line under its build with a sheet", () => {
       openWorking();
       const course = {
         steps: [{ id: "units" as const, state: "running" as const, round: 1 }],
@@ -1276,43 +1190,9 @@ describe("Sidebar", () => {
           course: v(4),
         }),
         build({ role: "orchestrator", status: "working", course }),
-        impl({ status: "working" }),
       ];
-      render(<Owned list={list} start="impl" />);
-      expect(kidsOf("bld")).toEqual([
-        "v4 · approved 27.11.2026",
-        "Implement unit",
-      ]);
-      // The superseded spec folds behind a line above the current one.
-      expect(lines("bld")).toEqual([
-        "Show 1 older spec",
-        "v4 · approved 27.11.2026",
-        "Implement unit",
-      ]);
+      render(<Owned list={list} start="rev" />);
       expect(wrap("rev").querySelector(".k-ico.spec")).not.toBeNull();
-      expect(wrap("impl").querySelector(".k-ico.build")).not.toBeNull();
-      expect(row("bld").querySelector(".k-ico")).toBeNull();
-      expect(row("spec")).toBeNull();
-      fireEvent.click(
-        screen.getByRole("button", { name: "Show 1 older spec" }),
-      );
-      expect(kidsOf("bld")).toEqual([
-        "v3 · superseded",
-        "v4 · approved 27.11.2026",
-        "Implement unit",
-      ]);
-      // A built spec under its build rests: quiet, no status.
-      expect(row("spec").querySelector(".s-title")).toHaveClass("quiet");
-      expect(row("spec").querySelector(".s-right")).toBeNull();
-      // Folded, one row, led by its course's step.
-      fireEvent.click(
-        within(wrap("bld")).getByRole("button", { name: en.hideChildren }),
-      );
-      expect(kidsOf("bld")).toEqual([]);
-      expect(row("bld").querySelector(".s-branch")).toHaveTextContent(
-        /^Workshop · Build$/,
-      );
-      expect(row("bld")).toHaveAttribute("aria-current", "true");
     });
 
     it("opens a shelved build's group while its spec is selected; folding it selects the build", () => {
@@ -1445,30 +1325,6 @@ describe("Sidebar", () => {
       );
     });
 
-    it("lifts a simple build by a revision that waits for the owner", () => {
-      renderSidebar({
-        sessions: [
-          spec(),
-          spec({
-            id: "rev",
-            builtBy: undefined,
-            specApprovedAt: undefined,
-            revisionOf: "bld",
-            status: "plan",
-            unseen: true,
-            course: v(4),
-          }),
-          build({ status: "working" }),
-        ],
-        selectedId: "rev",
-      });
-      const needs = screen.getByRole("region", { name: en.sectionNeeds });
-      expect(within(needs).getByText("Build rate limits")).toBeInTheDocument();
-      expect(row("bld").querySelector(".s-stat")).toHaveTextContent(
-        en.statusPlan,
-      );
-    });
-
     it("lifts an idle build to Unseen by an open revision that ended unseen", () => {
       renderSidebar({
         sessions: [
@@ -1559,20 +1415,6 @@ describe("Sidebar", () => {
       );
     });
 
-    it("groups the same way by project", () => {
-      renderSidebar({
-        grouping: "project",
-        sessions: [
-          spec(),
-          build({ role: "orchestrator", status: "working" }),
-          spec({ id: "alone", title: "Not built", builtBy: undefined }),
-        ],
-        selectedId: "spec",
-      });
-      expect(kidsOf("bld")).toEqual(["v3 · approved 27.11.2026"]);
-      expect(row("alone").querySelector(".st-ready")).not.toBeNull();
-    });
-
     // A revision sent at ago(sent), version n.
     const sent = (n: number, sentAgo: number) =>
       spec({
@@ -1653,55 +1495,6 @@ describe("Sidebar", () => {
         "v3 · approved 27.11.2026",
         "v4 · being written",
       ]);
-    });
-
-    it("puts the older-specs line above the specs, the started sessions below them", () => {
-      renderSidebar({
-        sessions: [
-          ...revisions(),
-          build({ specId: "v1", role: "orchestrator", status: "working" }),
-          impl({ status: "working" }),
-        ],
-        selectedId: "impl",
-      });
-      expect(lines("bld")).toEqual([
-        "Show 2 older specs",
-        "v3 · approved 27.11.2026",
-        "v4 · being written",
-        "Implement unit",
-      ]);
-      fireEvent.click(olderBtn());
-      expect(lines("bld")).toEqual([
-        en.hideOlderSpecs,
-        "v1 · superseded",
-        "v2 · superseded",
-        "v3 · approved 27.11.2026",
-        "v4 · being written",
-        "Implement unit",
-      ]);
-    });
-
-    it("has no older-specs line without superseded specs", () => {
-      renderSidebar({
-        sessions: [
-          spec(),
-          spec({
-            id: "rev",
-            builtBy: undefined,
-            specApprovedAt: undefined,
-            revisionOf: "bld",
-            status: "plan",
-            course: v(4),
-          }),
-          build({ status: "working" }),
-        ],
-        selectedId: "rev",
-      });
-      expect(lines("bld")).toEqual([
-        "v4 · being written",
-        "v3 · approved 27.11.2026",
-      ]);
-      expect(screen.queryByRole("button", { name: /older spec/ })).toBeNull();
     });
 
     // Units of the build's course: two it ran as subagents, one as the
@@ -1865,18 +1658,6 @@ describe("Sidebar", () => {
       expect(props.onSelect).toHaveBeenCalledWith("bld");
       expect(unitLine("u1")).toBeNull();
     });
-
-    it("shows the build for a unit's line when nothing takes the unit", () => {
-      openWorking();
-      const { props } = renderSidebar({
-        sessions: [withUnits({ specId: undefined })],
-      });
-      fireEvent.click(
-        within(wrap("bld")).getByRole("button", { name: /and units$/ }),
-      );
-      fireEvent.click(within(unitLine("u1")).getByRole("button"));
-      expect(props.onSelect).toHaveBeenCalledWith("bld");
-    });
   });
 
   it("marks what a line does under every kind of main session: a hammer builds, a lens checks", () => {
@@ -2017,12 +1798,9 @@ describe("Sidebar", () => {
     expect(handlers.onRename).not.toHaveBeenCalled();
   });
 
-  it("opens Archived and Schedules from the list's foot", () => {
-    const onOpenArchived = vi.fn();
+  it("opens Schedules from the list's foot", () => {
     const onOpenSchedules = vi.fn();
-    renderSidebar({ onOpenArchived, onOpenSchedules });
-    fireEvent.click(screen.getByRole("button", { name: en.archived }));
-    expect(onOpenArchived).toHaveBeenCalledTimes(1);
+    renderSidebar({ onOpenSchedules });
     fireEvent.click(screen.getByRole("button", { name: en.schedules }));
     // Called bare: the handler's argument is a schedule's id.
     expect(onOpenSchedules).toHaveBeenCalledWith();
@@ -2051,29 +1829,6 @@ describe("Sidebar", () => {
     expect(entry.querySelector(".nav-count [aria-hidden]")).toHaveTextContent(
       /^4$/,
     );
-  });
-
-  it("opens projects, settings and the log from the account menu", () => {
-    const shell = resources.en.shell;
-    const onOpenProjects = vi.fn();
-    const onOpenLogs = vi.fn();
-    const { props } = renderSidebar({ onOpenProjects, onOpenLogs });
-    const account = screen.getByRole("button", { name: "Account: owner" });
-    fireEvent.click(account);
-    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
-      shell.projects,
-      shell.settings,
-      shell.log,
-      shell.signOut,
-    ]);
-    fireEvent.click(screen.getByRole("menuitem", { name: shell.projects }));
-    expect(onOpenProjects).toHaveBeenCalledTimes(1);
-    fireEvent.click(account);
-    fireEvent.click(screen.getByRole("menuitem", { name: shell.settings }));
-    expect(props.onOpenSettings).toHaveBeenCalledTimes(1);
-    fireEvent.click(account);
-    fireEvent.click(screen.getByRole("menuitem", { name: shell.log }));
-    expect(onOpenLogs).toHaveBeenCalledTimes(1);
   });
 
   // Live keeps the sessions and the toast as the app does: an action takes

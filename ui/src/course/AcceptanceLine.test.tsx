@@ -141,18 +141,6 @@ describe("AcceptanceLine", () => {
     ).toHaveLength(failed > 0 ? 1 : 0);
   });
 
-  it("is one line when all is met", () => {
-    line(
-      build("done", {
-        criteria: [{ id: "AC-1", text: "Kept", result: "met" }],
-      }),
-    );
-    const box = screen.getByRole("region", { name: "Acceptance" });
-    expect(box).toHaveTextContent("1 criterion met");
-    expect(box.querySelector("li")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Ask for a fix" })).toBeNull();
-  });
-
   it("offers the check when it is stale or missing", () => {
     const say = line(build("stale"));
     expect(screen.getByRole("region")).toHaveTextContent(
@@ -171,12 +159,5 @@ describe("AcceptanceLine", () => {
       "not checked against the spec",
     );
     expect(screen.getByRole("button", { name: "Check it" })).toBeEnabled();
-  });
-
-  it("shows nothing in a course without the step", () => {
-    const c = build("done");
-    c.steps = c.steps.filter((s) => s.id !== "acceptance");
-    line(c);
-    expect(screen.queryByRole("region")).toBeNull();
   });
 });

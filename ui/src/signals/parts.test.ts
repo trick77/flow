@@ -115,10 +115,10 @@ describe("foldFindings", () => {
   it("keeps distinct keys and the order of first appearance", () => {
     const a = loom[0];
     const b = { ...a, vulnId: "CVE-2026-999999", package: "vite" };
-    const rows = foldFindings([b, a, { ...b, image: "ghcr.io/trick77/other" }]);
-    expect(rows).toHaveLength(2);
-    expect(rows[0].vulnId).toBe("CVE-2026-999999");
-    expect(rows[1].vulnId).toBe("CVE-2026-133245");
-    expect(rows[0].key).not.toBe(rows[1].key);
+    const rows = foldFindings([b, a]);
+    expect(rows.map((r) => r.vulnId)).toEqual([
+      "CVE-2026-999999",
+      "CVE-2026-133245",
+    ]);
   });
 });

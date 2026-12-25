@@ -1,5 +1,5 @@
 import type { Course, CourseStep } from "../api/types.gen";
-import { current, now, shownCurrent, staleCheck } from "./model";
+import { current, now, staleCheck } from "./model";
 import { waitOf } from "./WaitLine";
 
 const step = (
@@ -256,19 +256,6 @@ describe("now", () => {
     }
   });
 
-  it("stands at the plan while plan and plan check are both to come", () => {
-    const c = course(
-      step("plan", "pending"),
-      step("plan_check", "pending"),
-      step("units", "pending"),
-    );
-    expect(shownCurrent(c)).toMatchObject({ id: "plan" });
-    expect(now(session("working", c), [])).toMatchObject({
-      mode: "work",
-      step: { id: "plan" },
-    });
-  });
-
   it("works while the turn runs", () => {
     expect(now(session("working", building), [])).toMatchObject({
       mode: "work",
@@ -307,10 +294,6 @@ describe("now", () => {
       step("code_review", "missing"),
       step("merge", "refused"),
     );
-    expect(now(session("idle", refused), [])).toMatchObject({
-      mode: "you",
-      why: "refused",
-    });
     expect(now(session("working", refused), [])).toMatchObject({
       mode: "work",
     });

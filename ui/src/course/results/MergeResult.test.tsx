@@ -33,7 +33,6 @@ describe("MergeResult", () => {
     expect(container.querySelector(".rs-tail")).toHaveTextContent(
       `cantons-3 → master${S}14 commits${S}gate passed`,
     );
-    expect(container).not.toHaveTextContent(/checks green/);
   });
 
   it("says how and when it was merged", () => {

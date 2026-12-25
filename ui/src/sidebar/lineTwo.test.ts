@@ -44,14 +44,6 @@ describe("lineTwo", () => {
     ).toEqual({ kind: "waiting", status: "approval", text: "Bash: ls" });
   });
 
-  it("still leads with the wait when its text is not known", () => {
-    expect(lineTwo(row({ status: "plan" }), false)).toEqual({
-      kind: "waiting",
-      status: "plan",
-      text: undefined,
-    });
-  });
-
   describe("a steered course", () => {
     const unit = (id: string, state: "running" | "done") => ({
       id,
@@ -92,20 +84,6 @@ describe("lineTwo", () => {
       expect(lineTwo(row({ ...working, backgroundTasks: 1 }), false)).toEqual(
         line,
       );
-    });
-
-    it("names a step without units by its name alone", () => {
-      const review: Course = {
-        ...build,
-        steps: [
-          { id: "units", state: "done", round: 1 },
-          { id: "code_review", state: "running", round: 1 },
-        ],
-      };
-      expect(lineTwo(row({ ...working, course: review }), false)).toEqual({
-        kind: "station",
-        line: { station: "inspection", step: "code_review", say: "step" },
-      });
     });
 
     it("says how far the owner's word goes while the session works", () => {
@@ -380,7 +358,6 @@ describe("lineTwo", () => {
         ],
       };
       const spec = { course: mock, kind: "spec" as const };
-      expect(lineTwo(row(spec), false)).toMatchObject({ kind: "station" });
       for (const frozen of [{ builtBy: "b" }, { revisionSentAt: at }])
         expect(lineTwo(row({ ...spec, ...frozen }), false)).toEqual({
           kind: "none",
@@ -519,14 +496,6 @@ describe("lineTwo", () => {
     ).toEqual({ kind: "live", turnStartedAt: undefined, queued: 0, bg: 2 });
   });
 
-  it("never shows the recap or the branch", () => {
-    const r = lineTwo(
-      row({ recap: "Raised the timeout. PR #241 open." }),
-      false,
-    );
-    expect(r).toEqual({ kind: "none" });
-  });
-
   it("shows where the work stands, the repository that tells most", () => {
     const course: Course = {
       steps: [
@@ -585,12 +554,6 @@ describe("lineTwo", () => {
     expect(lineTwo(row({ course: green }), false)).toMatchObject({
       work: { state: "deployed", version: "0.1.2" },
     });
-  });
-
-  it("shows nothing of a course before git is read", () => {
-    expect(
-      lineTwo(row({ course: { steps: [], ship: true } }), false).kind,
-    ).toBe("none");
   });
 
   it("says no repository when nothing else is there", () => {

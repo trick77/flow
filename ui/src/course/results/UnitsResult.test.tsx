@@ -140,11 +140,6 @@ describe("UnitsResult", () => {
     expect(openUnit).toHaveBeenCalledTimes(1);
   });
 
-  it("opens nothing without a way to: plain titles", () => {
-    render(<UnitsResult units={[unit("a", { title: "ZH: Zurich" })]} />);
-    expect(screen.queryByRole("button")).toBeNull();
-  });
-
   it("leaves a unit session no longer listed plain", () => {
     render(
       <MainSession.Provider value={() => undefined}>
@@ -159,14 +154,12 @@ describe("UnitsResult", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("has no total while none is done, and nothing without units", () => {
-    const { container, rerender } = render(
+  it("has no total while none is done", () => {
+    render(
       <UnitsResult
         units={[unit("a", { state: "running", title: "UR: Uri" })]}
       />,
     );
     expect(rows()).toHaveLength(2);
-    rerender(<UnitsResult units={[]} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

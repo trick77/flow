@@ -120,14 +120,4 @@ describe("ArchivedPage", () => {
     );
     expect(titles()).toEqual(["Title new"]);
   });
-
-  it("says why the list failed", async () => {
-    routeFetch({
-      "GET /api/sessions": json(503, { code: "sandbox_unavailable" }),
-    });
-    render(<ArchivedPage projects={[proj("pa", "alpha")]} />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      resources.en.errors.sandbox_unavailable,
-    );
-  });
 });

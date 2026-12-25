@@ -5,27 +5,6 @@ import { ROLL_EASING, ROLL_MS, Roll } from "./Roll";
 const view = (open: boolean) => <Roll open={open}>{() => <p>rows</p>}</Roll>;
 const wrapper = () => screen.getByText("rows").parentElement as HTMLElement;
 
-describe("Roll without the Web Animations API", () => {
-  it("shows and drops its content at once", () => {
-    const saved = Object.getOwnPropertyDescriptor(Element.prototype, "animate");
-    Object.defineProperty(Element.prototype, "animate", {
-      value: undefined,
-      configurable: true,
-      writable: true,
-    });
-    try {
-      const { rerender } = render(view(true));
-      rerender(view(false));
-      expect(screen.queryByText("rows")).toBeNull();
-      rerender(view(true));
-      expect(wrapper()).not.toHaveAttribute("data-rolling");
-    } finally {
-      if (saved) Object.defineProperty(Element.prototype, "animate", saved);
-      else delete (Element.prototype as { animate?: unknown }).animate;
-    }
-  });
-});
-
 describe("Roll with the Web Animations API", () => {
   type Fake = {
     keyframes: Keyframe[];

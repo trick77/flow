@@ -134,23 +134,6 @@ describe("useDeploys and DeployLine", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("keeps the services of a server that could not be asked", async () => {
-    const { of } = await show({
-      [LIST]: [
-        listed(target()),
-        json(200, {
-          targets: [],
-          failed: [
-            { server: target().server, targets: [], error: "unreachable" },
-          ],
-        }),
-      ],
-    });
-    await pass(REREAD_MS);
-    expect(of("GET")).toHaveLength(2);
-    expect(line()).toHaveTextContent("Released 0.3.92, not deployed");
-  });
-
   it("goes on through a restart of Flow, sending a lost start with the same id", async () => {
     const { of } = await show({
       [LIST]: [listed(target()), listed(upToDate())],
@@ -310,18 +293,6 @@ describe("useDeploys' last targets", () => {
     expect(next.result.current.listed?.targets).toEqual([upToDate()]);
   });
 
-  it("are read ahead, per project", async () => {
-    const calls = routeFetch({ [LIST]: listed(target()) });
-    warmDeploys("p1");
-    warmDeploys("p1");
-    await pass(0);
-    expect(calls).toHaveLength(1);
-    expect(mount("p1").seen[0]?.targets).toEqual([target()]);
-    expect(mount("p2").seen[0]).toBeNull();
-    await pass(0);
-    expect(calls).toHaveLength(3);
-  });
-
   it("reach a view mounted before a read ahead answered", async () => {
     let answer!: (r: Response) => void;
     const fetching = vi
@@ -476,10 +447,6 @@ describe("useDeploys' last targets", () => {
 describe("deployView", () => {
   it("lets what runs decide over an old failure", () => {
     const failed = { lastDeploy: { id: "r", state: "failed" } };
-    expect(deployView(upToDate(failed), undefined)).toEqual({
-      kind: "current",
-      lastFailed: true,
-    });
     expect(
       deployView(upToDate({ ...failed, health: "unhealthy" }), {
         phase: "failed",

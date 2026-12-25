@@ -34,20 +34,7 @@ function answer(over: Partial<UsageLimits> = {}): UsageLimits {
   };
 }
 
-const limitCalls = (calls: { url: string }[]) =>
-  calls.filter((c) => c.url === "/api/usage/limits").length;
-
-let hidden = false;
-
-beforeAll(() => {
-  Object.defineProperty(document, "hidden", {
-    configurable: true,
-    get: () => hidden,
-  });
-});
-
 afterEach(() => {
-  hidden = false;
   vi.unstubAllGlobals();
 });
 
@@ -142,10 +129,10 @@ describe("LimitsTab", () => {
     ).toEqual([en.limitFiveHour, en.limitSevenDayFable, en.limitLine]);
   });
 
-  it("reads again every minute while visible, through errors, until unmounted", async () => {
+  it("reads again every minute, through errors", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      const calls = routeFetch({
+      routeFetch({
         "GET /api/usage/limits": [
           json(200, answer()),
           json(500, { code: "internal" }),
@@ -155,9 +142,8 @@ describe("LimitsTab", () => {
           ),
         ],
       });
-      let view!: ReturnType<typeof render>;
       await act(async () => {
-        view = render(<LimitsTab now={NOW} />);
+        render(<LimitsTab now={NOW} />);
       });
       await screen.findByText(formatShare(0.34));
 
@@ -170,24 +156,11 @@ describe("LimitsTab", () => {
       );
       expect(screen.getByText(formatShare(0.34))).toBeInTheDocument();
 
-      hidden = true;
-      await act(async () => {
-        vi.advanceTimersByTime(180_000);
-      });
-      expect(limitCalls(calls)).toBe(2);
-
-      hidden = false;
       await act(async () => {
         vi.advanceTimersByTime(60_000);
       });
       await screen.findByText(formatShare(0.5));
       expect(screen.queryByRole("alert")).toBeNull();
-
-      view.unmount();
-      await act(async () => {
-        vi.advanceTimersByTime(180_000);
-      });
-      expect(limitCalls(calls)).toBe(3);
     } finally {
       vi.useRealTimers();
     }

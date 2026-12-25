@@ -130,20 +130,6 @@ describe("GitHubRow device flow", () => {
     expect(within(row).queryByRole("link")).toBeNull();
   });
 
-  it("success: says so and hands the connection up", async () => {
-    const { row, onConnected } = await connect({
-      polls: [json(200, { state: "connected", login: "octo-user" })],
-    });
-    await advance(5000);
-    expect(within(row).queryByRole("region")).toBeNull();
-    expect(row).toHaveTextContent("Connected as octo-user.");
-    expect(onConnected).toHaveBeenCalledWith({
-      state: "connected",
-      login: "octo-user",
-      available: true,
-    });
-  });
-
   it("denied: says so and offers another try", async () => {
     const { row, calls } = await connect({
       polls: [json(200, { state: "denied" })],

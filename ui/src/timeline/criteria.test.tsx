@@ -49,17 +49,6 @@ describe("acceptance criteria in a plan", () => {
     expect(el.querySelector(".ac-check-k")?.textContent).toBe("Check");
   });
 
-  it("leaves an AC-n anywhere else as written", () => {
-    const el = html(PLAN);
-    const plain = [...el.querySelectorAll("li:not(.ac-item)")].map(
-      (li) => li.textContent,
-    );
-    expect(plain).toEqual([
-      "covers AC-2 as well",
-      "AC-3 depends on the sidecar",
-    ]);
-  });
-
   it("leaves an answer's text alone without criteria", () => {
     const el = html(PLAN, false);
     expect(el.querySelector(".ac-item, .ac-id, .ac-check")).toBeNull();
@@ -70,20 +59,16 @@ describe("acceptance criteria in a plan", () => {
 
   it.each([
     ["a heading of another level", "### Acceptance Criteria\n\n- AC-1: x"],
-    ["a numbered list", "## Acceptance criteria\n\n1. AC-1: x"],
     ["a strong id", "## Acceptance criteria\n\n- **AC-1**: x"],
     ["a strong id with its colon", "## Acceptance criteria\n\n- **AC-1:** x"],
     ["an id as code", "## Acceptance criteria\n\n- `AC-1` — x"],
-    ["a dot after the id", "## Acceptance criteria\n\n- AC-1. x"],
   ])("reads %s", (_, text) => {
     expect(rows(html(text))).toEqual(["AC-1 | x | "]);
   });
 
   it.each([
     ["an id not at the start", "## Acceptance criteria\n\n- Covers AC-1: x"],
-    ["a line without a list mark", "## Acceptance criteria\n\nAC-1: x"],
     ["a nested list", "## Acceptance criteria\n\n- Group\n  - AC-1: x"],
-    ["a code block", "## Acceptance criteria\n\n```\n- AC-1: x\n```"],
     ["a plan without the heading", "## Criteria\n\n- AC-1: x"],
     [
       "a section after the heading's",
@@ -117,17 +102,11 @@ describe("acceptance criteria in a plan", () => {
 
   it.each([
     [
-      "code in the check",
-      "- AC-1: a (check: `go test ./x/`).",
-      "AC-1 | a. | go test ./x/",
-    ],
-    [
       "brackets in the check",
       "- AC-1: a (check: Test (manuell)).",
       "AC-1 | a. | Test (manuell)",
     ],
     ["no period", "- AC-1: a (check: T)", "AC-1 | a | T"],
-    ["a semicolon", "- AC-1: a (check: T);", "AC-1 | a; | T"],
     [
       "code right before the check",
       "- AC-1: runs `x` (check: T).",

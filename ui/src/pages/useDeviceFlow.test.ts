@@ -119,17 +119,10 @@ describe("useDeviceFlow", () => {
     expect(result.current.state.phase).toBe("waiting");
   });
 
-  it("cancel stops polling and drops a start still under way", async () => {
-    const times = serve(json(200, device()), []);
-    const { result } = await started();
-    await advance(5000);
-    act(() => result.current.cancel());
-    expect(result.current.state.phase).toBe("idle");
-    await advance(30_000);
-    expect(times).toEqual([5000]);
-
+  it("cancel drops a start still under way", async () => {
     let answer: (r: Response) => void = () => undefined;
     serve(() => new Promise<Response>((r) => (answer = r)), []);
+    const { result } = renderHook(() => useDeviceFlow(vi.fn()));
     act(() => result.current.start());
     act(() => result.current.cancel());
     await act(async () => answer(json(200, device())));

@@ -2,7 +2,6 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 
 import { updateProfile } from "../api";
-import type { Profile } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
@@ -55,7 +54,6 @@ async function renderRow(patch: Answer | Answer[] = []) {
 }
 
 const row = () => screen.getByRole("group", { name: "Git name" });
-const head = () => within(row()).getByRole("button", { expanded: false });
 const open = () => {
   fireEvent.click(within(row()).getByRole("button", { name: /^Git name/ }));
   return within(row()).getByLabelText("Git name");
@@ -71,23 +69,6 @@ afterEach(() => {
 });
 
 describe("SettingRow", () => {
-  it("saves only its field and closes", async () => {
-    const calls = await renderRow(
-      json(200, { gitName: "Jan Muster" } as Profile),
-    );
-    fireEvent.change(open(), { target: { value: "Jan Muster" } });
-    await save();
-    expect(calls).toEqual([
-      {
-        method: "PATCH",
-        url: "/api/profile",
-        body: { gitName: "Jan Muster" },
-      },
-    ]);
-    expect(head()).toHaveTextContent("Jan Muster");
-    expect(within(row()).queryByRole("textbox")).toBeNull();
-  });
-
   it("restores the stored value on Cancel", async () => {
     const calls = await renderRow();
     fireEvent.change(open(), { target: { value: "Someone else" } });

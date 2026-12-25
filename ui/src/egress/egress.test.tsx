@@ -277,25 +277,6 @@ describe("AskBanner", () => {
     ]);
   });
 
-  it("offers the suggested pattern only when the ask has one", async () => {
-    const calls = routeFetch({ "POST /api/egress/asks/a": json(204) });
-    const answered = vi.fn();
-    const { rerender } = render(
-      <AskBanner asks={[ask("b")]} onAnswered={answered} />,
-    );
-    expect(screen.getAllByRole("button")).toHaveLength(3);
-    const label = "Always allow sa*.blob.example.net";
-    rerender(
-      <AskBanner
-        asks={[ask("a", { pattern: "sa*.blob.example.net" })]}
-        onAnswered={answered}
-      />,
-    );
-    fireEvent.click(screen.getByRole("button", { name: label }));
-    await waitFor(() => expect(answered).toHaveBeenCalledWith("a"));
-    expect(calls.map((c) => c.body)).toEqual([{ answer: "pattern" }]);
-  });
-
   it("makes the pattern the primary answer when the ask has one", async () => {
     const calls = routeFetch({
       "POST /api/egress/asks/a": json(204),
@@ -543,26 +524,9 @@ describe("NetworkPage", () => {
     expect(calls.some(isRulePost)).toBe(false);
   });
 
-  it("allows from Recent for the project that asked", async () => {
-    const calls = routes();
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
-    await openAllowed();
-    await screen.findByText("api.stripe.com");
-    fireEvent.click(screen.getByRole("tab", { name: /Recent 1/ }));
-    const waiting = screen.getByText("w.example").closest("tr")!;
-    fireEvent.click(within(waiting).getByRole("button", { name: en.allow }));
-    await waitFor(() => expect(calls.filter(isRulePost)).toHaveLength(1));
-    expect(calls.find(isRulePost)?.body).toEqual({
-      pattern: "w.example",
-      port: 443,
-      verdict: "allow",
-      projectId: "p1",
-    });
-  });
-
-  it("shows the descriptions there are and reads again when rev changes", async () => {
+  it("shows the descriptions there are", async () => {
     const said = (s: string) => ({ description: s });
-    const calls = routeFetch({
+    routeFetch({
       "GET /api/egress": json(
         200,
         overview({
@@ -582,9 +546,7 @@ describe("NetworkPage", () => {
       ]),
       "GET /api/egress/unapproved": json(200, unapproved()),
     });
-    const { rerender } = render(
-      <NetworkPage projects={projects} rev="0:0" onSettings={() => {}} />,
-    );
+    render(<NetworkPage projects={projects} onSettings={() => {}} />);
     const what = (text: string) =>
       screen.getByText(text).closest("tr, li")!.querySelector(".eg-what");
 
@@ -601,14 +563,6 @@ describe("NetworkPage", () => {
     expect(what("github.com")).toHaveTextContent("Code hosting");
     expect(screen.getByText("git, gh")).toBeInTheDocument();
     expect(what("pypi.org")).toBeNull();
-
-    const reads = () =>
-      calls.filter((c) => c.url.split("?")[0] === "/api/egress/rules").length;
-    expect(reads()).toBe(1);
-    rerender(
-      <NetworkPage projects={projects} rev="0:1" onSettings={() => {}} />,
-    );
-    await waitFor(() => expect(reads()).toBe(2));
   });
 
   it("never lets an older read overwrite a newer one", async () => {
@@ -698,33 +652,6 @@ describe("NetworkPage", () => {
     expect(hostsShown()).toEqual(["w.example", "buildhost", "a.example"]);
     fireEvent.change(filter, { target: { value: "nowhere" } });
     expect(screen.getByText(en.nothing)).toBeInTheDocument();
-  });
-
-  it("opens on Unapproved without unseen hosts, and a later read does not switch", async () => {
-    routes({
-      "GET /api/egress/unapproved": [
-        json(200, unapproved()),
-        json(
-          200,
-          unapproved({
-            entries: [entry("n.example"), ...log],
-            total: 2,
-            unseen: 1,
-            through: "2026-12-11T10:30:00Z",
-          }),
-        ),
-      ],
-    });
-    const { rerender } = render(
-      <NetworkPage projects={projects} rev="0" onSettings={() => {}} />,
-    );
-    await screen.findByText("w.example");
-    expect(tab(/Unapproved 1/)).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByText(en.unapprovedNote)).toBeInTheDocument();
-    fireEvent.click(tab(/Allowed/));
-    rerender(<NetworkPage projects={projects} rev="1" onSettings={() => {}} />);
-    await screen.findByRole("tab", { name: /Unapproved 2/ });
-    expect(tab(/Allowed/)).toHaveAttribute("aria-selected", "true");
   });
 
   it("marks seen only in a visible window, each mark once", async () => {

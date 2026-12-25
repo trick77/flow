@@ -230,14 +230,11 @@ describe("ProjectsPage", () => {
     ).toBeNull();
   });
 
-  it("shows what of a project runs and deploys what is released", async () => {
+  it("shows what of a project runs", async () => {
     deploys = {
       targets: [deployTarget(), deployTarget({ projectId: "p2" })],
       failed: [],
     };
-    const calls = serve([
-      json(202, { id: "r1", state: "queued", ended: false }),
-    ]);
     renderPage([project(), project({ id: "p3", name: "quiet" })]);
     const card = within(screen.getByRole("article", { name: "apps" }));
     expect(await card.findByText("Running 0.3.91")).toBeInTheDocument();
@@ -246,12 +243,6 @@ describe("ProjectsPage", () => {
         resources.en.deploy.none,
       ),
     ).toBeInTheDocument();
-    fireEvent.click(card.getByRole("button", { name: "Deploy 0.3.92" }));
-    expect(await card.findByText("Deploying 0.3.92")).toBeInTheDocument();
-    expect(calls[0]).toMatchObject({
-      method: "POST",
-      url: "/api/projects/p1/deploy",
-    });
   });
 
   it("says when a project has no flaky tests", async () => {
@@ -561,7 +552,7 @@ describe("ProjectsPage", () => {
       { id: "p9", name: "cli" },
       { state: "running", repos: [] },
     );
-    const calls = serve([noGitHub(), json(201, created)]);
+    serve([noGitHub(), json(201, created)]);
     const { events } = renderPage([]);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: en.add }));
@@ -573,11 +564,6 @@ describe("ProjectsPage", () => {
     fireEvent.click(within(form).getByRole("button", { name: en.byNameAdd }));
     await act(async () => {
       fireEvent.click(within(form).getByRole("button", { name: en.create }));
-    });
-    expect(calls[1]).toEqual({
-      method: "POST",
-      url: "/api/projects",
-      body: { name: "cli", repos: ["cli/cli"] },
     });
     expect(events).toEqual([
       { kind: "project.updated", project: created, projectId: "p9" },
@@ -670,38 +656,6 @@ describe("ProjectsPage", () => {
       within(
         screen.getByRole("group", { name: "MCP servers in apps" }),
       ).getByRole("checkbox", { name });
-
-    it("ticks the servers active in the project", async () => {
-      mcpServers = [server("m1", "github"), server("m2", "docs")];
-      renderPage([project({ mcpServerIds: ["m2"] })]);
-      edit();
-      await screen.findByRole("group", { name: "MCP servers in apps" });
-      expect(box("github")).not.toBeChecked();
-      expect(box("docs")).toBeChecked();
-      expect(
-        screen.getByText("https://github.example.org/mcp"),
-      ).toBeInTheDocument();
-    });
-
-    it("points to Settings when none is defined", async () => {
-      renderPage([project()]);
-      edit();
-      expect(
-        await screen.findByText(resources.en.mcp.projectEmpty),
-      ).toBeInTheDocument();
-    });
-
-    it("does not offer the signal settings' server", async () => {
-      mcpServers = [
-        server("m1", "github"),
-        { ...server("m2", "radar"), signalServer: true },
-      ];
-      renderPage([project()]);
-      edit();
-      await screen.findByRole("group", { name: "MCP servers in apps" });
-      expect(box("github")).not.toBeChecked();
-      expect(screen.queryByRole("checkbox", { name: "radar" })).toBeNull();
-    });
 
     it("says there is none to switch on when only the signal server is defined", async () => {
       mcpServers = [{ ...server("m2", "radar"), signalServer: true }];

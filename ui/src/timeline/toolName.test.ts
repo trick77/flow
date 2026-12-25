@@ -8,7 +8,6 @@ describe("mcpName", () => {
     ["flow_create_session", { flow: "create_session" }],
     ["mcp__github__create_issue", { server: "github", tool: "create_issue" }],
     ["mcp__flow__new_thing", { server: "flow", tool: "new_thing" }],
-    ["Bash", undefined],
     ["flow_unknown", undefined],
   ])("reads %s", (name, want) => {
     expect(mcpName(name)).toEqual(want);

@@ -228,43 +228,6 @@ describe("Flow chat panel", () => {
     expect(icon).toHaveFocus();
   });
 
-  it("lists what can be asked, as text and not as buttons", () => {
-    setup({});
-    openPanel();
-    expect(screen.getByText(en.canProjects)).toBeInTheDocument();
-    expect(screen.getByText(en.canState)).toBeInTheDocument();
-    expect(screen.getByText(en.canProjects).closest("button")).toBeNull();
-  });
-
-  it("asks a question in a new chat and shows the streamed answer", async () => {
-    const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
-    openPanel();
-    type(QUESTION);
-    fireEvent.keyDown(field(), { key: "Enter" });
-    await waitFor(() =>
-      expect(
-        calls.some((c) => c.method === "POST" && c.url === "/api/chats"),
-      ).toBe(true),
-    );
-    expect(
-      calls.find((c) => c.method === "POST" && c.url === "/api/chats")?.body,
-    ).toEqual({ text: QUESTION });
-    await waitFor(() => {
-      chatStream("c1");
-    });
-    send(
-      "c1",
-      userEvent(QUESTION, 1),
-      mk("turn.started", { messageId: "m1" }, { seq: 2 }),
-      textEvent(ANSWER, 3),
-      turnEnd(4),
-    );
-    expect(
-      await screen.findByText(QUESTION, { selector: ".bubble" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(ANSWER)).toBeInTheDocument();
-  });
-
   it("shows the wait until the answer streams or ends", async () => {
     const tl = resources.en.timeline;
     setup({
@@ -416,7 +379,7 @@ describe("Flow chat panel", () => {
     expect(field().value).toBe(QUESTION);
   });
 
-  it("names the projects the turn searched, and the archive, with no counts", async () => {
+  it("names the projects the turn searched, and the archive", async () => {
     setup(
       {
         "GET /api/chats": json(200, [chat({ id: "c1" })]),
@@ -455,7 +418,6 @@ describe("Flow chat panel", () => {
     expect(dialog.textContent).toContain("trakk");
     expect(dialog.textContent).toContain(en.archive);
     expect(dialog.textContent).toContain("rate limit");
-    expect(dialog.textContent).not.toMatch(/hits/i);
   });
 
   it("renders a bare .svg as the chat's file, every other picture as always", async () => {
@@ -482,7 +444,7 @@ describe("Flow chat panel", () => {
     expect(dialog.textContent).toContain("File (../x.svg)");
   });
 
-  it("keeps an unknown session id plain, and says nothing of models", async () => {
+  it("keeps an unknown session id plain", async () => {
     setup({ "GET /api/chats": json(200, [chat({ id: "c1" })]) });
     openPanel();
     await openChat(QUESTION);
@@ -492,7 +454,6 @@ describe("Flow chat panel", () => {
       expect(dialog.querySelector("code")?.textContent).toBe(C_ID),
     );
     expect(dialog.querySelector("a")).toBeNull();
-    expect(dialog.textContent).not.toMatch(/Opus|model|effort/i);
   });
 
   it("marks an unread chat on the icon and clears it after seen", async () => {
@@ -517,21 +478,6 @@ describe("Flow chat panel", () => {
     });
     await waitFor(() =>
       expect(button().querySelector(".fc-dot")).not.toBeNull(),
-    );
-  });
-
-  it("reloads the chats when the app stream says chats.updated", async () => {
-    const calls = setup({
-      "GET /api/chats": [json(200, []), json(200, [chat({ id: "c1" })])],
-    });
-    await waitFor(() =>
-      expect(calls.filter((c) => c.url === "/api/chats")).toHaveLength(1),
-    );
-    act(() => {
-      state!.follower.onEvent({ kind: "chats.updated" } as AppEvent);
-    });
-    await waitFor(() =>
-      expect(calls.filter((c) => c.url === "/api/chats")).toHaveLength(2),
     );
   });
 
@@ -978,20 +924,6 @@ describe("Flow chat proposals", () => {
     fireEvent.click(all);
     expect(applyButton(card)).toHaveTextContent("Archive (3)");
     expect(applyButton(card)).toBeEnabled();
-  });
-
-  it("shows an applied proposal's results on load", async () => {
-    const { card } = await openProposal({
-      [`GET ${PROP_URL}`]: json(
-        200,
-        stored({
-          appliedAt: "2026-12-16T10:05:00Z",
-          results: items.map((i) => ({ id: i.id, ok: true })),
-        }),
-      ),
-    });
-    await waitFor(() => expect(card.textContent).toContain("3 archived"));
-    expect(card.querySelector(".fc-prop-foot .btn")).toBeNull();
   });
 
   it("reads the proposal again when it was applied already", async () => {

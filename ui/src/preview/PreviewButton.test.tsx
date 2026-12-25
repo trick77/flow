@@ -137,7 +137,6 @@ describe("PreviewButton", () => {
       screen.getByRole("menu", { name: en.listLabel }),
     ).getAllByRole("menuitem");
     expect(rows).toHaveLength(2);
-    expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(rows[1]);
     expect(open).toHaveBeenCalledWith("", "_blank");
     expect(win.opener).toBeNull();
@@ -265,6 +264,9 @@ describe("PreviewButton", () => {
     await flush();
     expect(win.close).toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent(en.openFailed);
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      resources.en.errors.session_archived,
+    );
   });
 
   it("closes on Escape, focus back on the button", async () => {

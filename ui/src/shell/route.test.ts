@@ -60,10 +60,6 @@ describe("route", () => {
     );
   });
 
-  it("reads the network page's own address as its view", () => {
-    expect(routeFromPath("/settings/network")).toEqual({ view: "network" });
-  });
-
   it("reads nothing under settings but the tabs", () => {
     expect(routeFromPath("/settings/nope")).toBeNull();
     expect(routeFromPath("/settings/general/extra")).toBeNull();

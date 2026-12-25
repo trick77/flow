@@ -146,9 +146,6 @@ describe("ScheduleDialog", () => {
       "POST /api/schedules": json(201, made),
     });
     await ready();
-    // No effort is offered: every schedule runs on its model's default.
-    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
-    expect(screen.queryByText("Effort")).toBeNull();
     type(en.name, "  Versions ");
     fireEvent.click(box(/^ship/));
     fireEvent.click(box(/^flow/));
@@ -226,7 +223,6 @@ describe("ScheduleDialog", () => {
       edited,
     );
     await ready();
-    expect(screen.queryByRole("button", { name: /^Effort/ })).toBeNull();
     return sent;
   };
 

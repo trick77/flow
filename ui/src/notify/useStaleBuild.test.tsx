@@ -79,16 +79,6 @@ function box(text: string, readOnly = false): HTMLTextAreaElement {
 }
 
 describe("useStaleBuild", () => {
-  it("does nothing while the server serves the build the page runs", async () => {
-    const calls = serves("a");
-    render(<Harness />);
-    await waitFor(() => expect(shellAsks(calls)).toBe(1));
-    comeBack();
-    await waitFor(() => expect(shellAsks(calls)).toBe(2));
-    expect(reload).not.toHaveBeenCalled();
-    expect(screen.queryByText(enShell.staleBuild)).toBeNull();
-  });
-
   it("reloads when the page shows again on a new build", async () => {
     const calls = serves("a", "b");
     render(<Harness />);

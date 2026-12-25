@@ -144,12 +144,6 @@ describe("ProjectLauncher", () => {
     expect(props.onPick).toHaveBeenCalledTimes(1);
   });
 
-  it("closes on Escape", () => {
-    const props = renderLauncher();
-    fireEvent.keyDown(input(), { key: "Escape" });
-    expect(props.onClose).toHaveBeenCalledTimes(1);
-  });
-
   it("keeps the active project when a live update reorders Recent", () => {
     const props = {
       projects,

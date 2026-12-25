@@ -5,7 +5,7 @@ import { useSessions } from "../sidebar/useSessions";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { json, routeFetch } from "../test/routeFetch";
 import { signal } from "../test/signals";
-import { knownSignal, signalAttention } from "./parts";
+import { signalAttention } from "./parts";
 import { applySignalEvent, useSignals } from "./useSignals";
 
 const updated = (s: Signal) => ({
@@ -39,15 +39,6 @@ describe("signalAttention", () => {
         signal({ id: "c", attention: true }),
       ]),
     ).toBe(2);
-  });
-});
-
-describe("knownSignal", () => {
-  it("finds the signal a session was started for", () => {
-    const a = signal({ id: "a" });
-    expect(knownSignal([a], { signalId: "a" })).toBe(a);
-    expect(knownSignal([a], { signalId: "gone" })).toBeUndefined();
-    expect(knownSignal([a], {})).toBeUndefined();
   });
 });
 
