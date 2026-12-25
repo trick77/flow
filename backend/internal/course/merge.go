@@ -732,22 +732,99 @@ func skipsGate(a string) bool {
 
 // changesWork reports whether a command line runs a git command that changes what the branch itself holds: a commit, a
 // revert, commits or patches taken in, a hard reset. Not a rebase, merge or pull: those bring the base up to date
-// before a push.
+// before a push. Also one a substitution or a shell's -c runs (commandsIn).
 func changesWork(command string) bool {
-	return slices.ContainsFunc(adapterkit.Segments(command), func(seg string) bool {
-		words := commandWords(seg)
-		if len(words) < 2 || words[0] != "git" {
-			return false
+	return slices.ContainsFunc(adapterkit.Segments(command), segChangesWork) ||
+		slices.ContainsFunc(commandsIn(command), segChangesWork)
+}
+
+// segChangesWork is changesWork for one command alone.
+func segChangesWork(seg string) bool {
+	words := commandWords(seg)
+	if len(words) < 2 || words[0] != "git" {
+		return false
+	}
+	if slices.ContainsFunc([]string{"commit", "revert", "cherry-pick", "am"}, func(sub string) bool {
+		_, ok := gitArgs(words[1:], sub)
+		return ok
+	}) {
+		return true
+	}
+	return resetsTo(words) != nil
+}
+
+// resetsTo is the arguments of a hard reset, nil when words are none.
+func resetsTo(words []string) []string {
+	if len(words) < 2 || words[0] != "git" {
+		return nil
+	}
+	if args, ok := gitArgs(words[1:], "reset"); ok && slices.Contains(args, "--hard") {
+		return args
+	}
+	return nil
+}
+
+// commandsIn are the commands of a command line in the order a shell runs them: split at separators outside quotes, a
+// substitution's before the command it stands in, a shell's -c script and eval's in their place. Where a quote is not
+// what it looks like (an apostrophe in a heredoc) commands go missing: whoever must not miss one reads
+// adapterkit.Segments too.
+func commandsIn(command string) []string {
+	s := adapterkit.JoinLines(command)
+	var out []string
+	from, inDouble := 0, false
+	cut := func(to int) {
+		if seg := strings.TrimSpace(adapterkit.SkipPrefix(s[from:to])); seg != "" {
+			if script := scriptOf(commandWords(seg)); script != "" {
+				out = append(out, commandsIn(script)...)
+			} else {
+				out = append(out, seg)
+			}
 		}
-		if slices.ContainsFunc([]string{"commit", "revert", "cherry-pick", "am"}, func(sub string) bool {
-			_, ok := gitArgs(words[1:], sub)
-			return ok
-		}) {
-			return true
+		from = to + 1
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\':
+			i++
+		case c == '"':
+			inDouble = !inDouble
+		case c == '\'' && !inDouble:
+			if j := strings.IndexByte(s[i+1:], '\''); j >= 0 {
+				i += j + 1
+			}
+		case c == '`' || c == '$' && i+1 < len(s) && s[i+1] == '(':
+			end := substEnd(s, i)
+			if end > i {
+				out = append(out, commandsIn(strings.TrimLeft(strings.TrimRight(s[i+1:end+1], "`)"), "("))...)
+				i = end
+			}
+		case c == '&' && (i > 0 && (s[i-1] == '>' || s[i-1] == '<') || i+1 < len(s) && s[i+1] == '>'):
+			// a redirection: 2>&1, &>log
+		case !inDouble && (c == ';' || c == '&' || c == '|' || c == '\n'):
+			cut(i)
 		}
-		args, ok := gitArgs(words[1:], "reset")
-		return ok && slices.Contains(args, "--hard")
-	})
+	}
+	cut(len(s))
+	return out
+}
+
+// scriptOf is what a command hands a shell to run: sh -c "…", bash -lc "…", eval …; "" when it does not.
+func scriptOf(words []string) string {
+	if len(words) < 2 {
+		return ""
+	}
+	switch words[0] {
+	case "eval":
+		return strings.Join(words[1:], " ")
+	case "sh", "bash", "zsh", "dash", "ksh":
+		i := slices.IndexFunc(words, func(w string) bool {
+			return strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") && strings.Contains(w, "c")
+		})
+		if i > 0 && i+1 < len(words) {
+			return words[i+1]
+		}
+	}
+	return ""
 }
 
 // gitArgs are the words after sub, when the git words (git's own options first) run that subcommand.

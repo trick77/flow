@@ -14,6 +14,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -282,11 +283,11 @@ func TestCourse_fromSpec(t *testing.T) {
 // Two repos ahead, the first pushed: the refusal names the one the gate waits on, not the first.
 func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
 	t.Parallel()
-	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", []string{"b1 of o/b"}, false, reviewDebt{}, "gh pr merge 3")
+	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", []string{"b1 of o/b"}, false, nil, "gh pr merge 3")
 	if !strings.Contains(r, "HEAD b1 of o/b (") || strings.Contains(r, "a1") {
 		t.Fatalf("refusal %q", r)
 	}
-	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, false, reviewDebt{}, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
+	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, false, nil, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
 		t.Fatalf("without git: %q", r)
 	}
 }
@@ -294,25 +295,45 @@ func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
 // A repository with a gate but no hook: a push runs nothing, so the refusal asks for the hook.
 func TestRefusal_noHookAsksForTheHook(t *testing.T) {
 	t.Parallel()
-	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, true, reviewDebt{}, "gh pr merge 3")
+	r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, true, nil, "gh pr merge 3")
 	if !strings.Contains(r, "make hooks") || !strings.Contains(r, "ship.yaml") || strings.Contains(r, "the gate has not passed") {
 		t.Fatalf("refusal %q", r)
 	}
 }
 
+// The worktrees a further review has yet to cover are named, one no review named is not.
+func TestRefusal_namesTheWorktreesToReview(t *testing.T) {
+	t.Parallel()
+	for want, missing := range map[string][]string{
+		"at level medium, still missing for: /a, /b)": {"/a", "/b"},
+		"at level medium, still missing for: /a)":     {"", "/a"},
+		"at level medium)":                            {""},
+	} {
+		r := refusal([]event.CourseStepId{event.CourseStepIdCodeReview}, "a1", nil, false,
+			&course.ReviewDebt{Count: 12, Missing: missing}, "gh pr merge 3")
+		if !strings.Contains(r, want) {
+			t.Errorf("%q: refusal %q", missing, r)
+		}
+	}
+}
+
 // A heavy review whose fixes nobody reviewed: the refusal tells what that review had and asks for the further one, not
-// for a first one. The course hands it over with the verdict.
+// for a first one, also where the refused command holds the first fix itself. The course hands it over with the
+// verdict.
 func TestCourse_staleReviewRefuses(t *testing.T) {
+	const more = " and its fixes were not reviewed (once all fixes are done, run one more code review of the whole diff " +
+		"at level medium, still missing for: /w)"
 	finding := `{"file": "a.go", "line": 1, "summary": "s"}`
 	for name, c := range map[string]struct {
-		findings int
-		cut      bool
-		want     string
+		findings    int
+		cut         bool
+		fix, refuse string
+		want        string
 	}{
-		"counted": {12, false, "the code review had 12 findings and its fixes were not reviewed (once all fixes are " +
-			"done, run one more code review of the whole diff at level medium)"},
-		"cut": {1, true, "the code review's output was cut and its fixes were not reviewed (once all fixes are done, " +
-			"run one more code review of the whole diff at level medium)"},
+		"counted": {12, false, "git commit -am fix", "gh pr merge 12 --rebase", "the code review had 12 findings" + more},
+		"cut":     {1, true, "git commit -am fix", "gh pr merge 12 --rebase", "the code review's output was cut" + more},
+		"commit and merge in one": {12, false, "git status", "git commit -am fix && gh pr merge 12 --rebase",
+			"the code review had 12 findings" + more},
 	} {
 		t.Run(name, func(t *testing.T) {
 			g := &fakeGit{}
@@ -329,10 +350,10 @@ func TestCourse_staleReviewRefuses(t *testing.T) {
 			f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "r", Status: event.ToolStatusOk,
 				Output: "Result:\n[" + strings.TrimSuffix(strings.Repeat(finding+",", c.findings), ",") + "]", OutputTruncated: c.cut})
 			f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "b", Name: "Bash", Kind: event.ToolKindBash,
-				Command: "git commit -am fix"})
+				Command: c.fix})
 			f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "b", Status: event.ToolStatusOk})
 			r.waitKind(event.KindToolFinished, 3)
-			if v := r.h.courseCheck("gh pr merge 12 --rebase"); !v.Deny || !strings.Contains(v.Reason, c.want) ||
+			if v := r.h.courseCheck(c.refuse); !v.Deny || !strings.Contains(v.Reason, c.want) ||
 				strings.Contains(v.Reason, "no code review ran") {
 				t.Fatalf("verdict %+v", v)
 			}

@@ -727,37 +727,36 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
 	}
-	var debt reviewDebt
-	debt.count, debt.cut, debt.stale = h.course.ReviewDebt()
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, noHook, debt, command)}
-}
-
-// reviewDebt is course.Fold.ReviewDebt's answer.
-type reviewDebt struct {
-	count      int
-	cut, stale bool
+	return hostproto.CourseVerdict{Deny: true,
+		Reason: refusal(v.Missing, v.Head, unpushed, noHook, h.course.ReviewDebt(), command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
 // owner decides otherwise. unpushed are the HEADs ("<sha> of <repo>") the gate waits on, empty when git did not say:
 // a merge in one repo may be held by another one's gate. noHook: the repository has a gate but no pre-push hook runs
-// it, so a push alone does not pass it. debt: a code review ran, a further one is owed for its fixes.
-func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, debt reviewDebt, command string) string {
+// it, so a push alone does not pass it. debt: a code review ran, a further one is owed for its fixes (nil:
+// none is).
+func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, debt *course.ReviewDebt, command string) string {
 	m, _ := course.Merging(command, nil)
 	var parts []string
 	for _, id := range missing {
 		switch id {
 		case event.CourseStepIdCodeReview:
-			if !debt.stale {
+			if debt == nil {
 				parts = append(parts, "no code review ran on this build (run the code review first)")
 				break
 			}
-			had := fmt.Sprintf("the code review had %d findings", debt.count)
-			if debt.cut {
+			had := fmt.Sprintf("the code review had %d findings", debt.Count)
+			if debt.Cut {
 				had = "the code review's output was cut"
 			}
+			// One that named no worktree has no path to tell.
+			still := strings.Join(slices.DeleteFunc(slices.Clone(debt.Missing), func(p string) bool { return p == "" }), ", ")
+			if still != "" {
+				still = ", still missing for: " + still
+			}
 			parts = append(parts, had+" and its fixes were not reviewed (once all fixes are done, run one more code "+
-				"review of the whole diff at level medium)")
+				"review of the whole diff at level medium"+still+")")
 		case event.CourseStepIdGate:
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")

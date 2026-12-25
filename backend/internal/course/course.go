@@ -977,6 +977,7 @@ func (f *Fold) apply(e event.Event) {
 		// A started session reports on every stop; only done or failed ends its unit, waiting for the owner does not.
 		if !p.Peer && f.children[p.Session] && p.Outcome != event.ReportOutcomeNeedsUser {
 			delete(f.children, p.Session)
+			f.reviewWork(f.seq)
 			f.sessionEnded(p.Session, p.Outcome == event.ReportOutcomeFailed, at)
 			f.unitEnded(at)
 		}
@@ -1015,6 +1016,7 @@ func (f *Fold) apply(e event.Event) {
 		if m, ok := f.merging(p.Command, "", "", false); ok && !m.PRMerge && !m.DefaultPush {
 			break
 		}
+		f.reviewRefused(p.Missing)
 		f.refusals[p.Head] = refusal{p.Repo, slices.Clone(p.Missing)}
 		if o := f.join(p.Repo); o != nil {
 			o.merge.state, o.merge.at, o.merge.commit = event.CourseStateRefused, at, p.Head
@@ -1687,6 +1689,7 @@ func (f *Fold) unitsGone(at time.Time) {
 	}
 	if len(f.unitsOpen) > 0 {
 		clear(f.unitsOpen)
+		f.reviewWork(f.seq)
 		f.unitEnded(at)
 	}
 	if f.checkTool != "" {
@@ -1729,11 +1732,7 @@ func (f *Fold) unitStarted(m mark, model Model) begun {
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
-	b := begun{step: id, staled: f.acceptanceStale(), debt: debt}
-	// Of a cycle merged in one of several repositories: nextRound left it open, so there is still something to merge.
-	if !f.anyMerged() || f.multi() {
-		b.work = f.reviewWork(f.seq)
-	}
+	b := begun{step: id, staled: f.acceptanceStale(), work: f.reviewWork(f.seq), debt: debt}
 	s := f.steps[id]
 	if s.state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
@@ -1834,6 +1833,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.runEnded(at, p.ToolID)
 	case f.unitsOpen[p.ToolID]:
 		delete(f.unitsOpen, p.ToolID)
+		f.reviewWork(f.seq) // what it did since its start, a review beside it may have missed
 		f.unitEnded(at)
 	case p.ToolID == f.checkTool:
 		f.checkTool, f.checkOK = "", p.Status == event.ToolStatusOk
@@ -1884,6 +1884,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			if f.children[id] {
 				// An implementer hung or no longer wanted: no report of it comes, its unit would run for good.
 				delete(f.children, id)
+				f.reviewWork(f.seq)
 				f.sessionEnded(id, false, at)
 				f.unitEnded(at)
 			}
@@ -1907,6 +1908,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 			}
 		}
 		if ended {
+			f.reviewWork(f.seq)
 			f.unitEnded(at)
 		}
 	case f.deploying(p.ToolID):
@@ -1981,7 +1983,7 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 		f.refusedCmd = ""
 	}
 	if ok && (!refused || p.Status == event.ToolStatusOk) {
-		f.reviewShell(cmd, cmp.Or(p.Cwd, f.shellCwd()), f.startOf(p.ToolID, at).seq, p.Status)
+		f.reviewShell(cmd, f.startOf(p.ToolID, at).seq, p.Status)
 	}
 	if start, pushing := f.pushing[p.ToolID]; pushing {
 		delete(f.pushing, p.ToolID)
@@ -2515,7 +2517,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	}
 	repo, known := f.guardRepo(cwd, command, m)
 	if !known && f.multi() {
-		return f.checkEvery(m, git, f.reviewLacks(command, cwd))
+		return f.checkEvery(m, git, f.reviewLacks(command))
 	}
 	mine := f.unmerged(git, "")
 	if known {
@@ -2540,7 +2542,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	if known {
 		keep = cmp.Or(repo, f.mainRepo())
 	}
-	if merges && f.work(f.unmerged(git, keep)) && f.reviewLacks(command, cwd) {
+	if merges && f.work(f.unmerged(git, keep)) && f.reviewLacks(command) {
 		v.Missing = append(v.Missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, mine)
