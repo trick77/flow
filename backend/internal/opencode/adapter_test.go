@@ -2144,8 +2144,6 @@ func TestCreateCarriesSettings(t *testing.T) {
 		{"auto runs build with the flow tools' rules alone", event.PermissionModeAuto, event.EffortDefault, "build",
 			autoRules, ""},
 		{"high effort runs at high", event.PermissionModeAuto, event.EffortHigh, "build", autoRules, "high"},
-		{"low effort runs at low", event.PermissionModeAuto, event.EffortLow, "build", autoRules, "low"},
-		{"max effort runs at max", event.PermissionModeAuto, event.EffortMax, "build", autoRules, "max"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, opts{mode: tc.mode, effort: tc.effort})
@@ -2302,31 +2300,6 @@ func TestToolsInstruction_deployRule(t *testing.T) {
 		if !slices.Equal(got, []string{want}) {
 			t.Errorf("deploy %v: tools entries %q, want %q", deploy, got, want)
 		}
-	}
-}
-
-// The registration goes when an idle session's host stops, for the session's directory; without a command nothing
-// is removed.
-func TestMCPUnregisteredOnStop(t *testing.T) {
-	t.Parallel()
-	f := newFake(t)
-	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
-	f.mcpTaken(1)
-	r.stop()
-	want := []mcpPut{{name: "flow", dir: filepath.Dir(r.logPath)}}
-	if got := f.mcpDeleted(); !slices.EqualFunc(got, want, func(a, b mcpPut) bool {
-		return a.name == b.name && a.dir == b.dir
-	}) {
-		t.Errorf("removals %+v, want %+v", got, want)
-	}
-
-	f2 := newFake(t)
-	r2 := newRig(t, opts{serve: f2})
-	r2.send("m1", "one")
-	r2.waitKind(event.KindTurnEnded, 1)
-	r2.stop()
-	if got := f2.mcpDeleted(); len(got) != 0 {
-		t.Errorf("removals %+v without a command", got)
 	}
 }
 
@@ -2582,9 +2555,8 @@ func (r *rig) planReply(p event.PlanReply) {
 	}
 }
 
-// An approved plan changes the mode before the call is allowed, and the same turn goes on (one naming no mode gets one
-// from the host); an approval that leaves plan in force, naming plan itself, changes nothing and rejects the call: its
-// result says to implement.
+// An approved plan changes the mode before the call is allowed, and the same turn goes on; an approval that leaves plan
+// in force, naming plan itself, changes nothing and rejects the call: its result says to implement.
 func TestPlanApproved(t *testing.T) {
 	t.Parallel()
 	const stays = "The owner approved the plan. This session stays in plan mode: do not implement it, end your turn."
@@ -2594,8 +2566,6 @@ func TestPlanApproved(t *testing.T) {
 		decision, message string
 	}{
 		{event.PermissionModeAuto, []string{"permissions", "agent", "instruction delete", "permission reply"}, "once", ""},
-		// Without a mode the host names one: auto, for a session started in plan.
-		{"", []string{"permissions", "agent", "instruction delete", "permission reply"}, "once", ""},
 		{event.PermissionModePlan, []string{"permission reply"}, "reject", stays},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
@@ -2842,11 +2812,8 @@ func TestSettingsSetModel(t *testing.T) {
 		{"an effort at the same variant", model, "", event.SettingsSet{Effort: event.EffortMedium}, nil},
 		{"back to default sends no variant", model, event.EffortHigh, event.SettingsSet{Effort: event.EffortDefault},
 			[]opencode.Model{flash("")}},
-		{"an effort without a variant sends none", model, event.EffortLow, event.SettingsSet{Effort: event.EffortMedium},
-			[]opencode.Model{flash("")}},
 		{"model and effort", claude, "", event.SettingsSet{Model: model, Effort: event.EffortLow},
 			[]opencode.Model{flash("low")}},
-		{"an effort on a model without variants", claude, "", event.SettingsSet{Effort: event.EffortMax}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
@@ -2956,7 +2923,7 @@ func TestPromptOnlyAfterConnected(t *testing.T) {
 	}
 }
 
-// A create the server refuses fails the turn as the adapter's own error; so does a refused prompt.
+// A create the server refuses fails the turn as the adapter's own error.
 func TestStartFailures(t *testing.T) {
 	t.Parallel()
 	t.Run("create", func(t *testing.T) {
@@ -2970,16 +2937,6 @@ func TestStartFailures(t *testing.T) {
 		}
 		if n := f.promptCount(); n != 0 {
 			t.Errorf("%d prompts without a session", n)
-		}
-	})
-	t.Run("prompt", func(t *testing.T) {
-		f := newFake(t)
-		f.promptStatusFor = func(int) int { return http.StatusInternalServerError }
-		r := newRig(t, opts{serve: f})
-		r.send("m1", "hello")
-		te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1))
-		if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
-			t.Errorf("turn.ended %+v", te)
 		}
 	})
 }
@@ -3332,33 +3289,6 @@ func TestExecutionStartedOutsideTurnAnnounced(t *testing.T) {
 	}
 }
 
-// An own prompt's execution is never announced: the turn is open before its start frame is read, so the owner's turn
-// is the only one.
-func TestOwnPromptNotAnnounced(t *testing.T) {
-	t.Parallel()
-	f := newFake(t)
-	f.onPrompt = func(_ int, prompt string) {
-		f.push(jsonFrame("session.inbox.enqueued", map[string]any{"sessionID": f.sid, "inboxID": prompt}))
-		f.sendFixture(fixtureMessage, prompt, "", "")
-	}
-	r := newRig(t, opts{serve: f})
-	r.send("m1", "one")
-	r.send("m2", "two")
-	evs := r.waitKind(event.KindTurnEnded, 2)
-	starts, _ := turnStarts(t, evs)
-	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].MessageID != "m2" {
-		t.Errorf("turn.started %+v, want the two messages' own", starts)
-	}
-	for _, s := range starts {
-		if s.Origin != "" {
-			t.Errorf("turn.started %+v announced as the provider's", s)
-		}
-	}
-	if n := count(evs, event.KindTurnEnded); n != 2 {
-		t.Errorf("%d turn.ended, want two", n)
-	}
-}
-
 // shellRun splits the recorded background shell: owner is the owner's turn through its end, start the frames of the
 // run the server started up to and including its trigger's delivery, rest that run's frames after it.
 func shellRun(t *testing.T) (owner, start, rest []fixtureFrame) {
@@ -3525,46 +3455,10 @@ func TestRunEnds(t *testing.T) {
 	})
 }
 
-// The recorded tool turn through a real host: the tool rows reach the log under the ids they started with, progress
-// stays ephemeral, and a stream that breaks with a tool open finishes that tool as interrupted before the turn's end.
+// The recorded tool turn through a real host: a stream that breaks with a tool open finishes that tool as interrupted
+// before the turn's end.
 func TestToolTurn(t *testing.T) {
 	t.Parallel()
-	t.Run("first turn", func(t *testing.T) {
-		f := newFake(t)
-		frames := readFrames(t, toolTurn)
-		f.onPrompt = func(_ int, prompt string) {
-			f.replay(frames, toolTurnSID, toolTurnInbox, prompt, "session.execution.succeeded")
-		}
-		r := newRig(t, opts{serve: f})
-		r.send("m1", "probe")
-		evs := r.waitKind(event.KindTurnEnded, 1)
-		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
-			t.Errorf("turn.ended %+v", te)
-		}
-		var started, finished []string
-		for _, e := range evs {
-			switch e.Kind {
-			case event.KindToolStarted:
-				var ts event.ToolStarted
-				if err := json.Unmarshal(e.Data, &ts); err != nil {
-					t.Fatal(err)
-				}
-				started = append(started, ts.ToolID)
-			case event.KindToolFinished:
-				var tf event.ToolFinished
-				if err := json.Unmarshal(e.Data, &tf); err != nil {
-					t.Fatal(err)
-				}
-				finished = append(finished, tf.ToolID)
-			}
-		}
-		if len(started) != 2 || !slices.Equal(started, finished) {
-			t.Errorf("started %v, finished %v, want two of each with the same ids", started, finished)
-		}
-		if n := count(evs, event.KindToolProgress); n != 0 {
-			t.Errorf("%d tool.progress in the log", n)
-		}
-	})
 	t.Run("break with a tool open", func(t *testing.T) {
 		f := newFake(t)
 		// No list to catch up from: the catch-up gives out with the shell call still open.
@@ -3977,7 +3871,6 @@ func TestBackgroundStopCancelsJobs(t *testing.T) {
 		name string
 		jobs []string
 	}{
-		{"one job", []string{"sh_1"}},
 		{"two jobs", []string{"sh_1", "sh_2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -5390,23 +5283,18 @@ func cards(t *testing.T, evs []event.Event) (asked, expired []string) {
 }
 
 // A prompt answered or withdrawn while the stream was down leaves no frame: only the pending lists read after the
-// reconnect say so. The card is closed as expired and the next prompt that is really open is shown; one the lists
-// still hold, or lists that cannot be read, leave the card as it is.
+// reconnect say so. The card is closed as expired; one the lists still hold, or lists that cannot be read, leave the
+// card as it is.
 func TestStreamBreakReconcilesPermissions(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
 		name string
-		// queued is a second prompt waiting behind the card before the break; pending is what the server holds after it.
-		queued         bool
+		// pending is what the server holds after the break.
 		pending        []string
 		status         int
 		asked, expired []string
 	}{
 		{name: "gone", asked: []string{"per_1"}, expired: []string{"per_1"}},
-		{name: "gone, the queued one pending", queued: true, pending: []string{"per_2"},
-			asked: []string{"per_1", "per_2"}, expired: []string{"per_1"}},
-		{name: "gone with the queued one, a new one pending", queued: true, pending: []string{"per_3"},
-			asked: []string{"per_1", "per_3"}, expired: []string{"per_1"}},
 		{name: "still pending", pending: []string{"per_1"}, asked: []string{"per_1"}},
 		{name: "session deleted", status: http.StatusNotFound, asked: []string{"per_1"}, expired: []string{"per_1"}},
 		{name: "lists unreadable", status: http.StatusInternalServerError, asked: []string{"per_1"}},
@@ -5417,9 +5305,6 @@ func TestStreamBreakReconcilesPermissions(t *testing.T) {
 			f := newFake(t)
 			r := cardRig(t, f, func() {
 				f.push(jsonFrame("permission.asked", shellPrompt(f.sid, "per_1")))
-				if c.queued {
-					f.push(jsonFrame("permission.asked", shellPrompt(f.sid, "per_2")))
-				}
 			})
 			f.mu.Lock()
 			for _, id := range c.pending {

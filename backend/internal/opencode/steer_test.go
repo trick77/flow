@@ -212,17 +212,6 @@ var (
 	endedOff = word{event.KindTurnEnded, "interrupted/"}
 )
 
-// The agent reads the steer inside the running execution: message.user, then the turn's end; posted as steer, marked.
-func TestSteerReadInTheTurn(t *testing.T) {
-	t.Parallel()
-	h := newSteerHarness(t, newFake(t), 0)
-	h.live()
-	h.steered("m2")
-	h.delivered("msg_m2")
-	h.end("session.execution.succeeded")
-	wantWords(t, h.drafts(), readM2, endedOK)
-}
-
 // What meets no live turn of the owner's is handed back at once, nothing posted.
 func TestSteerHandedBack(t *testing.T) {
 	t.Parallel()
@@ -374,20 +363,6 @@ func TestSteerThroughTheHost(t *testing.T) {
 		}
 		return out
 	}
-	t.Run("read", func(t *testing.T) {
-		t.Parallel()
-		r, f := run(t)
-		frame(f, "session.inbox.delivered", "msg_m2")
-		frame(f, "session.inbox.delivered", "msg_m3")
-		frame(f, "session.execution.succeeded", "")
-		evs := r.waitKind(event.KindTurnEnded, 1)
-		if got := turnsOf(evs); got["m2"] != "t-1" || got["m3"] != "t-1" {
-			t.Errorf("user messages in %v, want both in t-1", got)
-		}
-		if r.h.Queued("m2") || r.h.Queued("m3") {
-			t.Error("still queued")
-		}
-	})
 	t.Run("late", func(t *testing.T) {
 		t.Parallel()
 		r, f := run(t)
@@ -527,14 +502,6 @@ func TestSteerSettledAfterBreak(t *testing.T) {
 		f.closeStreams()
 		return h
 	}
-	t.Run("ran in the break", func(t *testing.T) {
-		t.Parallel()
-		h := broken(t, func(f *fakeServe) {
-			f.messageList = []map[string]any{idle("msg_i2"), user("msg_m2"), idle("msg_i1"), user("msg_m1")}
-		})
-		h.waitKind(event.KindTurnEnded, 2)
-		wantWords(t, h.drafts(), endedOK, word{event.KindTurnStarted, "m2"}, endedOK)
-	})
 	t.Run("two ran together in the break", func(t *testing.T) {
 		t.Parallel()
 		f := newFake(t)

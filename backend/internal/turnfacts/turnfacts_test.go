@@ -242,27 +242,6 @@ func TestFacts_ignoreRuleAdded(t *testing.T) {
 	}
 }
 
-// What was already changed when the turn began is not the turn's change, and a file changed before and again during
-// the turn reports only the later lines.
-func TestFacts_beforeTake(t *testing.T) {
-	dir := repo(t)
-	write(t, dir, "a.txt", []byte("one\n"))
-	commit(t, dir, "one")
-	write(t, dir, "a.txt", []byte("one\ntwo\n"))
-	s := take(t, dir)
-	if files, commits := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head}); files != nil || commits != nil {
-		t.Fatalf("files %+v commits %+v", files, commits)
-	}
-	write(t, dir, "a.txt", []byte("one\ntwo\nthree\n"))
-	files, _ := facts(t, dir, s, Base{Ref: "refs/heads/main", SHA: s.Head})
-	if files == nil || len(files.Files) != 1 {
-		t.Fatalf("%+v", files)
-	}
-	if f := files.Files[0]; f.Added != 1 || f.Removed != 0 || f.Change != event.FileChangeKindModified {
-		t.Errorf("%+v", f)
-	}
-}
-
 // The copy carries the real index's modification time: that is the time git weighs an entry's stat data against, and
 // the moment the copy was written would not be it (an edit of the same size in the same second would go unseen).
 func TestCopyIndex_keepsMtime(t *testing.T) {

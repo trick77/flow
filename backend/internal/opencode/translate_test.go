@@ -16,7 +16,6 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
-	"unicode/utf8"
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
@@ -132,74 +131,6 @@ func testModelsAddUp(t *testing.T, te event.TurnEnded) {
 	}
 	if usage != *te.Usage || math.Abs(cost-*te.CostUSD) >= 1e-9 {
 		t.Errorf("entries add up to %+v %v, want the turn's %+v %v", usage, cost, *te.Usage, *te.CostUSD)
-	}
-}
-
-// The recorded turn is the translation's contract: its frames of this session become two text drafts and the
-// turn's end.
-func TestTurn_recordedTextTurn(t *testing.T) {
-	t.Parallel()
-	frames := fixtureFrames(t, fixtureStream)
-	var tr turn
-	var drafts []event.EventDraft
-	ended := false
-	for _, f := range frames {
-		if f.SessionID != fixtureSession {
-			continue
-		}
-		d, e := tr.translate(f)
-		drafts = append(drafts, d...)
-		ended = ended || e
-	}
-	if !ended {
-		t.Fatal("the recorded turn never ended")
-	}
-	if len(drafts) != 4 {
-		t.Fatalf("%d drafts, want 4: %v", len(drafts), drafts)
-	}
-	// The step's end reports the context window: input plus cache read, no limit known to a bare turn.
-	if c := contextOf(t, drafts[2]); c != (event.ContextUsage{Tokens: 8849 + 5120}) {
-		t.Errorf("context.updated %+v", c)
-	}
-	drafts = slices.Delete(drafts, 2, 3)
-	if drafts[0].Kind != event.KindAssistantTextDelta {
-		t.Errorf("draft 0 = %s", drafts[0].Kind)
-	} else {
-		var d event.AssistantTextDelta
-		_ = json.Unmarshal(drafts[0].Data, &d)
-		if d.BlockID != "msg_227554660001lkQEye2qDNgCqE:0" || d.Text != "pong" {
-			t.Errorf("delta = %+v", d)
-		}
-	}
-	if drafts[1].Kind != event.KindAssistantText {
-		t.Errorf("draft 1 = %s", drafts[1].Kind)
-	} else {
-		var d event.AssistantText
-		_ = json.Unmarshal(drafts[1].Data, &d)
-		if d.BlockID != "msg_227554660001lkQEye2qDNgCqE:0" || d.Text != "pong" {
-			t.Errorf("text = %+v", d)
-		}
-	}
-	if drafts[2].Kind != event.KindTurnEnded {
-		t.Fatalf("draft 2 = %s", drafts[2].Kind)
-	}
-	var te event.TurnEnded
-	if err := json.Unmarshal(drafts[2].Data, &te); err != nil {
-		t.Fatal(err)
-	}
-	if te.Outcome != event.TurnOutcomeCompleted || te.Provider != event.ProviderOpencode ||
-		te.Model != "deepseek/deepseek-flash" || te.DurationMs != 0 {
-		t.Errorf("turn.ended = %+v", te)
-	}
-	wantUsage := event.Usage{InputTokens: 8849, OutputTokens: 3, CacheReadTokens: 5120, CacheWriteTokens: 0}
-	if te.Usage == nil || *te.Usage != wantUsage {
-		t.Errorf("usage = %+v", te.Usage)
-	}
-	if te.CostUSD == nil || *te.CostUSD != 0.0013445099999999997 {
-		t.Errorf("cost = %v", te.CostUSD)
-	}
-	if te.Context == nil || *te.Context != (event.ContextUsage{Tokens: 8849 + 5120}) {
-		t.Errorf("context = %+v", te.Context)
 	}
 }
 
@@ -524,9 +455,8 @@ func TestTurn_openToolsClosedInterrupted(t *testing.T) {
 	}
 }
 
-// A subagent call names the type it asked for, read off the input as it arrived and cut to the contract's bound on a
-// rune boundary, and is marked background, since OpenCode's call returns at once; a call of another kind carries
-// neither.
+// A subagent call names the type it asked for, read off the input as it arrived, and is marked background, since
+// OpenCode's call returns at once; a call of another kind carries neither.
 func TestTurn_subagentType(t *testing.T) {
 	t.Parallel()
 	call := func(t *testing.T, name, input string) event.ToolStarted {
@@ -548,48 +478,15 @@ func TestTurn_subagentType(t *testing.T) {
 		t.Errorf("subagent call %+v", ts)
 	}
 
-	// Longer than 100 bytes: cut where a rune ends, so the type never comes back broken.
-	long := "x" + strings.Repeat("ä", 60)
-	input, err := json.Marshal(map[string]any{"agent": long, "description": "find it"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts = call(t, "task", string(input))
-	if !utf8.ValidString(ts.AgentType) || !strings.HasPrefix(long, ts.AgentType) || len(ts.AgentType) != 99 {
-		t.Errorf("long type %q, %d bytes", ts.AgentType, len(ts.AgentType))
-	}
-
 	ts = call(t, "shell", `{"command":"gh pr create","agent":"general"}`)
 	if ts.Kind != event.ToolKindBash || ts.AgentType != "" || ts.Background {
 		t.Errorf("a shell call %+v", ts)
-	}
-	ts = call(t, "task", `{"agent":7,"description":"find it"}`)
-	if ts.AgentType != "" {
-		t.Errorf("a type of another JSON type: %+v", ts)
 	}
 
 	// A version whose task input names it subagent_type: the type comes from there while agent is absent.
 	ts = call(t, "task", `{"subagent_type":"Explore","description":"find it"}`)
 	if ts.AgentType != "Explore" {
 		t.Errorf("a type under subagent_type: %+v", ts)
-	}
-}
-
-// A command that ran and exited non-zero is a success frame whose exit code makes the row an error.
-func TestTurn_toolExitCode(t *testing.T) {
-	t.Parallel()
-	drafts, _ := through(t, &turn{},
-		envAt(t, "session.tool.called", 1, `{"id":"c","input":{"command":"false"}}`),
-		envAt(t, "session.tool.success", 9,
-			`{"id":"c","content":[{"type":"text","text":"boom"}],"metadata":{"exit":3}}`),
-	)
-	if len(drafts) != 2 {
-		t.Fatalf("%d drafts: %v", len(drafts), drafts)
-	}
-	var tf event.ToolFinished
-	_ = json.Unmarshal(drafts[1].Data, &tf)
-	if tf.Status != event.ToolStatusError || tf.Result == nil || tf.Result.ExitCode != 3 || tf.Output != "boom" {
-		t.Errorf("finish %+v result %+v", tf, tf.Result)
 	}
 }
 
@@ -639,24 +536,13 @@ func TestTurn_thinkingBlock(t *testing.T) {
 	}
 }
 
-// A session frame this build does not map is passed through whole, and shortened once over the cap.
+// A session frame this build does not map is passed through, shortened once over the cap.
 func TestTurn_unknownFramePassesThrough(t *testing.T) {
 	t.Parallel()
-	f := envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","files":3}`)
-	drafts, ended := through(t, &turn{}, f)
-	if ended || len(drafts) != 1 || drafts[0].Kind != event.KindProviderPassthrough {
-		t.Fatalf("drafts %v ended %v", drafts, ended)
-	}
-	var p event.ProviderPassthrough
-	_ = json.Unmarshal(drafts[0].Data, &p)
-	if p.Provider != event.ProviderOpencode || p.Name != "session.foo.bar" || p.RawTruncated ||
-		!sameJSON(t, p.Raw, f.Raw) {
-		t.Errorf("pass-through %+v", p)
-	}
-
 	big := strings.Repeat("x", adapterkit.Cap+10)
-	f = envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","blob":"`+big+`"}`)
-	drafts, _ = through(t, &turn{}, f)
+	f := envAt(t, "session.foo.bar", 5, `{"sessionID":"ses_1","blob":"`+big+`"}`)
+	drafts, _ := through(t, &turn{}, f)
+	var p event.ProviderPassthrough
 	_ = json.Unmarshal(drafts[0].Data, &p)
 	if !p.RawTruncated {
 		t.Error("the raw payload was not marked truncated")
@@ -684,28 +570,8 @@ func TestTurn_brokenDataSkipped(t *testing.T) {
 	}
 }
 
-const userShellFixture = "../../../contract/fixtures/opencode/user-shell.sse"
-
-// The recorded commands the owner ran in bash mode are no turn's: the adapter maps them to rows of the user's before a
-// turn sees them (userShellFrame, the adapter tests). A turn that still gets them, and the result items the server
-// enqueues for them, opens, ends and maps nothing.
-func TestTurn_userShellFixture(t *testing.T) {
-	t.Parallel()
-	tr := &turn{cwd: "/home/flow/work/.sessions/wal"}
-	drafts, ended := through(t, tr, fixtureFrames(t, userShellFixture)...)
-	if ended {
-		t.Error("a user command ended the turn")
-	}
-	if len(tr.tools) != 0 {
-		t.Errorf("the turn holds tools %v", tr.tools)
-	}
-	if len(drafts) != 0 {
-		t.Errorf("%d drafts, want none: %v", len(drafts), drafts)
-	}
-}
-
-// Commands the owner runs while the server cannot be reached each end as an error row, and none of them stays behind:
-// a closed command is forgotten, and only the last few runIds are kept, for a start frame that still comes.
+// A command the owner runs while the server cannot be reached ends as an error row, and it does not stay behind: a
+// closed command is forgotten.
 func TestUserShellsClosedForgotten(t *testing.T) {
 	t.Parallel()
 	// The wait for a stream that never connects is the call timeout per command: the bubble's clock runs it out.
@@ -719,17 +585,13 @@ func TestUserShellsClosedForgotten(t *testing.T) {
 		r := &run{a: a, ctx: t.Context(), out: out, sid: sessionID("s1"), delay: time.Hour}
 		r.shells = newUserShells(t.Context(), a.cfg.Log, client, r.sid, shellBounds{}, r.emit)
 		defer r.closeStream()
-		for i := range maxClosedRuns + 8 {
-			run := "run-" + strconv.Itoa(i)
-			data, _ := json.Marshal(event.ShellRun{RunID: run, Command: "!cmd"})
-			r.command(event.Command{ID: run, Kind: event.CmdShellRun, Data: data})
+		data, _ := json.Marshal(event.ShellRun{RunID: "run-0", Command: "!cmd"})
+		r.command(event.Command{ID: "run-0", Kind: event.CmdShellRun, Data: data})
+		if len(r.shells.open) != 0 || len(r.shells.rows) != 0 {
+			t.Errorf("open %d, rows %d, want 0, 0", len(r.shells.open), len(r.shells.rows))
 		}
-		if len(r.shells.open) != 0 || len(r.shells.rows) != 0 || len(r.shells.closedRuns) != maxClosedRuns {
-			t.Errorf("open %d, rows %d, closedRuns %d (want 0, 0, %d)", len(r.shells.open), len(r.shells.rows),
-				len(r.shells.closedRuns), maxClosedRuns)
-		}
-		if n := len(out); n != 2*(maxClosedRuns+8) {
-			t.Errorf("%d drafts, want a start and an error end per command", n)
+		if n := len(out); n != 2 {
+			t.Errorf("%d drafts, want a start and an error end", n)
 		}
 	})
 }

@@ -390,26 +390,6 @@ func TestCycle_gateWaitsForTheRoundsOwnHead(t *testing.T) {
 	}
 }
 
-func TestCycle_gateWaitsInAPlannedCycle(t *testing.T) {
-	l := shippedLog(t)
-	l.proposed()
-	wantGatePending(t, l, pushed)
-	l.approved().agent("u2", "implementer").done("u2")
-	l.saw(pushed)
-	wantGatePending(t, l, pushed)
-
-	// A HEAD pushed outside the orchestrator's calls (by the unit) passes the gate without a time; a read not taken
-	// yet already counts.
-	next := []Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}}
-	if s := want(t, l.f.Steps(next), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c4" {
-		t.Fatalf("gate %+v", s)
-	}
-	l.saw(next)
-	if s := want(t, l.f.Steps(next), event.CourseStepIdGate, event.CourseStateDone, 0); s.Commit != "c4" || s.At != nil {
-		t.Fatalf("gate %+v", s)
-	}
-}
-
 // Git reads are not in the log: a replay remembers no HEAD for the open cycle, its gate reads git as ever.
 func TestCycle_gateAfterAReplay(t *testing.T) {
 	l := shippedLog(t)

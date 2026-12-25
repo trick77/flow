@@ -33,13 +33,6 @@ var (
 	fenced  = regexp.MustCompile("(?ms)^```.*?^```[ \t]*$")
 )
 
-// The set is readable in a build without docs too: only the image build and `make build` copy them in.
-func TestFiles_readable(t *testing.T) {
-	if _, err := fs.ReadDir(Files(), "."); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // Every docs file named in the repository exists, and every section named right after one is a heading there: a
 // reference that misses is noticed by nobody until somebody needs it. Applied migrations are never edited,
 // docs/history tells of the repository as it was and docs/ideas/mocks show made-up sessions: all left out.

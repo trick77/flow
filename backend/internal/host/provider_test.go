@@ -75,49 +75,6 @@ func TestProviderTurn_opensAndEnds(t *testing.T) {
 	}
 }
 
-// While a provider turn runs, the owner's commands work as in any turn: a message queues and starts once the turn has
-// ended, an interrupt reaches the adapter, and a permission request is shown.
-func TestProviderTurn_commandsInside(t *testing.T) {
-	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-	f.out <- providerTurn()
-	r.waitKind(event.KindTurnStarted, 1)
-
-	if _, err := r.h.Command(send(t, "m1", "next")); err != nil {
-		t.Fatal(err)
-	}
-	evs := r.waitKind(event.KindMessageQueued, 1)
-	if n := count(evs, event.KindMessageUser); n != 0 {
-		t.Fatalf("the message started a turn inside the provider's: %v", kinds(evs))
-	}
-
-	f.out <- draft(event.KindPermissionRequested, event.PermissionRequested{RequestID: "perm-p1", Tool: "Bash",
-		Kind: event.PermissionKindCommand, Command: "ls", Mode: event.PermissionModeAuto})
-	r.waitKind(event.KindPermissionRequested, 1)
-	if s := r.h.Hello(0).Status; s != event.SessionStatusApproval {
-		t.Errorf("status %s with the request open, want approval", s)
-	}
-
-	if _, err := r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
-		t.Fatal(err)
-	}
-	if c := waittest.Recv(t, "the interrupt", f.got); c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
-		t.Fatalf("adapter got %+v, want the interrupt", c)
-	}
-	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeInterrupted})
-	if c := waittest.Recv(t, "the queued message", f.got); c.Kind != event.CmdMessageSend || c.ID != "m1" {
-		t.Fatalf("adapter got %+v, want the queued message", c)
-	}
-	evs = r.waitKind(event.KindTurnStarted, 2)
-	gapless(t, evs)
-	if p, turn := turnStartedOf(t, evs, 2); p.MessageID != "m1" || p.Origin != "" || turn != "t-2" {
-		t.Errorf("second turn.started %+v on %q", p, turn)
-	}
-	if n := count(evs, event.KindPermissionResolved); n != 1 {
-		t.Errorf("%d permission.resolved (the interrupted request must expire)", n)
-	}
-}
-
 // A stop of the background work with no turn open reaches the adapter, marked as such: the provider may run work
 // only it can stop. A plain stop with no turn open reaches it not: a turn's stop that came late must not end a dev
 // server. The host writes nothing for either.

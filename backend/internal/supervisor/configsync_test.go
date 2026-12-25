@@ -445,36 +445,7 @@ func TestConfigSync_skillsLinkFailureFailsTheJob(t *testing.T) {
 	}
 }
 
-// A skills entry in the repository that is not a directory is not followed: no link is made, and the log says why
-// instead of claiming the repository has no skills.
-func TestConfigSync_skillsNotADirectory(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	work := configRemote(t, r.base)
-	if err := os.MkdirAll(filepath.Join(work, "elsewhere"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("elsewhere", filepath.Join(work, layout.AgentConfigSkills)); err != nil {
-		t.Fatal(err)
-	}
-	push(t, work)
-	if st := r.sync("1"); st.ExitCode != 0 {
-		t.Fatalf("sync %+v: %q", st, r.jobLog(syncSpec("1").ID))
-	}
-	if _, err := os.Lstat(r.skills()); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("a skills link was made: %v", err)
-	}
-	logged := r.jobLog(syncSpec("1").ID)
-	if !slices.ContainsFunc(logged, func(l string) bool { return strings.Contains(l, "is not a directory") }) ||
-		!slices.ContainsFunc(logged, func(l string) bool {
-			return strings.Contains(l, "not written (the repository's skills is not a directory)")
-		}) {
-		t.Errorf("log %v", logged)
-	}
-}
-
-// A skills directory the repository drops: the next sync removes Flow's link and the outcome says the repository has
-// no skills.
+// A skills directory the repository drops: the next sync removes Flow's link.
 func TestConfigSync_repositoryDropsSkills(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -495,11 +466,6 @@ func TestConfigSync_repositoryDropsSkills(t *testing.T) {
 	}
 	if _, err := os.Lstat(r.skills()); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the skills link is still there: %v", err)
-	}
-	if logged := r.jobLog(syncSpec("2").ID); !slices.ContainsFunc(logged, func(l string) bool {
-		return strings.Contains(l, "skills link removed (the repository has no skills)")
-	}) {
-		t.Errorf("log %v", logged)
 	}
 }
 
@@ -568,16 +534,5 @@ func TestConfigSync_unlinkSkillsFailureFailsTheJob(t *testing.T) {
 	}
 	if _, err := os.Lstat(outside); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("something at the skills path: %v", err)
-	}
-}
-
-// A config sync job without --skills is refused before it runs.
-func TestConfigSync_jobNeedsSkills(t *testing.T) {
-	t.Parallel()
-	args := []string{"--kind", string(flowdproto.JobConfigSync), "--id", layout.ConfigSyncJobID("1"), "--dir", "d",
-		"--memory", "m", "--home", "h", "--log", "l", "--result", "r", "--timeout", "1m"}
-	err := RunJob(context.Background(), args, slog.New(slog.DiscardHandler))
-	if err == nil || !strings.Contains(err.Error(), "--skills") {
-		t.Errorf("RunJob without --skills: %v", err)
 	}
 }

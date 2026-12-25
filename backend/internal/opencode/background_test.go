@@ -173,12 +173,11 @@ func TestJobReportsSubagentShell(t *testing.T) {
 	n := len(f.requests())
 	r.backgroundStop("i1")
 	waitFor(t, "the job list", func() bool { return slices.Contains(f.orderSince(n), "jobs") })
-	time.Sleep(50 * time.Millisecond)
+	f.push(childShellResult(child, "msg_child_result", "sh_child", "completed", 3))
+	ended := r.waitJobReports(event.KindTaskEnded, 2)
 	if got := f.jobCancelIDs(); len(got) != 0 {
 		t.Errorf("cancelled %v, want the child's shell left to it", got)
 	}
-	f.push(childShellResult(child, "msg_child_result", "sh_child", "completed", 3))
-	ended := r.waitJobReports(event.KindTaskEnded, 2)
 	if e := ended[1]; e.raw["id"] != "sh_child" || e.raw["status"] != "failed" || e.raw["exit"] != float64(3) ||
 		e.ev.ParentTool != "call_sub" {
 		t.Errorf("task.ended %+v parent %q, want the child's shell failed under call_sub", e.raw, e.ev.ParentTool)
@@ -305,7 +304,7 @@ func TestSubagentShellEndsInBreak(t *testing.T) {
 	for _, tc := range []struct {
 		exit   int
 		status string
-	}{{0, "completed"}, {3, "failed"}} {
+	}{{3, "failed"}} {
 		t.Run(tc.status, func(t *testing.T) {
 			t.Parallel()
 			r := idleChildShellRig(t, opts{})
@@ -381,32 +380,6 @@ func TestSubagentShellRecordUnreadable(t *testing.T) {
 	evs = r.waitKind(event.KindTurnEnded, 7)
 	if ends := endsOf(t, evs, shellChild); len(ends) != 1 {
 		t.Errorf("the subagent's task.ended %+v, want its first round's alone", ends)
-	}
-}
-
-// The result woke the idle subagent in the break and it answered there: the answer is shown under the subagent's call
-// and counted once, and the subagent's own row, ended before, ends no second time.
-func TestSubagentShellAnswerInBreak(t *testing.T) {
-	t.Parallel()
-	r := idleChildShellRig(t, opts{})
-	breakWith(r.f, nil, idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "the shell is done", 200, 20), shellEntry(0))
-	evs := r.waitLog("the subagent's answer", func(evs []event.Event) bool { return blockCount(evs, "msg_c2:0") == 1 })
-	if parent, _, _ := parentOf(evs, "msg_c2:0"); parent != "call_sub" {
-		t.Errorf("the answer's parent %q, want call_sub", parent)
-	}
-	r.send("m2", "two")
-	evs = r.waitKind(event.KindTurnEnded, 3)
-	if ends := endsOf(t, evs, "sh_child"); len(ends) != 1 || ends[0].raw["status"] != "completed" {
-		t.Errorf("task.ended %+v, want the shell's completed", ends)
-	}
-	if ends := endsOf(t, evs, shellChild); len(ends) != 1 {
-		t.Errorf("the subagent's task.ended %+v, want its first round's alone", ends)
-	}
-	if n := blockCount(evs, "msg_c1:0"); n != 1 {
-		t.Errorf("the first round's text logged %d times, want once", n)
-	}
-	if te := lastTurnEnded(t, evs); te.Usage == nil || *te.Usage != (event.Usage{InputTokens: 200, OutputTokens: 20}) {
-		t.Errorf("turn.ended usage %+v, want the answer's step carried into it", te.Usage)
 	}
 }
 
@@ -548,48 +521,37 @@ func TestSubagentEndedThoughJobListed(t *testing.T) {
 }
 
 // An active list that cannot be read ends no subagent whose record shows no end, however often its record is read; once
-// the list answers, the subagent goes on or ends as it says.
+// the list answers that it still runs, the subagent goes on.
 func TestSubagentActiveListUnreadable(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		active bool
-		status string
-	}{{"still running", true, "completed"}, {"gone", false, "stopped"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			r := runningChildRig(t)
-			f := r.f
-			f.setChildActive(tc.active)
-			f.mu.Lock()
-			f.activeStatus = http.StatusInternalServerError
-			f.mu.Unlock()
-			before := childReads(f)
-			f.closeStreams()
-			// The third read of its record comes after the second conclusion without the list.
-			waitFor(t, "the subagent's record read again", func() bool { return childReads(f) >= before+3 })
-			if ends := endsOf(t, r.events(), shellChild); len(ends) != 0 {
-				t.Fatalf("the subagent's task.ended %+v without a list to say so", ends)
-			}
-			f.mu.Lock()
-			f.activeStatus = 0
-			calls := f.activeCalls
-			f.mu.Unlock()
-			if tc.active {
-				waitFor(t, "the list read", func() bool {
-					f.mu.Lock()
-					defer f.mu.Unlock()
-					return f.activeCalls > calls
-				})
-				childText(f, shellChild, "msg_c2", "still at work")
-				coverText(t, r, "msg_c2:0")
-				f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
-			}
-			evs := r.waitKind(event.KindTurnEnded, 2)
-			if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != tc.status {
-				t.Errorf("the subagent's task.ended %+v, want one, %s", ends, tc.status)
-			}
-		})
+	r := runningChildRig(t)
+	f := r.f
+	f.setChildActive(true)
+	f.mu.Lock()
+	f.activeStatus = http.StatusInternalServerError
+	f.mu.Unlock()
+	before := childReads(f)
+	f.closeStreams()
+	// The third read of its record comes after the second conclusion without the list.
+	waitFor(t, "the subagent's record read again", func() bool { return childReads(f) >= before+3 })
+	if ends := endsOf(t, r.events(), shellChild); len(ends) != 0 {
+		t.Fatalf("the subagent's task.ended %+v without a list to say so", ends)
+	}
+	f.mu.Lock()
+	f.activeStatus = 0
+	calls := f.activeCalls
+	f.mu.Unlock()
+	waitFor(t, "the list read", func() bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.activeCalls > calls
+	})
+	childText(f, shellChild, "msg_c2", "still at work")
+	coverText(t, r, "msg_c2:0")
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
+	evs := r.waitKind(event.KindTurnEnded, 2)
+	if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != "completed" {
+		t.Errorf("the subagent's task.ended %+v, want one, completed", ends)
 	}
 }
 

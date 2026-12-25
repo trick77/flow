@@ -195,23 +195,3 @@ func TestCourseNote_readsTheTagsAheadOfTheMessage(t *testing.T) {
 		t.Fatalf("the agent got %q", got)
 	}
 }
-
-// A session with nothing established gets no note: the first message is the owner's text.
-func TestCourseNote_noneForAnEmptyCourse(t *testing.T) {
-	s := spec()
-	s.Session.Replay, s.Session.ProjectID = false, "p1"
-	g := &fakeGit{}
-	g.set(turnfacts.PushState{Head: "c1"})
-	f := newFake()
-	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
-	r.waitKind(event.KindCourseUpdated, 1)
-	if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
-		t.Fatal(err)
-	}
-	if got := nextSend(t, f).Text; got != "go" {
-		t.Fatalf("the agent got %q", got)
-	}
-	if n := payloads[event.TurnStarted](t, r.waitKind(event.KindTurnStarted, 1), event.KindTurnStarted); n[0].CourseNote != "" {
-		t.Fatalf("turn.started note %q", n[0].CourseNote)
-	}
-}

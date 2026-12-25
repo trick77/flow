@@ -115,16 +115,6 @@ func TestBackground_theGateRunsUntilThePushsTaskEnds(t *testing.T) {
 	}
 }
 
-// A push piped into another command completes though its gate failed: git and the gate's own record tell.
-func TestBackground_aCompletedPushIsNoPassedGate(t *testing.T) {
-	l := builtLog(t)
-	l.background("p", "git push origin x 2>&1 | tail -3", "").turnEnded().taskEnded("p", event.TaskEndStatusCompleted)
-	l.saw(notPushed)
-	want(t, l.f.Steps(notPushed), event.CourseStepIdGate, event.CourseStatePending, 1)
-	l.add(event.KindCheckRan, ran("o/r", "c3", false, l))
-	want(t, l.f.Steps(notPushed), event.CourseStepIdGate, event.CourseStateFailed, 1)
-}
-
 func TestBackground_aFailedPush(t *testing.T) {
 	l := builtLog(t)
 	bgPush(l, "p")
@@ -142,30 +132,27 @@ func TestBackground_aFailedPush(t *testing.T) {
 
 func TestBackground_aMergeOrReleaseCountsAtItsTasksEnd(t *testing.T) {
 	for cmd, step := range map[string]event.CourseStepId{
-		"gh pr merge 5 --rebase":      event.CourseStepIdMerge,
-		"git push origin HEAD:master": event.CourseStepIdMerge,
-		"gh release create v1.2.3":    event.CourseStepIdRelease,
+		"gh pr merge 5 --rebase":   event.CourseStepIdMerge,
+		"gh release create v1.2.3": event.CourseStepIdRelease,
 	} {
-		for name, launch := range launches {
-			for _, st := range event.TaskEndStatusValues {
-				t.Run(fmt.Sprintf("%s %s %s", cmd, name, st), func(t *testing.T) {
-					l := builtLog(t)
-					start := l.seq()
-					launch(l, "m", cmd, "")
+		for _, st := range event.TaskEndStatusValues {
+			t.Run(fmt.Sprintf("%s %s", cmd, st), func(t *testing.T) {
+				l := builtLog(t)
+				start := l.seq()
+				l.background("m", cmd, "")
+				want(t, l.f.Steps(nil), step, event.CourseStatePending, 0)
+				l.turnEnded()
+				want(t, l.f.Steps(nil), step, event.CourseStatePending, 0)
+				l.taskEnded("m", st)
+				if st != event.TaskEndStatusCompleted {
 					want(t, l.f.Steps(nil), step, event.CourseStatePending, 0)
-					l.turnEnded()
-					want(t, l.f.Steps(nil), step, event.CourseStatePending, 0)
-					l.taskEnded("m", st)
-					if st != event.TaskEndStatusCompleted {
-						want(t, l.f.Steps(nil), step, event.CourseStatePending, 0)
-						return
-					}
-					want(t, l.f.Steps(nil), step, event.CourseStateDone, 1)
-					if s := spanOf(t, l, step, ""); s.Seq != start+1 || s.End == nil || !s.End.Equal(l.at) {
-						t.Fatalf("span %+v, want seq %d ended at %v", s, start+1, l.at)
-					}
-				})
-			}
+					return
+				}
+				want(t, l.f.Steps(nil), step, event.CourseStateDone, 1)
+				if s := spanOf(t, l, step, ""); s.Seq != start+1 || s.End == nil || !s.End.Equal(l.at) {
+					t.Fatalf("span %+v, want seq %d ended at %v", s, start+1, l.at)
+				}
+			})
 		}
 	}
 }

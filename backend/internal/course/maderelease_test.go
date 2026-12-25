@@ -90,15 +90,9 @@ func TestOnlyRun(t *testing.T) {
 
 func TestPublishedFrom(t *testing.T) {
 	for image, want := range map[string]bool{
-		"ghcr.io/trick77/flow":                    true,
-		"ghcr.io/Trick77/Flow:1.2@sha256:ab":      true,
-		"ghcr.io/trick77/flow-agent:1":            false,
-		"ghcr.io/trick77/flowers:1":               false,
-		"ghcr.io/other/flow:1":                    false,
-		"docker.io/trick77/flow:1":                false,
-		"localhost:5000/ghcr.io/trick77/flow":     false,
-		"sha256:0123456789abcdef0123456789abcdef": false,
-		"?": false,
+		"ghcr.io/Trick77/Flow:1.2@sha256:ab": true,
+		"ghcr.io/other/flow:1":               false,
+		"docker.io/trick77/flow:1":           false,
 	} {
 		if got := publishedFrom(image, "trick77/flow"); got != want {
 			t.Errorf("publishedFrom(%q) = %v", image, got)

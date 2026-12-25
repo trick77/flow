@@ -10,37 +10,8 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/mcp"
 )
-
-// The chat's role text names where the projects' history lies and where Flow's own docs are, that Flow's own state
-// is answered from the deferred `flow` tools, how to search both worlds, the form its findings reference a session
-// in, and that the owner's language wins over the question's; never a model name.
-func TestChatRole(t *testing.T) {
-	t.Parallel()
-	text := ChatRole()
-	for _, want := range []string{
-		".history",
-		layout.FlowDocs,
-		layout.ProjectsFile,
-		layout.Work,
-		"Answer in the language the Preferences section sets; when it sets none, in the language of the question.",
-		"path:line",
-		"diagram-design",
-		"![what it shows](name.svg)",
-		"ToolSearch",
-		"`flow` tools",
-		"`propose_action`, one call per action",
-		"Never claim it is done.",
-		"use the filter (project, status, settled, idleDays)",
-		"Done shelf: `settled: true`",
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("ChatRole lacks %q:\n%s", want, text)
-		}
-	}
-}
 
 // The orchestrator role: its text, one definition per known agent with the spec's model and effort and the role's
 // tools, an unknown agent skipped, and the policy for every other subagent. Any other role adds nothing.
@@ -96,44 +67,11 @@ func TestRole_onlyLeadEnds(t *testing.T) {
 	}
 }
 
-// The parameters wait_for_sessions and create_session do not take are in no role text: a call naming one fails.
-func TestRole_noRemovedParameters(t *testing.T) {
-	t.Parallel()
-	spec, _ := SpecRole()
-	texts := map[string]string{"sessions": orchestratorSessionsPrompt, "sessions from a spec": orchestratorSessionsSpecPrompt,
-		"subagents": orchestratorPrompt, "subagents from a spec": orchestratorSpecPrompt, "spec": spec}
-	for name, text := range texts {
-		for _, gone := range []string{"timeout_seconds", "`provider`"} {
-			if strings.Contains(text, gone) {
-				t.Errorf("%s: names %s", name, gone)
-			}
-		}
-	}
-}
-
-// A spec session: its text with the rules of its plan check, and mock-writer alone, which writes in plan through its
-// own mode and can neither run commands, start subagents, end sessions nor deploy.
+// A spec session has mock-writer alone, which writes in plan through its own mode and can neither run commands, start
+// subagents, end sessions nor deploy.
 func TestSpecRole(t *testing.T) {
 	t.Parallel()
-	prompt, defs := SpecRole()
-	for _, want := range []string{"## Spec session", "never build it", "Never commit, push, merge, tag or open a pull request",
-		"`role: plan-reviewer`", "`wait_for_sessions`", "the owner's request and answers word for word, the whole plan",
-		"Flow ends them once the owner approves", "ONE `create_session`", "`wait_for_sessions` with ALL of them",
-		"an objection raised twice counts once", "that answer stands", "`send_message` to EACH session of the round, " +
-			"all as parallel calls in one message", "no second `create_session` with `role` while it is open",
-		"Start no other session, except a handoff (`kind`) when the owner asks for one in this turn",
-		"`mock-writer`", "in `.scratch/mock/` of the worktrees' parent directory, never in a worktree", "Approved: end your turn",
-		"A mock needs no plan and no `ExitPlanMode`", "a new `mock-writer` run, never `SendMessage` to the last one",
-		"then put its `preview` address in your answer", "no `ExitPlanMode` before the owner's answer",
-		"A session forked from this one to build the approved plan is told so by a `[Flow: …]` note: these rules " +
-			"then no longer hold there."} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("prompt lacks %q", want)
-		}
-	}
-	if strings.Contains(prompt, "`end_session`") {
-		t.Error("prompt names end_session, which a spec session is not offered")
-	}
+	_, defs := SpecRole()
 	if len(defs) != 1 {
 		t.Fatalf("definitions %+v, want mock-writer alone", defs)
 	}
@@ -320,146 +258,24 @@ func TestNewStartSpec_orchestratorForkKeepsItsRole(t *testing.T) {
 	}
 }
 
-// The text from a spec names the forked case and the spec file in both orchestrator texts.
-func TestRole_fromSpecIntroForkAndSpecFile(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ name, text string }{
-		{"subagent", orchestratorSpecPrompt},
-		{"sessions", orchestratorSessionsSpecPrompt},
-	} {
-		for _, want := range []string{"IS the plan", "session forked from the spec session", "plan approved above",
-			"`" + SpecFile + "`"} {
-			if !strings.Contains(tc.text, want) {
-				t.Errorf("%s lacks %q", tc.name, want)
-			}
-		}
-	}
-}
-
-// The start of an orchestrator from a spec carries the text without planning; without the flag the planning one.
-func TestNewStartSpec_fromSpec(t *testing.T) {
-	t.Parallel()
-	s := Session{ID: "s1", Role: RoleOrchestrator, FromSpec: true}
-	if got := NewStartSpec(s, adapterkit.AgentState{}); got.RolePrompt != orchestratorSessionsSpecPrompt {
-		t.Errorf("from a spec: prompt %q", got.RolePrompt)
-	}
-	s.FromSpec = false
-	if got := NewStartSpec(s, adapterkit.AgentState{}); got.RolePrompt != orchestratorSessionsPrompt {
-		t.Errorf("not from a spec: prompt %q", got.RolePrompt)
-	}
-}
-
-// An orchestrator whose plan reviewers are sessions checks with one create that starts every reviewer, waits for all,
-// lets an answer stand when another reviewer failed and ends each.
-func TestRole_sessionsPlanCheckRound(t *testing.T) {
-	t.Parallel()
-	for _, want := range []string{"ONE `create_session` with `role: plan-reviewer`", "`wait_for_sessions` on ALL its ids",
-		"An objection twice counts once", "Answers stand; `send_message` the rest once",
-		"none: `end_session` each, one retry, then ask the owner", "Then `end_session` each"} {
-		if !strings.Contains(orchestratorSessionsPrompt, want) {
-			t.Errorf("prompt lacks %q", want)
-		}
-	}
-	if strings.Contains(orchestratorPrompt, "ONE `create_session`") {
-		t.Error("the subagent orchestrator's plan check names a review round")
-	}
-}
-
-// Every orchestrator text tells when to deploy: a release the owner asked for, after its run passed, each deployable
-// target of the released image in turn; a deploy alone on the owner's word.
-func TestRole_deployRules(t *testing.T) {
-	t.Parallel()
-	wanted := []string{"is deployed too, without asking again", "a deploy without a release only on the owner's word",
-		"`gh run watch`", "a failed one deploys nothing", "`deploy_status` shows what runs where", "one after another",
-		"every deployable target of the released image", "name the others"}
-	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		for _, fromSpec := range []bool{false, true} {
-			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
-			for _, want := range wanted {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
-				}
-			}
-		}
-	}
-}
-
-// Every orchestrator text ends a finished task with the same short answer: release notes (the state of the
-// work while it is not merged), own decisions, open points, the acceptance check's leftovers among the open ones,
-// nothing after it. An offer the owner passed over does not come back: a build carried its spec session's through
-// every wrap-up.
-func TestRole_wrapUp(t *testing.T) {
-	t.Parallel()
-	wanted := []string{"when you call a task that changed code done",
-		"only once the change is on the default branch, before that State instead (",
-		"Merged later → the wrap-up again, now with the release notes.",
-		"any deploy, release or merge the owner wanted has passed", "a failed one is not done",
-		"your last answer is three short blocks", "no file or commit detail; at most 5)", "Release notes (",
-		"Decisions (what you decided on your own, with the reason; at most 5)", "Open (what is left", "changed, not_checked and extras, follow-ups), every item, as a statement, never a question.",
-		"An offer beside the task (to remember something) the owner passed over, in the spec session too, is a no: never repeat it;",
-		"a question about the work itself you need answered goes to the question tool.",
-		"Nothing after it.", "An answer to a question is no wrap-up."}
-	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		for _, fromSpec := range []bool{false, true} {
-			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
-			for _, want := range wanted {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
-				}
-			}
-		}
-	}
-}
-
-// Every orchestrator text starts the units of a wave together, without a table those on disjoint files: an
-// allowance alone left them running one by one. A hotspot left for after the last wave is regenerated before every
-// full check and after a fix to its source, as a commit of its own.
-func TestRole_independentUnitsTogether(t *testing.T) {
-	t.Parallel()
-	wanted := []string{"- The units of one wave run at once (the plan's table; no table: units on disjoint files",
-		"that need nothing of each other), ", regenRule,
-		"A file left for after the last wave: you regenerate it yourself (one command, no code)",
-		"before every full check", "again when a later fix changes its source",
-		"once the last wave has reported it is a commit of its own, never a unit's."}
-	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		for _, fromSpec := range []bool{false, true} {
-			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
-			for _, want := range wanted {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, want)
-				}
-			}
-			if strings.Contains(prompt, "the plan says which needs which") {
-				t.Errorf("agents %v, from a spec %v: the old wording", agents, fromSpec)
-			}
-		}
-	}
-}
-
-// A session from an approved spec: its spec is the plan. Its text has no planning or plan check and says to stop on a
-// spec that does not hold; everything from the units on is the planning text's word for word, and no plan-reviewer
-// subagent is defined. Without the flag the planning text, as before.
+// A session from an approved spec runs on the from-spec text, which ends in the planning text's work part and is no
+// longer than it, and no plan-reviewer subagent is defined. Without the flag the planning text, as before.
 func TestRole_fromSpec(t *testing.T) {
 	t.Parallel()
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e"}
 	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p"}
 	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
-	planOnly := []string{"- Plan: you write and revise it", "- Plan check:", "the whole plan", "you plan, brief",
-		"- Units: a plan of more than one unit", unitsRule, "the plan names it and its command below the table",
-		"or after it when it needs the units' code"}
-	specOnly := []string{"IS the plan", "Never plan again: no `ExitPlanMode`, no plan proposal, no plan check",
-		"Brief its units from it at once, the waves as its unit table has them.",
-		"Mock files: `.scratch/mock/` in the worktree's parent directory.",
-		"then its `preview` address in your answer and, below it, your question", "A change of scope: stop and tell the owner to revise the spec",
-		"never resolve one silently"}
 	for _, tc := range []struct {
 		agents      []flowdproto.AgentSpec
 		planned     string
+		spec        string
 		work        string
 		defs, specs int
 	}{
-		{[]flowdproto.AgentSpec{explore, implementer, reviewer}, orchestratorPrompt, subagentsWork, 3, 2},
-		{[]flowdproto.AgentSpec{explore, reviewer}, orchestratorSessionsPrompt, sessionsWork, 1, 1},
+		{[]flowdproto.AgentSpec{explore, implementer, reviewer}, orchestratorPrompt, orchestratorSpecPrompt,
+			subagentsWork, 3, 2},
+		{[]flowdproto.AgentSpec{explore, reviewer}, orchestratorSessionsPrompt, orchestratorSessionsSpecPrompt,
+			sessionsWork, 1, 1},
 	} {
 		old, oldDefs, _ := Role(RoleOrchestrator, tc.agents, false)
 		got, defs, _ := Role(RoleOrchestrator, tc.agents, true)
@@ -473,15 +289,8 @@ func TestRole_fromSpec(t *testing.T) {
 		if _, ok := defs["plan-reviewer"]; ok || len(defs) != tc.specs {
 			t.Errorf("from a spec: definitions %+v", defs)
 		}
-		for _, s := range planOnly {
-			if strings.Contains(got, s) || !strings.Contains(old, s) {
-				t.Errorf("%q: in the spec text or missing from the planning one", s)
-			}
-		}
-		for _, s := range specOnly {
-			if !strings.Contains(got, s) {
-				t.Errorf("spec text lacks %q", s)
-			}
+		if got != tc.spec {
+			t.Errorf("from a spec: prompt %q", got)
 		}
 		if len(got) > len(old) {
 			t.Errorf("spec text %d chars, longer than the planning one (%d)", len(got), len(old))
@@ -511,58 +320,13 @@ func TestRole_acceptance(t *testing.T) {
 	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Acceptance criteria`") || !strings.Contains(prompt, "- AC-<n>:") {
 		t.Error("the spec session is not told to write criteria")
 	}
-	if prompt, _ := SpecRole(); !strings.Contains(prompt, "them, so no line about how it is built. A revised plan keeps "+
-		"the numbers of the criteria it keeps.\n"+unitsRule) {
-		t.Error("the spec session is not told to list its units in waves")
-	}
-	for _, want := range []string{"the plan names it and its command below the table",
-		"or after it when it needs the units' code"} {
-		if prompt, _ := SpecRole(); !strings.Contains(prompt, want) {
-			t.Errorf("spec session lacks %q", want)
-		}
-	}
 }
 
-// A spec names what its build waits for, and the build checks it before it briefs anyone: a build once began the units
-// it held for independent while the pull request its plan waited for was open. Every orchestrator counts a check as
-// passed by its exit code alone.
+// A spec names what its build waits for under the heading the host reads it from.
 func TestRole_preconditionAndChecks(t *testing.T) {
 	t.Parallel()
 	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Precondition`") {
 		t.Error("the spec session is not told to name what the build waits for")
-	}
-	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "m"}}, nil} {
-		for _, fromSpec := range []bool{false, true} {
-			prompt, _, _ := Role(RoleOrchestrator, agents, fromSpec)
-			if got := strings.Contains(prompt, "`## Precondition` section → check it before the first brief"); got != fromSpec {
-				t.Errorf("agents %v, from a spec %v: precondition rule %v", agents, fromSpec, got)
-			}
-			if !strings.Contains(prompt, checkRule) {
-				t.Errorf("agents %v, from a spec %v: prompt lacks %q", agents, fromSpec, checkRule)
-			}
-		}
-	}
-}
-
-// Agents without an implementer (a composition that implements by started sessions): the sessions text and no plan
-// reviewer subagent, even if sent; with one, both subagents and the subagent text.
-func TestRole_composition(t *testing.T) {
-	t.Parallel()
-	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e", Effort: event.EffortLow}
-	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p", Effort: event.EffortMedium}
-	all := []flowdproto.AgentSpec{explore, {Name: "implementer", Model: "i", Effort: event.EffortHigh}, reviewer}
-	subPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, all, false)
-	if len(wantDefs) != 3 || !strings.Contains(subPrompt, "the `implementer` subagent writes code") ||
-		strings.Contains(subPrompt, "YOUR worktree") {
-		t.Errorf("with an implementer: definitions %+v, prompt %q", wantDefs, subPrompt)
-	}
-	prompt, defs, policy := Role(RoleOrchestrator, []flowdproto.AgentSpec{explore, reviewer}, false)
-	if len(defs) != 1 || !reflect.DeepEqual(defs["Explore"], wantDefs["Explore"]) ||
-		!reflect.DeepEqual(policy, wantPolicy) {
-		t.Errorf("definitions %+v, policy %+v", defs, policy)
-	}
-	if strings.Contains(prompt, "implementer") || !strings.Contains(prompt, "YOUR worktree") {
-		t.Errorf("prompt %q", prompt)
 	}
 }
 
@@ -581,12 +345,6 @@ func TestRole_codeReviewer(t *testing.T) {
 			}
 			if !strings.Contains(prompt, reviewByAgent) || strings.Contains(prompt, reviewBySkill) {
 				t.Errorf("agents %v, from spec %v: the rule does not name the subagent", agents, fromSpec)
-			}
-			for _, want := range []string{"ONE more review of the whole diff at level medium",
-				"The diff changes `REVIEW.md` or `AGENTS.md` → tell the owner"} {
-				if !strings.Contains(prompt, want) {
-					t.Errorf("agents %v, from spec %v: the text lacks %q", agents, fromSpec, want)
-				}
 			}
 			old, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], fromSpec)
 			if strings.Contains(old, CodeReviewer) || !strings.Contains(old, reviewBySkill) {

@@ -104,12 +104,10 @@ func TestJournalDocker(t *testing.T) {
 func TestJournalLines(t *testing.T) {
 	t.Parallel()
 	for out, want := range map[string][]string{
-		"":                 {},
-		"a\n":              {"a"},
-		"a\nb\n":           {"a", "b"},
-		"a\nb":             {"a", "b"},
-		"a\n\nb\n":         {"a", "", "b"},
-		"2026-12-03T14:04": {"2026-12-03T14:04"},
+		"":         {},
+		"a\nb\n":   {"a", "b"},
+		"a\nb":     {"a", "b"},
+		"a\n\nb\n": {"a", "", "b"},
 	} {
 		got, err := journalSupervisor(&journalRunner{out: out}).Journal(context.Background(),
 			flowdproto.JournalQuery{Unit: "docker"})

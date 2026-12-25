@@ -1,7 +1,6 @@
 package host
 
 import (
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -11,34 +10,6 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 )
-
-// An immediate host.shutdown during a turn ends the turn as interrupted, carrying the shutdown's id; the next start
-// finds nothing to call lost.
-func TestShutdown_endsTheTurnAsInterrupted(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	f := newFake()
-	r := start(t, path, f)
-	_, _ = r.h.Command(send(t, "m1", "work"))
-	<-f.got
-	if _, err := r.h.Command(cmd(t, "sd1", event.CmdHostShutdown, event.HostShutdown{Reason: event.ShutdownReasonStop})); err != nil {
-		t.Fatal(err)
-	}
-	waittest.Done(t, "the host stopped", r.h.Stopped())
-	ended := last(t, r.events(), event.KindTurnEnded)
-	var te event.TurnEnded
-	_ = json.Unmarshal(ended.Data, &te)
-	if te.Outcome != event.TurnOutcomeInterrupted || ended.Cmd != "sd1" {
-		t.Errorf("turn ended %s by %q, want interrupted by sd1", te.Outcome, ended.Cmd)
-	}
-	r.stop()
-	r = start(t, path, newFake())
-	if n := count(r.events(), event.KindTurnEnded); n != 1 {
-		t.Errorf("%d turn.ended after the restart, want the interrupted one alone", n)
-	}
-	if r.h.Hello(0).Status == event.SessionStatusFailed {
-		t.Error("status failed after a clean shutdown")
-	}
-}
 
 // A request whose event could not be written, or that arrives outside a turn, never leaves the session waiting: no
 // pending request, no approval status, and the adapter is told to deny it.

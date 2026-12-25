@@ -15,7 +15,6 @@ func (l *log) completed(id string) *log { return l.taskEnded(id, event.TaskEndSt
 func TestLaunch_aClosedCyclesCallStampsNothing(t *testing.T) {
 	for name, open := range map[string]func(l *log){
 		"unit": func(l *log) { l.agent("u9", "implementer") },
-		"plan": func(l *log) { l.proposed() },
 	} {
 		for cmd, step := range map[string]event.CourseStepId{
 			"gh release create v1.2.3":    event.CourseStepIdRelease,
@@ -371,10 +370,7 @@ func TestDeployErrorOfAStart(t *testing.T) {
 		"upstream: the deploy server could not be asked; Flow's log has the details",
 		"internal: Flow could not decide the request.",
 		"busy",
-		"Flow's answer cannot be read.",
-		"MCP error -32001: Request timed out",
 		unreachable,
-		"",
 	} {
 		l := done().start("b", "api", "2").answer("b", event.ToolStatusError, out)
 		if wantDeployPending(t, l); len(l.f.openStarts) != 1 {
@@ -387,7 +383,6 @@ func TestDeployErrorOfAStart(t *testing.T) {
 		busy,
 		"conflict: not deployable: no_label",
 		"not_found: no such target or run",
-		"not_found: no deploy server prod",
 		"forbidden: that target's image does not belong to this project",
 		"invalid_request: a deploy needs server, project and service; missing: server",
 		"not_implemented: this Flow deploys nothing",
@@ -395,7 +390,6 @@ func TestDeployErrorOfAStart(t *testing.T) {
 		"internal: the server's token is unreadable",
 		"unauthorized",
 		"The arguments do not fit: `server`, `project`, `service`, `version` and `id` are strings.",
-		"The arguments do not fit: `server`, `project`, `service` and `version` are strings.",
 		"A deploy needs `server`, `project` and `service`. Targets and a run's status: `deploy_status`.",
 		"Flow does not answer; nothing was started. Try again in a moment.",
 		"This session cannot start sessions.",

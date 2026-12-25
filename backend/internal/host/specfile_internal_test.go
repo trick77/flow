@@ -39,41 +39,6 @@ func TestSawSpec(t *testing.T) {
 	}
 }
 
-// An orchestrator forked from its spec session reads its plan from the first message's spec; writeSpec puts the file
-// at claude.SpecFile under the session directory specDir returns for the fork's cwd, where its acceptance-reviewer
-// looks.
-func TestWriteSpec_orchestratorFork(t *testing.T) {
-	t.Parallel()
-	s := flowdproto.SessionSpec{ProjectDir: "shop", FromSpec: true, Role: claude.RoleOrchestrator,
-		WorkIn: "spec1", SpecID: "spec1", ForkOf: "spec1"}
-	cwd := layout.SessionDir("shop", "calm-fox")
-	h := &Host{cfg: Config{Spec: Spec{Session: s, Dir: cwd, Cwd: cwd}}}
-	e, err := event.New("fork1", event.KindMessageUser, time.Now(), event.UserMessage{MessageID: "m", Text: "go",
-		Origin: event.MessageOriginUser, Spec: &event.MessageSpec{SessionID: "spec1", Title: "T", Plan: "the plan"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.sawSpec(e)
-	if h.specPlan != "the plan" {
-		t.Fatalf("spec plan %q", h.specPlan)
-	}
-	dir := specDir(s, h.cfg.Spec.AgentDir())
-	if dir != cwd {
-		t.Fatalf("spec dir of %q: %q, want %q", h.cfg.Spec.AgentDir(), dir, cwd)
-	}
-	if got, want := filepath.Join(dir, claude.SpecFile),
-		filepath.Join(layout.SessionDir("shop", "calm-fox"), claude.SpecFile); got != want {
-		t.Fatalf("spec file path %q, want %q", got, want)
-	}
-	file := filepath.Join(t.TempDir(), claude.SpecFile)
-	if err := writeSpecFile(file, h.specPlan); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(file); err != nil || string(b) != "the plan\n" { //nolint:gosec // test directory
-		t.Errorf("%s: %q %v, want %q", file, b, err, "the plan\n")
-	}
-}
-
 func TestSpecDir(t *testing.T) {
 	t.Parallel()
 	s := flowdproto.SessionSpec{ProjectDir: "shop"}

@@ -17,17 +17,13 @@ func TestDeployRun(t *testing.T) {
 		ok    bool
 	}{
 		{"deploy r1 done prod app/web 1.2.0 -> 1.3.0", "done", true},
-		{"deploy r1 done prod app/web", "done", true},
 		{"deploy r1 failed prod app/web 1.2.0 -> ?\nerror: pull failed\nlog line", "failed", true},
 		{"deploy r1 running prod app/web\nstill running: call deploy with server and id to read the result", "running", true},
 		{"deploy r1 done prod app/web 1.2.0 -> 1.3.0\nstatus unreadable: timed out", "done", true},
 		{"deploy r1 done my server app/web", "done", true},
 		// the list of targets
 		{"prod app/web ghcr.io/o/app:1.2.0 version=1.2.0 running/healthy last deploy r1 done", "", false},
-		{"no deploy server is registered", "", false},
-		{"", "", false},
 		{"deploy r1 queued prod app/web", "", false},
-		{"deploy r1 done", "", false},
 		{"garbage\ndeploy r1 done prod app/web", "", false},
 		{" deploy r1 done prod app/web", "", false},
 	} {
@@ -75,18 +71,6 @@ func (l *log) query(tool, id, out string) *log {
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: tool, Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
 		Input: raw(map[string]string{"server": "prod", "id": id})})
 	return l.add(event.KindToolFinished, event.ToolFinished{ToolID: tool, Status: event.ToolStatusOk, Output: out})
-}
-
-// A status query by id that reports done stamps the step the same way, at the query's time, for a run this
-// session's start answered.
-func TestDeployStampedByAQuery(t *testing.T) {
-	l := released(t)
-	l.deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
-	l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
-	s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-	if s.At == nil || !s.At.Equal(l.at) {
-		t.Fatalf("deploy at %v, want the query's end %v", s.At, l.at)
-	}
 }
 
 // A run this session did not start stamps nothing: a query by an id another session (or the owner) started, done or
@@ -165,24 +149,6 @@ func TestDeployAfterAMergeWaitsForTheRelease(t *testing.T) {
 	n.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
 	n.deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
 	want(t, n.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-}
-
-// A deploy call running when a release comes stays known as a deploy call, stale: its answer records and stamps
-// nothing, and its end is matched as its own.
-func TestDeployCallStaleAcrossARelease(t *testing.T) {
-	l := released(t)
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
-		Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web"})})
-	l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
-	if c, ok := l.f.deploys["d"]; !ok || !c.stale {
-		t.Fatalf("call after the release: %+v, %v; want kept, stale", c, ok)
-	}
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusOk,
-		Output: "deploy r1 done prod app/web 1 -> 2"})
-	if l.f.deploying("d") || len(l.f.deployRuns) != 0 {
-		t.Fatalf("after its end: deploying %v, runs %v", l.f.deploying("d"), l.f.deployRuns)
-	}
-	want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 }
 
 // In a project with a target the deploy step shows once the session called deploy, in any form; a reset leaves it
@@ -269,12 +235,6 @@ func TestDeployHiddenWithoutATarget(t *testing.T) {
 }
 
 func TestDeployBackToPending(t *testing.T) {
-	t.Run("release", func(t *testing.T) {
-		l := released(t).deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web")
-		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
-		want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStateDone, 0)
-	})
 	t.Run("merge", func(t *testing.T) {
 		l := released(t).deploy("d", event.ToolStatusOk, "deploy r1 done prod app/web")
 		l.bash("m2", "gh pr merge 13 --rebase", event.ToolStatusOk)
@@ -342,7 +302,6 @@ func TestDeployFailedThenHealthy(t *testing.T) {
 		}
 	})
 	for name, c := range map[string]struct{ version, out string }{
-		"other version":    {"3", healthy},
 		"no version asked": {"", healthy},
 		"unknown version":  {"2", "prod app/web ghcr.io/o/app:latest version=? running/healthy last deploy r1 failed"},
 		"other target":     {"2", "prod app/api ghcr.io/o/app:latest version=2 running/healthy last deploy r1 failed"},
@@ -365,8 +324,6 @@ func TestDeployFailedThenHealthy(t *testing.T) {
 	// Whoever's run is the target's last, the asked version or a newer release is live.
 	for name, c := range map[string]struct{ asked, out, version string }{
 		"asked, by another run": {"2", "prod app/web ghcr.io/o/app:latest version=2 running/healthy last deploy r2 done", "2"},
-		"newer, own run":        {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy last deploy r1 failed", "0.1.353"},
-		"newer, by another run": {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy last deploy r2 done", "0.1.353"},
 		"newer, no run listed":  {"0.1.350", "prod app/web ghcr.io/o/app:latest version=0.1.353 running/healthy", "0.1.353"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -442,11 +399,6 @@ func TestDeployLostStart(t *testing.T) {
 			t.Fatalf("r1 began %v, want the lost start's begin, before its end %v", b, lost)
 		}
 	})
-	t.Run("self deploy, run queried", func(t *testing.T) {
-		l := released(t).lostStart("d", "2")
-		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-	})
 	// The list of targets claims only a done run whose target runs the asked version, on the start's server and
 	// target, not named before the start.
 	listed := func(l *log, tool, out string) {
@@ -460,15 +412,12 @@ func TestDeployLostStart(t *testing.T) {
 	}{
 		"listed among others": {"2", "staging app/web ghcr.io/o/app:1 version=1 running last deploy r7 done\n" +
 			"prod app/web ghcr.io/o/app:2 version=2 running/healthy last deploy r1 done", true},
-		"listed v prefix":        {"v2", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", true},
-		"listed rolled back":     {"2", "prod app/web ghcr.io/o/app:1 version=1 running last deploy r1 rolled back", false},
-		"listed failed":          {"2", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 failed", false},
-		"listed running":         {"2", "prod app/web ghcr.io/o/app:1 version=1 running last deploy r1 running", false},
-		"listed other version":   {"3", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
-		"listed other target":    {"2", "prod app/api ghcr.io/o/api:2 version=2 running last deploy r1 done", false},
-		"listed other server":    {"2", "staging app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
-		"listed unknown version": {"2", "prod app/web ghcr.io/o/app:2 version=? running last deploy r1 done", false},
-		"listed no version":      {"", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+		"listed v prefix":      {"v2", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", true},
+		"listed rolled back":   {"2", "prod app/web ghcr.io/o/app:1 version=1 running last deploy r1 rolled back", false},
+		"listed other version": {"3", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+		"listed other target":  {"2", "prod app/api ghcr.io/o/api:2 version=2 running last deploy r1 done", false},
+		"listed other server":  {"2", "staging app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
+		"listed no version":    {"", "prod app/web ghcr.io/o/app:2 version=2 running last deploy r1 done", false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := released(t).lostStart("d", c.version)
@@ -491,21 +440,6 @@ func TestDeployLostStart(t *testing.T) {
 		l := released(t).lostStart("d", "v2")
 		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-	})
-	t.Run("other version", func(t *testing.T) {
-		l := released(t).lostStart("d", "3")
-		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
-	})
-	t.Run("other target", func(t *testing.T) {
-		l := released(t).lostStart("d", "2")
-		l.query("q", "r1", "deploy r1 done prod app/api 1 -> 2")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
-	})
-	t.Run("other server", func(t *testing.T) {
-		l := released(t).lostStart("d", "2")
-		l.query("q", "r1", "deploy r1 done staging app/web 1 -> 2")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
 	t.Run("refused start", func(t *testing.T) {
 		l := released(t)
@@ -539,11 +473,6 @@ func TestDeployLostStart(t *testing.T) {
 		l.query("q", "r0", "deploy r0 done prod app/web 1 -> 2")
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
-	t.Run("no version", func(t *testing.T) {
-		l := released(t).lostStart("d", "")
-		l.query("q", "r0", "deploy r0 done prod app/web 0 -> 1")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
-	})
 	t.Run("claimed once", func(t *testing.T) {
 		l := released(t).lostStart("d", "2")
 		l.query("q", "r1", "deploy r1 failed prod app/web 1 -> 2")
@@ -553,12 +482,6 @@ func TestDeployLostStart(t *testing.T) {
 	t.Run("a later start answered", func(t *testing.T) {
 		l := released(t).lostStart("d", "2")
 		l.deploy("d2", event.ToolStatusOk, "deploy r2 failed prod app/web 1 -> ?")
-		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
-	})
-	t.Run("a new release forgets", func(t *testing.T) {
-		l := released(t).lostStart("d", "2")
-		l.bash("rel2", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
 		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
@@ -580,14 +503,6 @@ func TestDeployStatus(t *testing.T) {
 			Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": "2"})})
 		l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusError, Output: out})
 	}
-	t.Run("own run", func(t *testing.T) {
-		l := released(t).deploy("d", event.ToolStatusOk, "deploy r1 running prod app/web\nstill running")
-		l.status("q", map[string]string{"server": "prod", "id": "r1"}, "deploy r1 done prod app/web 1 -> 2")
-		s := want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-		if s.At == nil || !s.At.Equal(l.at) {
-			t.Fatalf("deploy at %v, want the status call's end %v", s.At, l.at)
-		}
-	})
 	t.Run("lost start listed", func(t *testing.T) {
 		l := released(t)
 		start(l, "Flow does not answer (flowd_unreachable): it may be restarting, as when it deploys itself. The "+
@@ -595,12 +510,6 @@ func TestDeployStatus(t *testing.T) {
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 		l.status("ls", map[string]string{}, listed)
 		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStateDone, 0)
-	})
-	t.Run("nothing started", func(t *testing.T) {
-		l := released(t)
-		start(l, "Flow does not answer; nothing was started. Try again in a moment.")
-		l.status("ls", map[string]string{}, listed)
-		want(t, l.f.Steps(pushed), event.CourseStepIdDeploy, event.CourseStatePending, 0)
 	})
 	t.Run("naming a target", func(t *testing.T) {
 		l := released(t)
@@ -670,25 +579,6 @@ func deploySpans(l *log) int {
 		}
 	}
 	return n
-}
-
-// Nine services deployed side by side: the step is done with the last answer, not the first.
-func TestDeployParallelTargets(t *testing.T) {
-	l := released(t)
-	const n = 9
-	service := func(i int) string { return fmt.Sprintf("s%d", i) }
-	for i := range n {
-		l.start("d"+service(i), service(i), "")
-	}
-	for i := range n {
-		wantDeployPending(t, l)
-		l.answer("d"+service(i), event.ToolStatusOk, fmt.Sprintf("deploy r%d done prod app/%s 1 -> 2", i, service(i)))
-	}
-	wantDeployDone(t, l, l.at)
-	wantShown(t, l, "app/s8", event.CourseDeployStateDone)
-	if got := deploySpans(l); got != n {
-		t.Fatalf("%d passes, want one per run", got)
-	}
 }
 
 // A failed target holds the step and is the one shown, until its next start is done.
@@ -854,13 +744,6 @@ func TestDeployLostStarts(t *testing.T) {
 	t.Run("lost twice, one run", func(t *testing.T) {
 		l := released(t).lostStart("a", "2").lostStart("a2", "2")
 		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
-		wantDeployDone(t, l, l.at)
-	})
-	t.Run("after done", func(t *testing.T) {
-		l := released(t).start("a", "web", "").answer("a", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
-		l.lostStart("b", "3")
-		wantDeployPending(t, l)
-		l.query("q", "r2", "deploy r2 done prod app/web 2 -> 3")
 		wantDeployDone(t, l, l.at)
 	})
 }

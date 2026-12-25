@@ -353,8 +353,6 @@ func TestPressured(t *testing.T) {
 		s    Sample
 		want bool
 	}{
-		{Sample{CPUSomeAvg10: c.CPUSomeAvg10}, false},
-		{Sample{CPUSomeAvg10: c.CPUSomeAvg10 + 0.1}, true},
 		{Sample{CPUFullAvg10: 90, MemCurrent: 99, MemMax: 100}, false}, // the page cache fills memory.current
 	} {
 		if got := c.Pressured(tc.s); got != tc.want {

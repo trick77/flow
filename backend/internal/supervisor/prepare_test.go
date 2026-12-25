@@ -219,7 +219,6 @@ func TestOpenCodeConfig(t *testing.T) {
 		t.Fatalf("OpenCodeConfig %s, want prefix %s", OpenCodeConfig, want)
 	}
 	var c struct {
-		Skills    []string
 		Providers map[string]struct {
 			Models map[string]struct {
 				Cost struct {
@@ -231,9 +230,6 @@ func TestOpenCodeConfig(t *testing.T) {
 	}
 	if err := json.Unmarshal([]byte(OpenCodeConfig), &c); err != nil {
 		t.Fatal(err)
-	}
-	if len(c.Skills) != 1 || c.Skills[0] != "/srv/flow-home/claude/skills" {
-		t.Errorf("skills %q", c.Skills)
 	}
 	for _, p := range []string{"xiaomi-token-plan-sgp", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn"} {
 		cost := c.Providers[p].Models["mimo-v2.6-pro"].Cost

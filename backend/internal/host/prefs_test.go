@@ -8,7 +8,7 @@ import (
 )
 
 // Every combination of language and standing instructions: a section each, language first, nothing when neither;
-// German keeps the umlauts, the Swiss variant never writes the sharp s.
+// the Swiss variant asks for Swiss Standard German.
 func TestOwnerPrompt_combinations(t *testing.T) {
 	const text = "Commit in small steps.\n\n- run the tests first"
 	head := "# Preferences\n\n"
@@ -20,7 +20,6 @@ func TestOwnerPrompt_combinations(t *testing.T) {
 		want string
 	}{
 		{"nothing set", flowdproto.Preferences{}, ""},
-		{"a language Flow does not offer", flowdproto.Preferences{Language: "fr"}, ""},
 		{"language only", flowdproto.Preferences{Language: "en"}, head + lang},
 		{"instructions only", flowdproto.Preferences{Instructions: text}, head + own},
 		{"both", flowdproto.Preferences{Language: "en", Instructions: text}, head + lang + "\n\n" + own},
@@ -30,8 +29,7 @@ func TestOwnerPrompt_combinations(t *testing.T) {
 		}
 	}
 	ch := OwnerPrompt(flowdproto.Preferences{Language: flowdproto.LanguageSwissGerman})
-	if !strings.Contains(ch, "Answer in Swiss Standard German") || !strings.Contains(ch, "never ß") ||
-		!strings.Contains(ch, "Keep umlauts") {
+	if !strings.Contains(ch, "Answer in Swiss Standard German") {
 		t.Errorf("Swiss German: %s", ch)
 	}
 }

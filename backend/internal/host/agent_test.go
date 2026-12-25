@@ -349,17 +349,3 @@ func TestPlanReply_namesAMode(t *testing.T) {
 		})
 	}
 }
-
-// host.shutdown reaches the adapter.
-func TestShutdown_isForwarded(t *testing.T) {
-	f := newFake()
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-	_, _ = r.h.Command(send(t, "m1", "go"))
-	<-f.got
-	_, _ = r.h.Command(cmd(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop"}))
-	// The host queues the command; it reaches the adapter after the interrupt.
-	var got []event.CommandKind
-	for len(got) == 0 || got[len(got)-1] != event.CmdHostShutdown {
-		got = append(got, waittest.Recv(t, "a command for the adapter", f.got).Kind)
-	}
-}

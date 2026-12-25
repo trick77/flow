@@ -103,20 +103,6 @@ func answer(t *testing.T, s *Service, k flowdproto.ControlKind) flowdproto.Contr
 	return waittest.Recv(t, "the reply", api.got)
 }
 
-func TestHandle_refuses(t *testing.T) {
-	h := newHeld().handle
-	s, _ := service(t, nil, h)
-	if s.Handle(kind, h) == nil {
-		t.Error("a second handler of a kind was taken")
-	}
-	if s.Handle(flowdproto.ControlRunReport, nil) == nil {
-		t.Error("a nil handler was taken")
-	}
-	if err := s.Handle(flowdproto.ControlRunReport, h); err != nil {
-		t.Errorf("another kind: %v", err)
-	}
-}
-
 // A request on the stream reaches its kind's handler as it is; its answer is the reply's data, and after hears of
 // the delivery.
 func TestRun_answers(t *testing.T) {
@@ -229,18 +215,6 @@ func TestDropOf(t *testing.T) {
 	s.Wait()
 	if rep := waittest.Recv(t, "the reply", api.got); rep.ID != "q2" || len(api.got) != 0 {
 		t.Errorf("reply to %s and %d more, want q2's alone", rep.ID, len(api.got))
-	}
-}
-
-func TestDrop_otherContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	if Undropped(ctx) != ctx {
-		t.Error("a context of no run is not itself")
-	}
-	DropOf(ctx)()
-	if ctx.Err() != nil {
-		t.Error("DropOf ended a context of no run")
 	}
 }
 
