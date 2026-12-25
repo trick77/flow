@@ -1,7 +1,11 @@
 package course
 
 import (
+	"cmp"
 	"encoding/json"
+	"math"
+	"path"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -256,9 +260,8 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 	if len(f.review.open) == 0 {
 		was := *f.steps[event.CourseStepIdCodeReview]
 		// The fixes are reviewed again: counted when the round ends ok.
-		stale := was.state == event.CourseStateStale
-		f.review = reviewRound{was: was, back: f.fixed && (stale || was.state == event.CourseStateDone),
-			second: stale && !f.unitRuns() && len(f.runs) == 0, works: f.debt.works}
+		f.review = reviewRound{was: was, began: f.seq,
+			back: f.fixed && (was.state == event.CourseStateStale || was.state == event.CourseStateDone)}
 		s := f.begin(event.CourseStepIdCodeReview, at)
 		s.count, s.cut, s.level, s.commit, s.model = 0, false, level, "", model
 	}
@@ -267,6 +270,10 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 		f.review.lost = slices.Delete(f.review.lost, i, i+1) // the failed one, again
 	}
 	f.review.open = append(f.review.open, openReview{tool: p.ToolID, in: in, of: of, turn: f.turnSeq})
+	if !f.debt.paid {
+		f.debt.reviews = append(f.debt.reviews, debtReview{tool: p.ToolID, of: of, round: f.review.began, began: f.seq,
+			alone: !f.unitRuns() && len(f.runs) == 0})
+	}
 	f.passBegan(p.ToolID, level, at)
 }
 
@@ -280,10 +287,7 @@ type reviewRound struct {
 	lost  []string // the targets (reviewTarget) of those that failed or were stopped, not begun again since
 	count int      // the findings of those that ended ok
 	cut   bool     // the output of one of them was cut
-	// second: it began on a stale stamp with no unit or fix open, so it may pay the debt; works is reviewDebt.works then:
-	// another count at its end, and it did not see all the work.
-	second bool
-	works  int
+	began int      // the seq its first one began at
 }
 
 // heavyReview is the findings from which on a review's fixes are reviewed once more.
@@ -291,99 +295,298 @@ const heavyReview = 10
 
 // reviewDebt is the further review the cycle owes once work follows a heavy one: heavyReview findings or more over the
 // worktrees, or a cut output, whose findings nobody counted. It arises and is paid at most once a cycle: every review
-// breeds fixes, so a third would never be the last. Told by the events of work, as acceptanceStale is, not by HEAD.
+// breeds fixes, so a third would never be the last. Told by logged work alone, not by HEAD, as acceptanceStale is.
+//
+// It is weighed anew from the reviews and the work each time: a command in the background tells only at its end what it
+// did back when it was called, and a unit's start may turn out never to have come about.
 type reviewDebt struct {
-	found map[string]treeReview // by reviewTarget: the last review that ended ok, since the last work before it
-	// works is the work since those reviews ended, seq that of the whole cycle and since the seq they ended at: a unit's
-	// start that came to nothing is taken off only while it counts in works (reviewHolds).
-	works, seq, since int
-	arose, paid       bool
-	count             int // the heavy review's, shown while the step is stale
-	cut               bool
-	was               step // the step before it turned stale
+	reviews []debtReview // the cycle's, in order of their start, until paid
+	works   []debtWork   // the work since the first of them began, until paid
+	ids     int          // debtWork.id
+	heavy   bool         // the latest review is heavy, or the one whose fixes the debt is for
+	arose   bool         // work followed it
+	paid    bool         // never reset in the cycle
+	count   int          // that review's, shown while the step is stale
+	cut     bool
+	was     step  // the step before it turned stale
+	next    *step // the stamp of a round that left the step stale: it is due should its obstacle never come about
 }
 
-// treeReview is what the last review of a worktree found.
-type treeReview struct {
-	count int
-	cut   bool
+// debtReview is a code-review skill call, its fields as openReview has them; round and began are seqs, ended too (0:
+// still open).
+type debtReview struct {
+	tool, of            string
+	round, began, ended int
+	alone               bool // no unit or fix was open when it began
+	ok                  bool
+	read                bool // its findings array was readable, or the output cut
+	count               int
+	cut                 bool
 }
 
-// owed: work followed a heavy review and no further one has ended ok since.
+// debtWork is work from one seq to another: a shell call's start and end, a unit's start.
+type debtWork struct {
+	id         int
+	start, end int
+}
+
+// owed: work followed a heavy review and the further one has not been through.
 func (d *reviewDebt) owed() bool { return d.arose && !d.paid }
 
-// reviewed takes a review of target that ended ok. While a debt is owed nothing more is heavy.
-func (d *reviewDebt) reviewed(target string, r treeReview) {
-	if d.arose {
+// since: w came after r's findings, or while its round still ran.
+func (w debtWork) since(r debtReview) bool { return r.ok && w.end > r.ended && w.start > r.round }
+
+// unseen: r may have missed w. A command called before r's round is taken as seen, though it ends later: what it
+// commits it commits first, the push behind it takes the minutes.
+func (w debtWork) unseen(r debtReview) bool { return w.end > r.began && w.start > r.round }
+
+// ends takes the end of review tool at seq.
+func (d *reviewDebt) ends(tool string, seq int, r debtReview) {
+	if i := slices.IndexFunc(d.reviews, func(o debtReview) bool { return o.tool == tool && o.ended == 0 }); i >= 0 {
+		o := &d.reviews[i]
+		o.ended, o.ok, o.read, o.count, o.cut = seq, r.ok, r.read, r.count, r.cut
+	}
+}
+
+// first is the review the debt is about: the rounds up to the first work after one of them that ended ok, begun anew
+// with the next round while it is light. later is the rounds after a heavy one, followed whether work came after it.
+func (d *reviewDebt) first() (first, later []debtReview, followed bool) {
+	from := 0
+	worked := func(to, before int) bool {
+		return slices.ContainsFunc(d.works, func(w debtWork) bool {
+			return w.start < before && slices.ContainsFunc(d.reviews[from:to], w.since)
+		})
+	}
+	for i, r := range d.reviews {
+		if i == from || r.round == d.reviews[i-1].round || !worked(i, r.round) {
+			continue
+		}
+		if h := d.sum(d.reviews[from:i]); h.heavy() {
+			return d.reviews[from:i], d.reviews[i:], true
+		}
+		from = i
+	}
+	return d.reviews[from:], nil, worked(len(d.reviews), math.MaxInt)
+}
+
+// debtSum is what a review found over its worktrees, and what a further one has to cover: the worktrees by path, those
+// whose review failed too, and how many reviews named none.
+type debtSum struct {
+	count   int
+	cut     bool
+	trees   map[string]bool
+	unnamed int
+}
+
+func (s debtSum) heavy() bool { return s.count >= heavyReview || s.cut }
+
+func (d *reviewDebt) sum(rs []debtReview) debtSum {
+	s := debtSum{trees: map[string]bool{}}
+	last := map[string]debtReview{}
+	var lost []int // where the failed ones that named no worktree ended
+	for _, r := range slices.SortedStableFunc(slices.Values(rs), func(a, b debtReview) int { return a.ended - b.ended }) {
+		switch {
+		case r.ended == 0:
+			continue
+		case r.of != "":
+			s.trees[r.of] = true
+		case r.ok:
+			s.unnamed++
+			if i := slices.IndexFunc(lost, func(end int) bool { return end < r.began }); i >= 0 {
+				lost = slices.Delete(lost, i, i+1) // the failed one, again
+			}
+		case slices.ContainsFunc(rs, func(o debtReview) bool { return o.round == r.round && o.tool != r.tool }):
+			lost = append(lost, r.ended) // one alone is an earlier one's again
+		}
+		if !r.ok {
+			continue
+		}
+		key := cmp.Or(r.of, "\x00"+r.tool) // two that name no worktree may be two worktrees
+		old, again := last[key]
+		if again && (old.cut || old.count > r.count) && slices.ContainsFunc(d.works, func(w debtWork) bool {
+			return w.since(old) && w.end < r.ended
+		}) {
+			continue // work began on the old one's findings meanwhile
+		}
+		last[key] = r
+	}
+	s.unnamed += len(lost)
+	for _, r := range last {
+		s.count, s.cut = s.count+r.count, s.cut || r.cut
+	}
+	return s
+}
+
+// weigh reads the debt from the reviews and the work; idle: no review is open.
+func (d *reviewDebt) weigh(idle bool) {
+	if d.paid {
 		return
 	}
-	if d.works > 0 || d.found == nil {
-		d.found, d.works, d.since = map[string]treeReview{}, 0, d.seq
+	first, later, followed := d.first()
+	s := d.sum(first)
+	d.heavy, d.count, d.cut = s.heavy(), s.count, s.cut
+	d.arose = d.heavy && followed
+	if d.arose && idle && d.covered(s, later) {
+		d.paid = true
+		d.reviews, d.works = nil, nil
 	}
-	d.found[target] = r
 }
 
-// reviewWork takes work of the cycle: the first after a heavy review leaves its stamp stale. reviewed is false for a
-// unit whose build no review has seen yet: it takes the stamp back whole (unitStarted). It returns the work's seq, 0
-// when it no longer matters.
-func (f *Fold) reviewWork(reviewed bool) int {
-	d := &f.debt
-	if d.paid || f.allMerged() {
-		return 0
+// covered: later reviews went over all that s names, each begun with no unit or fix open, ended ok with findings Flow
+// can read, and no work since it began. A review that names no worktree covers one that named none, or the only one.
+func (d *reviewDebt) covered(s debtSum, later []debtReview) bool {
+	if len(later) == 0 {
+		return false
 	}
-	d.works++
-	d.seq++
-	if !reviewed || d.works > 1 || d.arose {
-		return d.seq
-	}
-	count, cut := 0, false
-	for _, r := range d.found {
-		count, cut = count+r.count, cut || r.cut
-	}
-	if count >= heavyReview || cut {
-		d.arose, d.count, d.cut = true, count, cut
-		f.reviewStale()
-	}
-	return d.seq
-}
-
-// reviewStale stamps the step while the further review is owed, with the heavy review's findings. A round still
-// running stamps it at its end.
-func (f *Fold) reviewStale() {
-	s := f.steps[event.CourseStepIdCodeReview]
-	if !f.debt.owed() || len(f.review.open) > 0 || s.state == event.CourseStateStale {
-		return
-	}
-	f.debt.was = *s
-	s.state, s.count, s.cut = event.CourseStateStale, f.debt.count, f.debt.cut
-}
-
-// reviewHolds takes a unit's start back that never came about: with no other work since the review its stamp holds.
-func (f *Fold) reviewHolds(b begun) {
-	d := &f.debt
-	if b.work > d.since && !d.paid {
-		d.works--
-		if d.works == 0 && d.arose {
-			d.arose = false
-			s := f.steps[event.CourseStepIdCodeReview]
-			if len(f.review.open) > 0 {
-				s = &f.review.was
-			}
-			if s.state == event.CourseStateStale {
-				s.state, s.count, s.cut = d.was.state, d.was.count, d.was.cut
-			}
+	round := later[len(later)-1].round
+	unnamed, trees := 0, map[string]bool{}
+	for _, r := range later {
+		if r.round == round && !r.ok && !slices.ContainsFunc(later, func(o debtReview) bool {
+			return o.ok && o.of == r.of && o.began > r.ended
+		}) {
+			return false // the round lost it: the step is not done by it
+		}
+		if !r.alone || !r.ok || !r.read || slices.ContainsFunc(d.works, func(w debtWork) bool { return w.unseen(r) }) {
+			continue
+		}
+		if r.of == "" {
+			unnamed++
+		} else {
+			trees[r.of] = true
 		}
 	}
-	f.reviewStale() // a message not delivered put the step back as it was before it, other work came since
+	if len(s.trees) == 1 && s.unnamed == 0 && unnamed > 0 {
+		return true
+	}
+	for t := range s.trees {
+		if !trees[t] {
+			return false
+		}
+	}
+	return unnamed+len(trees)-len(s.trees) >= s.unnamed
 }
 
-// ReviewDebt is the further code review the cycle owes: stale while it does, with the findings of the review whose
-// fixes it is for (cut: not all of them counted).
+// reviewWork takes work of the cycle that ran from seq start until now; its id, 0 when no review can owe for it.
+func (f *Fold) reviewWork(start int) int {
+	d := &f.debt
+	if d.paid || len(d.reviews) == 0 {
+		return 0
+	}
+	d.ids++
+	d.works = append(d.works, debtWork{d.ids, start, f.seq})
+	f.reviewSettle()
+	return d.ids
+}
+
+// reviewShell takes the end of a shell call's command begun at seq start as work, when it changed the branch's own.
+// One that failed did so too when more came after the commit: git commit && git push, the push refused.
+func (f *Fold) reviewShell(cmd, cwd string, start int, st event.ToolStatus) {
+	if st == event.ToolStatusDenied || !changesWork(cmd) || st != event.ToolStatusOk && !changesThenMore(cmd) ||
+		f.mergedAlready(cmd, cwd) {
+		return
+	}
+	f.reviewWork(start)
+}
+
+// mergedAlready: what the command commits comes after the merge of its repository, in every one it commits in. From the
+// log alone, unlike allMerged: no git read is in it, and a replay would take one merged repository for all.
+func (f *Fold) mergedAlready(cmd, cwd string) bool {
+	if !f.anyMerged() || !f.multi() {
+		return f.anyMerged()
+	}
+	return !slices.ContainsFunc(targetsOf(cwd, cmd, changesWork, false), func(t Target) bool {
+		repo, ok := f.repoOfTarget(t)
+		if !ok {
+			return true
+		}
+		if o := f.otherOf(repo); o != nil {
+			return o.merge.state != event.CourseStateDone
+		}
+		return repo != f.mainRepo() || f.steps[event.CourseStepIdMerge].state != event.CourseStateDone
+	})
+}
+
+// quotedText is a quoted word's text, redirection a > or < that holds an &: both hold separators to
+// adapterkit.Segments that end no command.
+var (
+	quotedText  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|'[^']*'`)
+	redirection = regexp.MustCompile(`\d*[<>]&[\d-]*|&>>?`)
+)
+
+// changesThenMore: a segment that changes the branch's work has another one after it.
+func changesThenMore(cmd string) bool {
+	if bare := redirection.ReplaceAllString(quotedText.ReplaceAllString(cmd, "Q"), " "); changesWork(bare) {
+		cmd = bare
+	}
+	segs := slices.DeleteFunc(adapterkit.Segments(cmd), func(s string) bool { return strings.TrimSpace(s) == "" })
+	i := slices.IndexFunc(segs, changesWork)
+	return i >= 0 && i < len(segs)-1
+}
+
+// reviewLacks: a merge by command lacks the code review: none stands, or the command commits first what a heavy one's
+// further review has yet to see.
+func (f *Fold) reviewLacks(command, cwd string) bool {
+	return f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone ||
+		f.debt.heavy && !f.debt.paid && changesWork(command) && !f.mergedAlready(command, cwd)
+}
+
+// reviewSettle stamps the step by the debt: stale with the heavy review's findings while the further one is owed, else
+// as it was. A round still running stamps it at its end.
+func (f *Fold) reviewSettle() {
+	d := &f.debt
+	open := len(f.review.open) > 0
+	d.weigh(!open)
+	s := f.steps[event.CourseStepIdCodeReview]
+	if open {
+		s = &f.review.was
+	}
+	stale := s.state == event.CourseStateStale
+	switch {
+	case d.owed():
+		if !stale && open {
+			return
+		}
+		if !stale {
+			d.was, d.next = *s, nil
+		}
+		s.state, s.count, s.cut = event.CourseStateStale, d.count, d.cut
+	case stale && d.next != nil:
+		rounds := s.rounds
+		*s = *d.next
+		s.rounds, d.next, f.gitMoved = rounds, nil, true // its commit is HEAD from git (SawGit)
+		if d.paid && f.fixed {
+			f.fixed = false
+			f.back(event.CourseStepIdFixes, event.CourseStepIdCodeReview)
+		}
+	case stale:
+		s.state, s.count, s.cut = d.was.state, d.was.count, d.was.cut
+	}
+}
+
+// reviewHolds takes a unit's start back that never came about. One that took back the review before it gives that
+// review's debt back too, where its stamp is back (a message not delivered).
+func (f *Fold) reviewHolds(b begun) {
+	d := &f.debt
+	if b.debt != nil && f.steps[event.CourseStepIdCodeReview].state != event.CourseStatePending {
+		old := *b.debt
+		old.reviews, old.works, old.ids = slices.Concat(old.reviews, d.reviews), slices.Concat(old.works, d.works), d.ids
+		*d = old
+	}
+	if b.work != 0 {
+		d.works = slices.DeleteFunc(d.works, func(w debtWork) bool { return w.id == b.work })
+	}
+	f.reviewSettle()
+}
+
+// ReviewDebt is the further code review the cycle owes, with the findings of the review whose fixes it is for (cut:
+// not all of them counted). stale: it owes one, or will with the next commit, which a command may make before it
+// merges.
 func (f *Fold) ReviewDebt() (count int, cut, stale bool) {
-	if !f.debt.owed() {
+	d := &f.debt
+	if d.paid || !d.arose && (!d.heavy || f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone) {
 		return 0, false, false
 	}
-	return f.debt.count, f.debt.cut, true
+	return d.count, d.cut, true
 }
 
 // openReview is a code-review skill call not finished: in is the code-reviewer Agent call it runs in ("": the main
@@ -393,11 +596,13 @@ type openReview struct {
 	turn         int
 }
 
-// reviewTarget is what a code-review skill call reviews, from its args "<level> <worktree> <range> ...": the worktree;
-// "" when they name none.
+// reviewTarget is what a code-review skill call reviews, from its args "[<level>] <worktree> <range> ...": the
+// worktree, the first absolute path; "" when they name none.
 func reviewTarget(args string) string {
-	if w := strings.Fields(args); len(w) > 1 {
-		return w[1]
+	for _, w := range strings.Fields(args) {
+		if w = strings.Trim(w, "\"'`,"); path.IsAbs(w) {
+			return path.Clean(w)
+		}
 	}
 	return ""
 }
@@ -422,9 +627,7 @@ func (f *Fold) reviewEnded(at time.Time, p *event.ToolFinished) {
 	}
 	f.passEnded(p.ToolID, at, n, p.OutputTruncated, list)
 	r := &f.review
-	if i := slices.IndexFunc(r.open, same); i >= 0 {
-		f.debt.reviewed(r.open[i].of, treeReview{n, p.OutputTruncated})
-	}
+	f.debt.ends(p.ToolID, f.seq, debtReview{ok: true, read: full || p.OutputTruncated, count: n, cut: p.OutputTruncated})
 	r.open = slices.DeleteFunc(r.open, same)
 	r.count, r.cut = r.count+n, r.cut || p.OutputTruncated
 	f.reviewRoundEnded(at)
@@ -438,6 +641,7 @@ func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
 			return false
 		}
 		f.passGone(r.tool)
+		f.debt.ends(r.tool, f.seq, debtReview{})
 		f.review.lost = append(f.review.lost, r.of)
 		return true
 	})
@@ -447,7 +651,7 @@ func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
 }
 
 // reviewRoundEnded ends the step once no review of the round is open. A round that lost a review leaves the
-// earlier review's stamp as it was; its round still counts. So does one that did not see all the work on a stale stamp.
+// earlier review's stamp as it was; its round still counts. So does one that leaves the debt open.
 func (f *Fold) reviewRoundEnded(at time.Time) {
 	r := f.review
 	if len(r.open) > 0 {
@@ -455,20 +659,19 @@ func (f *Fold) reviewRoundEnded(at time.Time) {
 	}
 	f.review = reviewRound{}
 	s := f.steps[event.CourseStepIdCodeReview]
-	if len(r.lost) == 0 && r.second && r.works == f.debt.works {
-		f.debt.paid = true
-	}
-	if len(r.lost) > 0 || f.debt.owed() && r.was.state == event.CourseStateStale {
+	defer f.reviewSettle()
+	if len(r.lost) > 0 {
 		rounds := s.rounds
 		*s = r.was
 		s.rounds = rounds
 		if s.state == event.CourseStateRunning {
 			s.state = event.CourseStatePending
 		}
-		f.reviewStale() // work came while it ran
 		return
 	}
-	if r.back {
+	f.debt.weigh(true)
+	owed := f.debt.owed()
+	if r.back && !owed {
 		// Once per round of fixes, however often the review runs.
 		f.fixed = false
 		f.back(event.CourseStepIdFixes, event.CourseStepIdCodeReview)
@@ -476,7 +679,11 @@ func (f *Fold) reviewRoundEnded(at time.Time) {
 	f.finish(event.CourseStepIdCodeReview, at)
 	s.count, s.cut = r.count, r.cut
 	s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
-	f.reviewStale()                 // work came while it ran, after a heavy review beside it had ended
+	if owed && r.was.state == event.CourseStateStale {
+		next := *s
+		*s = r.was
+		s.rounds, f.debt.next = next.rounds, &next
+	}
 }
 
 // reviewPass is a code review pass and the skill call it is.
