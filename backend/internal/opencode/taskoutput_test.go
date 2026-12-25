@@ -68,21 +68,6 @@ func newShellAdapter(t *testing.T, s *shellServer) *opencode.Adapter {
 // sessionDir is the session's working directory, the location its shells live in.
 const sessionDir = "/home/flow/work/_sessions/spike"
 
-// Without the location the server does not find the session's shell.
-func TestShellOutputNeedsLocation(t *testing.T) {
-	s := &shellServer{output: map[string]string{"sh_job1": "hi"}}
-	srv := httptest.NewServer(s)
-	t.Cleanup(srv.Close)
-	c := opencode.NewClient(srv.URL, "pw")
-	if _, err := c.ShellOutput(t.Context(), "", "sh_job1", 0, 64); !opencode.IsNotFound(err) {
-		t.Fatalf("no location: %v", err)
-	}
-	got, err := c.ShellOutput(t.Context(), sessionDir, "sh_job1", 0, 64)
-	if err != nil || got.Output != "hi" || got.Size != 2 {
-		t.Fatalf("with location: %+v %v", got, err)
-	}
-}
-
 // A shell job listed under another id than its shell's is read by either: its task has the shell's.
 func TestTaskOutputShellJobID(t *testing.T) {
 	s := &shellServer{

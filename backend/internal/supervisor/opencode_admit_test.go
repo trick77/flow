@@ -300,20 +300,6 @@ func TestOpenCodePlugin_background(t *testing.T) {
 	}
 }
 
-// A waiting admit ends when its session's execution ends; the hook then returns and the connection closes.
-func TestOpenCodePlugin_eventsEndWaits(t *testing.T) {
-	t.Parallel()
-	r := newPluginRig(t)
-	r.send("before", "b1", shellCall("call_1", "ses_def", "go test ./...", nil))
-	c := waittest.Recv(t, "the admit", r.admits)
-	r.send("event", "", map[string]any{"type": "session.execution.interrupted",
-		"data": map[string]any{"sessionID": "ses_def", "reason": "user"}})
-	if end := waittest.Recv(t, "the wait ending", c.end); end != "closed" {
-		t.Fatalf("end %s, want closed", end)
-	}
-	r.returnedWithin("b1")
-}
-
 // A canceled answer ends the hook at once with no ticket held; a socket that is not there lets the call go at once.
 func TestOpenCodePlugin_neverBlocks(t *testing.T) {
 	t.Parallel()

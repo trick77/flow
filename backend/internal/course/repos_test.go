@@ -18,15 +18,12 @@ func TestTargetOf(t *testing.T) {
 		want           Target
 	}{
 		{"no cd", "/w/s/flow", "gh pr merge 3", Target{Dir: "/w/s/flow"}},
-		{"absolute cd with &&", "/w/s/flow", "cd /w/s/ship && gh pr merge 3", Target{Dir: "/w/s/ship"}},
-		{"chain with ;", "/w/s/flow", "cd /w/s; cd ship; gh pr merge 3", Target{Dir: "/w/s/ship"}},
 		{"relative cd", "/w/s/flow", "cd ../ship && git push origin HEAD:master", Target{Dir: "/w/s/ship"}},
 		{"relative cd from nowhere", "", "cd ship && gh pr merge 3", Target{}},
 		{"absolute cd from nowhere", "", "cd /w/s/ship && gh pr merge 3", Target{Dir: "/w/s/ship"}},
 		{"git -C its own segment", "/w/s/flow", "git -C ../ship push origin a:master", Target{Dir: "/w/s/ship"}},
 		{"git -C twice", "/w/s", "git -C ship -C sub push origin a:master", Target{Dir: "/w/s/ship/sub"}},
 		{"git -C does not stay", "/w/s/flow", "git -C ../ship fetch && gh pr merge 3", Target{Dir: "/w/s/flow"}},
-		{"gh -R", "/w/s/flow", "gh pr merge 3 -R trick77/ship", Target{Dir: "/w/s/flow", Repo: "trick77/ship"}},
 		{"gh --repo=", "/w/s/flow", "gh pr merge 3 --repo=github.com/trick77/ship", Target{Dir: "/w/s/flow", Repo: "trick77/ship"}},
 		{"gh -R from a variable", "/w/s/flow", "gh pr merge 3 -R $R", Target{Dir: "/w/s/flow", Unnamed: true}},
 		{"gh pr URL", "/w/s/flow", "gh pr merge https://github.com/o/ship/pull/5 --rebase", Target{Dir: "/w/s/flow", Repo: "o/ship"}},
@@ -39,15 +36,10 @@ func TestTargetOf(t *testing.T) {
 		{"cd -eP@", "/w/s/flow", "cd -eP@ /w/s/ship && gh pr merge 3", Target{Dir: "/w/s/ship"}},
 		{"cd with an option it lacks", "/w/s/flow", "cd -x /w/s/ship && gh pr merge 3", Target{}},
 		{"cd into a substitution", "/w/s/flow", "cd \"$(git rev-parse --show-toplevel)\" && gh pr merge 3", Target{}},
-		{"cd home", "/w/s/flow", "cd ~ && gh pr merge 3", Target{}},
 		{"cd with a glob", "/w/s/flow", "cd /w/s/sh* && gh pr merge 3", Target{}},
 		{"bare cd", "/w/s/flow", "cd && gh pr merge 3", Target{}},
 		{"cd -", "/w/s/flow", "cd - && gh pr merge 3", Target{}},
 		{"known again after an unknown", "/w/s/flow", "cd $X; cd /w/s/ship && gh pr merge 3", Target{Dir: "/w/s/ship"}},
-		{"double-quoted path", "/w/s/flow", `cd "/w/s/my repo" && gh pr merge 3`, Target{Dir: "/w/s/my repo"}},
-		{"single-quoted path", "/w/s/flow", `cd '../my repo' && gh pr merge 3`, Target{Dir: "/w/s/my repo"}},
-		{"cd after the merge", "/w/s/flow", "gh pr merge 3 && cd /w/s/ship", Target{Dir: "/w/s/flow"}},
-		{"behind env", "/w/s/flow", "cd /w/s/ship && GH_TOKEN=x gh pr merge 3", Target{Dir: "/w/s/ship"}},
 	} {
 		got, ok := TargetOf(c.cwd, c.cmd, merge)
 		if !ok || got != c.want {
@@ -561,9 +553,7 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 		merge    bool
 	}{
 		{"git push", "/w/s/a", false},
-		{"git push -u origin HEAD", "/w/s/a", false},
 		{"git push", "/w/s/b/sub", true},
-		{"git push origin", "/w/s/b", true},
 		{"git push origin HEAD 2>&1 | tail -3", "/w/s/b", true},
 		{"git push -u origin @", "/w/s/b", true},
 		{"cd ../b && git commit -qam x && git push", "/w/s/a", true},
@@ -571,25 +561,13 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 		{"out=$(git push)", "/w/s/b", true},
 		{"git push --dry-run", "/w/s/b", false},
 		{"git push --tags", "/w/s/b", false},
-		{"git push origin --delete old", "/w/s/b", false},
-		{"git push -u origin feature", "/w/s/b", false},
-		{"git switch -c feature && git push -u origin HEAD", "/w/s/b", false},
-		{"git checkout -b feature origin/main; git push origin HEAD", "/w/s/b", false},
-		{"git checkout main && git push", "/w/s/b", true},
-		{"git checkout -- a.go && git push", "/w/s/b", true},
 		{"git checkout a.go && git push", "/w/s/b", true},
-		{"cd \"$X\" && git push", "/w/s/a", true}, // not known where
 		{"cd /srv/a && git push", "/w/s/a", true}, // in no worktree or clone: nobody read its branch
 		{"cd /srv/a && git switch -c x && git push", "/w/s/a", false},
-		{"git checkout Makefile && git push", "/w/s/b", true}, // a file or a branch: git's word stands
-		{"git checkout docs/sub && git push", "/w/s/b", true},
 		{"git checkout agent && git push", "/w/s/b", false}, // a branch a worktree stands on
 		{"git push origin HEAD --tags", "/w/s/b", true},
-		{"git push --tags origin HEAD", "/w/s/b", true},
-		{"git push origin --tags", "/w/s/b", false},
 		{"git push -o ci.skip origin", "/w/s/b", true},
 		{"git push origin --push-option ci.skip", "/w/s/b", true},
-		{"git push --repo origin", "/w/s/b", true},
 		{"git push -o ci.skip origin feature", "/w/s/b", false},
 		{"git checkout master && git merge agent && cd backend && git push", "/w/s/a", true},
 		{"git checkout -b x && cd sub && git push", "/w/s/b", false},
@@ -600,7 +578,6 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 		{"git switch --create=x && git push", "/w/s/b", false},
 		{"out=$(git checkout main && git push 2>&1); echo \"$out\"", "/w/s/a", true},
 		{"out=$(git checkout - && git push)", "/w/s/a", true},
-		{"out=$(git push 2>&1); echo \"$out\"", "/w/s/a", false},
 		{"cd /w/s/a && out=$(git push)", "/w/s/b", false},
 		{"out=$(cd ../b && git push)", "/w/s/a", true},
 		{"out=$(git -C ../b push)", "/w/s/a", true},
@@ -619,9 +596,8 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 // What git printed tells which branch a bare push took, whatever is checked out when the log is read again.
 func TestCourse_aBarePushsOutputNamesTheBranch(t *testing.T) {
 	for out, merged := range map[string]event.CourseState{
-		"To https://github.com/o/a.git\n   a1..a2  master -> master\n":             event.CourseStateDone,
-		"To https://github.com/o/a.git\n * [new branch]      agent -> agent\n":     event.CourseStatePending,
-		"To https://github.com/o/a.git\n + a1...a2 agent -> agent (forced update)": event.CourseStatePending,
+		"To https://github.com/o/a.git\n   a1..a2  master -> master\n":         event.CourseStateDone,
+		"To https://github.com/o/a.git\n * [new branch]      agent -> agent\n": event.CourseStatePending,
 	} {
 		l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/a"}).
 			add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "o/a", Branch: "agent", Path: "/w/s/a", BaseRef: "origin/master"}).

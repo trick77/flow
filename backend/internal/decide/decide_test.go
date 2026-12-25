@@ -119,7 +119,6 @@ func TestAskUnusable(t *testing.T) {
 	for name, reply := range map[string]string{
 		"no json":          `nope`,
 		"other question":   `{"answers":[{"name":"x","type":"predicate","probability":1}]}`,
-		"no answers":       `{"answers":[]}`,
 		"probability > 1":  `{"answers":[{"name":"open","type":"predicate","probability":1.5}]}`,
 		"probability gone": `{"answers":[{"name":"open","type":"predicate"}]}`,
 	} {

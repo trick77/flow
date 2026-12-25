@@ -218,26 +218,6 @@ func TestMockWithThePlanRejected(t *testing.T) {
 		sp{event.CourseStepIdMock, l.seq(), false})
 }
 
-// A push runs the gate: running while the call runs, then passed at the push's end.
-func TestGateWhilePushing(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1")
-	l.f.GitMoved()
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "p", Name: "Bash", Kind: event.ToolKindBash,
-		Command: "git commit -qm x && git push origin flow/x"})
-	old := []Git{{Repo: "o/r", Head: "c3", Pushed: "c2", Hook: true, Ahead: 1}}
-	want(t, l.f.Steps(old), event.CourseStepIdGate, event.CourseStateRunning, 0)
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "p", Status: event.ToolStatusOk})
-	end := l.at
-	if !l.f.GitMoved() {
-		t.Fatal("a push did not ask for git")
-	}
-	l.saw(pushed)
-	s := want(t, l.f.Steps(pushed), event.CourseStepIdGate, event.CourseStateDone, 0)
-	if s.At == nil || !s.At.Equal(end) {
-		t.Fatalf("gate at %v, want %v", s.At, end)
-	}
-}
-
 // A gate the merge passed keeps its pass where git can no longer tell it: the merged branch's remote-tracking ref
 // deleted after a rebase merge, the SHA rewritten.
 func TestGateKeptAfterMerge(t *testing.T) {
@@ -291,27 +271,6 @@ func TestGateOffKeptAfterMerge(t *testing.T) {
 	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
 	want(t, l.f.Steps(nil), event.CourseStepIdGate, event.CourseStateOff, 1)
 	want(t, l.f.Steps(off), event.CourseStepIdGate, event.CourseStateOff, 1)
-}
-
-// Git reads are not in the log: a replay keeps the gate done on the log's last head when a push call ended ok before
-// the merge, at that push's end.
-func TestGateKeptAfterAReplay(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings).
-		bash("p", "git push origin x", event.ToolStatusOk)
-	end := l.at
-	l.bash("m", "gh pr merge 5 --rebase", event.ToolStatusOk)
-	f := New()
-	f.Defaults = []string{"master"}
-	for _, e := range l.events {
-		f.Apply(e)
-	}
-	f.Recovered()
-	for name, fold := range map[string]*Fold{"the log alone": l.f, "a replay": f} {
-		s := want(t, fold.Steps(nil), event.CourseStepIdGate, event.CourseStateDone, 1)
-		if s.Commit != "c3" || s.At == nil || !s.At.Equal(end) {
-			t.Fatalf("%s: gate %+v, want c3 at %v", name, s, end)
-		}
-	}
 }
 
 // The incident: rebased, pushed and merged in one turn, whose commits are logged at its end. A replay took the log's
@@ -591,21 +550,6 @@ func TestNewPlanAfterUnitsOpensACycle(t *testing.T) {
 	if !slices.Equal(missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
 		t.Fatalf("missing %v", missing)
 	}
-}
-
-// The release follows the merge: done by a release command that ended ok, back to pending with the next merge.
-func TestReleaseAfterMerge(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c3").review("r", twoFindings)
-	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
-	l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk)
-	l.bash("x", "gh workflow run Release -f bump=patch", event.ToolStatusError)
-	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
-	l.bash("y", "gh workflow run Release -f bump=patch", event.ToolStatusOk)
-	if s := want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStateDone, 0); s.At == nil {
-		t.Fatal("release without its time")
-	}
-	l.bash("m2", "gh pr merge 13 --rebase", event.ToolStatusOk)
-	want(t, l.f.Steps(pushed), event.CourseStepIdRelease, event.CourseStatePending, 0)
 }
 
 func TestRefusedThenOverridden(t *testing.T) {

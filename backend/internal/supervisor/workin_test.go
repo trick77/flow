@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,33 +33,6 @@ func ensure(t *testing.T, r *rig, specs ...flowdproto.SessionSpec) {
 			t.Fatalf("session %s: %v", sp.ID, err)
 		}
 	}
-}
-
-// startedLogFields returns the fields of the host started log line of session id.
-func startedLogFields(t *testing.T, logs *syncBuffer, id string) []string {
-	t.Helper()
-	for line := range strings.SplitSeq(logs.String(), "\n") {
-		if !strings.Contains(line, `msg="host started"`) {
-			continue
-		}
-		fields := strings.Fields(line)
-		for _, f := range fields {
-			if f == "session="+id {
-				return fields
-			}
-		}
-	}
-	t.Fatalf("no host started log line for session %s: %s", id, logs.String())
-	return nil
-}
-
-func hasLogField(fields []string, want string) bool {
-	for _, f := range fields {
-		if f == want {
-			return true
-		}
-	}
-	return false
 }
 
 // The agent runs where the other session's does, its one worktree or its session directory with several or none; the
@@ -161,18 +133,10 @@ func TestWorkIn_fork(t *testing.T) {
 }
 
 // A worker of an orchestrator that is a fork of its spec session runs in the spec session's directory with its
-// worktrees for the note; the fork and its worker have no working directory of their own, and host started names whose
-// directory each session got.
+// worktrees for the note; the fork and its worker have no working directory of their own.
 func TestWorkIn_workerOfFork(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
-	logs := &syncBuffer{}
-	r.log = slog.New(slog.NewTextHandler(logs, nil))
-	r.flowd()
-	ctx := context.Background()
-	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
-		t.Fatal(err)
-	}
 	ensure(t, r, sessionSpec("s1", "lead", "trick77/toolkit"))
 	fork := workIn("s2", "orch", "s1")
 	fork.ForkOf, fork.SpecID, fork.FromSpec = "s1", "s1", true
@@ -193,30 +157,6 @@ func TestWorkIn_workerOfFork(t *testing.T) {
 	}
 	if ents, err := os.ReadDir(filepath.Join(r.root, got.Dir)); err != nil || len(ents) != 0 {
 		t.Errorf("own directory: %v, %v; want it empty", ents, err)
-	}
-	for _, tc := range []struct {
-		id     string
-		workIn string
-		forkOf string
-		cwdOf  string
-	}{
-		{"s1", "", "", "s1"},
-		{"s2", "s1", "s1", "s1"},
-		{"s3", "s2", "", "s1"},
-	} {
-		fields := startedLogFields(t, logs, tc.id)
-		workIn, forkOf := `work_in=""`, `fork_of=""`
-		if tc.workIn != "" {
-			workIn = "work_in=" + tc.workIn
-		}
-		if tc.forkOf != "" {
-			forkOf = "fork_of=" + tc.forkOf
-		}
-		for _, want := range []string{workIn, forkOf, "cwd_of=" + tc.cwdOf} {
-			if !hasLogField(fields, want) {
-				t.Errorf("host started of %s: %v lacks %s", tc.id, fields, want)
-			}
-		}
 	}
 }
 

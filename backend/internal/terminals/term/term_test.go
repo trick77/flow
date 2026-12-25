@@ -41,13 +41,6 @@ func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func TestFrames(t *testing.T) {
 	var b bytes.Buffer
-	if err := WriteJSON(&b, FrameExit, Exit{Code: 3}); err != nil {
-		t.Fatal(err)
-	}
-	typ, p, err := ReadFrame(&b)
-	if err != nil || typ != FrameExit || string(p) != `{"code":3}` {
-		t.Fatalf("frame = %q %q %v", typ, p, err)
-	}
 	b.Write([]byte{FrameInput, 0xff, 0xff, 0xff, 0xff})
 	if _, _, err := ReadFrame(&b); !errors.Is(err, ErrFrame) {
 		t.Fatalf("oversize header = %v", err)

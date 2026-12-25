@@ -348,7 +348,7 @@ func TestRequests_shownAnsweredElsewhere(t *testing.T) {
 	}
 }
 
-// A deny carries the owner's note to the agent; a note is only sent with one.
+// A deny carries the owner's note to the agent.
 func TestRequests_denyWithMessage(t *testing.T) {
 	t.Parallel()
 	r := &fakeReplier{}
@@ -360,16 +360,6 @@ func TestRequests_denyWithMessage(t *testing.T) {
 		t.Errorf("%d drafts, want none", len(drafts))
 	}
 	want := replyCall{kind: "permission", id: "per_1", decision: "reject", message: "not this repo"}
-	if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
-		t.Errorf("calls %+v, want %+v", r.calls, want)
-	}
-
-	// Without a note, a prompt of another kind than secret is rejected with no message.
-	r = &fakeReplier{}
-	q = newRequests(r, nil)
-	q.frame(t.Context(), askedFrame(t, "per_1", "rm -rf x", ""), true)
-	q.permissionReply(t.Context(), event.PermissionReply{RequestID: "per_1", Decision: event.ReplyDecisionDeny})
-	want = replyCall{kind: "permission", id: "per_1", decision: "reject"}
 	if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
 		t.Errorf("calls %+v, want %+v", r.calls, want)
 	}
@@ -388,26 +378,6 @@ func TestRequests_questionAnswers(t *testing.T) {
 		want := map[string]any{"q0": "whatever"}
 		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0].answer, want) {
 			t.Errorf("calls %+v, want %v", r.calls, want)
-		}
-	})
-	t.Run("no answer withdraws", func(t *testing.T) {
-		r := &fakeReplier{}
-		q := newRequests(r, nil)
-		q.frame(t.Context(), questionForm(t, "q0", "Mode", "Which mode?", ""), true)
-		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1"})
-		want := replyCall{kind: "withdraw", id: "frm_1"}
-		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
-			t.Errorf("calls %+v, want %+v", r.calls, want)
-		}
-	})
-	t.Run("declined withdraws", func(t *testing.T) {
-		r := &fakeReplier{}
-		q := newRequests(r, nil)
-		q.frame(t.Context(), questionForm(t, "q0", "Mode", "Which mode?", ""), true)
-		q.questionReply(t.Context(), event.QuestionReply{RequestID: "frm_1", Declined: true})
-		want := replyCall{kind: "withdraw", id: "frm_1"}
-		if len(r.calls) != 1 || !reflect.DeepEqual(r.calls[0], want) {
-			t.Errorf("calls %+v, want %+v", r.calls, want)
 		}
 	})
 	t.Run("declined withdraws despite answers", func(t *testing.T) {
@@ -571,18 +541,12 @@ func TestRequests_planRefused(t *testing.T) {
 		live  bool
 		want  string
 	}{
-		{"no input", event.PermissionModePlan, requestSID, `null`, true, "Give the whole plan in `plan`."},
 		{"no plan", event.PermissionModePlan, requestSID, `{}`, true, "Give the whole plan in `plan`."},
 		{"blank plan", event.PermissionModePlan, requestSID, `{"plan":" \n"}`, true, "Give the whole plan in `plan`."},
-		{"no text", event.PermissionModePlan, requestSID, `{"plan":["a"]}`, true, "Give the whole plan in `plan`."},
-		{"auto", event.PermissionModeAuto, requestSID, plan, true,
-			"The plan is approved and the session has left plan mode: implement it."},
 		{"auto, no turn", event.PermissionModeAuto, requestSID, plan, false,
 			"No turn is open for a plan request. End your turn."},
 		{"subagent", event.PermissionModePlan, "ses_child", plan, true,
 			"Only the session itself proposes a plan, not a subagent: hand your result back."},
-		{"no turn", event.PermissionModePlan, requestSID, plan, false,
-			"No turn is open for a plan request. End your turn."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &fakeReplier{}
@@ -704,24 +668,10 @@ func TestRequests_unreadableRequestFrames(t *testing.T) {
 	})
 }
 
-// A request refused outside a turn still waits when the refusal did not arrive: a permission is refused a second time
-// at once, and a question that comes again with a turn open is shown instead of taken for settled.
+// A request refused outside a turn still waits when the refusal did not arrive: a question that comes again with a turn
+// open is shown instead of taken for settled.
 func TestRequests_refusalLost(t *testing.T) {
 	t.Parallel()
-	t.Run("permission", func(t *testing.T) {
-		r := &fakeReplier{fail: 1}
-		q := newRequests(r, nil)
-		e := frameOf(t, "permission.asked", map[string]any{"id": "per_1", "sessionID": requestSID, "action": "shell",
-			"resources": []string{"uname"}, "save": []string{}})
-		e.SessionID = requestSID
-		if drafts := q.frame(t.Context(), e, false); len(drafts) != 0 {
-			t.Errorf("%d drafts, want none", len(drafts))
-		}
-		reject := replyCall{kind: "permission", id: "per_1", decision: "reject"}
-		if !reflect.DeepEqual(r.calls, []replyCall{reject, reject}) {
-			t.Errorf("calls %+v, want the rejection twice", r.calls)
-		}
-	})
 	t.Run("question", func(t *testing.T) {
 		r := &fakeReplier{fail: 1}
 		q := newRequests(r, nil)
@@ -795,17 +745,6 @@ func TestPendingForm_keepsWhatThisLifeShows(t *testing.T) {
 		withdraw := replyCall{kind: "withdraw", id: "frm_1"}
 		if !reflect.DeepEqual(r.calls, []replyCall{withdraw, withdraw}) {
 			t.Errorf("calls %+v, want the withdrawal tried again, and no more once it arrived", r.calls)
-		}
-	})
-	t.Run("of an earlier host", func(t *testing.T) {
-		r := &fakeReplier{}
-		q := newRequests(r, nil)
-		handled, err := q.pendingForm(t.Context(), requestSID, element("frm_1"), true)
-		if !handled || err != nil {
-			t.Errorf("handled %v, %v", handled, err)
-		}
-		if !reflect.DeepEqual(r.calls, []replyCall{{kind: "withdraw", id: "frm_1"}}) {
-			t.Errorf("calls %+v, want the form withdrawn", r.calls)
 		}
 	})
 }

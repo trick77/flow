@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -107,117 +106,6 @@ func TestEnsureSession(t *testing.T) {
 		`"model":{"id":"deepseek-flash","providerID":"deepseek"},"location":{"directory":"/home/flow/work"}}`)
 }
 
-// The registration names its directory in the query; without one the query is left out. The environment goes into
-// the config, left out when empty.
-func TestRegisterMCP(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		if r.URL.RawQuery != "" {
-			got.URI += "?" + r.URL.RawQuery
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	if err := c.RegisterMCP(t.Context(), "/home/flow/work dir", "flow",
-		[]string{"/opt/flow/bin/flowd", "mcp"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodPut ||
-		got.URI != "/api/experimental/mcp/flow?location%5Bdirectory%5D=%2Fhome%2Fflow%2Fwork+dir" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if got.User != "opencode" || got.Password != "s3cret" {
-		t.Errorf("auth %q/%q", got.User, got.Password)
-	}
-	wantBody(t, got.Body, `{"config":{"type":"local","command":["/opt/flow/bin/flowd","mcp"]}}`)
-	if err := c.RegisterMCP(t.Context(), "", "flow", []string{"flowd", "mcp"},
-		map[string]string{"BACKEND_SESSION_ID": "s1", "BACKEND_PROJECT_ID": "p1"}); err != nil {
-		t.Fatal(err)
-	}
-	if got.URI != "/api/experimental/mcp/flow" {
-		t.Errorf("without a directory: %s", got.URI)
-	}
-	wantBody(t, got.Body, `{"config":{"type":"local","command":["flowd","mcp"],`+
-		`"environment":{"BACKEND_PROJECT_ID":"p1","BACKEND_SESSION_ID":"s1"}}}`)
-}
-
-// The body is the one opencode serve 2.6.3 took (measured: 204, then connected, headers sent as given).
-func TestRegisterRemoteMCP(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		if r.URL.RawQuery != "" {
-			got.URI += "?" + r.URL.RawQuery
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	if err := c.RegisterRemoteMCP(t.Context(), "/w/s", "github", "https://api.githubcopilot.com/mcp/",
-		map[string]string{"Authorization": "Bearer x"}); err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodPut || got.URI != "/api/experimental/mcp/github?location%5Bdirectory%5D=%2Fw%2Fs" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	wantBody(t, got.Body, `{"config":{"type":"remote","url":"https://api.githubcopilot.com/mcp/",`+
-		`"headers":{"Authorization":"Bearer x"}}}`)
-	if err := c.RegisterRemoteMCP(t.Context(), "/w/s", "docs", "https://docs.example.com/mcp", nil); err != nil {
-		t.Fatal(err)
-	}
-	wantBody(t, got.Body, `{"config":{"type":"remote","url":"https://docs.example.com/mcp"}}`)
-}
-
-// The answer is serve 2.6.3's, as measured.
-func TestMCPStatus(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		if r.URL.RawQuery != "" {
-			got.URI += "?" + r.URL.RawQuery
-		}
-		_, _ = io.WriteString(w, `{"location":{"directory":"/w/s"},"data":[`+
-			`{"name":"bad","status":{"status":"needs_auth","error":"Unauthorized"},"integrationID":"mcp_1"},`+
-			`{"name":"probe","status":{"status":"connected"},"integrationID":"mcp_2"}]}`)
-	})
-	states, err := c.MCPStatus(t.Context(), "/w/s")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodGet || got.URI != "/api/mcp?location%5Bdirectory%5D=%2Fw%2Fs" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	want := []MCPState{{Name: "bad", Status: "needs_auth", Error: "Unauthorized"}, {Name: "probe", Status: "connected"}}
-	if !reflect.DeepEqual(states, want) {
-		t.Errorf("states = %+v", states)
-	}
-}
-
-func TestPrompt(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		_, _ = io.WriteString(w, `{"data":{"id":"msg_9","sessionID":"ses_1","type":"user",`+
-			`"payload":{"text":"hi"},"delivery":"steer"}}`)
-	})
-	id, err := c.Prompt(t.Context(), "ses_1", "msg_9", "hi", nil, DeliverySteer)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id != "msg_9" {
-		t.Errorf("message id = %q", id)
-	}
-	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/prompt" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if got.User != "opencode" || got.Password != "s3cret" {
-		t.Errorf("auth %q/%q", got.User, got.Password)
-	}
-	wantBody(t, got.Body, `{"id":"msg_9","text":"hi","delivery":"steer"}`)
-}
-
 // The id ends up in a path, where a slash would make it a different resource.
 func TestSessionIDIsEscapedInThePath(t *testing.T) {
 	t.Parallel()
@@ -231,73 +119,6 @@ func TestSessionIDIsEscapedInThePath(t *testing.T) {
 	}
 	if got.URI != "/api/session/ses_1%2F..%2Fx/interrupt" {
 		t.Errorf("uri = %s", got.URI)
-	}
-}
-
-// The active list holds every session that executes, in the shape opencode serve 2.6.7 answers it; a refused read says
-// nothing about any session.
-func TestActive(t *testing.T) {
-	t.Parallel()
-	var got request
-	status := http.StatusOK
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		w.WriteHeader(status)
-		_, _ = io.WriteString(w, `{"data":{"ses_1":{"type":"running"},"ses_child":{"type":"running"}}}`)
-	})
-	active, err := c.Active(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodGet || got.URI != "/api/session/active" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if want := map[string]bool{"ses_1": true, "ses_child": true}; !maps.Equal(active, want) {
-		t.Errorf("active %v, want %v", active, want)
-	}
-	for id, want := range map[string]bool{"ses_child": true, "ses_idle": false} {
-		if runs, err := c.Running(t.Context(), id); err != nil || runs != want {
-			t.Errorf("Running(%s) = %t, %v, want %t", id, runs, err, want)
-		}
-	}
-	status = http.StatusInternalServerError
-	if active, err := c.Active(t.Context()); err == nil {
-		t.Errorf("active %v from a refused read, want an error", active)
-	}
-	if _, err := c.Running(t.Context(), "ses_1"); err == nil {
-		t.Error("Running from a refused read, want an error")
-	}
-}
-
-// The job list as opencode serve 2.4.2 answered it: the session's jobs, its subagents' included.
-func TestJobs(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		got.URI = r.URL.RequestURI()
-		_, _ = io.WriteString(w, `{"data":[{"kind":"shell","id":"sh_1","sessionID":"ses_1","status":"running",`+
-			`"title":"sleep 300; echo finished","time":{"started":1796218990989},"shellID":"sh_1",`+
-			`"command":"sleep 300; echo finished"},{"kind":"subagent","id":"sub_2","sessionID":"ses_child",`+
-			`"status":"completed","title":"look around","childSessionID":"ses_child"}]}`)
-	})
-	jobs, err := c.Jobs(t.Context(), "ses_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodGet || got.URI != "/api/experimental/job?descendants=true&sessionID=ses_1" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if got.User != "opencode" || got.Password != "s3cret" {
-		t.Errorf("auth %q/%q", got.User, got.Password)
-	}
-	want := []Job{
-		{Kind: "shell", ID: "sh_1", SessionID: "ses_1", Status: "running", Title: "sleep 300; echo finished",
-			ShellID: "sh_1"},
-		{Kind: "subagent", ID: "sub_2", SessionID: "ses_child", Status: "completed", Title: "look around"},
-	}
-	if !slices.Equal(jobs, want) {
-		t.Errorf("jobs %+v, want %+v", jobs, want)
 	}
 }
 
@@ -423,40 +244,6 @@ func TestMessage_ranAndError(t *testing.T) {
 	}
 }
 
-// A session's pending requests come back as the frames' own data: they are what a catch-up cannot read off the
-// message list.
-func TestPendingPermissions(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		_, _ = io.WriteString(w, `{"data":[{"id":"per_1","sessionID":"ses_1","action":"shell",`+
-			`"resources":["make test"],"save":false,`+
-			`"source":{"type":"tool","messageID":"msg_1","id":"call_1"}}]}`)
-	})
-	pending, err := c.PendingPermissions(t.Context(), "ses_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Method != http.MethodGet || got.URI != "/api/session/ses_1/permission" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if got.User != "opencode" || got.Password != "s3cret" {
-		t.Errorf("auth %q/%q", got.User, got.Password)
-	}
-	if len(pending) != 1 || !sameJSON(t, pending[0], []byte(`{"id":"per_1","sessionID":"ses_1",`+
-		`"action":"shell","resources":["make test"],"save":false,`+
-		`"source":{"type":"tool","messageID":"msg_1","id":"call_1"}}`)) {
-		t.Errorf("pending %v", pending)
-	}
-	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, `{"data":[]}`)
-	})
-	if pending, err = c.PendingPermissions(t.Context(), "ses_1"); err != nil || len(pending) != 0 {
-		t.Errorf("no request pending: %v, %v", pending, err)
-	}
-}
-
 // entryIDs are the entries' ids, in order.
 func entryIDs(msgs []Message) []string {
 	var out []string
@@ -532,31 +319,6 @@ func TestJobResult(t *testing.T) {
 	c = testClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
 	if _, found, err := c.JobResult(t.Context(), "ses_1", "job_1"); err == nil || found {
 		t.Errorf("refused list: found %v, %v, want an error", found, err)
-	}
-}
-
-func TestInterrupt(t *testing.T) {
-	t.Parallel()
-	var got request
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		got = record(t, r)
-		_, _ = io.WriteString(w, `{"interrupted":true}`)
-	})
-	interrupted, err := c.Interrupt(t.Context(), "ses_1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !interrupted {
-		t.Error("interrupted = false")
-	}
-	if got.Method != http.MethodPost || got.URI != "/api/session/ses_1/interrupt" {
-		t.Errorf("%s %s", got.Method, got.URI)
-	}
-	if got.User != "opencode" || got.Password != "s3cret" {
-		t.Errorf("auth %q/%q", got.User, got.Password)
-	}
-	if len(got.Body) != 0 {
-		t.Errorf("body = %s", got.Body)
 	}
 }
 

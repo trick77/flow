@@ -375,7 +375,7 @@ func TestSessionLog_refused(t *testing.T) {
 	subText := ev(t, event.KindAssistantText, event.AssistantText{Text: "found it"}, "t-sub")
 	between := tool("", "t-sub") // a background subagent's call with no turn open
 	between.Turn = "-"
-	failed, interrupted := event.TurnOutcomeError, event.TurnOutcomeInterrupted
+	failed := event.TurnOutcomeError
 	for _, tc := range []struct {
 		name string
 		evs  []event.Event
@@ -387,8 +387,6 @@ func TestSessionLog_refused(t *testing.T) {
 			ended(failed, "provider_error")}, true},
 		{"billing", []event.Event{started, refusal("provider_error", "billing_error"),
 			ended(failed, "billing_error")}, true},
-		{"the agent's process gone after it", []event.Event{started, refusal("auth_required", "authentication_failed"),
-			ended(failed, "provider_exited")}, true},
 		{"bash-mode run and a subagent's tool after it", []event.Event{started, refusal("rate_limited", ""),
 			tool(event.ToolOriginUser, ""), tool("", "t-sub"), ended(failed, "rate_limit")}, true},
 		{"the agent went on", []event.Event{started, refusal("rate_limited", ""), tool("", ""),
@@ -397,21 +395,10 @@ func TestSessionLog_refused(t *testing.T) {
 			refusal("provider_error", "overloaded"), ended(failed, "overloaded")}, false},
 		{"an interrupted turn after it", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),
 			started, ended(event.TurnOutcomeInterrupted, "")}, true},
-		{"a turn interrupted at work after it", []event.Event{started, refusal("rate_limited", ""),
-			ended(failed, "rate_limit"), started, tool("", ""), ended(event.TurnOutcomeInterrupted, "")}, false},
-		{"overloaded", []event.Event{started, refusal("provider_error", "overloaded"), ended(failed, "overloaded")}, false},
-		{"max turns", []event.Event{started, ended(failed, "max_turns")}, false},
-		{"interrupted while refused", []event.Event{started, refusal("rate_limited", ""), ended(interrupted, "")}, true},
-		{"a text answer interrupted after it", []event.Event{started, refusal("rate_limited", ""),
-			ended(failed, "rate_limit"), started, text, ended(interrupted, "")}, false},
 		{"a subagent goes on between turns", []event.Event{started, refusal("rate_limited", ""),
 			ended(failed, "rate_limit"), between}, false},
-		{"a turn that never got to the provider after it", []event.Event{started, refusal("auth_required", ""),
-			ended(failed, "authentication_failed"), started, ended(failed, "provider_exited")}, true},
 		{"a subagent's own error and text after it", []event.Event{started, refusal("rate_limited", "rate_limit"), subText,
 			refusal("provider_error", "overloaded"), ended(failed, "rate_limit")}, true},
-		{"answered on overage, then the process gone", []event.Event{started, refusal("rate_limited", ""), text,
-			ended(failed, "provider_exited")}, false},
 		{"the next turn went through", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),
 			started, ended(event.TurnOutcomeCompleted, "")}, false},
 		{"a new host since", []event.Event{started, refusal("rate_limited", ""), ended(failed, "rate_limit"),

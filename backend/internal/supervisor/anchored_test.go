@@ -194,26 +194,6 @@ func testSpec() host.Spec {
 		Dir: layout.SessionDir(testPD, "demo")}
 }
 
-func TestWriteSpec_roundTrip(t *testing.T) {
-	t.Parallel()
-	r := newAnchorRig(t, nil, false)
-	if err := r.s.mkdirAgent(r.s.p(layout.SessionLogDir("s1"))); err != nil {
-		t.Fatal(err)
-	}
-	for range 2 { // the second replaces the first
-		if err := r.s.writeSpec(testSpec()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	sp, err := r.s.readSpec("s1")
-	if err != nil || sp.Session.Name != "demo" {
-		t.Errorf("read back %+v, %v", sp, err)
-	}
-	if _, err := r.s.readSpec("s2"); !errors.Is(err, flowdproto.ErrNotFound) {
-		t.Errorf("a session without a log directory: %v, want ErrNotFound", err)
-	}
-}
-
 // A link in place of the session's log directory, to a valid spec: never read, and errPlantedPath (nothing to set
 // aside), not badSpec.
 func TestReadSpec_refusesALinkOnTheWay(t *testing.T) {

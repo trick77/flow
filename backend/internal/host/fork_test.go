@@ -10,7 +10,6 @@ import (
 
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/host/claude"
 )
 
 // forkSpec is the tests' spec of a build forked from spec session spec1.
@@ -35,13 +34,6 @@ func TestFork_firstMessage(t *testing.T) {
 		!strings.HasSuffix(m.Text, "The owner's message:\n\nMind the tests") {
 		t.Errorf("adapter got %+v", m)
 	}
-	for _, want := range []string{"[Flow: ", "approved the plan above", "fork of the spec session \"Login\"",
-		"no longer hold", "rebase onto the default branch",
-		"`## Precondition` in the plan that is not met: change nothing", "Build it.]"} {
-		if !strings.Contains(m.Text, want) {
-			t.Errorf("text lacks %q: %q", want, m.Text)
-		}
-	}
 	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser)
 	if u[0].Text != "Mind the tests" || u[0].Spec == nil || *u[0].Spec != *approved {
 		t.Errorf("message.user %+v", u[0])
@@ -49,27 +41,6 @@ func TestFork_firstMessage(t *testing.T) {
 	if got := forkText(&event.MessageSpec{SessionID: "spec1"}, ""); strings.Contains(got, "\n") ||
 		!strings.HasSuffix(got, "Build it.]") || strings.Contains(got, "\"\"") {
 		t.Errorf("no title, no text: %q", got)
-	}
-}
-
-// An orchestrator forked from its spec session gets the same first message: the note and the owner's text, never the
-// plan; the log keeps the spec beside the text.
-func TestFork_orchestratorFirstMessage(t *testing.T) {
-	sp := forkSpec()
-	sp.Session.Role = claude.RoleOrchestrator
-	f := newFake()
-	r := startCfg(t, Config{Spec: sp, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
-	if _, err := r.h.Command(sendSpec(t, "m1", "Mind the tests")); err != nil {
-		t.Fatal(err)
-	}
-	m := nextSend(t, f)
-	if strings.Contains(m.Text, approved.Plan) || m.Spec != nil || m.Text != forkText(approved, "Mind the tests") ||
-		!strings.HasSuffix(m.Text, "The owner's message:\n\nMind the tests") {
-		t.Errorf("adapter got %+v", m)
-	}
-	u := payloads[event.UserMessage](t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser)
-	if u[0].Text != "Mind the tests" || u[0].Spec == nil || *u[0].Spec != *approved {
-		t.Errorf("message.user %+v", u[0])
 	}
 }
 

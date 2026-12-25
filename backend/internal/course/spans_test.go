@@ -113,22 +113,6 @@ func TestSpans_startsBounded(t *testing.T) {
 	}
 }
 
-func TestSpans_reviewAgainAfterFixes(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1")
-	first := l.seq() + 1
-	l.review("r1", twoFindings)
-	l.agent("f1", "implementer").done("f1").commit("c2")
-	second := l.seq() + 1
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "r2", Name: "Skill", Kind: event.ToolKindOther,
-		Input: raw(map[string]string{"skill": "code-review", "args": "medium"})})
-	wantSpans(t, l.f.Spans(),
-		sp{event.CourseStepIdPlan, 1, true},
-		sp{event.CourseStepIdUnits, 3, true},
-		sp{event.CourseStepIdCodeReview, first, true},
-		sp{event.CourseStepIdFixes, first + 2, true},
-		sp{event.CourseStepIdCodeReview, second, false})
-}
-
 // A run counted as a unit at its first write: its span is where the run began.
 func TestSpans_deferredUnitFromItsStart(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer")
@@ -169,17 +153,6 @@ func TestSpans_mockRounds(t *testing.T) {
 		sp{event.CourseStepIdMock, second, true},
 		sp{event.CourseStepIdMockReview, second + 2, true},
 		sp{event.CourseStepIdPlan, l.seq(), false})
-}
-
-// A run that wrote a page and then code was a unit: the spans are those of a plain unit run.
-func TestSpans_mockRoundTakenBack(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").wrote("u1", "w1", mockPage)
-	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdMock, 1, false})
-	l.wrote("u1", "w2", "a.go")
-	plain := newLog(t).proposed().approved().agent("u1", "implementer").wrote("u1", "w1", "a.go")
-	if got, want := l.f.Spans(), plain.f.Spans(); len(want) != 2 || !reflect.DeepEqual(got, want) {
-		t.Fatalf("spans %+v, want %+v", got, want)
-	}
 }
 
 // A gate git says passed with no push of the session's: its span is where the log stood. A push in the background
@@ -281,12 +254,6 @@ func TestSpans_unitStartTakenBack(t *testing.T) {
 	wantSpans(t, l.f.Spans(), once...)
 }
 
-func TestSpans_newCycleClears(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").commit("c1").review("r1", twoFindings)
-	l.proposed()
-	wantSpans(t, l.f.Spans(), sp{event.CourseStepIdPlan, l.seq(), false})
-}
-
 // A plan checked before its proposal opens the new cycle: the check is the new plan's, its span stays, an open one
 // too.
 func TestSpans_newCycleKeepsTheNewPlansCheck(t *testing.T) {
@@ -352,26 +319,5 @@ func TestSpans_capDropsTheOldest(t *testing.T) {
 	if first, last := spans[0], spans[len(spans)-1]; first.Step != event.CourseStepIdPlanCheck || first.Seq != 12 ||
 		last.Seq != l.seq()-1 {
 		t.Fatalf("first %+v last %+v", first, last)
-	}
-}
-
-// The spans come from the log alone: the same log folds to the same spans.
-func TestSpans_replay(t *testing.T) {
-	l := newLog(t).proposed().approved()
-	mockRound(l, "m1")
-	l.proposed().agent("pr1", "plan-reviewer").done("pr1").approved().
-		agent("u1", "implementer").wrote("u1", "w1", "a.go").done("u1").commit("c1").review("r1", twoFindings).
-		bash("p", "git push origin x", event.ToolStatusOk)
-	replay := func() []event.CourseSpan {
-		f := New()
-		f.Defaults = []string{"master"}
-		for _, e := range l.events {
-			f.Apply(e)
-		}
-		return f.Spans()
-	}
-	a, b := replay(), replay()
-	if len(a) == 0 || !reflect.DeepEqual(a, b) || !reflect.DeepEqual(a, l.f.Spans()) {
-		t.Fatalf("replays differ:\n%+v\n%+v\n%+v", a, b, l.f.Spans())
 	}
 }

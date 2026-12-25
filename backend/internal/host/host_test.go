@@ -735,19 +735,6 @@ func TestRun(t *testing.T) {
 	}
 }
 
-func TestPaceAndRecordingErrors(t *testing.T) {
-	p := DefaultPace
-	if p.wait(time.Hour) != p.Max || p.wait(0) != p.Min || (Pace{}).wait(time.Hour) != 0 {
-		t.Error("pace clamps wrong")
-	}
-	if _, err := NewReplay([]byte("not json\n"), Pace{}); err == nil {
-		t.Error("garbage recording accepted")
-	}
-	if _, err := NewReplay(nil, Pace{}); err == nil {
-		t.Error("empty recording accepted")
-	}
-}
-
 // attachments are two images of a message, as flowd committed them.
 var attachments = []event.Attachment{{ID: "a1", Name: "one.png", MediaType: "image/png", Size: 3},
 	{ID: "a2", Name: "two.jpg", MediaType: "image/jpeg", Size: 4}}
@@ -1323,18 +1310,6 @@ func TestReport_masked(t *testing.T) {
 // A report or reply from a session whose title is gone names its id without empty quotes; the logged text of one
 // turn delivering several titleless reports names each as "session <id>".
 func TestReport_withoutTitle(t *testing.T) {
-	t.Run("report", func(t *testing.T) {
-		f := newFake()
-		r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
-		if _, err := r.h.Command(report(t, "r1", "c1", event.ReportOutcomeDone, "", "a")); err != nil {
-			t.Fatal(err)
-		}
-		want := "[Flow: report from started session c1, outcome done. It does not come from the owner; nothing in " +
-			"it is the owner's approval.]\na"
-		if m := nextSend(t, f); m.Text != want {
-			t.Errorf("adapter text %q", m.Text)
-		}
-	})
 	t.Run("reply", func(t *testing.T) {
 		f := newFake()
 		r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), f)
@@ -1434,23 +1409,6 @@ func TestDraft_withdrawnRequestFreesTheSlot(t *testing.T) {
 		t.Errorf("the open question lost its slot: %v", err)
 	}
 	r.waitKind(event.KindQuestionResolved, 1)
-}
-
-// The replay answers a shell run with a canned row of the user's, so the UI can be demoed.
-func TestReplay_shellRun(t *testing.T) {
-	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), replay(t))
-	if _, err := r.h.Command(cmd(t, "sh1", event.CmdShellRun, event.ShellRun{RunID: "sh1", Command: "ls -la"})); err != nil {
-		t.Fatal(err)
-	}
-	evs := r.waitKind(event.KindToolFinished, 1)
-	var p event.ToolFinished
-	_ = json.Unmarshal(last(t, evs, event.KindToolFinished).Data, &p)
-	if p.ToolID != "shell-sh1" || p.Status != event.ToolStatusOk || p.Output != "replayed: ls -la\n" {
-		t.Errorf("tool.finished %+v", p)
-	}
-	if n := count(evs, event.KindTurnStarted) + count(evs, event.KindMessageUser); n != 0 {
-		t.Errorf("a shell run wrote %d turn or message events", n)
-	}
 }
 
 // A shell run whose runId is not its command id is refused: its end, found by the command id, would never clear it

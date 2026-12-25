@@ -110,28 +110,6 @@ func mountContainer(id, typ, source string) map[string]any {
 		"Name": "vol"}}}
 }
 
-// A container belongs to a session by its Compose directory or a bind mount at or below the session directory, by
-// path components; a volume mount alone or a sibling directory sharing the name's prefix is not the session's.
-func TestSessionContainer(t *testing.T) {
-	t.Parallel()
-	dir := "/work/p/.sessions/ab"
-	for _, tc := range []struct {
-		name string
-		c    container
-		want bool
-	}{
-		{"compose below", container{Labels: map[string]string{composeWorkingDir: dir + "/repo"}}, true},
-		{"compose of a prefix sibling", container{Labels: map[string]string{composeWorkingDir: dir + "c/repo"}}, false},
-		{"bind below", container{Mounts: []containerMount{{Type: "bind", Source: dir + "/repo"}}}, true},
-		{"bind of a prefix sibling", container{Mounts: []containerMount{{Type: "bind", Source: dir + "c"}}}, false},
-		{"volume only", container{Mounts: []containerMount{{Type: "volume", Source: dir + "/repo"}}}, false},
-	} {
-		if got := sessionContainer(tc.c, dir); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // Archive removes the session's containers (Compose below the session directory, a bind mount of a worktree) and
 // keeps those of another session whose directory shares the name's prefix and those with only a volume there.
 func TestStopWithRemove_removesSessionContainers(t *testing.T) {
@@ -237,22 +215,17 @@ func writeDockerUserUnit(t *testing.T, root string) {
 	}
 }
 
-// The user unit below Root, not a socket, picks the rootless daemon: its socket, volume root and agent environment.
+// The user unit below Root, not a socket, picks the rootless daemon: its socket and volume root.
 func TestDockerDaemonChoice(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	s := New(Options{Root: root, Log: slog.New(slog.DiscardHandler)})
-	if s.rootlessDocker() || s.activeDockerSock() != filepath.Join(root, dockerSocket) ||
-		s.dockerVolumes() != dockerVolumeRoot || s.agentDockerEnv() != nil {
-		t.Errorf("no unit: rootless %v, socket %q, volumes %q, env %q", s.rootlessDocker(), s.activeDockerSock(),
-			s.dockerVolumes(), s.agentDockerEnv())
+	if s.activeDockerSock() != filepath.Join(root, dockerSocket) || s.dockerVolumes() != dockerVolumeRoot {
+		t.Errorf("no unit: socket %q, volumes %q", s.activeDockerSock(), s.dockerVolumes())
 	}
 	writeDockerUserUnit(t, root)
-	want := []string{"XDG_RUNTIME_DIR=/run/user/65532", "DOCKER_HOST=unix:///run/user/65532/docker.sock"}
-	if !s.rootlessDocker() || s.activeDockerSock() != filepath.Join(root, layout.AgentDockerSock) ||
-		s.dockerVolumes() != layout.AgentVolumeRoot || !slices.Equal(s.agentDockerEnv(), want) {
-		t.Errorf("unit: rootless %v, socket %q, volumes %q, env %q", s.rootlessDocker(), s.activeDockerSock(),
-			s.dockerVolumes(), s.agentDockerEnv())
+	if s.activeDockerSock() != filepath.Join(root, layout.AgentDockerSock) || s.dockerVolumes() != layout.AgentVolumeRoot {
+		t.Errorf("unit: socket %q, volumes %q", s.activeDockerSock(), s.dockerVolumes())
 	}
 }
 

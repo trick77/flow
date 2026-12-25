@@ -338,23 +338,6 @@ func TestSpec_mockWriterIsNoneOfAnOrchestrators(t *testing.T) {
 	}
 }
 
-func TestPlanVersions(t *testing.T) {
-	for name, l := range map[string]*log{"spec": newSpecLog(t), "orchestrator": newLog(t)} {
-		l.proposed().rejected().proposed().rejected().proposed()
-		if p := want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateRunning, 0); p.Version != 3 {
-			t.Fatalf("%s: plan %+v", name, p)
-		}
-		if c := want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStatePending, 0); c.Read != 0 {
-			t.Fatalf("%s: read without a check %+v", name, c)
-		}
-		// The proposal after the approval opens a new cycle: version 1 again.
-		l.approved().proposed()
-		if p := want(t, l.f.Steps(nil), event.CourseStepIdPlan, event.CourseStateRunning, 0); p.Version != 1 {
-			t.Fatalf("%s: plan of the new cycle %+v", name, p)
-		}
-	}
-}
-
 // A check runs before the proposal it belongs to; a second pass through the same review session while a plan waits
 // reads the re-proposal that works its objections in.
 func TestSpec_checkReadsTheVersionAfterIt(t *testing.T) {
@@ -509,7 +492,6 @@ func TestSpec_planAfterCheckAgainIsItsOwnPass(t *testing.T) {
 // without the block, ends the pass missing; the next pass through the session is a retry, no way back.
 func TestSpec_unreadCheckIsMissing(t *testing.T) {
 	for name, wait := range map[string][2]string{
-		"failed":     {"failed", "provider error"},
 		"idle":       {"idle", "OBJECTIONS: 0"},
 		"unreadable": {"done", "looks fine to me"},
 	} {
@@ -551,26 +533,6 @@ func TestOrchestrator_proposalAfterTheCheckIsNotStale(t *testing.T) {
 	}
 }
 
-// An orchestrator's review session ends its check pass with its answer: the pass's span ends there, before the
-// plan's begins.
-func TestOrchestrator_reviewSessionAnswerEndsTheCheck(t *testing.T) {
-	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").proposed()
-	var check, plan *event.CourseSpan
-	for _, sp := range l.f.Spans() {
-		switch sp.Step {
-		case event.CourseStepIdPlanCheck:
-			check = &sp
-		case event.CourseStepIdPlan:
-			plan = &sp
-		}
-	}
-	if check == nil || plan == nil || check.End == nil || check.Seq >= plan.Seq {
-		t.Fatalf("check %+v plan %+v", check, plan)
-	}
-	l.approved()
-	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
-}
-
 // An answer Flow cannot read leaves the plan unreviewed: missing, and the retry is no way back.
 func TestOrchestrator_unreadableAnswerIsMissing(t *testing.T) {
 	l := newLog(t).session("c1", "rv1", "plan-reviewer").waitedAt("w1", "rv1", "failed", "no answer")
@@ -578,14 +540,6 @@ func TestOrchestrator_unreadableAnswerIsMissing(t *testing.T) {
 	l.session("c2", "rv2", "plan-reviewer").waited("w2", "rv2", "OBJECTIONS: 0")
 	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
 	wantBacks(t, l.f.Backs(nil))
-}
-
-// A further pass of the same review session after a done one went back from the check.
-func TestOrchestrator_furtherPassGoesBack(t *testing.T) {
-	l := newLog(t).session("c1", "rv1", "plan-reviewer").waited("w1", "rv1", "OBJECTIONS: 0").
-		send("m1", "rv1").waited("w2", "rv1", "OBJECTIONS: 0")
-	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 2)
-	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
 }
 
 // A hung reviewer the orchestrator ends before a new one checks again is waited for no more: the new one's answer

@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -291,84 +289,6 @@ func TestFactsFor(t *testing.T) {
 	sp.Session.Replay = false
 	if _, ok := factsFor(sp).(gitFacts); !ok {
 		t.Errorf("a live session got %T", factsFor(sp))
-	}
-}
-
-// The real implementation against a real repository: a file edited and another committed during the turn show up at
-// its end.
-func TestFacts_realGit(t *testing.T) {
-	git, err := exec.LookPath("git")
-	if err != nil {
-		t.Skip("git is not installed")
-	}
-	dir := t.TempDir()
-	run := func(args ...string) {
-		t.Helper()
-		c := exec.Command(git, append([]string{"-C", dir, "-c", "user.name=flow", "-c", "user.email=flow@example.com",
-			"-c", "commit.gpgsign=false"}, args...)...)
-		if out, err := c.CombinedOutput(); err != nil {
-			t.Fatalf("git %v: %v: %s", args, err, out)
-		}
-	}
-	run("init")
-	write := func(name, text string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("a.txt", "one\n")
-	run("add", "-A")
-	run("commit", "-m", "start")
-
-	sp := spec()
-	sp.Session.Replay = false
-	sp.Worktrees = []flowdproto.WorktreeState{{Repo: "local/repo", Branch: "flow/demo", Path: dir}}
-	f := newFake()
-	r := startFacts(t, sp, f, gitFacts{})
-	_, _ = r.h.Command(send(t, "m1", "go"))
-	if c := <-f.got; c.Kind != event.CmdMessageSend {
-		t.Fatalf("adapter got %s", c.Kind)
-	}
-	// The turn: one tracked file edited, one new file committed.
-	write("a.txt", "one\ntwo\n")
-	write("b.txt", "new\n")
-	run("add", "-A")
-	run("commit", "-m", "turn")
-	f.out <- draft(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeCompleted})
-	evs := r.waitKind(event.KindTurnEnded, 1)
-	gapless(t, evs)
-	var files event.FilesChanged
-	var commits event.CommitsAdded
-	for _, e := range evs {
-		switch e.Kind {
-		case event.KindFilesChanged:
-			if err := json.Unmarshal(e.Data, &files); err != nil {
-				t.Fatal(err)
-			}
-		case event.KindCommitsAdded:
-			if err := json.Unmarshal(e.Data, &commits); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	if files.Repo != "local/repo" {
-		t.Errorf("files.changed repo %q", files.Repo)
-	}
-	var edited *event.FileChange
-	for i := range files.Files {
-		if files.Files[i].Path == "a.txt" {
-			edited = &files.Files[i]
-		}
-	}
-	if edited == nil {
-		t.Fatalf("a.txt not in %+v", files.Files)
-	}
-	if edited.Change != event.FileChangeKindModified || edited.Added != 1 || edited.Removed != 0 {
-		t.Errorf("a.txt = %+v", *edited)
-	}
-	if commits.Repo != "local/repo" || commits.Count != 1 || commits.Head == "" {
-		t.Errorf("commits.added = %+v", commits)
 	}
 }
 

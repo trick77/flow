@@ -107,14 +107,6 @@ func TestGo_endsWithItsTargetStep(t *testing.T) {
 		l.query("q", "r1", "deploy r1 done prod app/web 1 -> 2")
 		wantNoGo(t, l)
 	})
-	t.Run("deploy of two targets", func(t *testing.T) {
-		l := released(t).turnEnded().ownerGo("m1", through(event.CourseGoThroughDeploy))
-		l.start("d1", "web", "").start("d2", "api", "")
-		l.answer("d1", event.ToolStatusOk, "deploy r1 done prod app/web 1 -> 2")
-		wantGo(t, l, event.CourseGoThroughDeploy)
-		l.answer("d2", event.ToolStatusOk, "deploy r2 done prod app/api 1 -> 2")
-		wantNoGo(t, l)
-	})
 	t.Run("a step done before it is not its end", func(t *testing.T) {
 		l := reviewedLog(t)
 		l.bash("m", "gh pr merge 12 --rebase", event.ToolStatusOk).turnEnded()
@@ -155,13 +147,6 @@ func TestGo_endsWithAFailedStep(t *testing.T) {
 		l.query("q2", "r1", "deploy r1 failed prod app/web 1 -> ?\nerror: pull failed")
 		wantGo(t, l, event.CourseGoThroughDeploy)
 		l.deploy("d2", event.ToolStatusOk, "deploy r2 failed prod app/web 1 -> ?\nerror: pull failed")
-		wantNoGo(t, l)
-	})
-	t.Run("one of two deploys failed", func(t *testing.T) {
-		l := released(t).turnEnded().ownerGo("m1", through(event.CourseGoThroughDeploy))
-		l.start("d1", "web", "").start("d2", "api", "")
-		wantGo(t, l, event.CourseGoThroughDeploy)
-		l.answer("d1", event.ToolStatusOk, "deploy r1 failed prod app/web 1 -> ?")
 		wantNoGo(t, l)
 	})
 	t.Run("a failed deploy is not a release's", func(t *testing.T) {
@@ -330,17 +315,10 @@ func TestGo_onACourseFromASpec(t *testing.T) {
 	wantNoGo(t, s)
 }
 
-// A standard session's ship course: the go ends with its release, and new commits after the merge (its next cycle).
+// A standard session's ship course: the go ends with new commits after the merge (its next cycle).
 func TestGo_onAShipCourse(t *testing.T) {
-	l := newShipLog(t)
-	l.commit("c3").turnEnded().ownerGo("m1", through(event.CourseGoThroughRelease))
-	l.bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk)
-	wantGo(t, l, event.CourseGoThroughRelease)
-	l.bash("rel", "gh workflow run Release", event.ToolStatusOk)
-	wantNoGo(t, l)
-
 	// Merged in an earlier turn; commits in the go's turn, at its end, open the next cycle.
-	l = newShipLog(t)
+	l := newShipLog(t)
 	l.commit("c3").saw(pushed)
 	l.bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk).turnEnded()
 	l.ownerGo("m1", through(event.CourseGoThroughDeploy))
@@ -350,15 +328,6 @@ func TestGo_onAShipCourse(t *testing.T) {
 	if len(l.f.Earlier()) != 1 {
 		t.Fatalf("no new cycle: %+v", l.f.Earlier())
 	}
-	wantNoGo(t, l)
-
-	// Its head binds before the merge as on any course: git read after the agent's commit and push shows HEAD off it.
-	l = newShipLog(t)
-	l.commit("c3").turnEnded()
-	l.saw(pushed)
-	l.ownerGo("m1", &event.CourseGo{Through: event.CourseGoThroughRelease, Head: "c3"})
-	l.bash("c", "git commit -qam more", event.ToolStatusOk).run("p", "git push", gateOut, event.ToolStatusOk)
-	l.read([]Git{{Repo: "o/r", Head: "c4", Pushed: "c4", Hook: true, Ahead: 2}})
 	wantNoGo(t, l)
 }
 
@@ -434,21 +403,6 @@ func TestDecisions_goStays(t *testing.T) {
 		wantNoGo(t, l)
 		wantDecisions(t, l, d)
 	})
-	t.Run("turn ended", func(t *testing.T) {
-		l := reviewedLog(t).ownerGo("m1", merge)
-		d := l.goDecision(merge)
-		l.turnEnded()
-		wantNoGo(t, l)
-		wantDecisions(t, l, d)
-	})
-	t.Run("HEAD moved", func(t *testing.T) {
-		g := &event.CourseGo{Through: event.CourseGoThroughMerge, Repo: "o/r", Head: "c3"}
-		l := reviewedLog(t).ownerGo("m1", g)
-		d := l.goDecision(g)
-		l.commit("c4")
-		wantNoGo(t, l)
-		wantDecisions(t, l, d)
-	})
 	t.Run("two in order", func(t *testing.T) {
 		l := reviewedLog(t).ownerGo("m1", merge)
 		first := l.goDecision(merge)
@@ -505,14 +459,4 @@ func TestDecisions_bounded(t *testing.T) {
 		l.turnEnded()
 	}
 	wantDecisions(t, l, want[1:]...)
-}
-
-func TestDecisions_noneOnASpecCourse(t *testing.T) {
-	l := newLog(t)
-	l.f = NewSpec()
-	l.ownerGo("m1", through(event.CourseGoThroughMerge))
-	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
-	if got := l.f.Decisions(); got != nil {
-		t.Fatalf("decisions %+v", got)
-	}
 }

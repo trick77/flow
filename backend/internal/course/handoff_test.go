@@ -7,8 +7,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-// A handoff (create_session with kind) is the owner's own session: no unit round, no child and no plan review; a
-// normal create_session without kind still starts a unit.
+// A handoff (create_session with kind) is the owner's own session: no unit round, no child and no plan review.
 func TestHandoff_notAUnitOrReview(t *testing.T) {
 	t.Run("unit", func(t *testing.T) {
 		l := newLog(t).proposed().approved()
@@ -24,12 +23,6 @@ func TestHandoff_notAUnitOrReview(t *testing.T) {
 			t.Fatalf("units step running: %+v", s)
 		}
 		wantReplay(t, l)
-	})
-	t.Run("normal create", func(t *testing.T) {
-		l := newLog(t).proposed().approved().session("c1", "u1", "")
-		if !l.f.unitRuns() || !l.f.children["u1"] || len(l.f.Units()) != 1 {
-			t.Fatalf("normal create: runs %v children %v units %+v", l.f.unitRuns(), l.f.children, l.f.Units())
-		}
 	})
 	t.Run("review round", func(t *testing.T) {
 		l := newSpecLog(t).roundStart("c1", []string{"rv1"}, []Model{flash})

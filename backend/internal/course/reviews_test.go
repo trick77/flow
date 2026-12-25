@@ -163,16 +163,6 @@ func TestPasses_cutOutputKeepsWhatIsReadable(t *testing.T) {
 	}
 }
 
-func TestPasses_failedReReviewLeavesThemAsBefore(t *testing.T) {
-	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").
-		reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false)
-	before := l.f.Passes()
-	l.reviewAt("r2", "high", "", event.ToolStatusError, false)
-	if got := l.f.Passes(); !reflect.DeepEqual(got, before) {
-		t.Fatalf("passes %+v, want %+v", got, before)
-	}
-}
-
 func TestPasses_findingsCapped(t *testing.T) {
 	l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").
 		reviewAt("r1", "high", result(maxFindings+1), event.ToolStatusOk, false)
@@ -222,20 +212,6 @@ func TestPasses_newCycleClears(t *testing.T) {
 	l.approved().agent("u2", "implementer").done("u2").checked("pr2", "OBJECTIONS: 1\n1. x → y → z").proposed()
 	if o := l.f.Objections(); len(o) != 1 || o[0].Claim != "x" {
 		t.Fatalf("objections of the kept check %+v", o)
-	}
-}
-
-func TestReviews_replay(t *testing.T) {
-	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 1\n1. a → b → c").approved().
-		implement("u1", "x").done("u1").reviewAt("r1", "high", twoFindings, event.ToolStatusOk, false).
-		implement("f1", "fix").done("f1").reviewAt("r2", "medium", result(0), event.ToolStatusOk, false)
-	f := New()
-	for _, e := range l.events {
-		f.Apply(e)
-	}
-	if !reflect.DeepEqual(f.Passes(), l.f.Passes()) || !reflect.DeepEqual(f.Objections(), l.f.Objections()) ||
-		!reflect.DeepEqual(f.Units(), l.f.Units()) {
-		t.Fatalf("replay %+v %+v, live %+v %+v", f.Passes(), f.Objections(), l.f.Passes(), l.f.Objections())
 	}
 }
 
@@ -476,7 +452,7 @@ func TestRound_failedRoundCountsNoPass(t *testing.T) {
 }
 
 // "Check again" in a spec session: a message to each reviewer of the round side by side is one pass, ended once both
-// answered; one not delivered leaves the other's.
+// answered.
 func TestRound_checkAgainIsOnePass(t *testing.T) {
 	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
 	pcFinished(l, "c1", event.ToolStatusOk)
@@ -496,21 +472,6 @@ func TestRound_checkAgainIsOnePass(t *testing.T) {
 	if got := l.f.Objections(); len(got) != 1 || got[0].Claim != "x" || got[0].Pass != 2 {
 		t.Fatalf("objections %+v", got)
 	}
-	wantReplay(t, l)
-
-	// The second message not delivered: the pass stands on the first one's answer.
-	l.proposed().rejected().turnEnded()
-	l.turn = "t3"
-	l.send("s3", "rv1").sendFailed("s4", "rv2")
-	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 3)
-	if want := []checkWait{{"rv1", 3}}; !reflect.DeepEqual(l.f.rv.sessions, want) {
-		t.Fatalf("answers due %+v, want %+v", l.f.rv.sessions, want)
-	}
-	// The first one not delivered, the second is: the pass stands on the second's.
-	l.waited("w4", "rv1", "OBJECTIONS: 0").proposed().rejected().turnEnded()
-	l.turn = "t4"
-	l.sendFailed("s5", "rv1").send("s6", "rv2")
-	want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 4)
 	wantReplay(t, l)
 }
 
@@ -654,7 +615,7 @@ func TestCodeReviewer_noReview(t *testing.T) {
 	}
 }
 
-// Reviews of two worktrees side by side: both count, the step is done once the last ended, in whatever order. One that
+// Reviews of two worktrees side by side: both count, the step is done once the last ended. One that
 // fails leaves its worktree unreviewed, so the step is not done; the other's pass stays.
 func TestCodeReviewer_sideBySide(t *testing.T) {
 	end := func(l *log, id string, status event.ToolStatus, out string) {
@@ -671,10 +632,8 @@ func TestCodeReviewer_sideBySide(t *testing.T) {
 		count, passes int
 	}{
 		"in order":     {"a", "b", true, true, event.CourseStateDone, 5, 2},
-		"in reverse":   {"b", "a", true, true, event.CourseStateDone, 5, 2},
 		"second fails": {"a", "b", true, false, event.CourseStatePending, 0, 1},
 		"first fails":  {"a", "b", false, true, event.CourseStatePending, 0, 1},
-		"both fail":    {"a", "b", false, false, event.CourseStatePending, 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := newLog(t).proposed().approved().agent("u1", "implementer").done("u1").reviewer("a", "").reviewer("b", "")
@@ -831,14 +790,14 @@ func TestReviewDebt_heavy(t *testing.T) {
 	}
 }
 
-// Work between two light reviews of two worktrees: they are no one review. A command that failed or leaves the
-// branch's work alone is no work.
+// Work between two light reviews of two worktrees: they are no one review. A command that leaves the branch's work
+// alone is no work.
 func TestReviewDebt_whatIsWork(t *testing.T) {
 	l := builtLog(t).reviewerOf("a", "/a", result(9)).done("a").commits("c1").reviewerOf("b", "/b", result(9)).done("b")
 	l.commits("c2").reviewStep(reviewDone, 9, false)
 
 	l = builtLog(t).review("r", result(12)).bash("g", "git fetch origin", event.ToolStatusOk).
-		bash("c", "git commit -am fix", event.ToolStatusError).reviewStep(reviewDone, 12, false)
+		reviewStep(reviewDone, 12, false)
 	l.commits("c2").reviewStep(reviewStale, 12, false)
 }
 

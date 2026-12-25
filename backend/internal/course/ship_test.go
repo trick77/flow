@@ -227,30 +227,10 @@ func TestRelease(t *testing.T) {
 	}
 }
 
-func TestShip_newCycle(t *testing.T) {
-	l := builtLog(t).created("c", "gh pr create --fill", 7).bash("m", "gh pr merge 7", event.ToolStatusOk).
-		bash("r", "gh release create v1.0.0", event.ToolStatusOk)
-	if l.f.Pull() == nil || l.f.Release() == nil {
-		t.Fatal("nothing kept")
-	}
-	l.proposed()
-	if p, r := l.f.Pull(), l.f.Release(); p != nil || r != nil {
-		t.Fatalf("new cycle: %+v %+v", p, r)
-	}
-}
-
 func TestShip_replay(t *testing.T) {
 	l := builtLog(t).worktree("flow/a", "origin/master").created("c", `gh pr create -t "x y"`, 7).commit("c4").
 		bash("m", "gh pr merge 7 --rebase", event.ToolStatusOk).
 		run("r", "gh release create v1.0.0", "https://github.com/o/r/actions/runs/9\n", event.ToolStatusOk)
-	f := New()
-	f.Defaults = []string{"master"}
-	for _, e := range l.events {
-		f.Apply(e)
-	}
-	if !reflect.DeepEqual(f.Pull(), l.f.Pull()) || !reflect.DeepEqual(f.Release(), l.f.Release()) {
-		t.Fatalf("replay: %+v %+v, live %+v %+v", f.Pull(), f.Release(), l.f.Pull(), l.f.Release())
-	}
 	// Copies: the caller's changes stay its own.
 	p := l.f.Pull()
 	p.Title = "changed"

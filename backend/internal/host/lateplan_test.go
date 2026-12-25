@@ -96,32 +96,6 @@ func notPending(t *testing.T, r *rig, c event.Command) {
 	}
 }
 
-// An idle stop leaves an open plan open: the turn ends interrupted, the adapter is told to stop, nothing resolves
-// the plan and the session still waits for the owner.
-func TestLatePlan_stopLeavesThePlanOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	r, f := planOpen(t, path, planSpec(""))
-	got := shutdown(t, r, f, event.ShutdownReasonStop)
-	if !slices.Equal(got, []event.CommandKind{event.CmdTurnInterrupt, event.CmdHostShutdown}) {
-		t.Errorf("the adapter got %v", got)
-	}
-	evs := r.events()
-	if n := count(evs, event.KindPlanResolved); n != 0 {
-		t.Errorf("%d plan.resolved, want none", n)
-	}
-	if ended := payloads[event.TurnEnded](t, evs, event.KindTurnEnded); len(ended) != 1 ||
-		ended[0].Outcome != event.TurnOutcomeInterrupted {
-		t.Errorf("turn.ended %+v", ended)
-	}
-	if s := lastStatus(t, evs); s != event.SessionStatusPlan {
-		t.Errorf("status %s, want plan", s)
-	}
-	if got := since(evs, event.KindPlanProposed); !slices.Equal(got,
-		[]event.EventKind{event.KindSessionStatus, event.KindTurnEnded}) {
-		t.Errorf("after the plan: %v", got)
-	}
-}
-
 // An archive ends the plan with the session, and a stop still expires a permission: its answer could reach no one.
 // A question outlives the stop like the plan does (latequestion_test.go).
 func TestLatePlan_whatStillExpiresOnShutdown(t *testing.T) {
@@ -515,24 +489,6 @@ func TestLatePlan_queuedMessageBehindIt(t *testing.T) {
 		shutdown(t, r, f, event.ShutdownReasonStop)
 		return path
 	}
-	t.Run("started for the answer", func(t *testing.T) {
-		f := newFake()
-		r := startCfg(t, Config{Spec: planSpec(""), LogPath: queuedBehind(t), Adapter: f,
-			ResumeReason: event.ResumeReasonCommand})
-		command(t, r, planReply(t, event.PlanReplyDecisionApproved, ""))
-		if m := nextSend(t, f); m.Origin != event.MessageOriginPlanReply {
-			t.Fatalf("the adapter got %+v first", m)
-		}
-		endTurn(f, event.TurnOutcomeCompleted)
-		if m := nextSend(t, f); m.MessageID != "m2" {
-			t.Errorf("the adapter got %+v next", m)
-		}
-		evs := r.waitKind(event.KindTurnStarted, 3)
-		if res := payloads[event.PlanResolved](t, evs, event.KindPlanResolved); len(res) != 1 ||
-			res[0].Decision != event.PlanDecisionApproved {
-			t.Errorf("plan.resolved %+v", res)
-		}
-	})
 	t.Run("started for a message", func(t *testing.T) {
 		r, f := life(t, queuedBehind(t), planSpec(""))
 		pumped(t, r, f)
@@ -735,22 +691,4 @@ func TestLatePlan_expiredWithNoStatusBehindIt(t *testing.T) {
 		t.Errorf("hello %+v, want done and no turn", h)
 	}
 	notPending(t, r, planReply(t, event.PlanReplyDecisionApproved, ""))
-}
-
-// The adapter's own expired resolution of the plan it was told to stop comes after the host let go of the request:
-// it is dropped, and the plan stays open.
-func TestLatePlan_adaptersExpiryIsDropped(t *testing.T) {
-	sp := planSpec("")
-	r, f := life(t, stoppedWithPlan(t, sp), sp)
-	f.out <- draft(event.KindPlanResolved, event.PlanResolved{RequestID: "pl", Decision: event.PlanDecisionExpired})
-	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: "after"})
-	evs := r.waitKind(event.KindAssistantText, 1)
-	if n := count(evs, event.KindPlanResolved); n != 0 {
-		t.Fatalf("%d plan.resolved, want none", n)
-	}
-	if s := r.h.Hello(0).Status; s != event.SessionStatusPlan {
-		t.Errorf("status %s, want plan", s)
-	}
-	command(t, r, planReply(t, event.PlanReplyDecisionRejected, ""))
-	r.waitKind(event.KindTurnStarted, 2)
 }

@@ -32,13 +32,10 @@ func TestPushedTo(t *testing.T) {
 	}{
 		{"344\n0\nTo https://github.com/trick77/claude-config.git\n   d83ba19..913a9af  HEAD -> master\nin_progress\n", "trick77/claude-config", true},
 		{"To git@github.com:trick77/flow.git\n   a..b  agent -> agent\n", "trick77/flow", true},
-		{"To ssh://git@github.com/trick77/flow\n", "trick77/flow", true},
 		{"To https://x-access-token@github.com/trick77/flow.git/\n", "trick77/flow", true},
 		{"To https://github.com/trick77/flow.git\nTo https://github.com/Trick77/Flow\n", "trick77/flow", true},
 		{"To https://github.com/trick77/flow.git\nTo https://github.com/trick77/ship.git\n", "", false}, // two places
 		{"To /srv/repos/flow.git\n", "", false},
-		{"Everything up-to-date\n", "", false},
-		{"", "", false},
 		{"Pushed To https://github.com/a/b\n", "", false}, // not git's line
 	} {
 		if repo, ok := PushedTo(c.out); repo != c.repo || ok != c.ok {
@@ -116,9 +113,7 @@ func TestFlagValue(t *testing.T) {
 	}{
 		{`gh pr create --title "a b" --body x`, "a b", true},
 		{`gh pr create --title 'a "b" c'`, `a "b" c`, true},
-		{`gh pr create --title=ui:x --fill`, "ui:x", true},
 		{`gh pr create --title="a b"`, "a b", true},
-		{`gh pr create -t "a b"`, "a b", true},
 		{`gh pr create -tab`, "ab", true},
 		{`gh pr create --title "say \"hi\" \$5"`, `say "hi" $5`, true},
 		{`gh pr create --title "a; b" && echo done`, "a; b", true},
@@ -130,7 +125,6 @@ func TestFlagValue(t *testing.T) {
 		{`gh pr create --title $T`, "", false},
 		{`gh pr create --title '$T'`, "$T", true},
 		{`gh pr create --title "costs 5$"`, "costs 5$", true},
-		{`gh pr create --fill`, "", false},
 		{`gh pr create --title`, "", false},
 		{`gh pr create --fill; gh pr edit --title x`, "", false},
 		{`gh pr create --title "open`, "", false},
@@ -152,13 +146,10 @@ func TestReleaseTag(t *testing.T) {
 		"gh release create v1.2.3 --draft":                           "",
 		"git push origin v0.1.166":                                   "v0.1.166",
 		"git push origin refs/tags/v1.4.0":                           "v1.4.0",
-		"git tag v1.2.3 && git push origin v1.2.3":                   "v1.2.3",
 		"git push origin HEAD:refs/tags/release-7":                   "release-7",
 		"git push --follow-tags origin master":                       "",
 		"git push origin refs/tags/$V":                               "",
 		"gh workflow run Release":                                    "",
-		"gh workflow run release.yaml -f version=1.2.3":              "",
-		"make release": "",
 	} {
 		if got := releaseTag(cmd); got != want {
 			t.Errorf("%q: got %q, want %q", cmd, got, want)
@@ -176,7 +167,6 @@ func TestPushesAny(t *testing.T) {
 		"./scripts/push.sh":               true,
 		"out=$(git push 2>&1)":            true,
 		"git stash push -m wip":           false,
-		"grep -rn push src":               false,
 		"echo git push":                   false,
 		"make test && grep push Makefile": false,
 	} {

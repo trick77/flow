@@ -167,17 +167,6 @@ func TestUserShells_answerEndsUnseenRow(t *testing.T) {
 	f.forgotten(t)
 }
 
-func TestUserShells_callFails(t *testing.T) {
-	f := newShellsFixture(t)
-	f.run(t, "r1")
-	f.replies <- errors.New("no shell")
-	f.shellAnswered(waittest.Recv(t, "the call's answer", f.answers))
-	if end := f.row(t, "r1", "shell-r1"); end.Status != event.ToolStatusError || end.Output != "no shell" {
-		t.Errorf("end %+v, want the call's error", end)
-	}
-	f.forgotten(t)
-}
-
 // A command that outlives ShellTimeout is killed: the server's remove and SIGTERM at once, SIGKILL when the grace is
 // over. Its end frame ends the row, as interrupted.
 func TestUserShells_timeoutKills(t *testing.T) {

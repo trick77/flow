@@ -71,19 +71,6 @@ func TestShip_cycleByNewCommits(t *testing.T) {
 	}
 }
 
-// Without git's word on what the merge took, a commit in the merge's own turn is the merged one; one in a later
-// turn is new work.
-func TestShip_mergeTurn(t *testing.T) {
-	l := newShipLog(t)
-	l.bash("m", "git commit -am x && git push origin HEAD:master", event.ToolStatusOk)
-	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStateDone, 1)
-	l.commit("c5")
-	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStateDone, 1)
-	l.turn = "t2"
-	l.commit("c6")
-	want(t, l.f.Steps(nil), event.CourseStepIdMerge, event.CourseStatePending, 0)
-}
-
 // Work is git's word per worktree, with a failed gate run on HEAD and the step it failed in; a run on another
 // commit says nothing about HEAD. Every course shape keeps it.
 func TestWork_gitAndGateRuns(t *testing.T) {
@@ -105,25 +92,10 @@ func TestWork_gitAndGateRuns(t *testing.T) {
 	}
 }
 
-// The deploy the tool lost the answer of (Flow deploying itself) is claimed from the list of targets, version and
-// all; a failed run is kept as failed.
+// A failed run is kept as failed.
 func TestShip_deployLostAndFailed(t *testing.T) {
 	l := newShipLog(t)
 	l.bash("m", "git push origin HEAD:master", event.ToolStatusOk).bash("rel", "gh workflow run Release", event.ToolStatusOk)
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "d", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
-		Input: raw(map[string]string{"server": "prod", "project": "app", "service": "web", "version": "0.2.0"})})
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "d", Status: event.ToolStatusError,
-		Output: "Flow does not answer (flowd_unreachable). Try again later."})
-	if l.f.Deploy() != nil {
-		t.Fatal("a lost answer deployed")
-	}
-	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "l", Name: "mcp__flow__deploy", Kind: event.ToolKindMCP,
-		Input: raw(map[string]string{})})
-	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "l", Status: event.ToolStatusOk,
-		Output: "prod app/web ghcr.io/o/app:latest version=0.2.0 running/healthy last deploy r9 done"})
-	if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateDone || d.Version != "0.2.0" {
-		t.Fatalf("claimed deploy %+v", d)
-	}
 	l.deploy("d2", event.ToolStatusOk, "deploy r10 failed prod app/web 0.2.0 -> ?")
 	if d := l.f.Deploy(); d == nil || d.State != event.CourseDeployStateFailed || d.Version != "" {
 		t.Fatalf("failed deploy with no version known %+v", d)

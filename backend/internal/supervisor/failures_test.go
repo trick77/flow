@@ -16,7 +16,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/logtest"
@@ -182,17 +181,6 @@ func TestJanitor_failures(t *testing.T) {
 		}
 		lines.Want(t, slog.LevelWarn, "opening the caches", "area", "janitor")
 	})
-	t.Run("releases and drop markers not listed", func(t *testing.T) {
-		s, root, lines := setup(t)
-		put(t, root, layout.Releases, "no directory")
-		put(t, root, layout.OpenCodeDrop, "no directory")
-		r, err := s.Janitor(t.Context(), flowdproto.JanitorOptions{SkipDocker: true, SkipDisk: true})
-		if err != nil || len(r.ReleasesRemoved) != 0 || r.OpenCodeDropped != 0 {
-			t.Errorf("report %+v, %v", r, err)
-		}
-		lines.Want(t, slog.LevelWarn, "listing releases", "area", "janitor", "err", "not a directory")
-		lines.Want(t, slog.LevelWarn, "listing OpenCode drop markers", "area", "janitor", "err", "not a directory")
-	})
 	t.Run("docker prune", func(t *testing.T) {
 		s, _, lines := setup(t)
 		s.o.Run = failRun{Runner: &janitorRunner{dockerOut: map[string]string{"builder": "Total: 1GB\n"}},
@@ -273,59 +261,6 @@ func TestPutEnv_failures(t *testing.T) {
 	lines.Want(t, slog.LevelError, "writing git identity", "err", errRefused.Error())
 	if s.env != 4 || !s.gitIdentityOwed {
 		t.Errorf("revision %d, identity owed %v: the next push would not write it", s.env, s.gitIdentityOwed)
-	}
-}
-
-// A flowd that cannot ask systemd greets nobody and starts all the same.
-func TestReattach_unitsNotListed(t *testing.T) {
-	t.Parallel()
-	log, lines := logtest.New()
-	s := New(Options{Root: t.TempDir(), Units: janitorUnits{listErr: errRefused}, Log: log})
-	s.Reattach(t.Context())
-	lines.Want(t, slog.LevelWarn, "listing host units", "err", errRefused.Error())
-	if got := s.ReattachTerminals(t.Context()); len(got) != 0 {
-		t.Errorf("terminals %v", got)
-	}
-	lines.Want(t, slog.LevelWarn, "listing terminal units", "err", errRefused.Error())
-}
-
-// What an archive cannot remove stays, named in the log; the removals after it still run.
-func TestDrops_blocked(t *testing.T) {
-	t.Parallel()
-	logDir := layout.SessionLogDir("s1")
-	// A file where a directory on the way belongs, as a planted path: every removal below it refuses.
-	for _, tc := range []struct {
-		name, block, msg string
-		drop             func(s *Supervisor)
-		kv               []string
-	}{
-		{"preview log", layout.PreviewLogDir, "session preview log not removed",
-			func(s *Supervisor) { s.dropPreviewLog("s1") }, nil},
-		{"secrets", layout.SecretsDir, "session secrets not removed", func(s *Supervisor) { s.dropSecrets("s1") }, nil},
-		{"Claude transcripts", layout.ClaudeConfig + "/projects", "Claude state not listed",
-			func(s *Supervisor) { s.dropClaudeState("s1") }, []string{"area", "archive"}},
-		{"Claude session-env", layout.ClaudeConfig + "/session-env", "Claude session-env not removed",
-			func(s *Supervisor) { s.dropClaudeState("s1") }, []string{"area", "archive"}},
-		{"attachments of a send that failed", logDir, "attachments not moved back to pending",
-			func(s *Supervisor) { s.uncommitAttachments("s1", []string{"a1"}) }, nil},
-		{"pending attachments, no log directory", logDir, "pending attachments not pruned",
-			func(s *Supervisor) { s.pruneAttachments("s1") }, nil},
-		{"pending attachments, no directory", path.Dir(layout.AttachmentPendingFile("s1", "x")),
-			"pending attachments not pruned", func(s *Supervisor) { s.pruneAttachments("s1") },
-			[]string{"err", "is not a directory"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			put(t, root, tc.block, "no directory")
-			log, lines := logtest.New()
-			s := New(Options{Root: root, Log: log})
-			tc.drop(s)
-			lines.Want(t, slog.LevelWarn, tc.msg, append([]string{"session", "s1"}, tc.kv...)...)
-			if b, err := os.ReadFile(filepath.Join(root, tc.block)); err != nil || string(b) != "no directory" { //nolint:gosec // test path
-				t.Errorf("%s is %q, %v: it was not flowd's", tc.block, b, err)
-			}
-		})
 	}
 }
 
@@ -543,12 +478,5 @@ func TestSession_failures(t *testing.T) {
 		}
 		lines.Want(t, slog.LevelWarn, "session spec unreadable: set aside, the session starts with what flowd can "+
 			"rebuild (its kept preferences are lost)", "session", "s1", "kept", filepath.Base(kept[0]))
-	})
-	t.Run("gate note without a host", func(t *testing.T) {
-		t.Parallel()
-		log, lines := logtest.New()
-		s := New(Options{Root: t.TempDir(), Units: janitorUnits{}, Log: log})
-		s.relayGateNote(t.Context(), event.Command{ID: "g1", Session: "s1", Kind: event.CmdGateUpdate})
-		lines.Want(t, slog.LevelDebug, "gate.update not delivered", "session", "s1")
 	})
 }

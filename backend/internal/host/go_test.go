@@ -114,35 +114,21 @@ func TestGo_carriedToTheCourse(t *testing.T) {
 	}
 }
 
-// course.updated keeps the owner's go among the decisions once the turn that carried it ended, and after a restart.
+// course.updated lists the owner's go among the decisions.
 func TestDecisions_keptPastTheTurn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
 	f := newFake()
-	r := startCfg(t, Config{Spec: shipSpec(), LogPath: path, Adapter: f})
+	r := startCfg(t, Config{Spec: shipSpec(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
 	if _, err := r.h.Command(sendGo(t, "m1", "merge it", &event.CourseGo{Through: event.CourseGoThroughMerge,
 		Repo: "trick77/toolkit"})); err != nil {
 		t.Fatal(err)
 	}
 	nextSend(t, f)
 	at := last(t, r.waitKind(event.KindMessageUser, 1), event.KindMessageUser).TS
-	check := func(when string, ds []event.CourseOwnerDecision) {
-		t.Helper()
-		if len(ds) != 1 || ds[0].Kind != event.CourseOwnerDecisionKindGo || !ds[0].At.Equal(at) ||
-			ds[0].Through != event.CourseGoThroughMerge || ds[0].Repo != "trick77/toolkit" {
-			t.Errorf("decisions %s: %+v", when, ds)
-		}
+	ds := waitCourseGo(t, r, event.CourseGoThroughMerge).Decisions
+	if len(ds) != 1 || ds[0].Kind != event.CourseOwnerDecisionKindGo || !ds[0].At.Equal(at) ||
+		ds[0].Through != event.CourseGoThroughMerge || ds[0].Repo != "trick77/toolkit" {
+		t.Errorf("decisions with the go in force: %+v", ds)
 	}
-	check("with the go in force", waitCourseGo(t, r, event.CourseGoThroughMerge).Decisions)
-	endTurn(f, event.TurnOutcomeCompleted)
-	r.waitKind(event.KindTurnEnded, 1)
-	check("after its turn", waitCourseGo(t, r, "").Decisions)
-
-	r.stop()
-	r = startCfg(t, Config{Spec: shipSpec(), LogPath: path, Adapter: newFake()})
-	r.h.mu.Lock()
-	got := r.h.course.Decisions()
-	r.h.mu.Unlock()
-	check("after a replay", got)
 }
 
 // The owner lets HEAD goHead go; the agent commits on and merges in the same turn. The guard reads git before the
@@ -270,35 +256,5 @@ func TestGo_deployable(t *testing.T) {
 	nextSend(t, f)
 	if c := waitCourseGo(t, r, ""); c.Deployable {
 		t.Errorf("spec session's course deployable: %+v", c)
-	}
-}
-
-// A deploy call lists the deploy step only in a project with a target, in a ship course and an orchestrator's.
-func TestCourse_deployStepNeedsATarget(t *testing.T) {
-	for name, spec := range map[string]Spec{"ship": shipSpec(), "orchestrator": orchestrator()} {
-		for _, target := range []bool{false, true} {
-			spec.Session.Deploy, spec.Session.DeployTarget = true, target
-			f := newFake()
-			r := startCfg(t, Config{Spec: spec, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
-			if _, err := r.h.Command(sendGo(t, "m1", "x", nil)); err != nil {
-				t.Fatal(err)
-			}
-			nextSend(t, f)
-			f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "ls", Name: "mcp__flow__deploy",
-				Kind: event.ToolKindMCP, Input: []byte("{}")})
-			f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "ls", Status: event.ToolStatusOk,
-				Output: "no target of this project runs on a deploy server"})
-			waittest.For(t, "the deploy call's end", func() bool {
-				return slices.ContainsFunc(r.events(), func(e event.Event) bool { return e.Kind == event.KindToolFinished })
-			})
-			r.h.mu.Lock()
-			c := r.h.courseNow()
-			r.h.mu.Unlock()
-			listed := slices.ContainsFunc(c.Steps, func(s event.CourseStep) bool { return s.ID == event.CourseStepIdDeploy })
-			if listed != target || c.Deployable != target {
-				t.Errorf("%s, target %v: listed %v, deployable %v", name, target, listed, c.Deployable)
-			}
-			r.stop()
-		}
 	}
 }

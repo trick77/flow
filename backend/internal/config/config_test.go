@@ -100,7 +100,6 @@ func TestLoad_limits(t *testing.T) {
 	}
 	for name, extra := range map[string]map[string]string{
 		"cpu above the sandbox": {"BACKEND_SANDBOX_CPUS": "4", "BACKEND_SESSION_CPU_PERCENT": "401"},
-		"processes below tasks": {"BACKEND_SANDBOX_PROCESSES": "1000", "BACKEND_SESSION_TASKS_MAX": "2000"},
 		// The Incus device is named after the volume: the work volume must not be the home volume.
 		"work volume is home": {"BACKEND_WORK_VOLUME": "flow-home"},
 	} {

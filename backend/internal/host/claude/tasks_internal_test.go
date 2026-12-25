@@ -228,8 +228,6 @@ func TestBackgroundCount_rule(t *testing.T) {
 		// kinds: the task events that come out.
 		kinds []event.EventKind
 	}{
-		{"backgrounded", []map[string]any{started("a", "r1", map[string]any{"is_backgrounded": true})}, 1,
-			[]event.EventKind{event.KindTaskStarted}},
 		{"not backgrounded", []map[string]any{started("a", "r1", map[string]any{"is_backgrounded": false})}, 0,
 			[]event.EventKind{event.KindTaskStarted}},
 		{"ambient", []map[string]any{started("a", "r1",

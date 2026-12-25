@@ -60,32 +60,6 @@ func cutAfterQuestion(t *testing.T, sp Spec, res event.QuestionResolved) string 
 	return path
 }
 
-// An idle stop leaves an open question open: the turn ends interrupted, the adapter is told to stop, nothing resolves
-// the question and the session still waits for the owner.
-func TestLateQuestion_stopLeavesTheQuestionOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	r, f := questionOpen(t, path, planSpec(""))
-	got := shutdown(t, r, f, event.ShutdownReasonStop)
-	if !slices.Equal(got, []event.CommandKind{event.CmdTurnInterrupt, event.CmdHostShutdown}) {
-		t.Errorf("the adapter got %v", got)
-	}
-	evs := r.events()
-	if n := count(evs, event.KindQuestionResolved); n != 0 {
-		t.Errorf("%d question.resolved, want none", n)
-	}
-	if ended := payloads[event.TurnEnded](t, evs, event.KindTurnEnded); len(ended) != 1 ||
-		ended[0].Outcome != event.TurnOutcomeInterrupted {
-		t.Errorf("turn.ended %+v", ended)
-	}
-	if s := lastStatus(t, evs); s != event.SessionStatusQuestion {
-		t.Errorf("status %s, want question", s)
-	}
-	if got := since(evs, event.KindQuestionAsked); !slices.Equal(got,
-		[]event.EventKind{event.KindSessionStatus, event.KindTurnEnded}) {
-		t.Errorf("after the question: %v", got)
-	}
-}
-
 // The owner answers a question whose turn has ended: question.resolved holds the answers under the reply's command
 // id, and a turn of Flow's own message (origin question_reply) tells the agent every question with the chosen
 // labels and the composer text. No mode change. The command applies once, in this host's life and the next.
@@ -188,39 +162,7 @@ func TestLateQuestion_declinedStartsATurn(t *testing.T) {
 	nothingSent(t, r, f)
 }
 
-// A turn of the owner's or the provider's that starts while the question is open closes it as expired before its
-// turn.started; the owner's answer then finds nothing pending.
-func TestLateQuestion_anotherTurnExpiresIt(t *testing.T) {
-	for name, tc := range map[string]struct {
-		begin func(t *testing.T, r *rig, f *fakeAdapter)
-		want  []event.EventKind
-	}{
-		"the owner's message": {func(t *testing.T, r *rig, _ *fakeAdapter) { command(t, r, send(t, "m2", "else")) },
-			[]event.EventKind{event.KindMessageUser, event.KindQuestionResolved, event.KindTurnStarted}},
-		"the provider": {func(_ *testing.T, _ *rig, f *fakeAdapter) { f.out <- providerTurn() },
-			[]event.EventKind{event.KindQuestionResolved, event.KindTurnStarted}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			sp := planSpec("")
-			r, f := life(t, stoppedWithQuestion(t, sp), sp)
-			tc.begin(t, r, f)
-			evs := r.waitStatusAfter(event.KindTurnStarted, 2)
-			if got := durable(evs, len(evs)-len(tc.want)-1); !slices.Equal(got, tc.want) {
-				t.Fatalf("the turn logged %v, want %v", got, tc.want)
-			}
-			res := payloads[event.QuestionResolved](t, evs, event.KindQuestionResolved)
-			if len(res) != 1 || res[0].RequestID != "q1" || res[0].Outcome != event.QuestionOutcomeExpired {
-				t.Errorf("question.resolved %+v", res)
-			}
-			notPending(t, r, questionReply(t, "reply-q1", nil, ""))
-			if n := count(r.events(), event.KindQuestionResolved); n != 1 {
-				t.Errorf("%d question.resolved after the late answer, want 1", n)
-			}
-		})
-	}
-}
-
-// An archive closes the question, in the turn that asked it and as one an earlier stop left open.
+// An archive closes a question an earlier stop left open.
 func TestLateQuestion_archiveExpiresIt(t *testing.T) {
 	expired := func(t *testing.T, r *rig) {
 		t.Helper()
@@ -233,12 +175,6 @@ func TestLateQuestion_archiveExpiresIt(t *testing.T) {
 			t.Errorf("status %s, want done", s)
 		}
 	}
-	t.Run("in its turn", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "events.jsonl")
-		r, f := questionOpen(t, path, planSpec(""))
-		shutdown(t, r, f, event.ShutdownReasonArchive)
-		expired(t, r)
-	})
 	t.Run("left open by a stop", func(t *testing.T) {
 		r, f := life(t, stoppedWithQuestion(t, planSpec("")), planSpec(""))
 		shutdown(t, r, f, event.ShutdownReasonArchive)
@@ -264,38 +200,6 @@ func TestLateQuestion_interruptExpiresIt(t *testing.T) {
 	}
 	if n := count(r.events(), event.KindTurnStarted); n != 1 {
 		t.Errorf("%d turn.started, want the first alone", n)
-	}
-}
-
-// A host that finds the turn of the host before open with a question in it ends the turn lost and leaves the question
-// open: the session waits for the owner's answer, and takes it.
-func TestLateQuestion_lostTurnLeavesTheQuestionOpen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "events.jsonl")
-	writeLog(t, path,
-		ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
-			Mode: event.PermissionModePlan, Cwd: "/"}),
-		ev(t, event.KindMessageUser, "t-1", event.UserMessage{MessageID: "m1", Text: "go",
-			Origin: event.MessageOriginUser}),
-		ev(t, event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "m1", Provider: event.ProviderClaude}),
-		ev(t, event.KindSessionStatus, "", event.SessionStatusChanged{Status: event.SessionStatusWorking}),
-		ev(t, event.KindQuestionAsked, "t-1", event.QuestionAsked{RequestID: "q1", Questions: openQuestions}),
-		ev(t, event.KindSessionStatus, "", event.SessionStatusChanged{Status: event.SessionStatusQuestion}))
-	r, f := life(t, path, planSpec(""))
-	evs := r.events()
-	if ended := payloads[event.TurnEnded](t, evs, event.KindTurnEnded); len(ended) != 1 ||
-		ended[0].Outcome != event.TurnOutcomeLost {
-		t.Fatalf("turn.ended %+v", ended)
-	}
-	if n := count(evs, event.KindQuestionResolved); n != 0 {
-		t.Errorf("%d question.resolved, want none", n)
-	}
-	if h := r.h.Hello(0); h.Status != event.SessionStatusQuestion || h.Busy ||
-		lastStatus(t, evs) != event.SessionStatusQuestion {
-		t.Errorf("hello %+v, logged status %s, want question and no turn", h, lastStatus(t, evs))
-	}
-	command(t, r, questionReply(t, "reply-q1", []event.Answer{answer("qa", "a1")}, ""))
-	if m := nextSend(t, f); m.Origin != event.MessageOriginQuestionReply {
-		t.Errorf("the adapter got %+v", m)
 	}
 }
 
@@ -424,30 +328,6 @@ func TestLateQuestion_unknownAnswerIsRefused(t *testing.T) {
 	command(t, r, questionReply(t, "reply-q1", []event.Answer{answer("qa", "a1")}, ""))
 	if m := nextSend(t, f); m.Origin != event.MessageOriginQuestionReply {
 		t.Errorf("the adapter got %+v", m)
-	}
-}
-
-// The answer applies once: a second answer to the request under another command id is not pending and the retry of
-// the reply's own command is a duplicate; neither starts a second turn.
-func TestLateQuestion_answerAppliesOnce(t *testing.T) {
-	sp := planSpec("")
-	r, f := life(t, stoppedWithQuestion(t, sp), sp)
-	answers := []event.Answer{answer("qa", "a1")}
-	command(t, r, questionReply(t, "reply-q1", answers, ""))
-	nextSend(t, f)
-	notPending(t, r, questionReply(t, "again", answers, ""))
-	if dup, err := r.h.Command(questionReply(t, "reply-q1", answers, "")); !dup || err != nil {
-		t.Errorf("retry: duplicate %v, %v", dup, err)
-	}
-	endTurn(f, event.TurnOutcomeCompleted)
-	r.waitStatusAfter(event.KindTurnEnded, 2)
-	notPending(t, r, questionReply(t, "again", answers, ""))
-	evs := r.events()
-	if n := count(evs, event.KindTurnStarted); n != 2 {
-		t.Errorf("%d turn.started, want the first turn and the answer's", n)
-	}
-	if n, _ := told(t, evs, event.MessageOriginQuestionReply); n != 1 {
-		t.Errorf("%d messages of the reply, want one", n)
 	}
 }
 

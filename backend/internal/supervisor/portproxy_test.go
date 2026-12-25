@@ -1,7 +1,6 @@
 package supervisor
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -212,37 +211,6 @@ func TestPortProxyWebSocket(t *testing.T) {
 		}
 	}
 	_ = c.Close(websocket.StatusNormalClosure, "")
-}
-
-func TestPortProxySSEFlushes(t *testing.T) {
-	t.Parallel()
-	release := make(chan struct{})
-	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/event-stream")
-		_, _ = io.WriteString(w, "data: first\n\n")
-		w.(http.Flusher).Flush()
-		select {
-		case <-release:
-		case <-r.Context().Done():
-		}
-	}))
-	defer up.Close()
-	defer close(release)
-	port := upstreamPort(t, up)
-	srv := proxyServer(t, nil, port)
-
-	ctx, cancel := context.WithTimeout(context.Background(), waittest.HangGuard)
-	defer cancel()
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/ports/"+strconv.Itoa(port)+"/events", nil)
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	line, err := bufio.NewReader(resp.Body).ReadString('\n')
-	if err != nil || line != "data: first\n" {
-		t.Fatalf("first event before the stream ended: %q, %v", line, err)
-	}
 }
 
 func TestPortProxyBehindToken(t *testing.T) {

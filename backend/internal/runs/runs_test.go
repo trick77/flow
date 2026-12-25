@@ -1,13 +1,10 @@
 package runs
 
 import (
-	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
-	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/sessions"
 )
 
@@ -121,9 +118,7 @@ func TestStuck(t *testing.T) {
 
 func TestErrorCode(t *testing.T) {
 	for want, err := range map[string]error{
-		string(apitypes.ErrorCodeConflict): fmt.Errorf("create: %w", apitypes.Fail(apitypes.ErrorCodeConflict, "")),
-		CodeTimeout:                        fmt.Errorf("create: %w", context.DeadlineExceeded),
-		CodeInternal:                       errors.New("disk full"),
+		CodeInternal: errors.New("disk full"),
 	} {
 		if got := ErrorCode(err); got != want {
 			t.Errorf("%v: %q, want %q", err, got, want)

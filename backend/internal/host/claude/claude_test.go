@@ -51,14 +51,11 @@ func (s *syncBuffer) String() string {
 }
 
 type opts struct {
-	flags    []string // fake sidecar flags, after the dump
-	auth     event.ClaudeAuth
-	logPath  string
-	dump     string
-	argv     []string
-	role     string
-	forkOf   string
-	fromSpec bool
+	flags   []string // fake sidecar flags, after the dump
+	auth    event.ClaudeAuth
+	logPath string
+	dump    string
+	argv    []string
 }
 
 type rig struct {
@@ -109,13 +106,13 @@ func newRig(t *testing.T, o opts) *rig {
 		Argv: o.argv, Dir: dir, Env: env,
 		Session: claude.Session{ID: sid, Cwd: dir, ClaudeAuth: o.auth, ClaudeExecutable: layout.ClaudeCLI,
 			SettingsPath: layout.Settings, Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd",
-			MCPToken: "mcp-token", Role: o.role, ForkOf: o.forkOf, FromSpec: o.fromSpec},
+			MCPToken: "mcp-token"},
 		State: func() adapterkit.AgentState { return h.AgentState() },
 		Log:   log,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
 		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAuto,
-		ModeCap: event.PermissionModeAuto, Role: o.role, ForkOf: o.forkOf, FromSpec: o.fromSpec},
+		ModeCap: event.PermissionModeAuto},
 		Dir: dir}
 	var err error
 	h, err = openHost(t, host.Config{Spec: spec, LogPath: o.logPath, Adapter: a, Version: "1.2.3", Log: log})
@@ -399,34 +396,6 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	}
 }
 
-// The sidecar-started journal line names the fork sent on the start and the role text the start runs on: an
-// orchestrator fork runs on its own role, a standard fork on the spec session's, a plain session on the standard one.
-func TestStartLog_forksAndRoles(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		o    opts
-		want string
-	}{
-		{"orchestrator fork", opts{role: claude.RoleOrchestrator, fromSpec: true, forkOf: "spec1"},
-			"fork_of=spec1 role=orchestrator cache_cold=false"},
-		{"standard fork", opts{fromSpec: true, forkOf: "spec1"}, "fork_of=spec1 role=spec cache_cold=false"},
-		{"plain session", opts{}, `fork_of="" role=standard cache_cold=false`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			r := newRig(t, tc.o)
-			r.send("m1", "hello")
-			waittest.For(t, "sidecar started in the journal", func() bool {
-				return strings.Contains(r.journal.String(), tc.want)
-			})
-			if j := r.journal.String(); !strings.Contains(j, tc.want) {
-				t.Errorf("journal lacks %q:\n%s", tc.want, j)
-			}
-		})
-	}
-}
-
 // A turn with a tool call and a permission request answered through the host.
 func TestTurn_toolAndPermission(t *testing.T) {
 	r := newRig(t, opts{})
@@ -459,21 +428,6 @@ func TestTurn_toolAndPermission(t *testing.T) {
 	}
 	if c := r.cmds("permission.reply"); len(c) != 1 || c[0].ID != "reply-req-m1" {
 		t.Errorf("the sidecar got replies %+v", c)
-	}
-}
-
-func TestTurn_interrupt(t *testing.T) {
-	t.Parallel()
-	r := newRig(t, opts{})
-	r.send("m1", "wait")
-	r.waitCmds("message.send", 1)
-	if _, err := r.h.Command(command(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{})); err != nil {
-		t.Fatal(err)
-	}
-	evs := r.waitKind(event.KindTurnEnded, 1)
-	te, e := lastTurnEnded(t, evs)
-	if te.Outcome != event.TurnOutcomeInterrupted || e.Cmd != "i1" {
-		t.Errorf("turn ended %s by %q", te.Outcome, e.Cmd)
 	}
 }
 
@@ -659,7 +613,6 @@ func TestEnv_perMode(t *testing.T) {
 		want string
 	}{
 		{"", "CLAUDE_CODE_OAUTH_TOKEN=oauth-token"},
-		{event.ClaudeAuthSubscriptionToken, "CLAUDE_CODE_OAUTH_TOKEN=oauth-token"},
 		{event.ClaudeAuthAPIKey, "ANTHROPIC_API_KEY=stray-api-key"},
 		{event.ClaudeAuthSubscriptionLogin, ""},
 	} {

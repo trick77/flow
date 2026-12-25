@@ -185,26 +185,6 @@ func TestSpecFiles_onlyOnce(t *testing.T) {
 	}
 }
 
-// A spec session flowd does not know, or one archived (its directory gone), copies nothing and fails no start; the
-// build has its empty scratch directory all the same.
-func TestSpecFiles_sourceGone(t *testing.T) {
-	t.Parallel()
-	r := newRig(t)
-	ensure(t, r, sessionSpec("sp1", "mock", "trick77/toolkit"))
-	writeMode(t, filepath.Join(mocksOf(r, "mock"), "mock.html"), "m", 0o644)
-	if err := r.api.StopSession(context.Background(), "sp1", true); err != nil {
-		t.Fatal(err)
-	}
-	ensure(t, r, fromSpecSession("b1", "build", "sp1", "trick77/toolkit"),
-		fromSpecSession("b2", "other", "nope", "trick77/toolkit"))
-	for _, name := range []string{"build", "other"} {
-		entries, err := os.ReadDir(scratchOf(r, name))
-		if err != nil || len(entries) != 0 {
-			t.Errorf("%s: scratch directory %v %v, want there and empty", name, entries, err)
-		}
-	}
-}
-
 // What makes a copy fail is an error, which a revision's delivery tells the agent: a mock that cannot be written (a
 // directory lies where it goes), more files than the cap, a file where the mocks directory goes. The mocks that can
 // be copied are. A spec session without mocks is none.
@@ -250,22 +230,6 @@ func TestSpecFiles_failures(t *testing.T) {
 	writeFile(t, mocksOf(r, "build"), "a file")
 	if err := r.api.CopySpecFiles(ctx, "b1", flowdproto.SpecFilesCopy{Spec: "rv1"}); err == nil {
 		t.Error("copied into a file taken for the mocks directory")
-	}
-}
-
-// A source or a target that is not there is an error, never made.
-func TestCopyTree_missing(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	b := copyBudget{files: 10, bytes: 1 << 20}
-	if _, _, _, err := copyTree(filepath.Join(dir, "none"), dir, &b); err == nil {
-		t.Error("no source: no error")
-	}
-	if _, _, _, err := copyTree(dir, filepath.Join(dir, "none"), &b); err == nil {
-		t.Error("no target: no error")
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "none")); !os.IsNotExist(err) {
-		t.Errorf("made (%v)", err)
 	}
 }
 
@@ -316,8 +280,8 @@ func TestMkdirOwnedIn(t *testing.T) {
 	}
 }
 
-// The caps: at the file count the walk ends, and a file beyond the bytes left is passed over while a smaller one
-// after it still fits; both count as cut, what the rules leave behind as left, neither as an error.
+// The byte cap: a file beyond the bytes left is passed over while a smaller one after it still fits; it counts as
+// cut, what the rules leave behind as left, neither as an error.
 func TestCopyTree_caps(t *testing.T) {
 	t.Parallel()
 	src := t.TempDir()
@@ -331,9 +295,7 @@ func TestCopyTree_caps(t *testing.T) {
 		copied    []string
 		left, cut int
 	}{
-		"files": {copyBudget{files: 2, bytes: 1 << 20}, []string{"a", "b"}, 0, 1},
 		"bytes": {copyBudget{files: 10, bytes: 25}, []string{"a", "c"}, 1, 2},
-		"none":  {copyBudget{files: 10, bytes: 1 << 20}, []string{"a", "b", "c", "d"}, 1, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

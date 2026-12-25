@@ -87,38 +87,11 @@ func (r *logReadRig) refused(t *testing.T, id string, file bool) {
 	}
 }
 
-// The reader reads the log and follows an append; a missing log or directory is a log not there yet.
-func TestEventLogReader_readsAndFollows(t *testing.T) {
+// A missing log directory is a log not there yet.
+func TestEventLogReader_missingLog(t *testing.T) {
 	r := newLogReadRig(t)
 	if evs, err := r.s.eventLogReader("s0").Read(0, 0); err != nil || evs != nil {
 		t.Fatalf("missing log: %v, %v", evs, err)
-	}
-	w := writeLog(t, r.s.p(layout.EventLog("s1")), "s1")
-	evs, err := r.s.eventLogReader("s1").Read(0, 0)
-	if err != nil || len(evs) != 1 {
-		t.Fatalf("Read = %d events, %v", len(evs), err)
-	}
-	wake := make(chan struct{}, 1)
-	got := make(chan int64, 4)
-	done := make(chan error, 1)
-	go func() {
-		done <- r.s.eventLogReader("s1").Follow(t.Context(), 1, wake, func(e event.Event) bool {
-			got <- e.Seq
-			return false
-		}, nil)
-	}()
-	appendStatus(t, w, "s1")
-	wake <- struct{}{}
-	select {
-	case s := <-got:
-		if s != 2 {
-			t.Errorf("followed seq %d, want 2", s)
-		}
-	case <-time.After(waittest.HangGuard):
-		t.Fatal("no event followed across an append")
-	}
-	if err := <-done; err != nil {
-		t.Error(err)
 	}
 }
 

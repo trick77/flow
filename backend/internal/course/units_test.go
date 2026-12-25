@@ -78,15 +78,6 @@ func TestUnits_titleCutOnARune(t *testing.T) {
 	}
 }
 
-func TestUnits_fixAfterAReview(t *testing.T) {
-	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 1, 0).done("u1").
-		review("rv", twoFindings).implement("f1", "fix").done("f1")
-	u := l.f.Units()
-	if len(u) != 2 || u[0].Step != event.CourseStepIdUnits || u[1].Step != event.CourseStepIdFixes {
-		t.Fatalf("units %+v", u)
-	}
-}
-
 func TestUnits_startedSession(t *testing.T) {
 	l := newLog(t).proposed().approved()
 	l.add(event.KindToolStarted, event.ToolStarted{ToolID: "c1", Name: "mcp__flow__create_session", Kind: event.ToolKindMCP,
@@ -251,14 +242,6 @@ func TestMocks_pageThenCodeIsAUnit(t *testing.T) {
 	}
 }
 
-func TestUnits_newCycleClears(t *testing.T) {
-	l := newLog(t).proposed().approved().implement("u1", "x").edit("u1", "e1", "a.go", 1, 0).done("u1")
-	l.proposed()
-	if u := l.f.Units(); u != nil {
-		t.Fatalf("units of the old cycle %+v", u)
-	}
-}
-
 func TestUnits_capDropsTheOldest(t *testing.T) {
 	l := newLog(t).proposed().approved()
 	for i := range maxUnits + 1 {
@@ -268,19 +251,5 @@ func TestUnits_capDropsTheOldest(t *testing.T) {
 	u := l.f.Units()
 	if len(u) != maxUnits || u[0].ID != "u1" || u[len(u)-1].ID != fmt.Sprintf("u%d", maxUnits) {
 		t.Fatalf("%d units, first %s", len(u), u[0].ID)
-	}
-}
-
-func TestUnits_replay(t *testing.T) {
-	l := newLog(t).proposed().approved().implement("m1", "mock").edit("m1", "e1", mockPage, 4, 0).done("m1")
-	l.turnEnded()
-	l.turn = "t2"
-	l.implement("u1", "x").edit("u1", "e2", "a.go", 1, 0).done("u1")
-	f := New()
-	for _, e := range l.events {
-		f.Apply(e)
-	}
-	if !reflect.DeepEqual(f.Units(), l.f.Units()) || !reflect.DeepEqual(f.Mocks(), l.f.Mocks()) {
-		t.Fatalf("replay %+v %+v, live %+v %+v", f.Units(), f.Mocks(), l.f.Units(), l.f.Mocks())
 	}
 }

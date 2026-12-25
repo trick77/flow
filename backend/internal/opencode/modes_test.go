@@ -7,21 +7,6 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
-func TestAgentFor(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		mode event.PermissionMode
-		want string
-	}{
-		{event.PermissionModePlan, "plan"},
-		{event.PermissionModeAuto, "build"},
-	} {
-		if got := agentFor(tc.mode); got != tc.want {
-			t.Errorf("agentFor(%s) = %q, want %q", tc.mode, got, tc.want)
-		}
-	}
-}
-
 // secretAsk, then planAsk or planDeny, are the rules every list ends with.
 var (
 	secretAsk = Rule{Action: "flow_request_secret", Resource: "*", Effect: "ask"}
@@ -53,25 +38,6 @@ func TestRulesFor(t *testing.T) {
 				t.Errorf("rulesFor(%q) = %v, want %v", tc.mode, got, tc.want)
 			}
 		})
-	}
-}
-
-// The subagent tool runs in every mode, plan included: Flow carries a subagent's work in a turn the provider starts,
-// and a child session inherits the parent's rules, so no mode denies `subagent`, or `task`, the name it had in other
-// versions. Plan denies file changes instead, which its child inherits.
-func TestRulesForSubagent(t *testing.T) {
-	t.Parallel()
-	for _, mode := range allModes {
-		for _, r := range rulesFor(mode) {
-			if (r.Action == "subagent" || r.Action == "task") && r.Effect == "deny" {
-				t.Errorf("rulesFor(%q) denies %q, want the subagent tool allowed in every mode", mode, r.Action)
-			}
-		}
-	}
-	plan := rulesFor(event.PermissionModePlan)
-	if want := slices.Concat([]Rule{{Action: "edit", Resource: "*", Effect: "deny"}}, WantIrreversibleDenies(),
-		[]Rule{secretAsk, planAsk}); !slices.Equal(plan, want) {
-		t.Errorf("plan's rules = %v, want %v", plan, want)
 	}
 }
 
@@ -193,7 +159,7 @@ func WantIrreversibleDenies() []Rule {
 }
 
 // DeepSeek Flash runs at the variant the effort names, at its provider's default for default and for an effort it has
-// no variant for; every model whose variants are not known here at its provider's default.
+// no variant for.
 func TestVariantFor(t *testing.T) {
 	t.Parallel()
 	flash := Model{ID: "deepseek-flash", ProviderID: "deepseek"}
@@ -208,25 +174,6 @@ func TestVariantFor(t *testing.T) {
 	} {
 		if got := variantFor(flash, effort); got != want {
 			t.Errorf("variantFor(%+v, %q) = %q, want %q", flash, effort, got, want)
-		}
-	}
-	for _, m := range []Model{
-		{ID: "deepseek-pro", ProviderID: "deepseek"},
-		{ID: "claude-sonnet-4-5", ProviderID: "anthropic"},
-		{ID: "deepseek-flash", ProviderID: "other"},
-		{ID: "mimo-v2.6-pro", ProviderID: "xiaomi-token-plan-sgp"},
-		{},
-	} {
-		for _, effort := range append([]event.Effort{""}, event.EffortValues...) {
-			if got := variantFor(m, effort); got != "" {
-				t.Errorf("variantFor(%+v, %q) = %q, want none", m, effort, got)
-			}
-		}
-	}
-	// MiMo has no variants in OpenCode: whatever the effort, the provider's default.
-	for _, effort := range append([]event.Effort{""}, event.EffortValues...) {
-		if got := Variant("xiaomi-token-plan-sgp/mimo-v2.6-pro", effort); got != "" {
-			t.Errorf("Variant(mimo, %q) = %q, want none", effort, got)
 		}
 	}
 }

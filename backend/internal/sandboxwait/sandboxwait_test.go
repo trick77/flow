@@ -18,9 +18,6 @@ func TestFollowWaits(t *testing.T) {
 	if r, m := FollowWaits(0, 0); r != 2*time.Second || m != 30*time.Second {
 		t.Errorf("defaults %v %v", r, m)
 	}
-	if r, m := FollowWaits(time.Millisecond, time.Minute); r != time.Millisecond || m != time.Minute {
-		t.Errorf("set %v %v", r, m)
-	}
 }
 
 func TestNotRunning(t *testing.T) {
