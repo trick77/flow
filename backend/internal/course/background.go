@@ -227,6 +227,7 @@ func (f *Fold) staleEnded(tool string, status event.ToolStatus) {
 	}
 	if status == event.ToolStatusOk && changesWork(cmd) {
 		f.acceptanceStale()
+		f.reviewWork(true)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"maps"
@@ -726,20 +727,37 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
 	}
-	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, noHook, command)}
+	var debt reviewDebt
+	debt.count, debt.cut, debt.stale = h.course.ReviewDebt()
+	return hostproto.CourseVerdict{Deny: true, Reason: refusal(v.Missing, v.Head, unpushed, noHook, debt, command)}
+}
+
+// reviewDebt is course.Fold.ReviewDebt's answer.
+type reviewDebt struct {
+	count      int
+	cut, stale bool
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
 // owner decides otherwise. unpushed are the HEADs ("<sha> of <repo>") the gate waits on, empty when git did not say:
 // a merge in one repo may be held by another one's gate. noHook: the repository has a gate but no pre-push hook runs
-// it, so a push alone does not pass it.
-func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, command string) string {
+// it, so a push alone does not pass it. debt: a code review ran, a further one is owed for its fixes.
+func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, debt reviewDebt, command string) string {
 	m, _ := course.Merging(command, nil)
 	var parts []string
 	for _, id := range missing {
 		switch id {
 		case event.CourseStepIdCodeReview:
-			parts = append(parts, "no code review ran on this build (run the code review first)")
+			if !debt.stale {
+				parts = append(parts, "no code review ran on this build (run the code review first)")
+				break
+			}
+			had := fmt.Sprintf("the code review had %d findings", debt.count)
+			if debt.cut {
+				had = "the code review's output was cut"
+			}
+			parts = append(parts, had+" and its fixes were not reviewed (once all fixes are done, run one more code "+
+				"review of the whole diff at level medium)")
 		case event.CourseStepIdGate:
 			if m.NoVerify {
 				parts = append(parts, "git push --no-verify skips the pre-push gate (push without it)")

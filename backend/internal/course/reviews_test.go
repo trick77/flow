@@ -750,3 +750,248 @@ func TestCodeReviewer_lostWithItsTurn(t *testing.T) {
 		t.Errorf("count %d", s.Count)
 	}
 }
+
+// reviewStep wants the code review at state with this count and cut.
+func (l *log) reviewStep(state event.CourseState, count int, cut bool) *log {
+	l.t.Helper()
+	if s := want(l.t, l.f.Steps(nil), event.CourseStepIdCodeReview, state, 0); s.Count != count || s.Cut != cut {
+		l.t.Fatalf("code review %+v, want count %d, cut %v", s, count, cut)
+	}
+	return l
+}
+
+// reviewerEnds ends the open skill call of reviewerOf(id, dir, "") and the subagent with it.
+func (l *log) reviewerEnds(id string, st event.ToolStatus, out string) *log {
+	l.parent = id
+	l.add(event.KindToolFinished, event.ToolFinished{ToolID: id + "s", Status: st, Output: out})
+	l.parent = ""
+	return l.done(id)
+}
+
+// fix is an implementer run, begun and ended.
+func (l *log) fix(id string) *log { return l.agent(id, "implementer").done(id) }
+
+// commits is a git commit the orchestrator makes itself.
+func (l *log) commits(id string) *log { return l.bash(id, "git commit -am fix", event.ToolStatusOk) }
+
+const (
+	reviewDone  = event.CourseStateDone
+	reviewStale = event.CourseStateStale
+)
+
+// 10 findings and more: the first work after the review leaves its stamp stale, with its findings. Without work, and
+// with fewer, it stays done.
+func TestReviewDebt_heavy(t *testing.T) {
+	ok, failed := event.ToolStatusOk, event.ToolStatusError
+	for name, c := range map[string]struct {
+		run   func(l *log)
+		state event.CourseState // after the work
+		count int
+		cut   bool
+	}{
+		"10":   {func(l *log) { l.reviewer("r", result(10)).done("r") }, reviewStale, 10, false},
+		"9":    {func(l *log) { l.reviewer("r", result(9)).done("r") }, reviewDone, 9, false},
+		"cut":  {func(l *log) { l.reviewAt("r", "high", "Result:\n[", ok, true) }, reviewStale, 0, true},
+		"none": {func(l *log) { l.reviewer("r", result(0)).done("r") }, reviewDone, 0, false},
+		"9 and 9 side by side": {func(l *log) {
+			l.reviewerOf("a", "/a", "").reviewerOf("b", "/b", "").reviewerEnds("b", ok, result(9)).reviewerEnds("a", ok, result(9))
+		}, reviewStale, 18, false},
+		"9 and 9 one after another": {func(l *log) {
+			l.reviewerOf("a", "/a", result(9)).done("a").reviewerOf("b", "/b", result(9)).done("b")
+		}, reviewStale, 18, false},
+		"12, then 3 of the same worktree": {func(l *log) {
+			l.reviewerOf("a", "/a", result(12)).done("a").reviewerOf("b", "/a", result(3)).done("b")
+		}, reviewDone, 3, false},
+		"12, then a failed one": {func(l *log) {
+			l.reviewerOf("a", "/a", result(12)).done("a").reviewerOf("b", "/a", "").reviewerEnds("b", failed, "")
+		}, reviewStale, 12, false},
+	} {
+		for work, do := range map[string]func(l *log){
+			"fix run": func(l *log) { l.implement("f1", "fixes") },
+			"commit":  func(l *log) { l.commits("c") },
+			"background commit": func(l *log) {
+				l.background("c", "git commit -am fix", "").taskEnded("c", event.TaskEndStatusCompleted)
+			},
+		} {
+			t.Run(name+", "+work, func(t *testing.T) {
+				l := builtLog(t)
+				c.run(l)
+				want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, reviewDone, 0)
+				if _, _, stale := l.f.ReviewDebt(); stale {
+					t.Fatal("a debt before any work")
+				}
+				do(l)
+				l.reviewStep(c.state, c.count, c.cut)
+				count, cut, stale := l.f.ReviewDebt()
+				if stale != (c.state == reviewStale) || stale && (count != c.count || cut != c.cut) {
+					t.Fatalf("debt %d %v %v", count, cut, stale)
+				}
+				wantReplay(t, l)
+			})
+		}
+	}
+}
+
+// Work between two light reviews of two worktrees: they are no one review. A command that failed or leaves the
+// branch's work alone is no work.
+func TestReviewDebt_whatIsWork(t *testing.T) {
+	l := builtLog(t).reviewerOf("a", "/a", result(9)).done("a").commits("c1").reviewerOf("b", "/b", result(9)).done("b")
+	l.commits("c2").reviewStep(reviewDone, 9, false)
+
+	l = builtLog(t).review("r", result(12)).bash("g", "git fetch origin", event.ToolStatusOk).
+		bash("c", "git commit -am fix", event.ToolStatusError).reviewStep(reviewDone, 12, false)
+	l.commits("c2").reviewStep(reviewStale, 12, false)
+}
+
+// The further review closes the debt for the cycle: no work after it, whatever it found, makes its stamp stale.
+func TestReviewDebt_paidOnce(t *testing.T) {
+	l := builtLog(t).review("r1", result(12)).fix("f1").commits("c1").review("r2", result(11)).reviewStep(reviewDone, 11, false)
+	wantBacks(t, l.f.Backs(nil), event.CourseBack{From: event.CourseStepIdFixes, To: event.CourseStepIdCodeReview, Count: 1})
+	l.fix("f2").commits("c2").reviewStep(reviewDone, 11, false)
+	l.review("r3", result(20)).fix("f3").reviewStep(reviewDone, 20, false)
+	if v := l.f.CheckIn("gh pr merge 3", "", pushed); len(v.Missing) != 0 {
+		t.Fatalf("missing %v", v.Missing)
+	}
+	wantReplay(t, l)
+}
+
+// A review that did not see all the fixes is not the further one: begun while a run was open, or work began while it
+// ran. Its pass is listed, the next one counts.
+func TestReviewDebt_reviewBesideWork(t *testing.T) {
+	ok := event.ToolStatusOk
+	for name, beside := range map[string]func(l *log){
+		"begun during a fix": func(l *log) {
+			l.agent("f2", "implementer").reviewer("r2", "").done("f2").reviewerEnds("r2", ok, result(0))
+		},
+		"a fix begins": func(l *log) {
+			l.reviewer("r2", "").agent("f2", "implementer").reviewerEnds("r2", ok, result(0)).done("f2")
+		},
+		"a commit": func(l *log) { l.reviewer("r2", "").commits("c2").reviewerEnds("r2", ok, result(0)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := builtLog(t).review("r1", result(12)).fix("f1")
+			beside(l)
+			l.reviewStep(reviewStale, 12, false)
+			if p := l.f.Passes(); len(p) != 2 || p[1].End == nil {
+				t.Fatalf("passes %+v", p)
+			}
+			if s := want(t, l.f.Steps(nil), event.CourseStepIdUnits, reviewDone, 0); s.Count != 1 {
+				t.Fatalf("units %+v: a fix counted as one", s)
+			}
+			l.reviewer("r3", result(1)).done("r3").reviewStep(reviewDone, 1, false)
+			wantReplay(t, l)
+		})
+	}
+}
+
+// Work beside the heavy review itself, one of its worktrees still under review: stale once the round is over, however
+// it ends.
+func TestReviewDebt_workDuringTheFirstRound(t *testing.T) {
+	for _, st := range []event.ToolStatus{event.ToolStatusOk, event.ToolStatusError} {
+		l := builtLog(t).reviewerOf("a", "/a", "").reviewerOf("b", "/b", "").reviewerEnds("a", event.ToolStatusOk, result(10)).
+			commits("c1")
+		want(t, l.f.Steps(nil), event.CourseStepIdCodeReview, event.CourseStateRunning, 0)
+		l.reviewerEnds("b", st, result(0)).reviewStep(reviewStale, 10, false)
+		l.review("r2", result(0)).reviewStep(reviewDone, 0, false)
+	}
+}
+
+// Runs while the stamp is stale are fixes, and a further review that failed leaves it stale.
+func TestReviewDebt_fixesAndFailedReview(t *testing.T) {
+	l := builtLog(t).review("r1", result(12)).fix("f1").fix("f2").
+		reviewAt("r2", "medium", "", event.ToolStatusError, false).reviewStep(reviewStale, 12, false).fix("f3")
+	steps := l.reviewStep(reviewStale, 12, false).f.Steps(nil)
+	if s := want(t, steps, event.CourseStepIdFixes, reviewDone, 0); s.Count != 3 {
+		t.Fatalf("fixes %+v", s)
+	}
+	if s := want(t, steps, event.CourseStepIdUnits, reviewDone, 0); s.Count != 1 {
+		t.Fatalf("units %+v", s)
+	}
+	l.review("r3", result(0)).reviewStep(reviewDone, 0, false)
+	wantReplay(t, l)
+}
+
+// A unit's start that never came about puts the stamp back, unless other work came meanwhile; one more after it is the
+// first work again.
+func TestReviewDebt_unitNeverStarted(t *testing.T) {
+	create := func(l *log, id string) {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "mcp__flow__create_session",
+			Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "fix"})})
+	}
+	refused := func(l *log, id string) {
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusError})
+	}
+	l := builtLog(t).review("r1", result(12))
+	create(l, "s1")
+	create(l, "s2")
+	l.reviewStep(reviewStale, 12, false)
+	refused(l, "s1")
+	l.reviewStep(reviewStale, 12, false)
+	refused(l, "s2")
+	l.reviewStep(reviewDone, 12, false)
+	create(l, "s3")
+	l.commits("c1")
+	refused(l, "s3")
+	l.reviewStep(reviewStale, 12, false)
+	wantReplay(t, l)
+
+	// One refused between two light reviews splits them not.
+	l = builtLog(t).reviewerOf("a", "/a", result(9)).done("a")
+	create(l, "s1")
+	refused(l, "s1")
+	l.reviewerOf("b", "/b", result(9)).done("b").commits("c1").reviewStep(reviewStale, 18, false)
+
+	// A message to an implementer, not delivered: the same, also with a commit beside it.
+	at := func() *log {
+		l := newLog(t).proposed().approved().session("c1", "u1", "")
+		l.add(event.KindChildReported, event.ChildReported{Session: "u1", Outcome: event.ReportOutcomeDone})
+		return l.review("r1", result(12))
+	}
+	at().sendFailed("m1", "u1").reviewStep(reviewDone, 12, false).commits("c1").reviewStep(reviewStale, 12, false)
+	at().sendStarted("m1", "u1").commits("c1").sendEnded("m1", event.ToolStatusError).reviewStep(reviewStale, 12, false)
+}
+
+// The build's first unit takes back a review of the mock round's commits whole: nothing is owed for it.
+func TestReviewDebt_reviewBeforeTheBuild(t *testing.T) {
+	l := newLog(t).proposed().approved().review("r0", result(12)).implement("u1", "x").edit("u1", "e1", "a.go", 1, 0).done("u1")
+	l.reviewStep(event.CourseStatePending, 0, false).commits("c1").reviewStep(event.CourseStatePending, 0, false)
+	l.review("r1", result(2)).fix("f1").reviewStep(reviewDone, 2, false)
+}
+
+// Every way to merge is refused while the stamp is stale, and the refusal leaves it stale; the owner's override lets
+// it through.
+func TestReviewDebt_guard(t *testing.T) {
+	l := builtLog(t).review("r1", result(12)).commits("c1")
+	l.saw(pushed)
+	for _, cmd := range []string{"gh pr merge 7 --rebase", landCmd, "git push origin HEAD:master"} {
+		if v := l.f.CheckIn(cmd, "", pushed); !slices.Equal(v.Missing, []event.CourseStepId{event.CourseStepIdCodeReview}) {
+			t.Errorf("%s: missing %v", cmd, v.Missing)
+		}
+	}
+	const merge = "gh pr merge 7 --rebase"
+	l.add(event.KindCourseRefused, event.CourseRefused{Command: merge, Head: "c3",
+		Missing: []event.CourseStepId{event.CourseStepIdCodeReview}})
+	want(t, l.f.Steps(pushed), event.CourseStepIdMerge, event.CourseStateRefused, 0)
+	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, reviewStale, 0)
+	l.add(event.KindCourseOverridden, event.CourseOverridden{Head: "c3"})
+	if v := l.f.CheckIn(merge, "", pushed); len(v.Missing) != 0 {
+		t.Fatalf("overridden, missing %v", v.Missing)
+	}
+	l.bash("m", merge, event.ToolStatusOk)
+	want(t, l.f.Steps(pushed), event.CourseStepIdCodeReview, event.CourseStateOverridden, 0)
+}
+
+// Work after the merge makes nothing stale, and the next cycle owes nothing for the last one's review.
+func TestReviewDebt_mergedAndNextCycle(t *testing.T) {
+	l := builtLog(t).review("r1", result(12)).bash("m", "gh pr merge 7", event.ToolStatusOk).commits("c1")
+	l.reviewStep(reviewDone, 12, false)
+	l.fix("u2").reviewStep(event.CourseStatePending, 0, false)
+	l.review("r2", result(3)).fix("f1").reviewStep(reviewDone, 3, false)
+
+	// A new plan while a debt is owed.
+	l = builtLog(t).review("r1", result(12)).commits("c1").reviewStep(reviewStale, 12, false).proposed().approved()
+	if _, _, stale := l.f.ReviewDebt(); stale {
+		t.Fatal("the new cycle owes the old one's review")
+	}
+	l.fix("u2").review("r2", result(10)).fix("f1").reviewStep(reviewStale, 10, false)
+}

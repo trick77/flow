@@ -582,6 +582,12 @@ func TestRole_codeReviewer(t *testing.T) {
 			if !strings.Contains(prompt, reviewByAgent) || strings.Contains(prompt, reviewBySkill) {
 				t.Errorf("agents %v, from spec %v: the rule does not name the subagent", agents, fromSpec)
 			}
+			for _, want := range []string{"ONE more review of the whole diff at level medium",
+				"The diff changes `REVIEW.md` or `AGENTS.md` → tell the owner"} {
+				if !strings.Contains(prompt, want) {
+					t.Errorf("agents %v, from spec %v: the text lacks %q", agents, fromSpec, want)
+				}
+			}
 			old, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], fromSpec)
 			if strings.Contains(old, CodeReviewer) || !strings.Contains(old, reviewBySkill) {
 				t.Errorf("agents %v, from spec %v: the subagent named without its definition", agents, fromSpec)

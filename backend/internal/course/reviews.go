@@ -243,10 +243,10 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 		Args  string `json:"args"`
 	}
 	_ = json.Unmarshal(p.Input, &args)
-	// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. One review per build: the
-	// fixes after it keep its stamp, only the build's first unit takes back one that ran before it (unitStarted). After
-	// a mock round the approval is taken back, but the round's commits are work a merge takes: a review of them counts
-	// too. A ship course has no code review step.
+	// Any review after the approval counts: the orchestrator may commit a fix itself, no unit. One review per build, two
+	// when the first was heavy (reviewDebt): any other fixes keep its stamp, only the build's first unit takes back one
+	// that ran before it (unitStarted). After a mock round the approval is taken back, but the round's commits are work
+	// a merge takes: a review of them counts too. A ship course has no code review step.
 	if f.ship || f.spec || !isReviewSkill(args.Skill) || (!f.approved && !f.built() && !f.mockRan) {
 		return
 	}
@@ -256,7 +256,9 @@ func (f *Fold) reviewBegan(p *event.ToolStarted, at time.Time, in string, model 
 	if len(f.review.open) == 0 {
 		was := *f.steps[event.CourseStepIdCodeReview]
 		// The fixes are reviewed again: counted when the round ends ok.
-		f.review = reviewRound{was: was, back: f.fixed && was.state == event.CourseStateDone}
+		stale := was.state == event.CourseStateStale
+		f.review = reviewRound{was: was, back: f.fixed && (stale || was.state == event.CourseStateDone),
+			second: stale && !f.unitRuns() && len(f.runs) == 0, works: f.debt.works}
 		s := f.begin(event.CourseStepIdCodeReview, at)
 		s.count, s.cut, s.level, s.commit, s.model = 0, false, level, "", model
 	}
@@ -278,6 +280,110 @@ type reviewRound struct {
 	lost  []string // the targets (reviewTarget) of those that failed or were stopped, not begun again since
 	count int      // the findings of those that ended ok
 	cut   bool     // the output of one of them was cut
+	// second: it began on a stale stamp with no unit or fix open, so it may pay the debt; works is reviewDebt.works then:
+	// another count at its end, and it did not see all the work.
+	second bool
+	works  int
+}
+
+// heavyReview is the findings from which on a review's fixes are reviewed once more.
+const heavyReview = 10
+
+// reviewDebt is the further review the cycle owes once work follows a heavy one: heavyReview findings or more over the
+// worktrees, or a cut output, whose findings nobody counted. It arises and is paid at most once a cycle: every review
+// breeds fixes, so a third would never be the last. Told by the events of work, as acceptanceStale is, not by HEAD.
+type reviewDebt struct {
+	found map[string]treeReview // by reviewTarget: the last review that ended ok, since the last work before it
+	// works is the work since those reviews ended, seq that of the whole cycle and since the seq they ended at: a unit's
+	// start that came to nothing is taken off only while it counts in works (reviewHolds).
+	works, seq, since int
+	arose, paid       bool
+	count             int // the heavy review's, shown while the step is stale
+	cut               bool
+	was               step // the step before it turned stale
+}
+
+// treeReview is what the last review of a worktree found.
+type treeReview struct {
+	count int
+	cut   bool
+}
+
+// owed: work followed a heavy review and no further one has ended ok since.
+func (d *reviewDebt) owed() bool { return d.arose && !d.paid }
+
+// reviewed takes a review of target that ended ok. While a debt is owed nothing more is heavy.
+func (d *reviewDebt) reviewed(target string, r treeReview) {
+	if d.arose {
+		return
+	}
+	if d.works > 0 || d.found == nil {
+		d.found, d.works, d.since = map[string]treeReview{}, 0, d.seq
+	}
+	d.found[target] = r
+}
+
+// reviewWork takes work of the cycle: the first after a heavy review leaves its stamp stale. reviewed is false for a
+// unit whose build no review has seen yet: it takes the stamp back whole (unitStarted). It returns the work's seq, 0
+// when it no longer matters.
+func (f *Fold) reviewWork(reviewed bool) int {
+	d := &f.debt
+	if d.paid || f.allMerged() {
+		return 0
+	}
+	d.works++
+	d.seq++
+	if !reviewed || d.works > 1 || d.arose {
+		return d.seq
+	}
+	count, cut := 0, false
+	for _, r := range d.found {
+		count, cut = count+r.count, cut || r.cut
+	}
+	if count >= heavyReview || cut {
+		d.arose, d.count, d.cut = true, count, cut
+		f.reviewStale()
+	}
+	return d.seq
+}
+
+// reviewStale stamps the step while the further review is owed, with the heavy review's findings. A round still
+// running stamps it at its end.
+func (f *Fold) reviewStale() {
+	s := f.steps[event.CourseStepIdCodeReview]
+	if !f.debt.owed() || len(f.review.open) > 0 || s.state == event.CourseStateStale {
+		return
+	}
+	f.debt.was = *s
+	s.state, s.count, s.cut = event.CourseStateStale, f.debt.count, f.debt.cut
+}
+
+// reviewHolds takes a unit's start back that never came about: with no other work since the review its stamp holds.
+func (f *Fold) reviewHolds(b begun) {
+	d := &f.debt
+	if b.work > d.since && !d.paid {
+		d.works--
+		if d.works == 0 && d.arose {
+			d.arose = false
+			s := f.steps[event.CourseStepIdCodeReview]
+			if len(f.review.open) > 0 {
+				s = &f.review.was
+			}
+			if s.state == event.CourseStateStale {
+				s.state, s.count, s.cut = d.was.state, d.was.count, d.was.cut
+			}
+		}
+	}
+	f.reviewStale() // a message not delivered put the step back as it was before it, other work came since
+}
+
+// ReviewDebt is the further code review the cycle owes: stale while it does, with the findings of the review whose
+// fixes it is for (cut: not all of them counted).
+func (f *Fold) ReviewDebt() (count int, cut, stale bool) {
+	if !f.debt.owed() {
+		return 0, false, false
+	}
+	return f.debt.count, f.debt.cut, true
 }
 
 // openReview is a code-review skill call not finished: in is the code-reviewer Agent call it runs in ("": the main
@@ -316,6 +422,9 @@ func (f *Fold) reviewEnded(at time.Time, p *event.ToolFinished) {
 	}
 	f.passEnded(p.ToolID, at, n, p.OutputTruncated, list)
 	r := &f.review
+	if i := slices.IndexFunc(r.open, same); i >= 0 {
+		f.debt.reviewed(r.open[i].of, treeReview{n, p.OutputTruncated})
+	}
 	r.open = slices.DeleteFunc(r.open, same)
 	r.count, r.cut = r.count+n, r.cut || p.OutputTruncated
 	f.reviewRoundEnded(at)
@@ -338,7 +447,7 @@ func (f *Fold) reviewsGone(at time.Time, gone func(openReview) bool) {
 }
 
 // reviewRoundEnded ends the step once no review of the round is open. A round that lost a review leaves the
-// earlier review's stamp as it was; its round still counts.
+// earlier review's stamp as it was; its round still counts. So does one that did not see all the work on a stale stamp.
 func (f *Fold) reviewRoundEnded(at time.Time) {
 	r := f.review
 	if len(r.open) > 0 {
@@ -346,13 +455,17 @@ func (f *Fold) reviewRoundEnded(at time.Time) {
 	}
 	f.review = reviewRound{}
 	s := f.steps[event.CourseStepIdCodeReview]
-	if len(r.lost) > 0 {
+	if len(r.lost) == 0 && r.second && r.works == f.debt.works {
+		f.debt.paid = true
+	}
+	if len(r.lost) > 0 || f.debt.owed() && r.was.state == event.CourseStateStale {
 		rounds := s.rounds
 		*s = r.was
 		s.rounds = rounds
 		if s.state == event.CourseStateRunning {
 			s.state = event.CourseStatePending
 		}
+		f.reviewStale() // work came while it ran
 		return
 	}
 	if r.back {
@@ -363,6 +476,7 @@ func (f *Fold) reviewRoundEnded(at time.Time) {
 	f.finish(event.CourseStepIdCodeReview, at)
 	s.count, s.cut = r.count, r.cut
 	s.commit, f.gitMoved = "", true // HEAD from git (SawGit): the log's lags a turn behind
+	f.reviewStale()                 // work came while it ran, after a heavy review beside it had ended
 }
 
 // reviewPass is a code review pass and the skill call it is.
@@ -409,9 +523,10 @@ func (f *Fold) countBefore(at time.Time) int {
 	return 0
 }
 
-// reviewsNewCycle forgets the old cycle's passes; the objections stay when the plan check does (keepCheck).
+// reviewsNewCycle forgets the old cycle's passes and what it owed; the objections stay when the plan check does
+// (keepCheck).
 func (f *Fold) reviewsNewCycle(keepCheck bool) {
-	f.rv.passes = nil
+	f.rv.passes, f.debt = nil, reviewDebt{}
 	if !keepCheck {
 		f.rv.objections, f.rv.answers, f.rv.sessions = nil, nil, nil
 	}

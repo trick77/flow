@@ -470,8 +470,8 @@ it at rest (the answer withdraws the report), a delivered `send_message` to an i
 (across cycles too); code review = a
 `code-review` Skill call, the orchestrator's own or its `code-reviewer` subagent's (no other subagent's; a run without the call is none), that ended `ok` after the latest approval or a mock round of the cycle (its work is merged
 too; a unit started after it takes it back; a failed
-re-review keeps the earlier stamp); fixes = implementer runs after that review (shown, never blocking: one review per
-build); merge = a `gh pr merge` (not `--auto`), a `flowd land` or a push to the default branch that ended ok; a refusal shows what it
+re-review keeps the earlier stamp), `stale` = work followed a heavy one and the one further review it needs has not
+ended `ok` yet, which blocks the merge as a missing review does (a stale code review, below); fixes = implementer runs after that review, also while it is `stale` (shown, never blocking by themselves); merge = a `gh pr merge` (not `--auto`), a `flowd land` or a push to the default branch that ended ok; a refusal shows what it
 found missing, and the card lists only that; release = a release command of the orchestrator that ended ok (`gh
 workflow run` of a release workflow, `gh release create` (not a draft), a push of a named tag (`refs/tags/…` or
 a version `1.2.3`; not `--tags`/`--follow-tags`), `make release`, `goreleaser release` (not a snapshot); the command,
@@ -571,12 +571,24 @@ merge of another; a command whose repository is unknown (an unread `cd`, `-R` or
 repositories in one line) is checked against every repository with unmerged work, and refused on the first that
 lacks a stamp: `repo` and `head` that repository's, its merge `refused`, the owner's override of that head passes it.
 
+**A stale code review.** Heavy = 10 or more findings, or a cut output, in the reviews that ended `ok` since the
+cycle's last work, side by side or one after another: per worktree (the args' second word) the last one that ended
+`ok` counts, the worktrees' counts are added. Work = what makes the acceptance stale but a revision of the spec: a unit
+or fix run started, a git command that changes the branch's own work ended `ok`; told by these events, not by HEAD. The
+first work after a heavy review makes the step `stale`; without any it stays `done`, as it does once the cycle merged.
+A unit's start that never came about puts the stamp back. The further review = a round that begins while the step is
+`stale` with no unit or fix run open and ends `ok` with no work begun meanwhile: `done`, and later work leaves it so in
+this cycle, whatever it found. Any other round (one failed, a run open at its start, work during it) leaves the step
+`stale`, its passes listed all the same. While `stale`, `count` and `cut` are the heavy review's, over its worktrees;
+a refused merge leaves the state `stale`, not `missing`. The owner's override lets the merge through as for a missing
+review; a new cycle owes nothing.
+
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier
 turn (a retry of a failed call and reviewers side by side are one check; the first one after an approval checks the
 next plan); mock review → mock = a further mock round while the owner looks at the last one (a run in the turn that
 built it is that round, no way back); fixes → code review = the first review that ends ok
-after a round of fixes; gate → fixes or units = an implementer run started after the orchestrator's last `git push`
+after a round of fixes (one that leaves the step `stale` is not it); gate → fixes or units = an implementer run started after the orchestrator's last `git push`
 call of the cycle to end did so in an error (one in the background: its task `failed`), with no push through a
 wrapper that passed after it (a push that fails for another reason than the gate counts too; one the guard refused
 or the owner stopped does not, nor does a run that never started; a fix the orchestrator commits itself counts for
