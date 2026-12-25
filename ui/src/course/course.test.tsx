@@ -84,6 +84,17 @@ describe("current", () => {
     ).toBe("units");
   });
 
+  it("is a code review whose fixes were not reviewed yet", () => {
+    const steps = [
+      step("units", "done"),
+      step("code_review", "stale", { count: 12 }),
+      step("fixes", "done"),
+      step("gate", "done", { commit: HEAD }),
+      step("merge", "pending"),
+    ];
+    expect(current({ steps })?.id).toBe("code_review");
+  });
+
   it("is the deploy once released, none once deployed", () => {
     expect(current(shipped("pending"))?.id).toBe("deploy");
     expect(current(shipped("done"))).toBeUndefined();
@@ -161,6 +172,30 @@ describe("summary", () => {
         course: { ...course, passes: [passes[0], { level: "high", at }] },
       }),
     ).toBe(dot("high", "pass 2 running"));
+  });
+
+  it("says a review's findings and that the fixes after it were not reviewed", () => {
+    // A further pass that ended without an answer does not count.
+    const course: Course = {
+      steps: [],
+      passes: [
+        { level: "high", count: 12, at, end: at },
+        { level: "medium", count: 3, at, end: at },
+      ],
+    };
+    const counted = step("code_review", "stale", { count: 12, level: "high" });
+    const cut = step("code_review", "stale", { cut: true });
+    expect(summary(t, counted, { course })).toBe(
+      dot("high", "12 findings", "fixes not reviewed yet"),
+    );
+    expect(summary(t, cut, { course: { steps: [] } })).toBe(
+      dot("findings not counted", "fixes not reviewed yet"),
+    );
+    // Without the course's results.
+    expect(summary(t, counted)).toBe(
+      dot("12 findings", "fixes not reviewed yet"),
+    );
+    expect(summary(t, cut)).toBe(dot("output cut", "fixes not reviewed yet"));
   });
 
   it("reads the mock's page, the objections, the fixes, the gate, the merge and the release", () => {
@@ -356,6 +391,42 @@ describe("RefusalCard", () => {
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toMatchObject({
       text: expect.stringContaining("Run the code review"),
+    });
+  });
+
+  it("asks for one more review when the fixes after a large one were not reviewed", async () => {
+    const calls = routeFetch({
+      "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
+    });
+    const stale = (more: Partial<CourseStep>): Course => ({
+      ...refusedCourse,
+      steps: refusedCourse.steps.map((s) =>
+        s.id === "code_review" ? step("code_review", "stale", more) : s,
+      ),
+    });
+    const { rerender } = render(<Card course={stale({ cut: true })} />);
+    expect(
+      screen.getByText(
+        "Code review: its output was cut, the fixes after it were not reviewed",
+      ),
+    ).toBeInTheDocument();
+    rerender(<Card course={stale({ count: 12 })} />);
+    expect(
+      screen.getByText("Merge refused: 1 check missing for 4f2a9c1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Code review: 12 findings, the fixes after it were not reviewed",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Ask for one more code review" }),
+    );
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body).toMatchObject({
+      text: expect.stringContaining(
+        "one more code review of the whole diff at level medium",
+      ),
     });
   });
 

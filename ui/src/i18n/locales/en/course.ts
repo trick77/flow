@@ -364,6 +364,12 @@ export const course = {
     reviewDone_other: "{{count}} findings · {{at}}",
     reviewDoneNoCount: "ran {{at}}",
     reviewMissing: "no review after the last unit",
+    // Fixes came after a review with many findings, or one whose output was
+    // cut: one more review is due.
+    reviewStale_one: "{{count}} finding · fixes not reviewed yet",
+    reviewStale_other: "{{count}} findings · fixes not reviewed yet",
+    reviewStaleNoCount: "output cut · fixes not reviewed yet",
+    fixesUnreviewed: "fixes not reviewed yet",
     reviewOverridden: "skipped, your override",
     fixes_one: "{{count}} run after the review",
     fixes_other: "{{count}} runs after the review",
@@ -395,10 +401,15 @@ export const course = {
   cardBody:
     "Flow stopped the agent's merge and told it what is missing. It waits for the checks or your pass.",
   missingReview: "Code review: none ran after the last unit",
+  missingSecondReview:
+    "Code review: {{count}} findings, the fixes after it were not reviewed",
+  missingSecondReviewCut:
+    "Code review: its output was cut, the fixes after it were not reviewed",
   missingGate: "Gate: not passed on {{head}}",
   haveReview: "Code review ran on {{commit}}",
   haveGate: "Gate passed on {{commit}}",
   askReview: "Ask for the code review",
+  askSecondReview: "Ask for one more code review",
   askPush: "Ask for a new push",
   override: "Merge anyway, once for {{head}}",
   overrideFine:
@@ -408,6 +419,8 @@ export const course = {
   // What the card's buttons send to the orchestrator.
   askReviewText:
     "Flow's merge guard refused the merge: no code review ran after the last unit. Run the code review, fix what it finds, push, then merge.",
+  askSecondReviewText:
+    "Flow's merge guard refused the merge: the fixes after the code review were not reviewed. Run one more code review of the whole diff at level medium, fix what it finds, push, then merge.",
   askPushText:
     "Flow's merge guard refused the merge: the gate has not passed on HEAD. Push the branch so the pre-push gate runs, then merge.",
   askPushTextIn:
