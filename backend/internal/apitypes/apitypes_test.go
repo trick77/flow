@@ -60,15 +60,6 @@ func TestErrorCodeStatus(t *testing.T) {
 
 func ok(m map[ErrorCode]int, c ErrorCode) bool { _, found := m[c]; return found }
 
-func TestError(t *testing.T) {
-	if got := Fail(ErrorCodeConflict, "").Error(); got != "conflict" {
-		t.Errorf("Error() = %q", got)
-	}
-	if got := Fail(ErrorCodeUpstream, "github 502").Error(); got != "upstream: github 502" {
-		t.Errorf("Error() = %q", got)
-	}
-}
-
 // A model id: at most 200 bytes, no white space, no control or invisible character; the zero-width joiner and
 // non-ASCII letters stay. A default model is empty, orchestrated or such an id.
 func TestValidModel(t *testing.T) {

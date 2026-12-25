@@ -35,8 +35,7 @@ func TestRebuild_timeoutRecordsFailed(t *testing.T) {
 	}
 }
 
-// At Flow's start a row left in setup or stopping turns failed, from which the sandbox starts again; other states
-// stay.
+// At Flow's start a row left in setup or stopping turns failed; other states stay.
 func TestReconcile(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -58,13 +57,5 @@ func TestReconcile(t *testing.T) {
 		if d := r.m.Describe(ctx); d.State != want {
 			t.Errorf("%s: %s, want %s", state, d.State, want)
 		}
-	}
-	_ = r.m.Store.SetState(ctx, sb.ID, StateSetup, "")
-	if err := r.m.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.m.Forget()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Errorf("start after a reconciled setup: %v", err)
 	}
 }

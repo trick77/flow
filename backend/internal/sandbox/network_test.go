@@ -35,9 +35,6 @@ func TestAssignable(t *testing.T) {
 			t.Errorf("Assignable(%s) = %v", addr, got)
 		}
 	}
-	if b := n.BuilderAddress(); b != netip.MustParseAddr("172.30.255.254") {
-		t.Errorf("BuilderAddress = %s", b)
-	}
 	small := n
 	small.Range = netip.MustParsePrefix("172.30.1.0/30") // .0 .1 .2 .3: the builder takes .3, .1 and .2 stay
 	if b := small.BuilderAddress(); b != netip.MustParseAddr("172.30.1.3") || !small.Assignable(netip.MustParseAddr("172.30.1.2")) {

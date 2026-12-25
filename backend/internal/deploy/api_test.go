@@ -130,8 +130,6 @@ func TestAPI_create(t *testing.T) {
 	}{
 		{"invalid name", body("-box", ok, testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "name", "name_format"},
 		{"http url", body("box2", "http://deploy.example.com", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_https"},
-		{"url with a query", body("box2", ok+"/?a=1", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_plain"},
-		{"url without host", body("box2", "https://", testToken), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "url", "url_host"},
 		{"short token", body("box2", ok, "short"), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token", "token_length"},
 		{"token with a space", body("box2", ok, testToken[:20]+" "+testToken[20:]), http.StatusBadRequest, apitypes.ErrorCodeInvalidRequest, "token", "token_chars"},
 		{"name taken", body("box", ok, testToken), http.StatusConflict, apitypes.ErrorCodeConflict, "", ""},

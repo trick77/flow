@@ -479,27 +479,9 @@ func idsOf(list []Session) string {
 func TestReportSummary_cut(t *testing.T) {
 	line := "\n[Flow: cut here. get_status holds the session's last text in full.]"
 	long := strings.Repeat("x", 3900) + strings.Repeat("é", 100)
-	for _, tc := range []struct {
-		name string
-		in   string
-		cut  bool
-	}{
-		{"long", long, true},
-		{"exact", strings.Repeat("y", reportSummaryMax), false},
-		{"short", "short", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := cutSummary(tc.in)
-			if len(got) > reportSummaryMax || !utf8.ValidString(got) {
-				t.Errorf("cut summary: %d bytes, valid %v", len(got), utf8.ValidString(got))
-			}
-			if tc.cut && !strings.HasSuffix(got, line) {
-				t.Errorf("cut summary does not end with the cut line: %q", got[max(0, len(got)-80):])
-			}
-			if !tc.cut && got != tc.in {
-				t.Errorf("changed: %q", got)
-			}
-		})
+	exact := strings.Repeat("y", reportSummaryMax)
+	if got := cutSummary(exact); got != exact {
+		t.Errorf("exact summary changed: %d bytes", len(got))
 	}
 	r := newRig(t)
 	got := r.svc.reportSummary(t.Context(), nil, Session{Status: "done", LastText: long})

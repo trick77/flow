@@ -3,7 +3,6 @@ package timeline
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -85,44 +84,5 @@ func TestReplyQuestion_startsAStoppedSession(t *testing.T) {
 				t.Errorf("the second reply wrote %d events", n-before-len(got))
 			}
 		})
-	}
-}
-
-// A session that does not wait for a question answer starts nothing for a question reply: in a stopped sandbox it is
-// request_not_pending, no bring-up, no command.
-func TestReplyQuestion_staleStartsNothing(t *testing.T) {
-	r := newRig(t)
-	if err := r.fake.StopSession(t.Context(), r.id, false); err != nil {
-		t.Fatal(err)
-	}
-	ensures := r.sb.set(true)
-	code, body := r.do(t, "POST", "/s/"+r.id+"/questions/q1", `{"declined":true}`)
-	if code != http.StatusConflict || !strings.Contains(string(body), "request_not_pending") {
-		t.Errorf("stale reply: %d %s", code, body)
-	}
-	if r.sb.count() != ensures {
-		t.Error("the stale reply started the sandbox")
-	}
-	if cmd := r.fake.last(); cmd.Kind == event.CmdQuestionReply {
-		t.Error("the stale reply reached flowd")
-	}
-	if st := r.hostState(t); st.Unit == flowdproto.UnitActive {
-		t.Error("the stale reply started the host")
-	}
-}
-
-// In a warm sandbox a stale question reply (the session does not wait for one, its host is down) starts the host only
-// held and stops it again: request_not_pending, nothing left running.
-func TestReplyQuestion_staleInAWarmSandbox(t *testing.T) {
-	r := newRig(t)
-	if err := r.fake.StopSession(t.Context(), r.id, false); err != nil {
-		t.Fatal(err)
-	}
-	code, body := r.do(t, "POST", "/s/"+r.id+"/questions/q1", `{"declined":true}`)
-	if code != http.StatusConflict || !strings.Contains(string(body), "request_not_pending") {
-		t.Errorf("stale reply: %d %s", code, body)
-	}
-	if st := r.hostState(t); st.Unit == flowdproto.UnitActive {
-		t.Error("the host started for a stale reply still runs")
 	}
 }

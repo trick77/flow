@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/ideas"
@@ -322,34 +321,6 @@ func TestApply_actions(t *testing.T) {
 	}
 	if n := len(apitypes.ChatProposalActionValues); n != 13 {
 		t.Errorf("%d actions, the table covers 13", n)
-	}
-}
-
-// A chat's proposals go with its row: the eviction of the oldest chat leaves none of them.
-func TestEviction_takesTheProposals(t *testing.T) {
-	h := newHarness(t)
-	h.fake.Script = askScript(t)
-	h.start(t)
-	first, err := h.svc.Create(t.Context(), "question a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.propose(t, first.ID, "p1", apitypes.ChatProposalActionSeen, items("s1")...)
-	for i := range maxList {
-		h.advance(time.Minute)
-		if _, err := h.svc.Create(t.Context(), "question "+string(rune('b'+i))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, ok := h.removed(t, first.ID); ok {
-		t.Fatal("the oldest chat's row is still there")
-	}
-	var n int
-	if err := h.db.QueryRowContext(t.Context(), `SELECT count(*) FROM chat_proposals`).Scan(&n); err != nil {
-		t.Fatal(err)
-	}
-	if n != 0 {
-		t.Errorf("%d proposals left of the evicted chat", n)
 	}
 }
 

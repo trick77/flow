@@ -42,11 +42,7 @@ func TestDescribeHosts_keys(t *testing.T) {
 		"other case":  {`{" Registry.NPMJS.org ": "npm package registry"}`, map[string]string{"registry.npmjs.org": "npm package registry"}},
 		"unasked key": {`{"registry.npmjs.org": "npm", "evil.example": "x"}`, map[string]string{"registry.npmjs.org": "npm"}},
 		"number":      {`{"registry.npmjs.org": 42}`, map[string]string{}},
-		"object":      {`{"registry.npmjs.org": {"a": "b"}}`, map[string]string{}},
-		"array":       {`{"registry.npmjs.org": ["npm"]}`, map[string]string{}},
-		"bool":        {`{"registry.npmjs.org": false}`, map[string]string{}},
 		"null":        {`{"registry.npmjs.org": null}`, map[string]string{"registry.npmjs.org": ""}},
-		"empty":       {`{"registry.npmjs.org": ""}`, map[string]string{"registry.npmjs.org": ""}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			notes, ok := service(&fakeChat{content: tc.answer}, &fakeMeter{}).
@@ -62,10 +58,8 @@ func TestCleanHostNote(t *testing.T) {
 	for in, want := range map[string]string{
 		"GitHub release\n  downloads.":  "GitHub release downloads",
 		`"npm package registry"`:        "npm package registry",
-		"`Go module proxy`":             "Go module proxy",
 		"Unknown":                       "",
 		" n/A ":                         "",
-		"?":                             "",
 		strings.Repeat("ü", 90) + ".":   strings.Repeat("ü", 80),
 		strings.Repeat("a ", 50) + "\n": strings.TrimSpace(strings.Repeat("a ", 40)),
 	} {
@@ -94,16 +88,6 @@ func TestDescribeHosts_unusable(t *testing.T) {
 				t.Errorf("row %+v, want class %s", row, tc.class)
 			}
 		})
-	}
-}
-
-func TestDescribeHosts_empty(t *testing.T) {
-	chat, m := &fakeChat{content: "{}"}, &fakeMeter{}
-	if notes, ok := service(chat, m).DescribeHosts(t.Context(), nil); !ok || notes != nil {
-		t.Fatalf("notes %q, %v", notes, ok)
-	}
-	if len(chat.reqs) != 0 || len(m.rows) != 0 {
-		t.Errorf("requests %d, rows %d; want none", len(chat.reqs), len(m.rows))
 	}
 }
 

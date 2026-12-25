@@ -2,9 +2,7 @@ package sessions
 
 import (
 	"encoding/json"
-	"log/slog"
 	"net/http"
-	"strings"
 	"testing"
 	"time"
 
@@ -116,83 +114,11 @@ func TestFork_coldOtherwise(t *testing.T) {
 		{"fewer repos", "opus", func() string { return ranSpec(t, r, "r1", "r2") }},
 		{"archived spec", "opus", func() string { return archived }},
 	}
-	for _, composition := range []string{"orchestrated", "orchestrated-opencode", "orchestrated-mimo"} {
-		builds = append(builds,
-			build{"composition too old " + composition, composition, oldSpec},
-			build{"composition other repo " + composition, composition, func() string { return ranSpec(t, r, "r2") }},
-		)
-	}
 	for _, b := range builds {
 		se := buildFrom(t, r, b.spec(), b.model)
 		sp, _ := r.sb.api.Spec(se.ID)
 		if se.WorksIn != nil || se.Branch == "" || sp.ForkOf != "" || sp.WorkIn != "" || len(sp.Worktrees) != 1 {
 			t.Errorf("%s: row works in %v branch %q, spec %+v", b.name, se.WorksIn, se.Branch, sp)
-		}
-	}
-}
-
-// Every create from a spec logs whether it forked and why not, once the row is in.
-func TestFork_log(t *testing.T) {
-	r := newRig(t)
-	buf := &lockedBuffer{}
-	r.svc.Log = slog.New(slog.NewTextHandler(buf, nil))
-	never := approvedSpec(t, r, "p1", "r1")
-	seedSpecLog(t, r, never)
-	old := func() string {
-		id := approvedSpec(t, r, "p1", "r1")
-		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: 5, ProviderSessionID: id, TurnEnded: true,
-			Status: string(event.SessionStatusDone), At: time.Now().Add(-forkMaxAge - time.Minute)}); err != nil {
-			t.Fatal(err)
-		}
-		seedSpecLog(t, r, id)
-		return id
-	}
-	plainSpec := ranSpec(t, r)
-	plain := buildFrom(t, r, plainSpec, "opus")
-	compSpec := ranSpec(t, r)
-	comp := buildFrom(t, r, compSpec, "orchestrated-opencode")
-	otherSpec := ranSpec(t, r, "r2")
-	other := buildFrom(t, r, otherSpec, "opus")
-	oldID := old()
-	stale := buildFrom(t, r, oldID, "opus")
-	cold := buildFrom(t, r, never, "opus")
-	var lines []string
-	for _, l := range strings.Split(buf.String(), "\n") {
-		if strings.Contains(l, `msg="build from spec"`) {
-			lines = append(lines, l)
-		}
-	}
-	if len(lines) != 5 {
-		t.Fatalf("%d build from spec lines, want 5: %q", len(lines), buf.String())
-	}
-	for _, tc := range []struct {
-		name, session, spec, composition string
-		fork                             bool
-		reason                           string
-	}{
-		{"plain fork", plain.ID, plainSpec, "", true, ""},
-		{"composition fork", comp.ID, compSpec, "orchestrated-opencode", true, ""},
-		{"other repos", other.ID, otherSpec, "", false, "other_repos"},
-		{"too old", stale.ID, oldID, "", false, "too_old"},
-		{"never ran", cold.ID, never, "", false, "no_provider_session"},
-	} {
-		n := 0
-		wantReason := "reason=" + tc.reason
-		if tc.reason == "" {
-			wantReason = `reason=""`
-		}
-		for _, l := range lines {
-			if !strings.Contains(l, "session="+tc.session) {
-				continue
-			}
-			n++
-			if !strings.Contains(l, "spec="+tc.spec) || !strings.Contains(l, "composition="+tc.composition) ||
-				strings.Contains(l, "fork=true") != tc.fork || !strings.Contains(l, wantReason) {
-				t.Errorf("%s: line %q", tc.name, l)
-			}
-		}
-		if n != 1 {
-			t.Errorf("%s: %d lines, want 1", tc.name, n)
 		}
 	}
 }

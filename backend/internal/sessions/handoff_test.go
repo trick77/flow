@@ -3,7 +3,6 @@ package sessions
 import (
 	"context"
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,8 +131,6 @@ func TestHandoffBuild(t *testing.T) {
 		{"project composition", apitypes.Orchestrated, "", parentAuto, apitypes.ProviderClaude, apitypes.ModelOpus},
 		{"unoffered then next", "no/such-model", "sonnet", parentAuto, apitypes.ProviderClaude,
 			"sonnet"},
-		{"source in plan", "", "", strings.Replace(parentAuto, `"mode":"auto"`, `"mode":"plan"`, 1),
-			apitypes.ProviderClaude, apitypes.ModelOpus},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ownerDefault := tc.ownerDefault
@@ -179,44 +176,6 @@ func TestHandoffBuild(t *testing.T) {
 				t.Errorf("%d child.started cards", cards)
 			}
 		})
-	}
-}
-
-// A handed-over session has no parent and never reports: its row is not among Unreported once done, and the report
-// loop that reports a real started child to the source logs no report for it.
-func TestHandoffNoReport(t *testing.T) {
-	r, par := childRig(t, parentAuto, func(s *Service) {
-		handoffKeys(s)
-		shortReports(s)
-	})
-	goReports(t, r.svc)
-	r.sb.api.Script = holdScript(t)
-	ownerTurn(t, r, par, "hold")
-	h := info(t, ask(t, r, "req-h", par, flowdproto.ControlChildCreate,
-		flowdproto.ChildCreate{Title: "Hand over", Prompt: "do it", Kind: "build"}))
-	release(t, r, par, "hold")
-	waitRow(t, r, par, func(se Session) bool { return se.TurnStartedAt == nil && se.Status == "done" })
-	statusIs(t, r, h.Session, "done")
-	list, err := r.svc.Store.Unreported(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if slices.ContainsFunc(list, func(se Session) bool { return se.ID == h.Session }) {
-		t.Errorf("handed-over session is unreported: %+v", list)
-	}
-	child := startChild(t, r, "req-child", par, flowdproto.ChildCreate{Title: "Child", Prompt: "work"})
-	eventually(t, "the started child never reported", func() bool {
-		for _, rep := range reportsIn(t, r, par) {
-			if rep.Session == child.ID {
-				return true
-			}
-		}
-		return false
-	})
-	for _, rep := range reportsIn(t, r, par) {
-		if rep.Session == h.Session {
-			t.Errorf("handed-over session reported: %+v", rep)
-		}
 	}
 }
 

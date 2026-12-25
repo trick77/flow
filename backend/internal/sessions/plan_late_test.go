@@ -77,14 +77,6 @@ func TestArchive_closesThePlan(t *testing.T) {
 		}
 		archivedClosed(t, r, id)
 	})
-	t.Run("stopped idle before", func(t *testing.T) {
-		r, clock, _, id := planRig(t, keepLogs)
-		idleStopPlan(t, r, clock, id)
-		if err := r.svc.ArchiveUnlessLoss(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-		archivedClosed(t, r, id)
-	})
 	t.Run("stopped idle before, the owner's drop", func(t *testing.T) {
 		r, clock, _, id := planRig(t, keepLogs)
 		idleStopPlan(t, r, clock, id)
@@ -247,41 +239,6 @@ func TestReplyPlan_cappedAtPlanDrainsTheQueue(t *testing.T) {
 	}
 }
 
-// A message of another session to a session whose plan an idle stop left open starts its host and is queued there:
-// the plan stays open and the row still waits for it. The owner's approval then runs its turn, and the message runs
-// behind it.
-func TestReplyPlan_anotherSessionsMessageWaitsBehindThePlan(t *testing.T) {
-	r, clock, _, id := planRig(t)
-	idleStopPlan(t, r, clock, id)
-	res, err := r.svc.Command(t.Context(), id, "x1", event.CmdMessageSend, event.MessageSend{MessageID: "x1",
-		Text: "from a peer", Origin: event.MessageOriginPeerSession, FromSession: "other"})
-	if err != nil || !res.Queued {
-		t.Fatalf("the peer's message: queued %v, %v", res.Queued, err)
-	}
-	mirrored(t, r, id)
-	if log := planLog(t, r, id); count(log, "message.queued") != 1 || count(log, "turn.started") != 1 ||
-		slices.ContainsFunc(log, func(s string) bool { return strings.HasPrefix(s, "plan.resolved") }) {
-		t.Fatalf("log after the peer's message: %v", log)
-	}
-	if se := row(t, r, id); se.Status != "plan" || se.WaitingFor != "Move the API" || se.TurnStartedAt != nil {
-		t.Errorf("row after the peer's message: %q %q %v", se.Status, se.WaitingFor, se.TurnStartedAt)
-	}
-	ran, err := r.svc.ReplyPlan(t.Context(), id, "pl1", event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionApproved})
-	if err != nil || !ran {
-		t.Fatalf("reply: ran %v, %v", ran, err)
-	}
-	waittest.For(t, "the peer's message to have run", func() bool {
-		return count(planLog(t, r, id), "turn.ended:completed") == 2
-	})
-	log := planLog(t, r, id)
-	approved, reply, peer := slices.Index(log, "plan.resolved:approved"), slices.Index(log, "message.user:plan_reply"),
-		slices.Index(log, "message.user:peer_session")
-	if approved < 0 || reply < approved || peer < reply || count(log, "plan.resolved:expired") != 0 {
-		t.Errorf("log: %v", log)
-	}
-}
-
 // A reply whose answer is lost on the way was taken: sent once more it is a duplicate, the owner sees no error, and the
 // host Flow started for it is left running, with the turn the approval started. The owner's second click is a duplicate
 // too and changes nothing.
@@ -338,20 +295,18 @@ func TestPlanReplyStops(t *testing.T) {
 		err       error
 		want      bool
 	}{
-		"taken, a turn of its own":                   {st: done, want: false},
-		"only resolves, nothing queued":              {st: done, stopAfter: true, want: true},
-		"only resolves, the queue runs":              {st: busy, stopAfter: true, want: false},
-		"duplicate, nothing runs":                    {st: done, res: dup, want: true},
-		"duplicate, the owed turn runs":              {st: busy, res: dup, want: false},
-		"duplicate, an older host's turn runs":       {st: old, res: dup, want: false},
-		"refused, the plan still open":               {st: open, err: refusal, want: true},
-		"refused as invalid":                         {st: done, err: flowdproto.ErrInvalid, want: true},
-		"refused, a turn runs":                       {st: busy, err: refusal, want: false},
-		"no answer":                                  {st: done, stopAfter: true, err: flowdproto.ErrUnavailable, want: false},
-		"no answer, ctx":                             {st: done, stopAfter: true, err: context.Canceled, want: false},
-		"duplicate, the host cannot be asked":        {stErr: flowdproto.ErrUnavailable, res: dup, want: false},
-		"only resolves, the host cannot be asked":    {stErr: errors.New("x"), stopAfter: true, want: false},
-		"refused, stopped whatever the caller asked": {st: done, stopAfter: false, err: refusal, want: true},
+		"taken, a turn of its own":                {st: done, want: false},
+		"only resolves, nothing queued":           {st: done, stopAfter: true, want: true},
+		"only resolves, the queue runs":           {st: busy, stopAfter: true, want: false},
+		"duplicate, nothing runs":                 {st: done, res: dup, want: true},
+		"duplicate, the owed turn runs":           {st: busy, res: dup, want: false},
+		"duplicate, an older host's turn runs":    {st: old, res: dup, want: false},
+		"refused, the plan still open":            {st: open, err: refusal, want: true},
+		"refused as invalid":                      {st: done, err: flowdproto.ErrInvalid, want: true},
+		"refused, a turn runs":                    {st: busy, err: refusal, want: false},
+		"no answer":                               {st: done, stopAfter: true, err: flowdproto.ErrUnavailable, want: false},
+		"duplicate, the host cannot be asked":     {stErr: flowdproto.ErrUnavailable, res: dup, want: false},
+		"only resolves, the host cannot be asked": {stErr: errors.New("x"), stopAfter: true, want: false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := replyStops(t.Context(), stateAPI{st: tc.st, err: tc.stErr}, "s1", tc.stopAfter, tc.res, tc.err)

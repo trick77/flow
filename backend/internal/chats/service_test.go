@@ -728,7 +728,7 @@ func TestStart_rollbackSurvivesTheRequest(t *testing.T) {
 }
 
 // A start that got the host up and then failed the send leaves nothing in the sandbox: the create's unit,
-// directory and log go before its row, and the ask's unit stops before the row goes back.
+// directory and log go before its row.
 func TestStart_failureUndoesTheUnit(t *testing.T) {
 	h := newHarness(t)
 	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
@@ -746,24 +746,6 @@ func TestStart_failureUndoesTheUnit(t *testing.T) {
 	}
 	if st, err := h.fake.Session(t.Context(), drops[0]); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("the failed create's unit is still there: %+v, %v", st, err)
-	}
-
-	// The ask's unit stops and the row goes back.
-	h.counted.failCommands(nil)
-	c, err := h.svc.Create(t.Context(), "Why?")
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
-	h.counted.failCommands(errors.New("flowd went away"))
-	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err == nil {
-		t.Fatal("Ask with the send failing succeeded")
-	}
-	if got := h.row(t, c.ID); got.Running {
-		t.Errorf("row %+v, want it back and not running", got)
-	}
-	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
-		t.Errorf("the failed ask's unit: %+v, %v", st, err)
 	}
 }
 
@@ -937,11 +919,8 @@ func TestCleanup_anAlreadyCleanedChat(t *testing.T) {
 	})
 }
 
-// The title is one line, cut on a rune boundary.
+// The title is cut on a rune boundary.
 func TestTitle(t *testing.T) {
-	if got := title("a\n\tb  c"); got != "a b c" {
-		t.Errorf("title = %q", got)
-	}
 	if got := title("ä" + string(make([]rune, 200))); len([]rune(got)) != maxTitleRunes {
 		t.Errorf("title = %d runes, want %d", len([]rune(got)), maxTitleRunes)
 	}

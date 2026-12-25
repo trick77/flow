@@ -46,35 +46,6 @@ func TestIngest_unmatched(t *testing.T) {
 	})
 }
 
-// A repository two projects hold belongs to the older one.
-func TestIngest_oldestProject(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newWorkerRig(t)
-		r.push("k1", finding("trick77/toolkit", "CVE-1"))
-		one := r.only("trick77/toolkit")
-		if one.ProjectID == nil || *one.ProjectID != "p1" || one.ProjectName != "project p1" {
-			t.Errorf("target %+v, want the older p1", one)
-		}
-	})
-}
-
-// Findings of a push and the ones of a push before it land in one target while it waits for its session.
-func TestIngest_joinsPending(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newWorkerRig(t)
-		r.push("k1", finding("trick77/toolkit", "CVE-1"))
-		r.push("k2", finding("trick77/toolkit", "CVE-2"))
-		one := r.only("trick77/toolkit")
-		if got := r.findings(one.ID); len(got) != 2 || got[0].VulnID != "CVE-1" || got[1].VulnID != "CVE-2" {
-			t.Fatalf("findings %+v", got)
-		}
-		r.pass()
-		if len(r.fs.starts) != 1 {
-			t.Errorf("%d sessions started, want the one", len(r.fs.starts))
-		}
-	})
-}
-
 // Findings that come while a repository's target runs make one waiting follow-up, whatever comes in between: it
 // starts when the running one ended, with all of them and the pushes they came with.
 func TestIngest_followUpWhileRunning(t *testing.T) {

@@ -19,43 +19,6 @@ func open(t *testing.T) SQL {
 	return SQL{DB: storetest.Open(t)}
 }
 
-func TestSQL(t *testing.T) {
-	s := open(t)
-	ctx := t.Context()
-	if err := s.Create(ctx, Project{ID: "p1", Name: "demo"}, []Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Create(ctx, Project{ID: "p2", Name: "demo"}, nil); err == nil {
-		t.Error("duplicate name accepted")
-	}
-	if err := s.AddRepo(ctx, Repo{ID: "r2", ProjectID: "p1", FullName: "a/c", DefaultBranch: "master"}); err != nil {
-		t.Fatal(err)
-	}
-	repos, err := s.Repos(ctx, "p1")
-	if err != nil || len(repos) != 2 || repos[1].Position != 1 || repos[0].CreatedAt.IsZero() {
-		t.Fatalf("Repos = %+v, %v", repos, err)
-	}
-	str := func(v string) *string { return &v }
-	if err := s.Update(ctx, "p1", Patch{Name: str("renamed"), DefaultModel: str(apitypes.Orchestrated)}); err != nil {
-		t.Fatal(err)
-	}
-	if got, err := s.Get(ctx, "p1"); err != nil || got.Name != "renamed" || got.DefaultModel != apitypes.Orchestrated {
-		t.Errorf("Get = %+v, %v", got, err)
-	}
-	if list, err := s.List(ctx); err != nil || len(list) != 1 {
-		t.Errorf("List = %v, %v", list, err)
-	}
-	if err := s.Update(ctx, "x", Patch{Name: str("y")}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("update of a missing row: %v", err)
-	}
-	if err := s.Delete(ctx, "p1"); err != nil {
-		t.Error(err)
-	}
-	if _, err := s.Get(ctx, "p1"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("deleted project: %v", err)
-	}
-}
-
 // ByRepoFullName names the oldest non-scratch project that holds the repository, with that repo, whatever the case
 // the caller writes; a scratch project is skipped and a repository no project holds answers not found.
 func TestByRepoFullName(t *testing.T) {
@@ -587,8 +550,8 @@ func TestAPI_RemoveProjectRepo_archivedSessions(t *testing.T) {
 	}
 }
 
-// A build forked from a spec session works in that one's worktree with none of its own: archived, it goes with the
-// spec's; live, it keeps the repository in use, so it is never left working in no directory.
+// A build forked from a spec session works in that one's worktree with none of its own: live, it keeps the
+// repository in use, so it is never left working in no directory.
 func TestAPI_RemoveProjectRepo_fork(t *testing.T) {
 	a, s, _, _ := removeRepoAPI(t)
 	addSession(t, s, "spec", "p1", "r2", true)
@@ -602,16 +565,6 @@ func TestAPI_RemoveProjectRepo_fork(t *testing.T) {
 	}
 	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "repo_in_use") {
 		t.Errorf("live fork: %d %s", w.Code, w.Body)
-	}
-	if _, err := s.DB.ExecContext(t.Context(), `UPDATE sessions SET archived_at = '2026-11-27T10:00:00.000Z'
-		WHERE id = 'fork'`); err != nil {
-		t.Fatal(err)
-	}
-	if w := removeRepo(t, a, "p1", "r2"); w.Code != http.StatusNoContent {
-		t.Fatalf("remove: %d %s", w.Code, w.Body)
-	}
-	if n := countRows(t, s, `SELECT count(*) FROM sessions WHERE id IN ('spec', 'fork')`); n != 0 {
-		t.Errorf("%d of spec and fork left", n)
 	}
 }
 

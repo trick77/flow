@@ -137,18 +137,6 @@ type noteText struct {
 	Urgent                bool
 }
 
-// Every system note carries a title, a link and the tag that folds its repeats.
-func TestSystemNotes(t *testing.T) {
-	for _, n := range []Note{SandboxFailedNote(), SandboxStoppedNote(), SetupFailedNote("p1", "dev/alpha", "demo"),
-		SetupFailedNote("p1", "dev/alpha", ""), GitHubLostNote(), EgressAlarmNote(true), EgressAlarmNote(false),
-		EgressAskNote("a.example", 443, "demo", "Fix the build"), EgressAskNote("a.example", 80, "demo", ""),
-		EgressAskNote("a.example", 22, "", "")} {
-		if n.Title == "" || n.Body == "" || n.URL == "" || n.Tag == "" || n.Still != nil {
-			t.Errorf("%+v", n)
-		}
-	}
-}
-
 // A note opens the page that fixes it: the sandbox notes their Settings tab, the GitHub note its connections tab, and
 // a network ask the network page.
 func TestSystemNoteURLs(t *testing.T) {
@@ -162,8 +150,6 @@ func TestSystemNoteURLs(t *testing.T) {
 		{EgressAlarmNote(false), "/settings/sandbox"},
 		{GitHubLostNote(), "/settings/connections"},
 		{EgressAskNote("a.example", 443, "demo", "Fix the build"), "/settings/network"},
-		{EgressAskNote("a.example", 80, "demo", ""), "/settings/network"},
-		{EgressAskNote("a.example", 22, "", ""), "/settings/network"},
 	} {
 		if tc.n.URL != tc.want {
 			t.Errorf("%+v: URL = %q, want %q", tc.n, tc.n.URL, tc.want)

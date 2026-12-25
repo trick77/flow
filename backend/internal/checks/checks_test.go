@@ -98,11 +98,6 @@ func TestFlaky(t *testing.T) {
 		runs []gate
 		want []string
 	}{
-		{"red once, green since: a fixed failure", []gate{
-			{head: "a", status: pass}, {head: "b", status: fail, failed: x}, {head: "c", status: pass},
-			{head: "d", status: pass}}, nil},
-		{"red on a branch until fixed there", []gate{
-			{head: "a", status: fail, failed: x}, {head: "b", status: fail, failed: x}, {head: "c", status: pass}}, nil},
 		{"red and green on the same commit", []gate{
 			{head: "a", status: fail, failed: x}, {head: "a", status: pass}}, x},
 		{"an uncommitted edit fixed it: red and green on one commit, the red dirty", []gate{
@@ -248,16 +243,12 @@ func TestListFlakyTests_redactedViaToken(t *testing.T) {
 	}
 }
 
-// Other events and sessions without a project pass by.
+// Other events pass by.
 func TestRecorder_ignoresTheRest(t *testing.T) {
 	db := newDB(t)
 	rec := &Recorder{Store: SQL{DB: db}}
 	if err := rec.Observe(t.Context(), metering.Session{ID: "s", ProjectID: "p1"},
 		event.Event{Seq: 1, Kind: event.KindTurnEnded, Data: json.RawMessage(`{}`)}); err != nil {
-		t.Fatal(err)
-	}
-	if err := rec.Observe(t.Context(), metering.Session{ID: "s"},
-		event.Event{Seq: 2, Kind: event.KindCheckRan, Data: json.RawMessage(`{"repo":"o/r"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	var n int

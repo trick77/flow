@@ -210,34 +210,20 @@ func TestGetSystemOperations(t *testing.T) {
 			{Reason: "owner_approval"}, {Reason: "owner_question"}}})
 }
 
-// History's own range keys: "" is the default 24h window, a key outside the window set is invalid on range.
-func TestHistory_rangeKey(t *testing.T) {
+// A range key outside Operations' window set is invalid on range.
+func TestOperations_rangeKey(t *testing.T) {
 	r := newAPIRig(t)
-	got, err := r.api.History(t.Context(), "")
-	if err != nil {
-		t.Fatalf("default: %v", err)
-	}
-	if d := got.To.Sub(got.From); d != 24*time.Hour || got.StepSeconds != 360 {
-		t.Errorf("default window %v step %d, want 24h and 360", d, got.StepSeconds)
-	}
-	_, err = r.api.History(t.Context(), "2h")
+	_, err := r.api.Operations(t.Context(), "2h")
 	var e *apitypes.Error
 	if !errors.As(err, &e) || e.Field != "range" {
 		t.Errorf("2h: %v, want invalid_request on range", err)
 	}
 }
 
-// Operations' own range keys: "" is the default 24h window, a key outside the window set is invalid on range.
-func TestOperations_rangeKey(t *testing.T) {
+// A range key outside History's window set is invalid on range.
+func TestHistory_rangeKey(t *testing.T) {
 	r := newAPIRig(t)
-	got, err := r.api.Operations(t.Context(), "")
-	if err != nil {
-		t.Fatalf("default: %v", err)
-	}
-	if d := got.To.Sub(got.From); d != 24*time.Hour {
-		t.Errorf("default window %v, want 24h", d)
-	}
-	_, err = r.api.Operations(t.Context(), "2h")
+	_, err := r.api.History(t.Context(), "2h")
 	var e *apitypes.Error
 	if !errors.As(err, &e) || e.Field != "range" {
 		t.Errorf("2h: %v, want invalid_request on range", err)

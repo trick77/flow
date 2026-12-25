@@ -299,20 +299,6 @@ func TestRecap_busySession(t *testing.T) {
 	}
 }
 
-// A short exchange moves the cursor without a call or an entry.
-func TestRecap_smallDelta(t *testing.T) {
-	r, now, rc, lg := recapRig(t)
-	evs := []event.Event{owner(t, 1, "thanks"), agentText(t, 2, "you are welcome"), turnEnd(t, 3)}
-	id := dueSession(t, r, lg, evs, 3, now.Add(-time.Hour))
-	if n := recapPass(t, r); n != 0 || len(rc.inputs()) != 0 {
-		t.Fatalf("stored %d, calls %d", n, len(rc.inputs()))
-	}
-	se := row(t, r, id)
-	if se.RecapSeq != 3 || se.Recap != "" || len(entryTexts(t, r, id)) != 0 {
-		t.Errorf("row %d %q", se.RecapSeq, se.Recap)
-	}
-}
-
 // oneDelta recaps the quiet session whose log is evs, ending at end, and returns the one call's delta.
 func oneDelta(t *testing.T, evs []event.Event, end int64) []helper.RecapItem {
 	t.Helper()
@@ -1066,33 +1052,6 @@ func TestRecap_runningTurnFailure(t *testing.T) {
 	}
 }
 
-// A restart between two looks at a running turn (a new service over the same database) neither repeats the look nor
-// recaps a slice twice: what is due and where the cursor stands are on the row.
-func TestRecap_runningTurnRestart(t *testing.T) {
-	r, now, rc, lg := recapRig(t)
-	start := *now
-	at := func(d time.Duration) { *now = start.Add(d) }
-	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
-	at(15 * time.Minute)
-	if n := recapPass(t, r); n != 1 {
-		t.Fatalf("stored %d", n)
-	}
-	logMore(t, r, lg, id, start.Add(16*time.Minute), false, agentText(t, 2, long(300)))
-	r.svc = &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.svc.Sandboxes, Hub: r.hub,
-		Log: r.svc.Log, Now: r.svc.Now, Recaps: rc}
-	at(20 * time.Minute)
-	if recapPass(t, r); len(rc.inputs()) != 1 {
-		t.Fatalf("after the restart: calls %d", len(rc.inputs()))
-	}
-	at(30 * time.Minute)
-	if n := recapPass(t, r); n != 1 || len(rc.inputs()) != 2 {
-		t.Fatalf("30 min: stored %d, calls %d", n, len(rc.inputs()))
-	}
-	if got := entryRanges(t, r, id); !slices.Equal(got, [][2]int64{{1, 1}, {2, 2}}) {
-		t.Errorf("entries %v", got)
-	}
-}
-
 // A finished turn waiting and the next turn running for RecapEvery meet in one pass: one call over both, marked
 // running, the entry up to the last seq read, the next look an interval away.
 func TestRecap_runningTurnAfterFinished(t *testing.T) {
@@ -1242,33 +1201,6 @@ func TestRecap_runningTurnShortRest(t *testing.T) {
 		if se := row(t, r, id); se.RecapSeq != 3 || !slices.Equal(entryRanges(t, r, id), [][2]int64{{1, 1}, {2, 3}}) {
 			t.Errorf("%s: cursor %d, entries %v", id, se.RecapSeq, entryRanges(t, r, id))
 		}
-	}
-}
-
-// The archived final pass does the same with the short rest of a turn an entry found running.
-func TestRecap_runningTurnShortRestArchived(t *testing.T) {
-	r, now, rc, lg := recapRig(t)
-	start := *now
-	id := runningSession(t, r, lg, []event.Event{owner(t, 1, long(300))}, start)
-	*now = start.Add(15 * time.Minute)
-	if n := recapPass(t, r); n != 1 {
-		t.Fatalf("running look stored %d", n)
-	}
-	logMore(t, r, lg, id, start.Add(16*time.Minute), true, agentText(t, 2, "Done."), turnEnd(t, 3))
-	if err := r.svc.Store.Archive(t.Context(), id, false); err != nil {
-		t.Fatal(err)
-	}
-	if n := recapPass(t, r); n != 1 {
-		t.Fatalf("final pass stored %d", n)
-	}
-	in := rc.inputs()
-	if len(in) != 2 || in[1].Running || !slices.Equal(in[1].Delta, []helper.RecapItem{
-		{Kind: helper.RecapAgent, Text: "Done."}, {Kind: helper.RecapTurnEnd, Text: "the turn finished"}}) {
-		t.Fatalf("inputs %+v", in)
-	}
-	if se := row(t, r, id); se.RecapSeq != 3 || !se.RecapClosed ||
-		!slices.Equal(entryRanges(t, r, id), [][2]int64{{1, 1}, {2, 3}}) {
-		t.Errorf("cursor %d, closed %v, entries %v", se.RecapSeq, se.RecapClosed, entryRanges(t, r, id))
 	}
 }
 

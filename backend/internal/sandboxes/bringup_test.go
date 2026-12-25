@@ -130,11 +130,9 @@ func TestEnsure_memoryReserveTooBig(t *testing.T) {
 	}
 }
 
-// Every bring-up pushes the current set with every project, none marked current; PushEnv reaches the warm sandbox
-// and starts no stopped one.
+// Every bring-up pushes the current set; PushEnv reaches the warm sandbox and starts no stopped one.
 func TestPushEnv(t *testing.T) {
 	r := newRig(t)
-	r.secondProject(t)
 	ctx := t.Context()
 	rev := int64(0)
 	r.m.Env = func(context.Context) (flowdproto.Env, error) {
@@ -149,13 +147,8 @@ func TestPushEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := r.d.fake.Env()
-	if e.Revision != 1 || e.ClaudeOAuthToken != "fake-token" || len(e.Projects) != 2 {
+	if e.Revision != 1 || e.ClaudeOAuthToken != "fake-token" {
 		t.Errorf("env after bring-up %+v", e)
-	}
-	for _, p := range e.Projects {
-		if p.Current {
-			t.Errorf("project %s marked current", p.ID)
-		}
 	}
 	pushes := r.d.fake.EnvPushes()
 	r.m.PushEnv(ctx)

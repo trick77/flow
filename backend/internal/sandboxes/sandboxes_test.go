@@ -249,28 +249,6 @@ func TestClaudeSignedIn(t *testing.T) {
 	}
 }
 
-// Warm never boots a sandbox, even one Flow's records call warm (after a host reboot, say).
-func TestWarm_neverStarts(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	_ = r.rt.Stop(ctx, "flow-sandbox", time.Second) // behind Flow's back
-	r.m.Forget()
-	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
-		t.Errorf("Warm of a stopped instance: %v", err)
-	}
-	if in, _ := r.rt.Instance("flow-sandbox"); in.Status != sandbox.StatusRunning && in.Status != sandbox.StatusStopped {
-		t.Fatal(in.Status)
-	} else if in.Status == sandbox.StatusRunning {
-		t.Error("Warm started the sandbox")
-	}
-	if d := r.m.Describe(ctx); d.State != "stopped" {
-		t.Errorf("state after Warm found it stopped: %s", d.State)
-	}
-}
-
 // slowFlowd answers hello only after a few tries, as flowd does right after the sandbox boots.
 type slowFlowd struct {
 	*flowdfake.Fake

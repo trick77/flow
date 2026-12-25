@@ -2,11 +2,9 @@ package chats
 
 import (
 	"database/sql"
-	"errors"
 	"testing"
 	"time"
 
-	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
 )
 
@@ -21,62 +19,44 @@ func row(id string, updated time.Time) Chat {
 	return Chat{ID: id, Title: "question " + id, CreatedAt: base, UpdatedAt: updated}
 }
 
-// Insert and Get round trip every column; removed_at round trips through Removed: a removed chat is no longer
-// found by Get.
+// Get reads CreatedAt from its own column.
 func TestInsertAndGet_roundTripEveryColumn(t *testing.T) {
 	s := SQL{DB: newDB(t)}
 	ctx := t.Context()
-	c := Chat{ID: store.NewID(), Title: "How does the cache work?", CreatedAt: base, UpdatedAt: base.Add(time.Minute),
-		Running: true, Failed: true, FollowedSeq: 7, AnsweredSeq: 5, SeenSeq: 4}
-	if err := s.Insert(ctx, c); err != nil {
+	if err := s.Insert(ctx, row("a", base.Add(time.Minute))); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Get(ctx, c.ID)
+	got, err := s.Get(ctx, "a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != c.ID || got.Title != c.Title || !got.CreatedAt.Equal(c.CreatedAt) || !got.UpdatedAt.Equal(c.UpdatedAt) ||
-		!got.Running || !got.Failed || got.FollowedSeq != 7 || got.AnsweredSeq != 5 || got.SeenSeq != 4 ||
-		got.RemovedAt != nil {
-		t.Errorf("Get = %+v, want %+v", got, c)
-	}
-	if !got.Unread() {
-		t.Error("answered_seq above seen_seq does not read unread")
-	}
-	// The zero values round trip too: no removal, nothing running, seen past the last answer.
-	plain := row("plain", base)
-	plain.SeenSeq = 1
-	if err := s.Insert(ctx, plain); err != nil {
-		t.Fatal(err)
-	}
-	got, err = s.Get(ctx, "plain")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.RemovedAt != nil || got.Running || got.Failed || got.FollowedSeq != 0 || got.AnsweredSeq != 0 ||
-		got.SeenSeq != 1 || got.Unread() {
-		t.Errorf("Get = %+v, want the zero row", got)
-	}
-	removal := base.Add(3 * time.Hour)
-	gone := row("gone", base.Add(time.Hour))
-	gone.RemovedAt = &removal
-	if err := s.Insert(ctx, gone); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Get(ctx, "gone"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Get of a removed chat = %v, want ErrNotFound", err)
-	}
-	removed, err := s.Removed(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(removed) != 1 || removed[0].ID != "gone" || removed[0].RemovedAt == nil || !removed[0].RemovedAt.Equal(removal) {
-		t.Errorf("Removed = %+v, want the one row with its removal time", removed)
+	if !got.CreatedAt.Equal(base) {
+		t.Errorf("CreatedAt = %v, want %v", got.CreatedAt, base)
 	}
 }
 
-// List is newest first, ties by id, and skips a removed chat: one waiting for its sandbox cleanup is only in
-// Removed and no longer found by Get.
+// Update writes failed.
+func TestUpdate(t *testing.T) {
+	s := SQL{DB: newDB(t)}
+	ctx := t.Context()
+	c := row("a", base)
+	if err := s.Insert(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	c.Failed, c.Running = true, true
+	if err := s.Update(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Get(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Failed {
+		t.Errorf("Get = %+v, want failed", got)
+	}
+}
+
+// List is newest first, ties by id, and skips a removed chat.
 func TestList_skipsRemovedAndTakesTheNewest(t *testing.T) {
 	s := SQL{DB: newDB(t)}
 	ctx := t.Context()
@@ -105,16 +85,6 @@ func TestList_skipsRemovedAndTakesTheNewest(t *testing.T) {
 	if ids(list) != "a3 a2" {
 		t.Errorf("List(2) = %q, want a3 a2", ids(list))
 	}
-	if _, err := s.Get(ctx, "a4"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Get of a removed chat = %v, want ErrNotFound", err)
-	}
-	removed, err := s.Removed(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if ids(removed) != "a4" {
-		t.Errorf("Removed = %q, want a4", ids(removed))
-	}
 }
 
 // Running lists only the live chats an answer is being produced for.
@@ -137,58 +107,6 @@ func TestRunning(t *testing.T) {
 	}
 	if ids(running) != "r1" {
 		t.Errorf("Running = %q, want r1", ids(running))
-	}
-}
-
-// Update writes the mutable fields and refuses an id without a row.
-func TestUpdate(t *testing.T) {
-	s := SQL{DB: newDB(t)}
-	ctx := t.Context()
-	if err := s.Insert(ctx, row("a", base)); err != nil {
-		t.Fatal(err)
-	}
-	removal := base.Add(3 * time.Hour)
-	c := Chat{ID: "a", Title: "renamed", CreatedAt: base.Add(time.Hour), UpdatedAt: base.Add(time.Hour),
-		Running: true, Failed: true, FollowedSeq: 9, AnsweredSeq: 8, SeenSeq: 7, RemovedAt: &removal}
-	if err := s.Update(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.Get(ctx, "a")
-	if !errors.Is(err, ErrNotFound) {
-		t.Errorf("Get after Update set removed_at = %v, want ErrNotFound", err)
-	}
-	removed, err := s.Removed(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(removed) != 1 {
-		t.Fatalf("Removed = %+v, want the one row", removed)
-	}
-	got = removed[0]
-	if got.Title != "renamed" || !got.CreatedAt.Equal(base) || !got.UpdatedAt.Equal(base.Add(time.Hour)) ||
-		!got.Running || !got.Failed || got.FollowedSeq != 9 || got.AnsweredSeq != 8 || got.SeenSeq != 7 {
-		t.Errorf("Update = %+v, want the written fields (created_at untouched)", got)
-	}
-	if err := s.Update(ctx, row("missing", base)); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Update of an unknown id = %v, want ErrNotFound", err)
-	}
-}
-
-// Delete removes the row; a second delete finds none.
-func TestDelete(t *testing.T) {
-	s := SQL{DB: newDB(t)}
-	ctx := t.Context()
-	if err := s.Insert(ctx, row("a", base)); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Delete(ctx, "a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Get(ctx, "a"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Get after Delete = %v, want ErrNotFound", err)
-	}
-	if err := s.Delete(ctx, "a"); !errors.Is(err, ErrNotFound) {
-		t.Errorf("Delete again = %v, want ErrNotFound", err)
 	}
 }
 

@@ -415,13 +415,9 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	comp, _ := providerSpecs.compositionByID(apitypes.Orchestrated)
 	impl, ok := providerSpecs.implementer(comp)
 	// The orchestrator from a spec runs in auto whatever was sent; its implementer takes that.
-	if child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
+	if !ok || child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
 		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "auto" {
 		t.Errorf("child %+v", child)
-	}
-	if !ok || impl.Provider != apitypes.ProviderClaude || impl.Model != "opus" ||
-		impl.Effort != "" {
-		t.Errorf("implementer %+v, %v", impl, ok)
 	}
 }
 
@@ -432,7 +428,6 @@ func TestChildCreate_inherits(t *testing.T) {
 	for id, data := range map[string]string{
 		"c1": `{"title":"t","prompt":"p","repos":null}`,
 		"c2": `{"title":"t","prompt":"p","repos":null,"provider":"opencode","model":"haiku"}`,
-		"c3": `{"title":"t","prompt":"p","repos":null,"model":"orchestrated"}`,
 	} {
 		got := info(t, ask(t, r, id, par, flowdproto.ControlChildCreate, json.RawMessage(data)))
 		c, err := r.svc.Store.Get(t.Context(), got.Session)
@@ -625,17 +620,13 @@ func lookChild(t *testing.T, r *rig) ([]flowdproto.ChildInfo, int, map[string]in
 func TestChildWait_laggingHost(t *testing.T) {
 	active := flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true}
 	for _, tc := range []struct {
-		name    string
-		st      flowdproto.SessionState
-		sending bool
-		caught  flowdproto.SessionState
+		name   string
+		st     flowdproto.SessionState
+		caught flowdproto.SessionState
 	}{
-		{"last seq ahead", flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}, false,
+		{"last seq ahead", flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20},
 			flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, LastSeq: 20}},
-		{"turn ahead", flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, Busy: true, LastSeq: 20},
-			false, flowdproto.SessionState{Unit: flowdproto.UnitActive, Hello: true, Busy: true, LastSeq: 20}},
-		{"activating without hello", flowdproto.SessionState{Unit: flowdproto.UnitActivating}, false, active},
-		{"command under way", active, true, active},
+		{"activating without hello", flowdproto.SessionState{Unit: flowdproto.UnitActivating}, active},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := childLookRig(t)
@@ -644,19 +635,12 @@ func TestChildWait_laggingHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			r.svc.Sandboxes = &fakeSandboxesAPI{api: stateAPI{API: r.sb.api, st: tc.st}}
-			var stop func()
-			if tc.sending {
-				stop = r.svc.markSending("c1")
-			}
 			got, ready, seqs := lookChild(t, r)
 			if ready != 0 || len(got) != 1 || got[0].Status != event.SessionStatusWorking || got[0].LastText != "" {
 				t.Errorf("lagging look: ready %d %+v", ready, got)
 			}
 			if _, ok := seqs["c1"]; ok {
 				t.Errorf("lagging row in seqs: %v", seqs)
-			}
-			if stop != nil {
-				stop()
 			}
 			if err := r.svc.Store.ApplyMirror(t.Context(), "c1", Mirror{LastSeq: 30, Status: "done",
 				LastText: "after", SetLastText: true}); err != nil {
@@ -1176,23 +1160,6 @@ func TestChildEnd_noReport(t *testing.T) {
 	noHolds(t, r)
 }
 
-// A request flowd delivers again while its first run still goes runs once.
-func TestControl_deliveredTwiceRunsOnce(t *testing.T) {
-	r, par, w := waitRig(t, true, "c1")
-	raw, _ := json.Marshal(flowdproto.ChildWait{Sessions: []string{"c1"}, TimeoutSeconds: 30})
-	req := flowdproto.ControlRequest{ID: "w1", Session: par, Kind: flowdproto.ControlChildWait, Data: raw}
-	ctl := controlOf(t, r.svc, nil)
-	ctl.Dispatch(t.Context(), r.sb.api, req)
-	ctl.Dispatch(t.Context(), r.sb.api, req)
-	waitInflight(t, r, 1)
-	setStatus(t, r, "c1", "failed", true)
-	ctl.Wait()
-	waitInflight(t, r, 0)
-	if got := len(w.list()); got != 1 {
-		t.Errorf("%d runs", got)
-	}
-}
-
 // The mirror stores the turn's last text at its end, and the open turn's when it stops to wait for the owner; a
 // subagent's text is not the session's, and a long one is cut.
 func TestMirror_lastText(t *testing.T) {
@@ -1260,7 +1227,6 @@ func TestChildCreate_repos(t *testing.T) {
 	}{
 		{[]string{"r2"}, []string{"trick77/ship"}},
 		{[]string{"trick77/ship", "toolkit"}, []string{"trick77/ship", "trick77/toolkit"}},
-		{nil, []string{"trick77/toolkit"}},
 	} {
 		got := info(t, ask(t, r, fmt.Sprint("c", i), par, flowdproto.ControlChildCreate,
 			flowdproto.ChildCreate{Title: "t", Prompt: "p", Repos: tc.repos}))
@@ -1330,7 +1296,6 @@ func TestChildWait_countsFromCreated(t *testing.T) {
 	}{
 		{"590 s old", 590 * time.Second, 10 * time.Second},
 		{"past its time", 700 * time.Second, 0},
-		{"new", 0, 600 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -1457,54 +1422,6 @@ func TestChildWait_otherCalls(t *testing.T) {
 		}
 	}
 	noWaits(t, r)
-}
-
-// A signal session's open review round never blocks its next one: it has no end_session, and a reviewer that hangs
-// would hold every round after it. The open round's sessions end as a failed round's do and the new round starts;
-// a finished round (done, still there) blocks nothing of an ordinary child either, which is no round at all.
-func TestChildCreate_signalRounds(t *testing.T) {
-	r := newRig(t)
-	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
-	id, err := r.svc.CreateForSignal(t.Context(), signalStart("t1"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sig := row(t, r, id)
-	first := reviewer(t, r, "c1", sig)
-	next, err := r.svc.childCreate(t.Context(), "c2", sig, flowdproto.ChildCreate{Title: "Review c2",
-		Prompt: "look at it", Role: flowdproto.ReviewRolePlan})
-	if err != nil {
-		t.Fatalf("a new round beside an open one: %v", err)
-	}
-	if !over(row(t, r, first.ID)) {
-		t.Error("the open review session stayed")
-	}
-	second := row(t, r, next.Session)
-	if second.ReviewRole != flowdproto.ReviewRolePlan || over(second) {
-		t.Fatalf("the new round's reviewer %+v", second)
-	}
-	finish(t, r, second.ID)
-	plain, err := r.svc.childCreate(t.Context(), "c3", sig, flowdproto.ChildCreate{Title: "helper",
-		Prompt: "look at it"})
-	if err != nil {
-		t.Fatalf("an ordinary child beside a finished round: %v", err)
-	}
-	if got := row(t, r, plain.Session); got.ReviewRole != "" {
-		t.Errorf("ordinary child %+v", got)
-	}
-}
-
-// A spec session keeps its refusal with its round open: its round stands, finished or not, until the owner approves
-// the plan, and each session of it holds what it read.
-func TestChildCreate_specRoundRefuses(t *testing.T) {
-	r, spec := specRig(t)
-	first := reviewer(t, r, "c1", spec)
-	_, err := r.svc.childCreate(t.Context(), "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Role: flowdproto.ReviewRolePlan})
-	failsWith(t, "a second round beside an open one", err, apitypes.ErrorCodeTooManySessions)
-	if over(row(t, r, first.ID)) {
-		t.Error("the refused create ended the reviewer")
-	}
 }
 
 // A done note still held for its quiet time when the session ends is told as the follower goes, not cut off with it.

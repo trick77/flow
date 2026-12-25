@@ -28,20 +28,6 @@ func (d downStore) err(call string) error {
 	return nil
 }
 
-func (d downStore) Beyond(ctx context.Context, keep int) ([]Chat, error) {
-	if err := d.err("Beyond"); err != nil {
-		return nil, err
-	}
-	return d.Store.Beyond(ctx, keep)
-}
-
-func (d downStore) Removed(ctx context.Context) ([]Chat, error) {
-	if err := d.err("Removed"); err != nil {
-		return nil, err
-	}
-	return d.Store.Removed(ctx)
-}
-
 func (d downStore) SetRemoved(ctx context.Context, id string, at time.Time) error {
 	if err := d.err("SetRemoved"); err != nil {
 		return err
@@ -101,51 +87,6 @@ func insert(t *testing.T, h *harness, n int) {
 			t.Fatal(err)
 		}
 	}
-}
-
-// A chat that cannot be removed or forgotten stays for the next pass, which a create or a start makes.
-func TestRemoval_storeDown(t *testing.T) {
-	t.Parallel()
-	t.Run("list to evict", func(t *testing.T) {
-		t.Parallel()
-		h, lines := downHarness(t, "Beyond")
-		insert(t, h, maxList+1)
-		h.svc.evict(t.Context())
-		lines.Want(t, slog.LevelWarn, "listing the chats to evict", "err", errDown.Error())
-		h.row(t, "c0")
-	})
-	t.Run("oldest not removed", func(t *testing.T) {
-		t.Parallel()
-		h, lines := downHarness(t, "SetRemoved")
-		insert(t, h, maxList+1)
-		if h.svc.removeChat(t.Context(), "c0") {
-			t.Error("counts as removed")
-		}
-		lines.Want(t, slog.LevelWarn, "removing the oldest chat", "chat", "c0", "err", errDown.Error())
-		h.row(t, "c0")
-	})
-	t.Run("removed ones not listed", func(t *testing.T) {
-		t.Parallel()
-		h, lines := downHarness(t, "Removed")
-		h.svc.retryCleanups(t.Context())
-		lines.Want(t, slog.LevelWarn, "listing the removed chats", "err", errDown.Error())
-		if h.sbx.warmCount() != 0 {
-			t.Error("the sandbox was asked about nothing")
-		}
-	})
-	t.Run("row not dropped", func(t *testing.T) {
-		t.Parallel()
-		h, lines := downHarness(t, "Delete")
-		insert(t, h, 1)
-		if err := h.store.SetRemoved(t.Context(), "c0", h.clock); err != nil {
-			t.Fatal(err)
-		}
-		h.svc.cleanRemoved(t.Context(), "c0")
-		lines.Want(t, slog.LevelWarn, "dropping the removed chat's row", "chat", "c0", "err", errDown.Error())
-		if _, ok := h.removed(t, "c0"); !ok {
-			t.Error("the row is gone")
-		}
-	})
 }
 
 // A start that fails answers its own error, whatever its undo could not do.

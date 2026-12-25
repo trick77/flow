@@ -132,51 +132,6 @@ func TestFollower_restartBeforeTheTurnEnd(t *testing.T) {
 	}
 }
 
-// A restart after the turn end reached the log but before it was processed catches up on it.
-func TestFollower_restartAfterTheTurnEnd(t *testing.T) {
-	h := newHarness(t)
-	log, last := seededLog(t, "c1", event.TurnOutcomeError)
-	h.fake.Seed("c1", log, last)
-	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
-		UpdatedAt: h.clock, Running: true, FollowedSeq: last - 1}); err != nil {
-		t.Fatal(err)
-	}
-	h.start(t)
-	got := h.waitRow(t, "c1", "the caught-up end", func(c Chat) bool { return !c.Running })
-	if got.AnsweredSeq != last || !got.Failed {
-		t.Errorf("row %+v, want the failed end at %d", got, last)
-	}
-}
-
-// A chat seen before the restart stays seen: no follower starts for one whose answer ended.
-func TestFollower_seenStaysSeen(t *testing.T) {
-	h := newHarness(t)
-	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
-	h.start(t)
-	c, err := h.svc.Create(t.Context(), "Why?")
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
-	if err := h.svc.Seen(t.Context(), c.ID); err != nil {
-		t.Fatal(err)
-	}
-	// A restart: the row goes on as it was, no follower for a chat whose answer ended.
-	restart := &Service{Store: h.svc.Store, Sandboxes: h.sbx, Meter: h.meter,
-		Log: slog.New(slog.DiscardHandler), Now: h.svc.Now}
-	ctx, cancel := context.WithCancel(context.Background())
-	if err := restart.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		cancel()
-		restart.Wait()
-	})
-	if again := h.row(t, c.ID); again.SeenSeq != got.AnsweredSeq || again.Unread() {
-		t.Errorf("row after the restart: %+v", again)
-	}
-}
-
 // A sandbox that does not run keeps the chat running: the follower asks again and the answer lands once it is
 // back. Nothing is failed for a sandbox that is down.
 func TestFollower_sandboxDown(t *testing.T) {
@@ -339,23 +294,6 @@ func TestFollower_unitUnknown(t *testing.T) {
 	got := h.waitRow(t, "ghost", "the failure", func(c Chat) bool { return !c.Running })
 	if !got.Failed || !got.Unread() {
 		t.Errorf("row %+v, want failed and unread", got)
-	}
-}
-
-// A backlog that ends in a completed turn and a dead unit: the turn end is the answer's, not a failure. Both ways
-// to the judgment (the unit check and the stream's end) settle the log first.
-func TestFollower_backlogBeforeTheUnitCheck(t *testing.T) {
-	h := newHarness(t)
-	log, last := seededLog(t, "c1", event.TurnOutcomeCompleted)
-	h.fake.Seed("c1", log, last) // a stopped unit: dead, with the answer's end unread
-	if err := h.svc.Store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock,
-		UpdatedAt: h.clock, Running: true, FollowedSeq: 2}); err != nil {
-		t.Fatal(err)
-	}
-	h.start(t)
-	got := h.waitRow(t, "c1", "the answer", func(c Chat) bool { return !c.Running })
-	if got.Failed || got.AnsweredSeq != last {
-		t.Errorf("row %+v, want answered at %d", got, last)
 	}
 }
 

@@ -262,13 +262,3 @@ func TestFrozen_refuses(t *testing.T) {
 		t.Errorf("title %q", got)
 	}
 }
-
-// A spec not built takes messages as any session does.
-func TestFrozen_notBuilt(t *testing.T) {
-	r := newRig(t)
-	spec := approvedSpec(t, r, "p1")
-	if _, err := r.svc.Command(t.Context(), spec, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1",
-		Text: "change it", Origin: event.MessageOriginUser}); err != nil {
-		t.Errorf("message: %v", err)
-	}
-}

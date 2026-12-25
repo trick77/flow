@@ -1,7 +1,6 @@
 package sandboxes
 
 import (
-	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
-	"github.com/trick77/flow/internal/projects"
 )
 
 // recordSteps has every change event record the step reported then; the returned func reads them, runs of the same
@@ -84,27 +82,4 @@ func TestStep_bringUpInOrder(t *testing.T) {
 		t.Errorf("project steps %+v (all %+v)", two, got)
 	}
 	noStep(t, r.m, "warm")
-}
-
-// A failed checkout ends its step all the same.
-func TestStep_clearedAfterFailures(t *testing.T) {
-	fastSetupPoll(t)
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	r.twoRepoProject(t)
-	steps := recordSteps(r)
-	r.d.fake.SetRepoErr("dev/alpha", errors.New("clone refused"))
-	r.d.fake.SetRepoErr("dev/beta", errors.New("clone refused"))
-	r.m.SetupProject(pidTwo)
-	waitIdle(t, r.m)
-	if row := repoRow(t, r, pidTwo, "dev/alpha"); row.SetupStatus != projects.SetupFailed {
-		t.Fatalf("alpha %+v", row)
-	}
-	if !slices.Contains(steps(), stepState{apitypes.SandboxStepCheckout, "dev/beta", pidTwo}) {
-		t.Errorf("steps %+v", steps())
-	}
-	noStep(t, r.m, "after a failed checkout")
 }

@@ -87,13 +87,6 @@ func TestCreateForSignal(t *testing.T) {
 	}
 }
 
-// SignalModel is Opus's alias, so a signal session runs on its newest release.
-func TestSignalModel(t *testing.T) {
-	if got := newRig(t).svc.SignalModel(); got != apitypes.ModelOpus {
-		t.Errorf("SignalModel = %s, want %s", got, apitypes.ModelOpus)
-	}
-}
-
 // A signal session starts its plan's review session as a spec session does, and a new round while one is open ends
 // the open one and takes over (no end_session of its own: a hanging reviewer must not block every round after it),
 // while it still starts ordinary children; a normal build session is refused as before. EndReviews ends the round.

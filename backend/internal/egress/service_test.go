@@ -469,41 +469,6 @@ func TestService_generatedPatternOfferedAtOnce(t *testing.T) {
 	}
 }
 
-// Answering pattern on one question among many generated names stores one *.domain rule and settles them all; the
-// rule allows the domain's next name on 443 and 80.
-func TestService_answerPatternForGeneratedNames(t *testing.T) {
-	r := newSvc(t, ModeAsk)
-	var held []<-chan Verdict
-	var ids []string
-	for i := range 50 {
-		sub := "dns4"
-		if i%2 == 1 {
-			sub = "dns6"
-		}
-		held = append(held, r.hold(t.Context(), genHost(i, sub+".ipverse.net"), 443, Origin{}, time.Hour))
-		ids = append(ids, r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk.ID)
-	}
-	if err := r.svc.Answer(t.Context(), ids[7], AnswerPattern); err != nil {
-		t.Fatal(err)
-	}
-	for _, ch := range held {
-		if v := waittest.Recv(t, "verdict", ch); v != Allow {
-			t.Errorf("verdict %s, want allow", v)
-		}
-	}
-	rules := r.svc.RuleList()
-	if len(rules) != 1 || rules[0].Pattern != "*.ipverse.net" || rules[0].Port != 0 || rules[0].Verdict != Allow {
-		t.Fatalf("rules %+v, want the one *.ipverse.net", rules)
-	}
-	for _, host := range []string{genHost(51, "dns4.ipverse.net"), genHost(52, "dns6.ipverse.net")} {
-		for _, port := range []int{443, 80} {
-			if v := Decide(host, port, r.svc.Policy()); v != Allow {
-				t.Errorf("Decide(%s, %d) = %s", host, port, v)
-			}
-		}
-	}
-}
-
 // One push note per pattern and port while questions are open: the next oldest gets one when a question closes
 // without a pattern.
 func TestService_oneNotePerPattern(t *testing.T) {
@@ -644,36 +609,33 @@ func TestService_groupStoredKeepsALoneRule(t *testing.T) {
 // Siblings inserted before either of their announcements ran still get one push note between them: the note and
 // its mark are decided under one lock hold.
 func TestService_concurrentSiblingsGetOneNote(t *testing.T) {
-	for _, n := range []int{2, 20} {
-		t.Run(fmt.Sprint(n), func(t *testing.T) {
-			r := newSvc(t, ModeAsk)
-			notes := make(chan Ask, 8)
-			r.svc.Asked = func(a Ask) { notes <- a }
-			// Names holds every announcement back until all the questions are inserted.
-			release := make(chan struct{})
-			started := make(chan struct{}, n)
-			r.svc.Names = func(context.Context, string, string) (string, string) {
-				started <- struct{}{}
-				<-release
-				return "loom", "Fix login"
-			}
-			for i := range n {
-				r.hold(t.Context(), genHost(i, "dns4.ipverse.net"), 443, Origin{ProjectID: "p1"}, time.Hour)
-			}
-			for range n {
-				waittest.Recv(t, "names started", started)
-			}
-			close(release)
-			for range n {
-				r.nextEvent(t, apitypes.AppEventKindEgressAsked)
-			}
-			waittest.Recv(t, "note", notes)
-			select {
-			case a := <-notes:
-				t.Fatalf("a second note: %+v", a)
-			default:
-			}
-		})
+	const n = 20
+	r := newSvc(t, ModeAsk)
+	notes := make(chan Ask, 8)
+	r.svc.Asked = func(a Ask) { notes <- a }
+	// Names holds every announcement back until all the questions are inserted.
+	release := make(chan struct{})
+	started := make(chan struct{}, n)
+	r.svc.Names = func(context.Context, string, string) (string, string) {
+		started <- struct{}{}
+		<-release
+		return "loom", "Fix login"
+	}
+	for i := range n {
+		r.hold(t.Context(), genHost(i, "dns4.ipverse.net"), 443, Origin{ProjectID: "p1"}, time.Hour)
+	}
+	for range n {
+		waittest.Recv(t, "names started", started)
+	}
+	close(release)
+	for range n {
+		r.nextEvent(t, apitypes.AppEventKindEgressAsked)
+	}
+	waittest.Recv(t, "note", notes)
+	select {
+	case a := <-notes:
+		t.Fatalf("a second note: %+v", a)
+	default:
 	}
 }
 

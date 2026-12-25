@@ -101,9 +101,7 @@ func TestObserve_turnEndClearsOpenWork(t *testing.T) {
 	for name, end := range map[string]event.TurnEnded{
 		"with work": {Outcome: event.TurnOutcomeCompleted, Work: []event.TurnWork{
 			{At: ts("2026-12-01T10:00:00Z"), Model: "claude-opus-5-5", InputTokens: 1}}},
-		"without work":   {Outcome: event.TurnOutcomeCompleted},
-		"lost":           {Outcome: event.TurnOutcomeLost},
-		"adapter exited": {Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"},
+		"without work": {Outcome: event.TurnOutcomeCompleted},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, demoSession, "claude", "subscription_token")

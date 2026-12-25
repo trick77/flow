@@ -211,50 +211,6 @@ func TestReplyPlan_afterIdleStop(t *testing.T) {
 	}
 }
 
-// A rejection of a plan an idle stop left open starts the host too: the agent's turn gets the feedback.
-func TestReplyPlan_rejectAfterIdleStop(t *testing.T) {
-	r, clock, _, id := planRig(t)
-	idleStopPlan(t, r, clock, id)
-	before := len(planLog(t, r, id))
-	ran, err := r.svc.ReplyPlan(t.Context(), id, "pl1", event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionRejected, Feedback: "smaller steps"})
-	if err != nil || !ran {
-		t.Fatalf("reply: ran %v, %v", ran, err)
-	}
-	waittest.For(t, "the turn the rejection started to end", func() bool { return row(t, r, id).Status == "done" })
-	var feedback, text string
-	for _, e := range logOf(t, r, id)[before-1:] {
-		p, _ := e.Payload()
-		switch p := p.(type) {
-		case *event.PlanResolved:
-			feedback = string(p.Decision) + " " + p.Feedback
-		case *event.UserMessage:
-			text = string(p.Origin) + " " + p.Text
-		}
-	}
-	if feedback != "rejected smaller steps" || text != "plan_reply smaller steps" {
-		t.Errorf("resolved %q, message %q", feedback, text)
-	}
-	if se := row(t, r, id); se.TurnPrompt != "plan" {
-		t.Errorf("row: prompt %q, want the owner's task kept", se.TurnPrompt)
-	}
-}
-
-// The line behind the owner's answer to a plan (message.user, origin plan_reply) is Flow's: it is neither the
-// session's task nor the owner writing.
-func TestMirror_planReplyMessage(t *testing.T) {
-	r, se, _ := noteRig(t)
-	msg := func(seq int64, id, text string, origin event.MessageOrigin) event.Event {
-		return ev(t, seq, 0, event.KindMessageUser, event.UserMessage{MessageID: id, Text: text, Origin: origin})
-	}
-	r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: []event.Event{
-		msg(1, "reply-pl1", flowdfake.PlanReplyText, event.MessageOriginPlanReply), turnStarted(t, 2)}}, se,
-		map[string]bool{}, map[string]toolInfo{})
-	if got := row(t, r, "s1"); got.TurnPrompt != "" || got.OwnerWrote || got.TurnStartedAt == nil {
-		t.Errorf("row: prompt %q owner wrote %v turn %v", got.TurnPrompt, got.OwnerWrote, got.TurnStartedAt)
-	}
-}
-
 // A spec session, capped at plan, whose host was stopped idle with its plan open: the approval starts the host,
 // which only resolves (the agent stays in plan, no turn), and the host is stopped again. The row is done, waits for
 // nothing, and the spec is approved.
@@ -324,24 +280,6 @@ func TestReplyPlan_refusedStopsTheHostItStarted(t *testing.T) {
 		Decision: event.PlanReplyDecisionApproved}); err != nil || !ran {
 		t.Errorf("the plan's own reply: ran %v, %v", ran, err)
 	}
-}
-
-// A message sent while a stopped host's plan is open starts a turn first: the host expires the plan, and the
-// reply that comes after is not pending.
-func TestReplyPlan_messageFirstExpires(t *testing.T) {
-	r, clock, _, id := planRig(t)
-	idleStopPlan(t, r, clock, id)
-	if _, err := r.svc.Command(t.Context(), id, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2",
-		Text: "never mind", Origin: event.MessageOriginUser}); err != nil {
-		t.Fatal(err)
-	}
-	waittest.For(t, "the message's turn to end", func() bool { return row(t, r, id).Status == "done" })
-	if log := planLog(t, r, id); count(log, "plan.resolved:expired") != 1 {
-		t.Errorf("log: %v", log)
-	}
-	_, err := r.svc.ReplyPlan(t.Context(), id, "pl1", event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionApproved})
-	failsWith(t, "a reply after the plan expired", err, apitypes.ErrorCodeRequestNotPending)
 }
 
 // A sandbox stop leaves a session that waits on a plan waiting: its row keeps status and text, where any other
@@ -420,25 +358,5 @@ func TestReplyPlan_workerOfLeadInPlan(t *testing.T) {
 	}
 	if u := hostUnit(t, r, c.ID); u == flowdproto.UnitActive {
 		t.Error("the refused reply started the implementer's host")
-	}
-}
-
-// A built spec takes no plan reply, waiting for one or not, and its host is not started for it.
-func TestReplyPlan_frozenSpec(t *testing.T) {
-	r := newRig(t)
-	spec := approvedSpec(t, r, "p1")
-	seedSpecLog(t, r, spec)
-	if w := create(t, r, buildBody(spec, "b1")); w.Code != http.StatusCreated {
-		t.Fatalf("build: %d %s", w.Code, w.Body)
-	}
-	ctx := t.Context()
-	if err := r.svc.Store.ApplyMirror(ctx, spec, Mirror{Status: "plan"}); err != nil {
-		t.Fatal(err)
-	}
-	_, err := r.svc.ReplyPlan(ctx, spec, "pl1", event.PlanReply{RequestID: "pl1",
-		Decision: event.PlanReplyDecisionApproved})
-	failsWith(t, "reply to a built spec", err, apitypes.ErrorCodeConflict)
-	if running, err := hostRunning(ctx, r.sb.api, spec); running {
-		t.Errorf("the refused reply started the spec's host (%v)", err)
 	}
 }

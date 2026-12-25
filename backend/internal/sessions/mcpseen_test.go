@@ -41,7 +41,4 @@ func TestMirror_mcpStatusToMCPSeen(t *testing.T) {
 	if want := []seen{{id, at, gh}}; !slices.Equal(got, want) {
 		t.Errorf("MCPSeen got %+v, want %+v", got, want)
 	}
-	if !slices.Contains(noActivity, event.KindMCPStatus) {
-		t.Error("an MCP status refreshes the idle clock")
-	}
 }

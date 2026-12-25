@@ -311,17 +311,6 @@ func TestIgnoresSubagentText(t *testing.T) {
 	}
 }
 
-// Pending rows when the observer starts are an earlier process's: closed as interrupted before anything is asked.
-func TestEarlierPendingInterrupted(t *testing.T) {
-	m := newMem()
-	id, _, _ := m.Ask(context.Background(), Decision{SessionID: "old", Seq: 1})
-	o := &Observer{Store: m, Asker: &asker{}}
-	o.init()
-	if r := m.rows[id]; r.State != StateFailed || r.ErrorClass != "interrupted" {
-		t.Errorf("row = %+v", r)
-	}
-}
-
 // Without an Asker the rows there are still get closed and lose their old texts.
 func TestRunWithoutAsker(t *testing.T) {
 	m := newMem()

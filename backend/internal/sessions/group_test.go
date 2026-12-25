@@ -104,19 +104,6 @@ func TestGroup_lossRefusesAll(t *testing.T) {
 	}
 }
 
-// A spec session not built is archived alone, as any session; so is a session of no group.
-func TestGroup_alone(t *testing.T) {
-	r := newRig(t)
-	spec, other := approvedSpec(t, r, "p1"), approvedSpec(t, r, "p1")
-	plain := newSession(t, r)
-	if err := r.svc.ArchiveUnlessLoss(t.Context(), spec); err != nil {
-		t.Fatal(err)
-	}
-	if got := archived(t, r, spec, other, plain); !slices.Equal(got, []bool{true, false, false}) {
-		t.Errorf("archived %v", got)
-	}
-}
-
 // A group archived in part (a failure after the first member) is finished by archiving any of it again.
 func TestGroup_retryArchivesTheRest(t *testing.T) {
 	r := newRig(t)

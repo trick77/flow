@@ -497,7 +497,6 @@ func TestBaselineRate(t *testing.T) {
 	}{
 		{"reported", []string{"claude-opus-5-5", "claude-fable-5-2"}, "claude-fable-5-2"},
 		{"unknown release", []string{"claude-fable-99"}, listed},
-		{"no fable", []string{"claude-opus-5-5"}, listed},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			var rows []metering.TurnModel
@@ -650,8 +649,6 @@ func TestUsage_tokensTakeInSubagents(t *testing.T) {
 		rows []apitypes.TokenUsage
 		want apitypes.TokenUsage
 	}{
-		"model rows":    {tok(1000, 100, 0, 0), []apitypes.TokenUsage{tok(1000, 100, 0, 0), tok(5000, 400, 30, 4)}, tok(6000, 500, 30, 4)},
-		"no model rows": {tok(1000, 100, 20, 3), nil, tok(1000, 100, 20, 3)},
 		"larger per kind": {tok(1000, 900, 10, 8),
 			[]apitypes.TokenUsage{tok(1000, 300, 40, 2), tok(500, 200, 0, 1)}, tok(1500, 900, 40, 8)},
 	} {

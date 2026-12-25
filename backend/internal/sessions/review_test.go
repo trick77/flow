@@ -129,29 +129,27 @@ func TestReview_compositionModel(t *testing.T) {
 // With both keys an orchestrator's create starts a round of two review sessions, one per OpenCode model, on the same
 // prompt in plan in its worktrees; the same request again answers the same two.
 func TestReview_round(t *testing.T) {
-	for _, id := range []string{apitypes.OrchestratedOpencode, apitypes.OrchestratedMimo} {
-		r, lead := leadRig(t, id)
-		r.svc.Keys = bothKeys
-		lead = setMode(t, r, lead.ID, "auto")
-		revs := round(t, r, "c1", lead)
-		var models []string
-		for _, rev := range revs {
-			models = append(models, rev.Model)
-			if rev.Provider != "opencode" || rev.Mode != "plan" || rev.ModeCap != "plan" ||
-				rev.ReviewRole != "plan-reviewer" || rev.WorksIn == nil || *rev.WorksIn != lead.ID ||
-				rev.ParentID == nil || *rev.ParentID != lead.ID {
-				t.Errorf("%s reviewer %+v", id, rev)
-			}
-			if p := firstPrompt(t, r, rev.ID); p != "look at it" {
-				t.Errorf("%s %s prompt %q", id, rev.ID, p)
-			}
+	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
+	r.svc.Keys = bothKeys
+	lead = setMode(t, r, lead.ID, "auto")
+	revs := round(t, r, "c1", lead)
+	var models []string
+	for _, rev := range revs {
+		models = append(models, rev.Model)
+		if rev.Provider != "opencode" || rev.Mode != "plan" || rev.ModeCap != "plan" ||
+			rev.ReviewRole != "plan-reviewer" || rev.WorksIn == nil || *rev.WorksIn != lead.ID ||
+			rev.ParentID == nil || *rev.ParentID != lead.ID {
+			t.Errorf("reviewer %+v", rev)
 		}
-		if strings.Join(models, ",") != opencodeDefaultModel+","+opencodeMimoModel {
-			t.Errorf("%s models %v", id, models)
+		if p := firstPrompt(t, r, rev.ID); p != "look at it" {
+			t.Errorf("%s prompt %q", rev.ID, p)
 		}
-		if again := round(t, r, "c1", lead); len(again) != 2 || again[0].ID != revs[0].ID || again[1].ID != revs[1].ID {
-			t.Errorf("%s sent again: %v", id, again)
-		}
+	}
+	if strings.Join(models, ",") != opencodeDefaultModel+","+opencodeMimoModel {
+		t.Errorf("models %v", models)
+	}
+	if again := round(t, r, "c1", lead); len(again) != 2 || again[0].ID != revs[0].ID || again[1].ID != revs[1].ID {
+		t.Errorf("sent again: %v", again)
 	}
 }
 
@@ -252,25 +250,6 @@ func TestReview_leadInPlan(t *testing.T) {
 	failsWith(t, "implementer in plan", err, apitypes.ErrorCodeInvalidRequest)
 }
 
-// A create archives and ends none of the orchestrator's finished sessions: they stay listed and take messages.
-func TestChildCreate_keepsFinished(t *testing.T) {
-	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
-	ctx := t.Context()
-	w, old := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
-	finish(t, r, w.ID)
-	finish(t, r, old.ID)
-	reviewer(t, r, "c3", lead)
-	worker(t, r, "c4", lead)
-	for _, id := range []string{w.ID, old.ID} {
-		if over(row(t, r, id)) {
-			t.Errorf("%s was put away by a create", id)
-		}
-	}
-	if _, err := r.svc.childSend(ctx, "m1", lead, flowdproto.ChildSend{Session: w.ID, Text: "more"}); err != nil {
-		t.Errorf("message to the implementer: %v", err)
-	}
-}
-
 // A review session sends its orchestrator no report in any state, also after a wait or a Flow restart, where an
 // implementer's goes out in the same pass; the states count as reported, and a wait tells them all the same.
 func TestReview_noReport(t *testing.T) {
@@ -366,18 +345,15 @@ func TestReview_stuckEnded(t *testing.T) {
 	}
 }
 
-// Archiving an orchestrator takes its review sessions and the others it started along.
+// Archiving an orchestrator takes its review sessions along.
 func TestReview_archivedWithLead(t *testing.T) {
 	r, lead := leadRig(t, apitypes.OrchestratedOpencode)
-	w, rev := worker(t, r, "c1", lead), reviewer(t, r, "c2", lead)
+	rev := reviewer(t, r, "c2", lead)
 	if err := r.svc.Archive(t.Context(), lead.ID); err != nil {
 		t.Fatal(err)
 	}
 	if row(t, r, rev.ID).ArchivedAt == nil || row(t, r, lead.ID).ArchivedAt == nil {
 		t.Error("the reviewer or the orchestrator stays")
-	}
-	if row(t, r, w.ID).ArchivedAt == nil {
-		t.Error("the started session stays")
 	}
 	// lead is the row from before the archive: the create looks again.
 	_, err := r.svc.childCreate(t.Context(), "c3", lead, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})

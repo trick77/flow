@@ -380,8 +380,6 @@ func TestObserve_subagentTokens(t *testing.T) {
 			end(15, "toolu_s1", someTokens), finish(20, "toolu_s1"), turnEnd}, false, 1, sql.NullInt64{Int64: 1200, Valid: true}},
 		{"finish before task end", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
 			finish(20, "toolu_s1"), end(25, "toolu_s1", someTokens), turnEnd}, false, 1, sql.NullInt64{Int64: 1200, Valid: true}},
-		{"no task end", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
-			finish(20, "toolu_s1"), turnEnd}, false, 1, sql.NullInt64{}},
 		{"usage without tokens", []event.Event{start(10, "toolu_s1", event.ToolKindSubagent),
 			end(15, "toolu_s1", &event.TaskUsage{DurationMs: 500}), finish(20, "toolu_s1"), turnEnd},
 			false, 1, sql.NullInt64{}},

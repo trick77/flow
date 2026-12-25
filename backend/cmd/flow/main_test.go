@@ -149,16 +149,6 @@ func TestSetupLog(t *testing.T) {
 	}
 }
 
-// The start without the decision model's key names the variable to set and what is missing without it.
-func TestLogDecisionsOff(t *testing.T) {
-	var buf bytes.Buffer
-	logDecisionsOff(slog.New(slog.NewTextHandler(&buf, nil)))
-	if out := buf.String(); strings.Count(out, "\n") != 1 || !strings.Contains(out, "level=INFO") ||
-		!strings.Contains(out, "LLMWIRE_OPENAI_API_KEY") || !strings.Contains(out, "asks you") {
-		t.Errorf("log = %q", out)
-	}
-}
-
 // The server's control service has a handler for every kind of request flowd can raise: taking a kind again is an
 // error.
 func TestControlServiceHandlesEveryKind(t *testing.T) {

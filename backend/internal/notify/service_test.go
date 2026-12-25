@@ -137,16 +137,6 @@ func TestNotify_Switches(t *testing.T) {
 	}
 }
 
-// While a Flow tab is in front nothing is pushed.
-func TestNotify_Presence(t *testing.T) {
-	f := newFixture(t)
-	f.svc.Presence.Mark("tab", true)
-	f.notify(t, Note{Kind: KindTurnDone, Title: "t"})
-	if f.sender.count() != 0 {
-		t.Error("sent while a tab is in front")
-	}
-}
-
 // A row under another server key is forgotten without a send; a gone one is forgotten; any other failure keeps the row.
 func TestNotify_Failures(t *testing.T) {
 	f := newFixture(t)

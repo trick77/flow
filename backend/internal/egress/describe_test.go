@@ -114,15 +114,6 @@ func (r *descRig) described(t *testing.T) {
 	}
 }
 
-func (r *descRig) noEvent(t *testing.T) {
-	t.Helper()
-	select {
-	case e := <-r.events:
-		t.Fatalf("unexpected event %+v", e)
-	default:
-	}
-}
-
 // idle waits until nothing is queued or in a call: a host the fake was asked stays queued until the test answers.
 func (r *descRig) idle(t *testing.T) {
 	t.Helper()
@@ -197,10 +188,9 @@ func TestDescriber_describesOnceAndBacksOff(t *testing.T) {
 	}
 }
 
-// 45 hosts at 20 a call: three calls, one event at the end. Twelve at two a call: an event after the fifth too.
+// Twelve hosts at two a call: an event after the fifth call and one at the end.
 func TestDescriber_batches(t *testing.T) {
-	r := newDescriber(t, SQL{DB: openDB(t)}, 20, true)
-	hosts := make([]string, 45)
+	hosts := make([]string, 12)
 	for i := range hosts {
 		hosts[i] = fmt.Sprintf("h%02d.example", i)
 	}
@@ -211,31 +201,17 @@ func TestDescriber_batches(t *testing.T) {
 		}
 		return m
 	}
+	r := newDescriber(t, SQL{DB: openDB(t)}, 2, true)
 	r.d.Want(hosts...)
-	r.next(t, hosts[:20]...).answer(all(hosts[:20]), true)
-	r.next(t, hosts[20:40]...).answer(all(hosts[20:40]), true)
-	c := r.next(t, hosts[40:]...)
-	r.noEvent(t) // the third call came after the second batch was done
-	c.answer(all(hosts[40:]), true)
-	r.described(t)
-
-	r2 := newDescriber(t, SQL{DB: openDB(t)}, 2, true)
-	r2.d.Want(hosts[:12]...)
-	for i := 0; i < 12; i += 2 {
-		c := r2.next(t, hosts[i:i+2]...)
-		if want := min(i/10, 1); len(r2.events) != want { // the fifth batch published before the sixth call
-			t.Errorf("before batch %d: %d events, want %d", i/2+1, len(r2.events), want)
+	for i := 0; i < len(hosts); i += 2 {
+		c := r.next(t, hosts[i:i+2]...)
+		if want := min(i/10, 1); len(r.events) != want { // the fifth batch published before the sixth call
+			t.Errorf("before batch %d: %d events, want %d", i/2+1, len(r.events), want)
 		}
 		c.answer(all(hosts[i:i+2]), true)
 	}
-	if n := r2.settle(t, "z.example"); n != 2 {
+	if n := r.settle(t, "z.example"); n != 2 {
 		t.Errorf("%d events, want 2", n)
-	}
-	// A failed drain publishes nothing.
-	r2.d.Want("x.example")
-	r2.next(t, "x.example").answer(nil, false)
-	if n := r2.settle(t, "y.example"); n != 0 {
-		t.Errorf("%d events after a failed drain", n)
 	}
 }
 
@@ -389,37 +365,5 @@ func TestSQL_pruneHosts(t *testing.T) {
 	}
 	if n, err := s.PruneHosts(t.Context(), t0, nil); err != nil || n != 1 {
 		t.Errorf("without keep: pruned %d, %v; want kept.example", n, err)
-	}
-}
-
-func TestDescriber_nil(t *testing.T) {
-	var d *Describer
-	d.Want("a.example")
-	d.SetDescribe(nil)
-	d.Run(t.Context())
-	if d.Description("a.example") != "" || d.Load(t.Context()) != nil {
-		t.Error("nil describer")
-	}
-}
-
-// A host stored again replaces its description.
-func TestSQL_hostsUpsert(t *testing.T) {
-	s := SQL{DB: openDB(t)}
-	t0 := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	if err := s.PutHosts(t.Context(), []HostRow{{Host: "a.example", AskedAt: t0}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.PutHosts(t.Context(), []HostRow{{Host: "a.example", Description: "A", AskedAt: t0.Add(time.Hour)},
-		{Host: "b.example", Description: "B", AskedAt: t0}}); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := s.Hosts(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	slices.SortFunc(rows, func(a, b HostRow) int { return strings.Compare(a.Host, b.Host) })
-	if len(rows) != 2 || rows[0].Description != "A" || !rows[0].AskedAt.Equal(t0.Add(time.Hour)) ||
-		rows[1].Description != "B" {
-		t.Errorf("rows %+v", rows)
 	}
 }

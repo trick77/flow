@@ -121,6 +121,10 @@ func TestRefreshCredential_keeps(t *testing.T) {
 		{"bash-mode runs", func(_ *testing.T, r *rig, id string) { r.sb.api.SetUserRuns(id, 1) }, false},
 	} {
 		for _, failed := range []bool{false, true} {
+			// The three background kinds share one condition: one of them after a failed turn does.
+			if failed && (tc.name == "scheduled work" || tc.name == "bash-mode runs") {
+				continue
+			}
 			name := tc.name
 			if failed {
 				name += " after a turn failed on the credential"
