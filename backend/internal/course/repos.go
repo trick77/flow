@@ -406,8 +406,9 @@ func gitDir(dir string, words []shellWord) string {
 // checkEvery is the guard for a merge whose repository it cannot tell, with more than one in the cycle: every
 // repository with unmerged work counts, the first one (session order) that lacks a stamp is the refusal's, named with
 // its HEAD so the owner's override of that HEAD lets the next try past it. A repository whose HEAD the owner
-// overrode counts for nothing; the session's code review goes to the first repository that still counts.
-func (f *Fold) checkEvery(m Merge, git []Git) Verdict {
+// overrode counts for nothing; the session's code review, when a merge lacks it (review), goes to the first repository
+// that still counts.
+func (f *Fold) checkEvery(m Merge, git []Git, review bool) Verdict {
 	main := f.mainRepo()
 	unm := f.unmerged(git, "")
 	repos := []string{main}
@@ -416,8 +417,7 @@ func (f *Fold) checkEvery(m Merge, git []Git) Verdict {
 			repos = append(repos, g.Repo)
 		}
 	}
-	merges := m.PRMerge || m.DefaultPush
-	review := merges && f.work(unm) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone
+	review = review && (m.PRMerge || m.DefaultPush) && f.work(unm)
 	for _, r := range repos {
 		mine := f.gitOf(unm, r)
 		fallback := ""

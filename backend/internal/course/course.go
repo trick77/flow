@@ -146,6 +146,7 @@ type begun struct {
 	step   event.CourseStepId // the step it counted for: units or fixes
 	staled bool               // it made the acceptance stale
 	work   int                // the work it counted for the review debt (reviewWork; 0: none)
+	debt   *reviewDebt        // the debt of a review it took back (nil: it took none back)
 }
 
 // run is an implementer Agent call of a cycle with no unit yet: what it writes tells whether it builds a unit or a
@@ -1713,20 +1714,26 @@ func (f *Fold) unitStarted(m mark, model Model) begun {
 	f.pushElsewhere()
 	at := m.at
 	review := f.steps[event.CourseStepIdCodeReview]
-	id, reviewed := event.CourseStepIdUnits, true
+	id := event.CourseStepIdUnits
+	var debt *reviewDebt
 	switch {
 	case (review.state == event.CourseStateDone || f.debt.owed()) && f.built():
 		id = event.CourseStepIdFixes // also while the further review runs
-	case review.state == event.CourseStateDone && !review.at.After(at):
-		// The review ran before any unit: it reviewed none of them. One that ended after the unit's start (a run
-		// counted once its writes told) saw it run.
+	case (review.state == event.CourseStateDone || review.state == event.CourseStateStale) && !review.at.After(at):
+		// The review ran before any unit: it reviewed none of them, and what it owed goes with it. One that ended after
+		// the unit's start (a run counted once its writes told) saw it run.
 		f.reset(event.CourseStepIdCodeReview)
-		reviewed = false
+		was := f.debt
+		debt, f.debt = &was, reviewDebt{ids: was.ids}
 	}
 	if id == event.CourseStepIdFixes {
 		f.fixed = true
 	}
-	b := begun{step: id, staled: f.acceptanceStale(), work: f.reviewWork(reviewed)}
+	b := begun{step: id, staled: f.acceptanceStale(), debt: debt}
+	// Of a cycle merged in one of several repositories: nextRound left it open, so there is still something to merge.
+	if !f.anyMerged() || f.multi() {
+		b.work = f.reviewWork(f.seq)
+	}
 	s := f.steps[id]
 	if s.state != event.CourseStateRunning {
 		b.pass, b.seq = id, m.seq
@@ -1874,6 +1881,12 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		delete(f.ends, p.ToolID)
 		if p.Status == event.ToolStatusOk {
 			f.checkEnded(id)
+			if f.children[id] {
+				// An implementer hung or no longer wanted: no report of it comes, its unit would run for good.
+				delete(f.children, id)
+				f.sessionEnded(id, false, at)
+				f.unitEnded(at)
+			}
 		}
 	case f.waits[p.ToolID]:
 		delete(f.waits, p.ToolID)
@@ -1963,14 +1976,17 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 			f.pushFinished(o, p.ToolID, p.Status == event.ToolStatusOk, at)
 		}
 	}
+	refused := ok && cmd == f.refusedCmd
+	if refused {
+		f.refusedCmd = ""
+	}
+	if ok && (!refused || p.Status == event.ToolStatusOk) {
+		f.reviewShell(cmd, cmp.Or(p.Cwd, f.shellCwd()), f.startOf(p.ToolID, at).seq, p.Status)
+	}
 	if start, pushing := f.pushing[p.ToolID]; pushing {
 		delete(f.pushing, p.ToolID)
 		// A push the guard refused or the owner stopped ran no gate to its end: only an error is a failed one.
-		refused := ok && cmd == f.refusedCmd
 		f.pushFailed = p.Status == event.ToolStatusError && !refused
-		if refused {
-			f.refusedCmd = ""
-		}
 		if p.Status == event.ToolStatusOk {
 			f.pushStart, f.pushEnd, f.pushRead, f.pushedOk = start, at, true, true
 		} else {
@@ -1993,7 +2009,6 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	}
 	if changesWork(cmd) {
 		f.acceptanceStale()
-		f.reviewWork(true)
 	}
 	if pushesAny(cmd) {
 		f.pushFailed = false // a push through a wrapper (make push, a script) passed
@@ -2500,7 +2515,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	}
 	repo, known := f.guardRepo(cwd, command, m)
 	if !known && f.multi() {
-		return f.checkEvery(m, git)
+		return f.checkEvery(m, git, f.reviewLacks(command, cwd))
 	}
 	mine := f.unmerged(git, "")
 	if known {
@@ -2525,7 +2540,7 @@ func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
 	if known {
 		keep = cmp.Or(repo, f.mainRepo())
 	}
-	if merges && f.work(f.unmerged(git, keep)) && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+	if merges && f.work(f.unmerged(git, keep)) && f.reviewLacks(command, cwd) {
 		v.Missing = append(v.Missing, event.CourseStepIdCodeReview)
 	}
 	gate := gateStep(event.CourseStep{}, mine)

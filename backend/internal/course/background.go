@@ -226,8 +226,7 @@ func (f *Fold) staleEnded(tool string, status event.ToolStatus) {
 		f.gitMoved = true
 	}
 	if status == event.ToolStatusOk && changesWork(cmd) {
-		f.acceptanceStale()
-		f.reviewWork(true)
+		f.acceptanceStale() // no work to the review debt: every review of this cycle began after the call
 	}
 }
 
