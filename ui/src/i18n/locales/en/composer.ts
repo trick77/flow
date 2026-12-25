@@ -277,7 +277,7 @@ export const composer = {
   kindDiaOrchBuild2: "at the same time",
   kindDiaOrchFixes: "Fix",
   kindDiaOrchFixes1: "one brief,",
-  kindDiaOrchFixes2: "no second review",
+  kindDiaOrchFixes2: "reviewed if 10+",
   kindDiaOrchReview: "Code review",
   kindDiaOrchReviewSub: "once, whole change",
   kindDiaOrchAcceptance: "Acceptance",
@@ -350,7 +350,7 @@ export const composer = {
   kindInfoOrderInspectionName: "Inspection",
   kindInfoOrderInspectionWho: "Inspectors, and the repo's own checks.",
   kindInfoOrderInspectionWhat:
-    "The code review reads the whole change once, when the last unit is committed and the check is green; its findings go back to the Workshop as fixes. Then the result is checked against the spec's acceptance criteria. Gate: the repo's own checks, run on push.",
+    "The code review reads the whole change once, when the last unit is committed and the check is green; its findings go back to the Workshop as fixes. After 10 or more findings it reads the whole change once more. Then the result is checked against the spec's acceptance criteria. Gate: the repo's own checks, run on push.",
   kindInfoOrderShippingName: "Shipping",
   kindInfoOrderShippingWho: "The orchestrator, Flow's merge guard, and you.",
   kindInfoOrderShippingWhat:
@@ -428,7 +428,7 @@ export const composer = {
   kindInfoOrchFixesName: "Fix",
   kindInfoOrchFixesWho: "A builder writes them; the orchestrator commits them.",
   kindInfoOrchFixesWhat:
-    "The findings go to a builder in one brief. No second review. What the acceptance check finds not met and what a red gate shows is fixed here too.",
+    "The findings go to a builder in one brief. A second review only after 10 or more findings. What the acceptance check finds not met and what a red gate shows is fixed here too.",
   kindInfoOrchAcceptanceName: "Acceptance",
   kindInfoOrchAcceptanceWho:
     "A second inspector, who has seen none of the work.",

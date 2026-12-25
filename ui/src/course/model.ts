@@ -837,6 +837,17 @@ function richer(t: T, s: CourseStep, o: FactOf): string | undefined {
       );
       return parts.join(sep);
     }
+    // The findings are those of the review before the fixes (the stamp's), not
+    // of all passes: a further one may have ended without an answer.
+    case "code_review:stale": {
+      if (!s.cut && !s.count) return undefined;
+      const level = s.level ?? c.passes?.[c.passes.length - 1]?.level;
+      return [
+        ...(level ? [level] : []),
+        s.cut ? t("sm.findingsCut") : t("sm.findings", { count: s.count ?? 0 }),
+        t("sm.fixesUnreviewed"),
+      ].join(sep);
+    }
     case "fixes:running":
     case "fixes:done": {
       const runs = unitsOf(c, "fixes");
@@ -925,6 +936,10 @@ export function summary(t: T, s: CourseStep, o: FactOf = {}): string {
       return s.cut
         ? t("sm.reviewDoneNoCount", { at: at(s) })
         : t("sm.reviewDone", { count, at: at(s) });
+    case "code_review:stale":
+      if (s.cut) return t("sm.reviewStaleNoCount");
+      if (count > 0) return t("sm.reviewStale", { count });
+      break;
     case "code_review:missing":
       return t("sm.reviewMissing");
     case "code_review:overridden":

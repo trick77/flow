@@ -53,16 +53,25 @@ export function RefusalCard({
   const head = short(at);
   const review = stepOf(course, "code_review");
   const gate = stepOf(course, "gate", repo);
-  // The host marks what the refusal missed (missing; a gate pushed before
-  // HEAD moved stays stale, one whose last run failed on HEAD failed): a
-  // step it did not miss is no part of it.
+  // The host marks what the refusal missed (missing; a review whose fixes
+  // want one more stays stale, as does a gate pushed before HEAD moved; one
+  // whose last run failed on HEAD failed): a step it did not miss is no part
+  // of it.
   const reviewMissing = review?.state === "missing";
+  const reviewStale = review?.state === "stale";
   const gateMissing =
     gate?.state === "missing" ||
     gate?.state === "stale" ||
     gate?.state === "failed";
   const missing = [
     ...(reviewMissing ? [t("missingReview")] : []),
+    ...(reviewStale
+      ? [
+          review.cut || !review.count
+            ? t("missingSecondReviewCut")
+            : t("missingSecondReview", { count: review.count }),
+        ]
+      : []),
     ...(gateMissing
       ? [own ? t("missingGate", { head }) : t("missingGateIn", { repo: name })]
       : []),
@@ -108,6 +117,12 @@ export function RefusalCard({
   const askPush = !multi
     ? t("askPushText")
     : t("askPushTextIn", { repo: name });
+  // The review comes first: its fixes need a push anyway.
+  const ask = reviewMissing
+    ? { label: t("askReview"), text: t("askReviewText") }
+    : reviewStale
+      ? { label: t("askSecondReview"), text: t("askSecondReviewText") }
+      : { label: t("askPush"), text: askPush };
 
   return (
     <div className="cs-card" role="region" aria-label={t("step.merge")}>
@@ -133,9 +148,9 @@ export function RefusalCard({
           type="button"
           className="cs-btn pri"
           disabled={busy}
-          onClick={() => tell(reviewMissing ? t("askReviewText") : askPush)}
+          onClick={() => tell(ask.text)}
         >
-          {reviewMissing ? t("askReview") : t("askPush")}
+          {ask.label}
         </button>
         {own && (
           <button

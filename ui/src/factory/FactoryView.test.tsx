@@ -1031,6 +1031,22 @@ describe("FactoryView", () => {
       expect(row.querySelector(".ftag.hint")).toBeInTheDocument();
     });
 
+    it("says beside a stale review's tag that the fixes were not reviewed", () => {
+      const run = fresh();
+      run.steps[2] = stepLine(step("code_review", "stale", { count: 12 }));
+      const { rerender } = render(view({ run }));
+      const row = () => stepRow("Code review");
+      expect(row().querySelector(".ftag.hint")).toHaveTextContent("stale");
+      expect(row().querySelector(".s")).toHaveTextContent(
+        /^12 findings\s·\sfixes not reviewed yet$/,
+      );
+      run.steps[2] = stepLine(step("code_review", "stale", { cut: true }));
+      rerender(view({ run: { ...run } }));
+      expect(row().querySelector(".s")).toHaveTextContent(
+        /^Findings not counted\s·\sfixes not reviewed yet$/,
+      );
+    });
+
     it("has a row for the orchestrator's own work, after the last step begun", () => {
       const { rerender } = render(view({ run: fresh(), now: undefined }));
       const row = ownRow() as HTMLElement;
