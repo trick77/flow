@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -19,7 +18,7 @@ import (
 
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/projects"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeRepos is every project's repos; a "broken" key fails the read.
@@ -111,11 +110,7 @@ func newAgent(t *testing.T, targets ...Target) *agent {
 
 func newTestService(t *testing.T) (*Service, SQL) {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	sealer, err := credentials.NewAESSealer(bytes.Repeat([]byte{9}, 32))
 	if err != nil {
 		t.Fatal(err)

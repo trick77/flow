@@ -1,11 +1,10 @@
 package decisions
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // States of a Decision, as sql.go writes them.
@@ -17,11 +16,7 @@ const (
 
 func TestSQL(t *testing.T) {
 	ctx := t.Context()
-	db, err := store.Open(ctx, filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	if _, err := db.ExecContext(ctx, `INSERT INTO projects (id, name) VALUES ('p1', 'p1')`); err != nil {
 		t.Fatal(err)
 	}

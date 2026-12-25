@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,7 +15,7 @@ import (
 	"github.com/trick77/toolkit/llmwire/llmwiretest"
 
 	"github.com/trick77/flow/internal/metering"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeChat answers every call with content (finish its finish reason, default stop) or err.
@@ -160,11 +159,7 @@ func TestTitle_request(t *testing.T) {
 
 // The rows pass the recorder's checks and the table's: a title, a failed call, a schedule name.
 func TestHelper_meteredInTheLedger(t *testing.T) {
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	s := &Service{Client: &fakeChat{content: "Rename the project"}, Provider: "zai", Model: "glm-5.3-flash",
 		Meter: &metering.Recorder{Store: metering.SQL{DB: db}}, Log: discard()}
 	if _, ok := s.Title(t.Context(), "s1", "p1", "rename"); !ok {

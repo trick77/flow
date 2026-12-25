@@ -6,7 +6,6 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 	"github.com/trick77/toolkit/llmwire"
 )
 
@@ -28,11 +28,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	r := &rig{db: db, meter: metering.SQL{DB: db},
 		api: &API{Sessions: &sessions.Service{Store: sessions.SQL{DB: db}}, Ledger: SQL{DB: db}}}
 	r.exec(t, `INSERT INTO projects (id, name) VALUES ('p1', 'demo')`)

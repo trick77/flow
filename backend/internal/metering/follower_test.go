@@ -3,7 +3,6 @@ package metering_test
 import (
 	"context"
 	"log/slog"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sessions"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // The follower's tests drive the real sessions.Service, which imports metering: they live outside the package.
@@ -29,11 +28,7 @@ func (sandboxes) Forget()                                          {}
 // The follower hands its events to the recorder: a session created through the sessions area ends up in the
 // ledger, its turn on the model the fake stamped on turn.started.
 func TestFollowerFeedsTheLedger(t *testing.T) {
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	if err := (projects.SQL{DB: db}).Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{
 		{ID: "r1", FullName: "dev/scener", DefaultBranch: "master"}}); err != nil {
 		t.Fatal(err)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +20,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sandboxes"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeSandbox is the fake's sandbox: Ensure and Warm answer the fake, with the failures a test sets. The follower
@@ -281,11 +280,7 @@ type harness struct {
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	h := &harness{db: db, fake: flowdfake.New(), meter: &countMeter{},
 		clock: time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)}
 	h.counted = &countedAPI{API: h.fake}

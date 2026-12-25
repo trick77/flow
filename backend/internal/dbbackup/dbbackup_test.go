@@ -12,15 +12,12 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 func openDB(t *testing.T) *sql.DB {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	if _, err := db.Exec(`CREATE TABLE marks (n INTEGER)`); err != nil {
 		t.Fatal(err)
 	}

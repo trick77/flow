@@ -3,21 +3,15 @@ package notify
 import (
 	"errors"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 func openSQL(t *testing.T) SQL {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return SQL{DB: db}
+	return SQL{DB: storetest.Open(t)}
 }
 
 var t0 = time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
