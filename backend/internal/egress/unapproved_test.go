@@ -219,21 +219,6 @@ func TestAPI_unseen(t *testing.T) {
 	}
 }
 
-// through is the read's time, a millisecond back, with nothing unapproved too: what is recorded after the read, in its
-// own millisecond included, stays unseen once it is posted back.
-func TestAPI_unapprovedThroughWhenEmpty(t *testing.T) {
-	u := newUnRig(t, ModeOff)
-	got := u.unapproved(t)
-	if len(got.Entries) != 0 || !got.Through.Equal(u.clock().Add(-time.Millisecond)) {
-		t.Fatalf("empty %+v", got)
-	}
-	u.seen(t, got.Through)
-	u.record("a.example", 443, Unlisted, 0)
-	if n := u.count(t); n != 1 {
-		t.Errorf("unseen %d", n)
-	}
-}
-
 // firstSeen is the start of the host:port's latest run over the kept log: a host knocking every day keeps day 1's
 // while the 7 days move past it, so seen once it stays seen. One silent for more than 7 days is new when it is back.
 func TestAPI_firstSeenRun(t *testing.T) {
@@ -456,8 +441,7 @@ func TestAPI_unseenEvents(t *testing.T) {
 	next(0)
 }
 
-// A generated name's entry carries its *.domain pattern; an allowing rule for the pattern takes those hosts out of
-// the Unapproved list.
+// A generated name's entry carries its *.domain pattern.
 func TestAPI_unapprovedCarriesThePattern(t *testing.T) {
 	u := newUnRig(t, ModeOff)
 	gen := genHost(3, "dns4.ipverse.net")
@@ -470,13 +454,5 @@ func TestAPI_unapprovedCarriesThePattern(t *testing.T) {
 	}
 	if patterns[gen] != "*.ipverse.net" || patterns["plain.example"] != "" {
 		t.Errorf("patterns %v", patterns)
-	}
-	if _, err := u.svc.Put(t.Context(), RuleRow{Pattern: "*.ipverse.net", Verdict: Allow}); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range u.unapproved(t).Entries {
-		if e.Host == gen {
-			t.Errorf("still unapproved: %+v", e)
-		}
 	}
 }

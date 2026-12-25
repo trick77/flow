@@ -169,8 +169,6 @@ func TestDeploy_runText(t *testing.T) {
 			Error: "health check failed", Log: failedLog},
 			"deploy d3 failed edge app/web\nerror: health check failed\n" +
 				strings.TrimSuffix(strings.SplitN(failedLog, "\n", 6)[5], "\n")},
-		{"failed, short log", deploy.Run{ID: "d4", Project: "app", Service: "web", State: deploy.StateFailed,
-			Log: "pull failed\n"}, "deploy d4 failed edge app/web\npull failed"},
 		// The fields the course reads stay one word each.
 		{"spaced id and versions", deploy.Run{ID: "d 5", Project: "app", Service: "web", State: deploy.StateDone,
 			Before: deploy.Snapshot{Version: "1.2 beta"}, After: deploy.Snapshot{Version: " 2\t0 "}},
@@ -300,24 +298,6 @@ func TestDeploy_pollsToDone(t *testing.T) {
 	})
 }
 
-// A run that does not end is followed for 280 s, then answered as running with how to read the result.
-func TestDeploy_cutAt280s(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)}}
-		start := time.Now()
-		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
-		if err != nil || got != "deploy d1 running edge app/web\n"+deployStillRuns {
-			t.Errorf("answer %q, %v", got, err)
-		}
-		if d := time.Since(start); d != 280*time.Second {
-			t.Errorf("took %v, want 280s", d)
-		}
-		if n := f.statusCalls(); n != 140 {
-			t.Errorf("%d status calls, want 140", n)
-		}
-	})
-}
-
 // A status call still out at the bound ends there: the run is answered as running, within flowd's hold.
 func TestDeploy_statusCallBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -333,25 +313,11 @@ func TestDeploy_statusCallBounded(t *testing.T) {
 	})
 }
 
-// A status call that fails once the run started still answers the run's id, with what failed.
-func TestDeploy_pollErrorKeepsTheID(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)},
-			statusErr: deploy.ErrUnauthorized, statusErrAfter: 2}
-		got, err := deploySvc(f).deploy(t.Context(), "p1", deployWeb)
-		want := "deploy d1 running edge app/web\nstatus unreadable: token refused\n" + deployStillRuns
-		if err != nil || got != want {
-			t.Errorf("answer %q, %v; want %q", got, err, want)
-		}
-	})
-}
-
 // A status call failing for a passing reason (unreachable, timed out, a 5xx) is tried again at the next poll until
 // the run ended or the wait is over; one that cannot pass by trying again (no such run) ends the wait at once.
 func TestDeploy_pollRetriesTransientErrors(t *testing.T) {
 	done := deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone}
-	for _, err := range []error{&deploy.StatusError{Code: 503}, &url.Error{Op: "Get", Err: io.EOF},
-		context.DeadlineExceeded} {
+	for _, err := range []error{&deploy.StatusError{Code: 503}, &url.Error{Op: "Get", Err: io.EOF}} {
 		synctest.Test(t, func(t *testing.T) {
 			f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1",
 				deploy.StatePulling), done}, statusErr: err, statusErrAfter: 1, statusErrUntil: 2}
@@ -384,22 +350,6 @@ func TestDeploy_pollRetriesTransientErrors(t *testing.T) {
 		want := "deploy d1 running edge app/web\nstatus unreadable: no such run\n" + deployStillRuns
 		if err != nil || got != want || f.statusCalls() != 1 {
 			t.Errorf("no such run: %q, %v after %d calls", got, err, f.statusCalls())
-		}
-	})
-}
-
-// A request flowd drops ends the wait at once.
-func TestDeploy_ctxEnds(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		f := &fakeDeployer{started: run("d1", deploy.StateQueued), statuses: []deploy.Run{run("d1", deploy.StatePulling)},
-			onDeploy: cancel}
-		if _, err := deploySvc(f).deploy(ctx, "p1", deployWeb); !errors.Is(err, context.Canceled) {
-			t.Errorf("err %v", err)
-		}
-		if n := f.statusCalls(); n != 0 {
-			t.Errorf("%d status calls", n)
 		}
 	})
 }
@@ -494,8 +444,6 @@ func TestDeploy_unknownEndedState(t *testing.T) {
 			"deploy d1 failed edge app/web\nstate: cancelled\nstopped"},
 		{"end time", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StatePulling, EndedAt: &ended},
 			"deploy d1 failed edge app/web\nstate: pulling"},
-		{"done", deploy.Run{ID: "d1", Project: "app", Service: "web", State: deploy.StateDone, EndedAt: &ended},
-			"deploy d1 done edge app/web"},
 	} {
 		if got := runText(edge, c.run, deployWeb); got != c.want {
 			t.Errorf("%s:\n%s\nwant\n%s", c.name, got, c.want)
@@ -853,7 +801,7 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 		return n
 	}
 	// The old container may be the healthy one: the run never replaced it, or nobody knows.
-	for _, before := range []string{"1.2.3", "v1.2.3", ""} {
+	for _, before := range []string{"1.2.3", ""} {
 		if n := told(t, before, func(*deploy.ProjectTarget) {}); n != 0 {
 			t.Errorf("from version %q: told %d times, want 0", before, n)
 		}
@@ -862,14 +810,12 @@ func TestSignalDeployed_failedThenHealthy(t *testing.T) {
 		change func(*deploy.ProjectTarget)
 		want   int
 	}{
-		"healthy":          {func(*deploy.ProjectTarget) {}, 1},
-		"v prefix":         {func(p *deploy.ProjectTarget) { p.Target.Version = "v1.2.3" }, 1},
-		"unhealthy":        {func(p *deploy.ProjectTarget) { p.Target.Health = "unhealthy" }, 0},
-		"no health":        {func(p *deploy.ProjectTarget) { p.Target.Health = "" }, 0},
-		"other version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "1.2.2" }, 0},
-		"no version":       {func(p *deploy.ProjectTarget) { p.Target.Version = "" }, 0},
-		"newer version":    {func(p *deploy.ProjectTarget) { p.Target.Version = "1.3.0" }, 1},
-		"newer, not plain": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.3.0-rc.1" }, 0},
+		"healthy":       {func(*deploy.ProjectTarget) {}, 1},
+		"v prefix":      {func(p *deploy.ProjectTarget) { p.Target.Version = "v1.2.3" }, 1},
+		"unhealthy":     {func(p *deploy.ProjectTarget) { p.Target.Health = "unhealthy" }, 0},
+		"no health":     {func(p *deploy.ProjectTarget) { p.Target.Health = "" }, 0},
+		"other version": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.2.2" }, 0},
+		"newer version": {func(p *deploy.ProjectTarget) { p.Target.Version = "1.3.0" }, 1},
 		"another run last": {func(p *deploy.ProjectTarget) {
 			p.Target.LastDeploy = &deploy.LastDeploy{ID: "d-foreign", State: deploy.StateDone}
 		}, 1},

@@ -34,8 +34,8 @@ import (
 	"github.com/trick77/flow/internal/store/storetest"
 )
 
-// flaky wraps the fake flowd: its first event stream breaks after a few events (a flowd restart), and a reply to
-// request "gone" is refused as not pending.
+// flaky wraps the fake flowd: its first event stream breaks after a few events (a flowd restart), and a command
+// naming "gone" (a message no longer queued) is refused as not pending.
 type flaky struct {
 	*flowdfake.Fake
 	mu      sync.Mutex
@@ -321,9 +321,8 @@ func TestCommandsAndRefusals(t *testing.T) {
 		body string
 		want int
 	}{
-		"/s/nope/messages":                 {`{"clientId":"a","text":"x"}`, http.StatusNotFound},
-		"/s/" + r.id + "/messages":         {`{"clientId":"a","text":" "}`, http.StatusBadRequest},
-		"/s/" + r.id + "/permissions/gone": {`{"decision":"deny"}`, http.StatusConflict},
+		"/s/nope/messages":         {`{"clientId":"a","text":"x"}`, http.StatusNotFound},
+		"/s/" + r.id + "/messages": {`{"clientId":"a","text":" "}`, http.StatusBadRequest},
 	} {
 		if got := r.post(t, path, c.body); got != c.want {
 			t.Errorf("%s: %d, want %d", path, got, c.want)

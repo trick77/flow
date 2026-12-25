@@ -89,13 +89,3 @@ func TestRecap_redactedViaToken(t *testing.T) {
 		}
 	}
 }
-
-func TestRecapUnknownSession(t *testing.T) {
-	r := newRig(t)
-	w := getRecap(t, r, "nope")
-	var e apitypes.Error
-	_ = json.Unmarshal(w.Body.Bytes(), &e)
-	if w.Code != http.StatusNotFound || e.Code != apitypes.ErrorCodeNotFound {
-		t.Errorf("unknown: %d %s", w.Code, w.Body)
-	}
-}

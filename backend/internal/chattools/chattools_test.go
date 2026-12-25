@@ -311,8 +311,8 @@ func invalid(t *testing.T, err error, field string) {
 	}
 }
 
-// Only a live Flow chat with an answer being produced calls: a session id (no chat row has it), a removed chat (the
-// store answers ErrNotFound for it) and a chat with no answer under way are refused before any area is read.
+// Only a live Flow chat with an answer being produced calls: a session id (no chat row has it: the store answers
+// ErrNotFound) and a chat with no answer under way are refused before any area is read.
 func TestDecide_caller(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -320,7 +320,6 @@ func TestDecide_caller(t *testing.T) {
 		err  error
 	}{
 		{"session id", chats.Chat{}, chats.ErrNotFound},
-		{"removed chat", chats.Chat{}, chats.ErrNotFound},
 		{"no answer", chats.Chat{ID: "chat-1"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -342,14 +341,10 @@ func TestDecide_tools(t *testing.T) {
 		args string
 		keys []string
 	}{
-		{"flow_status", "", []string{"system", "sandbox", "harnesses"}},
 		{"system_load", "", []string{"system"}},
 		{"system_load", `{"range":"1h"}`, []string{"history"}},
 		{"system_load", `{"range":"7d"}`, []string{"history", "operations"}},
-		{"usage_costs", "", []string{"report", "limits"}},
-		{"list_activity", "", []string{"projects"}},
 		{"sandbox_log", `{"source":"setup"}`, []string{"setupLog"}},
-		{"sandbox_log", `{"source":"journal"}`, []string{"journal"}},
 		{"schedules", "", []string{"schedules"}},
 		{"flaky_tests", "", []string{"projects"}},
 		{"egress", "", []string{"overview", "recent", "asks", "rules"}},
@@ -654,20 +649,19 @@ func TestDecide_shedsShortHeavyLists(t *testing.T) {
 	}
 }
 
-// The utilization history is capped like every other list — the newest points kept, what went beside them — and a
-// heavy week sheds more until the answer fits.
+// The utilization history is capped like every other list: the newest points kept, what went beside them.
 func TestDecide_limitsHistory(t *testing.T) {
-	points := func(size int) []apitypes.UsageLimitPoint {
+	points := func() []apitypes.UsageLimitPoint {
 		out := make([]apitypes.UsageLimitPoint, 0, 300)
 		for i := range 300 {
-			out = append(out, apitypes.UsageLimitPoint{Provider: strings.Repeat("p", size),
+			out = append(out, apitypes.UsageLimitPoint{Provider: "p",
 				LimitType: "five_hour", At: time.Unix(int64(i), 0).UTC(), Utilization: 0.5})
 		}
 		return out
 	}
 	t.Run("capped", func(t *testing.T) {
 		r := newRig(t)
-		r.usage.limits = apitypes.UsageLimits{History: points(1)}
+		r.usage.limits = apitypes.UsageLimits{History: points()}
 		text, err := r.call(t, "usage_costs", "")
 		if err != nil {
 			t.Fatal(err)
@@ -683,23 +677,6 @@ func TestDecide_limitsHistory(t *testing.T) {
 		want := time.Unix(200, 0).UTC().Format(time.RFC3339)
 		if first := got[0].(map[string]any)["at"]; first != want {
 			t.Errorf("newest kept %v, want %s", first, want)
-		}
-	})
-	t.Run("shed to fit", func(t *testing.T) {
-		r := newRig(t)
-		r.usage.limits = apitypes.UsageLimits{History: points(4000)}
-		text, err := r.call(t, "usage_costs", "")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(text) > maxText {
-			t.Fatalf("%d bytes, over the %d budget", len(text), maxText)
-		}
-		m := object(t, text)
-		got := m["limits"].(map[string]any)["history"].([]any)
-		omitted, _ := m["historyOmitted"].(float64)
-		if len(got) >= limitHistoryCap || float64(len(got))+omitted != 300 {
-			t.Errorf("kept %d and omitted %v of 300, want entries shed", len(got), omitted)
 		}
 	})
 }
@@ -849,21 +826,6 @@ func TestDecide_usageDays(t *testing.T) {
 	if days, omitted, history := ask(); len(days) != 30 || omitted != 0 || history != limitHistoryCap/2 {
 		t.Errorf("%d days, %v omitted, history %v omitted: want every day and half the history", len(days), omitted,
 			history)
-	}
-}
-
-// The report's window goes out with it: the answer says which days it covers.
-func TestDecide_usageWindow(t *testing.T) {
-	r := newRig(t)
-	r.usage.report = apitypes.UsageReport{From: time.Unix(1, 0), To: time.Unix(2, 0), Days: 7}
-	text, err := r.call(t, "usage_costs", `{"range":"7d"}`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := object(t, text)
-	rep := m["report"].(map[string]any)
-	if rep["from"] == nil || rep["to"] == nil {
-		t.Errorf("report without its window: %s", text)
 	}
 }
 

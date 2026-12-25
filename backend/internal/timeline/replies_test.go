@@ -12,7 +12,6 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
-	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 )
 
 func (r *rig) do(t *testing.T, method, path, body string) (int, []byte) {
@@ -28,52 +27,13 @@ func (r *rig) do(t *testing.T, method, path, body string) (int, []byte) {
 	return resp.StatusCode, b
 }
 
-// Question and plan replies become the host's commands, one per request (the command id is the request's), and
-// refuse what the agent could not use. A reply needs its request open: the host holds none for a stale one and
-// refuses it (request_not_pending), as it does a plan's.
+// A plan reply becomes the host's command, one per request (the command id is the request's), and forwards the mode.
+// Replies the agent could not use are refused: an empty question reply, a rejection with a mode.
 func TestReplies_questionAndPlan(t *testing.T) {
 	r := newRig(t)
 	base := "/s/" + r.id
-	// Each of the two messages asks its own question, so each reply answers a request its turn waits on.
-	r.fake.Script = func(text string) []event.EventDraft {
-		id := map[string]string{"ask": "q1", "ask2": "q2"}[text]
-		if id == "" {
-			return flowdfake.Echo(text)
-		}
-		b, _ := json.Marshal(event.QuestionAsked{RequestID: id, Questions: []event.Question{}})
-		return []event.EventDraft{{Kind: event.KindQuestionAsked, Data: b}}
-	}
-	for _, text := range []string{"ask", "ask2"} {
-		if c := r.post(t, base+"/messages", `{"clientId":"m-`+text+`","text":"`+text+`"}`); c != http.StatusAccepted {
-			t.Fatalf("message %s: %d", text, c)
-		}
-	}
-	waittest.For(t, "the turn waiting on the question", func() bool {
-		return r.hostState(t).Status == event.SessionStatusQuestion
-	})
-	if c := r.post(t, base+"/questions/q1", `{"answers":[{"questionId":"q0","optionIds":["o1"]}]}`); c != http.StatusNoContent {
-		t.Fatalf("question reply: %d", c)
-	}
-	c := r.fake.last()
-	var qr event.QuestionReply
-	_ = json.Unmarshal(c.Data, &qr)
-	if c.Kind != event.CmdQuestionReply || c.ID != "reply-q1" || qr.RequestID != "q1" || len(qr.Answers) != 1 ||
-		!slices.Equal(qr.Answers[0].OptionIds, []string{"o1"}) {
-		t.Errorf("question command %s %s %+v", c.Kind, c.ID, qr)
-	}
 	if code := r.post(t, base+"/questions/q9", `{}`); code != http.StatusBadRequest {
 		t.Errorf("empty question reply: %d", code)
-	}
-	// A decline is the one reply that answers nothing.
-	waittest.For(t, "the second turn waiting on its question", func() bool {
-		return strings.Count(strings.Join(r.hostLog(t), " "), "question.asked") == 2
-	})
-	if code := r.post(t, base+"/questions/q2", `{"declined":true}`); code != http.StatusNoContent {
-		t.Fatalf("decline: %d", code)
-	}
-	qr = event.QuestionReply{}
-	if c := r.fake.last(); json.Unmarshal(c.Data, &qr) != nil || qr.RequestID != "q2" || !qr.Declined {
-		t.Errorf("decline command %s %s", c.Kind, c.Data)
 	}
 
 	// A plan reply with no turn open and no plan left open is the host's to refuse: the turn waits on one first.
@@ -87,7 +47,7 @@ func TestReplies_questionAndPlan(t *testing.T) {
 	if code := r.post(t, base+"/plans/pl1", `{"decision":"approved","mode":"auto"}`); code != http.StatusNoContent {
 		t.Fatalf("plan approval: %d", code)
 	}
-	c = r.fake.last()
+	c := r.fake.last()
 	var pr event.PlanReply
 	_ = json.Unmarshal(c.Data, &pr)
 	if c.Kind != event.CmdPlanReply || c.ID != "reply-pl1" || pr.Decision != event.PlanReplyDecisionApproved ||

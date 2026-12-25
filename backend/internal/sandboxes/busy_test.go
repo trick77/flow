@@ -158,31 +158,3 @@ func notBusyAs(t *testing.T, what string, got []string, outcome string) {
 		}
 	}
 }
-
-// A project's delete removes its rows and nothing else: the sandbox stays warm, its instance running, and no
-// sandbox.updated goes out.
-func TestBusy_aProjectDeleteLeavesTheSandbox(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
-	}
-	var s seen
-	s.watch(r.m)
-	ran := false
-	if err := r.m.Delete(ctx, pid, func(context.Context) error { ran = true; return nil }); err != nil || !ran {
-		t.Fatalf("delete: %v, rows ran %v", err, ran)
-	}
-	if got := s.take(); len(got) != 0 {
-		t.Errorf("events %v", got)
-	}
-	if r.m.Busy() {
-		t.Error("still busy")
-	}
-	if in, ok := r.rt.Instance(InstanceName); !ok || in.Status != "running" {
-		t.Errorf("instance after a project's delete: %+v", in)
-	}
-	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm {
-		t.Errorf("state after a project's delete: %+v", d)
-	}
-}

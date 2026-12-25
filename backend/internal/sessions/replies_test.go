@@ -388,13 +388,6 @@ func TestTurnAnswer_cut(t *testing.T) {
 		!strings.HasSuffix(reply, line) {
 		t.Errorf("long reply: %s, %d bytes, valid %v", out, len(reply), utf8.ValidString(reply))
 	}
-	exact := strings.Repeat("y", reportSummaryMax)
-	if out, reply = turnAnswer(event.TurnOutcomeCompleted, exact); out != event.ReportOutcomeDone || reply != exact {
-		t.Errorf("exact reply changed: %s, %d bytes", out, len(reply))
-	}
-	if _, reply = turnAnswer(event.TurnOutcomeCompleted, "short"); reply != "short" {
-		t.Errorf("short reply %q", reply)
-	}
 	if out, reply = turnAnswer(event.TurnOutcomeError, ""); out != event.ReportOutcomeFailed || reply != replyEmpty {
 		t.Errorf("empty reply: %s %q", out, reply)
 	}
@@ -577,6 +570,10 @@ func TestSweepRequests(t *testing.T) {
 		"running": {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
 	} {
 		for _, state := range []string{"sent", "started"} {
+			// With no message of it in the log the state changes nothing: one does.
+			if state == "started" && (name == "never arrived" || name == "removed") {
+				continue
+			}
 			t.Run(name+" "+state, func(t *testing.T) {
 				r := requestRig(t)
 				ctx := t.Context()

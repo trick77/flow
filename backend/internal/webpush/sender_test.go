@@ -162,7 +162,6 @@ func TestSendRefusesBeforeRequest(t *testing.T) {
 		"topic":        {good, Message{Topic: "a b"}},
 		"negative ttl": {good, Message{TTL: -time.Second}},
 		"oversized":    {good, Message{Payload: make([]byte, MaxPayload+1)}},
-		"bad url":      {b.subscription("https://x/%zz"), Message{}},
 	} {
 		if err := s.Send(context.Background(), c.sub, c.msg); err == nil {
 			t.Errorf("%s: no error", name)

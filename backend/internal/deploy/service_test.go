@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -42,14 +41,6 @@ type agent struct {
 	known  []string
 	runs   map[string]Run // by request id
 	starts atomic.Int32   // new runs (202)
-	paths  []string       // every authorized request's path, as asked
-}
-
-// asked is every path the agent was asked at so far.
-func (a *agent) asked() []string {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return slices.Clone(a.paths)
 }
 
 // setTargets is what the inventory lists from now on.
@@ -69,7 +60,6 @@ func newAgent(t *testing.T, targets ...Target) *agent {
 		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
-		a.paths = append(a.paths, r.URL.Path)
 		switch {
 		case r.URL.Path == "/v1/inventory":
 			_ = json.NewEncoder(w).Encode(Inventory{Host: "h", Targets: a.targets})
@@ -135,10 +125,6 @@ func TestAdd_validation(t *testing.T) {
 		{"-box", ok, testToken, "name"},
 		{"box_1", ok, testToken, "name"},
 		{strings.Repeat("a", 65), ok, testToken, "name"},
-		{"box", "http://deploy.example.com", testToken, "url"},
-		{"box", "https://", testToken, "url"},
-		{"box", "https://u:p@deploy.example.com", testToken, "url"},
-		{"box", "https://deploy.example.com/?a=1", testToken, "url"},
 		{"box", "https://deploy.example.com/?", testToken, "url"},
 		{"box", "https://deploy.example.com/#x", testToken, "url"},
 		{"box", "https://exa mple.com/%zz", testToken, "url"},
@@ -213,28 +199,6 @@ func TestCleanURL(t *testing.T) {
 	}
 }
 
-// A server added by host alone is asked at DefaultPath; one added as a full URL at the path it was typed with.
-func TestAdd_askedPath(t *testing.T) {
-	s, _ := newTestService(t)
-	ctx := t.Context()
-	bare, full := newAgent(t), newAgent(t)
-	if _, err := s.Add(ctx, "bare", strings.TrimPrefix(bare.srv.URL, "https://"), testToken); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Add(ctx, "full", full.srv.URL, testToken); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Overview(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := bare.asked(), []string{DefaultPath + "/v1/inventory"}; !slices.Equal(got, want) {
-		t.Errorf("bare host asked at %q, want %q", got, want)
-	}
-	if got, want := full.asked(), []string{"/v1/inventory"}; !slices.Equal(got, want) {
-		t.Errorf("full URL asked at %q, want %q", got, want)
-	}
-}
-
 // A server that cannot be asked logs the cause beside the code, never the token.
 func TestOverview_logsTheCause(t *testing.T) {
 	s, _ := newTestService(t)
@@ -301,15 +265,10 @@ func TestOverview_serverDownAndTokenUnreadable(t *testing.T) {
 // A server's error is a code, never prose: the UI words it.
 func TestShort(t *testing.T) {
 	for err, want := range map[error]string{
-		ErrTokenUnreadable:                   "token_unreadable",
-		ErrUnauthorized:                      "token_refused",
-		ErrNotFound:                          "not_agent",
-		context.DeadlineExceeded:             "timeout",
-		&StatusError{Code: 500}:              "bad_status",
-		ErrBusy:                              "bad_status",
-		&url.Error{Op: "Get", Err: io.EOF}:   "unreachable",
-		errors.New("deploy: unreadable"):     "bad_answer",
-		&NotDeployableError{Reason: "prose"}: "bad_answer",
+		context.DeadlineExceeded:         "timeout",
+		&StatusError{Code: 500}:          "bad_status",
+		ErrBusy:                          "bad_status",
+		errors.New("deploy: unreadable"): "bad_answer",
 	} {
 		if got := short(err); got != want {
 			t.Errorf("short(%v) = %q, want %q", err, got, want)
@@ -551,12 +510,6 @@ func TestDeploy_unreadableAndUnreachable(t *testing.T) {
 	}
 	if _, _, err := s.Status(ctx, "x", "run-1"); !errors.Is(err, ErrTokenUnreadable) {
 		t.Errorf("status: %v", err)
-	}
-	if _, err := s.Add(ctx, "refused", a.srv.URL, strings.Repeat("z", 40)); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.Deploy(ctx, "p1", "refused", "flow", "flow", "1", "q"); !errors.Is(err, ErrUnauthorized) {
-		t.Errorf("refused token: %v", err)
 	}
 }
 

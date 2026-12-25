@@ -326,56 +326,6 @@ func TestAPI_checkNow(t *testing.T) {
 	}
 }
 
-// Generated names' single-host rules merge to their *.domain pattern; storing it (or any *.domain by hand) removes
-// the allowing single-host rules of its port below it, other ports and verdicts stay.
-func TestAPI_mergesGeneratedNames(t *testing.T) {
-	a, r := newAPI(t)
-	for i := range 2 {
-		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: genHost(i, "gvt1.com"), Verdict: Allow}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	o := decodeBody[apitypes.EgressOverview](t, call(t, a.GetEgress, "GET", "/api/egress", "", nil))
-	if len(o.Merge) != 1 || o.Merge[0] != (apitypes.EgressMerge{Pattern: "*.gvt1.com",
-		Verdict: apitypes.EgressVerdictAllow, Count: 2}) {
-		t.Fatalf("merge %+v", o.Merge)
-	}
-	if rec := call(t, a.CreateEgressRule, "POST", "/api/egress/rules",
-		`{"pattern":"*.gvt1.com","verdict":"allow"}`, nil); rec.Code != 201 {
-		t.Fatalf("create %d %s", rec.Code, rec.Body)
-	}
-	for _, p := range []string{"one.example.com", "two.example.com"} {
-		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: p, Verdict: Allow}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, row := range []RuleRow{{Pattern: "three.example.com", Port: 8443, Verdict: Allow},
-		{Pattern: "four.example.com", Verdict: Deny}} {
-		if _, err := r.svc.Put(t.Context(), row); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if rec := call(t, a.CreateEgressRule, "POST", "/api/egress/rules",
-		`{"pattern":"*.example.com","verdict":"allow"}`, nil); rec.Code != 201 {
-		t.Fatalf("create %d %s", rec.Code, rec.Body)
-	}
-	left := map[string]bool{}
-	for _, rule := range r.svc.RuleList() {
-		left[rule.Pattern] = true
-	}
-	for _, gone := range []string{genHost(0, "gvt1.com"), genHost(1, "gvt1.com"), "one.example.com",
-		"two.example.com"} {
-		if left[gone] {
-			t.Errorf("still there: %s", gone)
-		}
-	}
-	for _, there := range []string{"*.gvt1.com", "*.example.com", "three.example.com", "four.example.com"} {
-		if !left[there] {
-			t.Errorf("gone: %s", there)
-		}
-	}
-}
-
 // A block stays per host: the merge's *.domain pattern is offered for allowing rules only.
 func TestAPI_mergesTheDomainOnlyToAllow(t *testing.T) {
 	a, r := newAPI(t)

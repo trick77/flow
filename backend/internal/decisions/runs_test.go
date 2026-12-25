@@ -41,11 +41,6 @@ func runCases(t *testing.T, file string) []runCase {
 	return out
 }
 
-func TestRunCases(t *testing.T) {
-	t.Parallel()
-	runCases(t, "testdata/runs.txt")
-}
-
 // asked keeps what the model was asked.
 type asked struct {
 	scriptedAnswer

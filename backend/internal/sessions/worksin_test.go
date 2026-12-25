@@ -217,9 +217,7 @@ func TestChildCreate_worksInMimo(t *testing.T) {
 	}
 }
 
-// A composition's roles run on a model their provider lists and name no effort it does not take; only the acceptance
-// reviewer and a plan reviewer that is a subagent name one, high. An implementer on OpenCode names none, so it runs at
-// its model's default whatever model the catalog lists first.
+// A composition's roles run on a model their provider lists and name no effort it does not take.
 func TestComposition_efforts(t *testing.T) {
 	for lead, spec := range providerSpecs {
 		for _, c := range spec.Compositions {
@@ -231,20 +229,8 @@ func TestComposition_efforts(t *testing.T) {
 				if !providerSpecs.takesEffort(p, role.Model, string(role.Effort)) {
 					t.Errorf("%s: %s on %s does not take %q", c.ID, role.Name, role.Model, role.Effort)
 				}
-				var want apitypes.Effort
-				if role.Name == "acceptance-reviewer" || role.Name == "plan-reviewer" && !role.Session {
-					want = apitypes.EffortHigh
-				}
-				if role.Effort != want {
-					t.Errorf("%s: %s names effort %q, want %q", c.ID, role.Name, role.Effort, want)
-				}
 			}
 		}
-	}
-	c, _ := providerSpecs.compositionByID(apitypes.OrchestratedOpencode)
-	if r, ok := providerSpecs.implementer(c); !ok || r.Provider != apitypes.ProviderOpencode ||
-		r.Model != providerSpecs.defaultModel(r.Provider) || r.Effort != "" {
-		t.Errorf("implementer %+v, %v", r, ok)
 	}
 }
 

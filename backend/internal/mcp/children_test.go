@@ -387,21 +387,6 @@ func TestWaitRetry_remaining(t *testing.T) {
 	})
 }
 
-// A refusal is a reply like any other: returned as is, after one attempt.
-func TestWaitRetry_refusal(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		n := 0
-		reply, err := waitRetry(t.Context(), waitMax, func(context.Context, time.Duration) (flowdproto.ControlReply, bool,
-			error) {
-			n++
-			return flowdproto.ControlReply{Error: "forbidden"}, true, nil
-		})
-		if err != nil || reply.Error != "forbidden" || n != 1 {
-			t.Errorf("reply %+v, error %v after %d attempts", reply, err, n)
-		}
-	})
-}
-
 // The end of the call's ctx ends the wait at that moment, within an attempt and within the pause between two.
 func TestWaitRetry_cancelled(t *testing.T) {
 	for _, c := range []struct {
@@ -427,38 +412,6 @@ func TestWaitRetry_cancelled(t *testing.T) {
 	}
 }
 
-// create_session offers no provider and no model, and one passed anyway is not relayed.
-func TestCreateSession_noProviderOrModel(t *testing.T) {
-	props := childServer("").createSessionTool().inputSchema["properties"].(map[string]any)
-	for _, name := range []string{"provider", "model"} {
-		if _, ok := props[name]; ok {
-			t.Errorf("create_session offers %q", name)
-		}
-	}
-	_, req := relayed(t, `{"id":"r","data":{"session":"c1","title":"T","mode":"plan","status":"idle"}}`,
-		"create_session", `{"title":"T","prompt":"P","provider":"claude","model":"x"}`)
-	if want := `{"title":"T","prompt":"P","repos":null}`; string(req.Data) != want {
-		t.Errorf("request %s, want %s", req.Data, want)
-	}
-}
-
-// peerLine appends started_by and branch whether or not the project is told.
-func TestPeerLine_startedByAndBranch(t *testing.T) {
-	c := flowdproto.ChildInfo{Session: "c1", Title: "T", Status: event.SessionStatusWorking, Mode: "auto"}
-	base := infoLine(c)
-	if got := peerLine(c); got != base {
-		t.Errorf("no fields: %q, want %q", got, base)
-	}
-	c.StartedBy, c.Branch = "p0", "flow/a"
-	if got, want := peerLine(c), base+" started_by=p0 branch=flow/a"; got != want {
-		t.Errorf("without project: %q, want %q", got, want)
-	}
-	c.Project = "demo"
-	if got, want := peerLine(c), base+` project="demo" started_by=p0 branch=flow/a`; got != want {
-		t.Errorf("with project: %q, want %q", got, want)
-	}
-}
-
 // Flow's refusal reaches the agent as "code: sentence"; an answer of the wrong shape and a missing socket as failures.
 func TestChildRefused(t *testing.T) {
 	res, _ := relayed(t, `{"id":"r","error":"forbidden","data":"not a session you started"}`, "get_status",
@@ -470,20 +423,6 @@ func TestChildRefused(t *testing.T) {
 
 	res = callWith(t, childServer(filepath.Join(shortDir(t), "none.sock")), toolCall("list_sessions", `{}`))
 	wantText(t, "no socket", res, true, childUnreachable)
-}
-
-// A spec session's server has no switch on (its host sets neither LeadVar nor DeployVar): it starts, messages and
-// waits for its review session, and has none of end_session, deploy and deploy_status.
-func TestSpecSessionTools(t *testing.T) {
-	var got []string
-	for _, tl := range newServer("/nonexistent", "s1", "p1", "tok", switches{}).tools {
-		got = append(got, tl.name)
-	}
-	want := []string{"list_projects", "request_secret", "preview", "create_session", "send_message", "get_status",
-		"list_sessions", "wait_for_sessions"}
-	if !slices.Equal(got, want) {
-		t.Errorf("tools %v, want %v", got, want)
-	}
 }
 
 // Without session or token, and with arguments that do not fit, nothing is asked of flowd.

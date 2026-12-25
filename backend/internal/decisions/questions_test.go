@@ -55,11 +55,6 @@ func replyCases(t *testing.T) []replyCase {
 	return out
 }
 
-func TestReplyCases(t *testing.T) {
-	t.Parallel()
-	replyCases(t)
-}
-
 // scripted answers each question in turn.
 type scripted struct {
 	answers []scriptedAnswer

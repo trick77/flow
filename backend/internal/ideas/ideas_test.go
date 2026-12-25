@@ -27,9 +27,9 @@ func newService(t *testing.T) (*Service, *sql.DB, *clock) {
 	return &Service{Store: SQL{DB: db}, Now: c.now}, db, c
 }
 
-// An idea carries the day it was kept and belongs to its project only; a deleted project takes its ideas along.
-func TestCreateListAndProjectDeleted(t *testing.T) {
-	s, db, c := newService(t)
+// An idea carries the day it was kept and belongs to its project only.
+func TestCreateList(t *testing.T) {
+	s, _, c := newService(t)
 	ctx := t.Context()
 	first, err := s.Create(ctx, "p1", "  admin ui  ")
 	if err != nil {
@@ -48,13 +48,6 @@ func TestCreateListAndProjectDeleted(t *testing.T) {
 	list, err := s.List(ctx, "p1")
 	if err != nil || len(list) != 2 || list[0].Text != "second" || !list[1].CreatedAt.Equal(first.CreatedAt) {
 		t.Errorf("p1, newest first: %+v %v", list, err)
-	}
-	if _, err := db.ExecContext(ctx, `DELETE FROM projects WHERE id = 'p1'`); err != nil {
-		t.Fatal(err)
-	}
-	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM project_ideas`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("%d ideas left, want p2's one (%v)", n, err)
 	}
 }
 

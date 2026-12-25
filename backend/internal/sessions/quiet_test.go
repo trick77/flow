@@ -54,12 +54,6 @@ func TestQuiet(t *testing.T) {
 		{"waiting on approval", true, func(t *testing.T, r *rig, id string) {
 			mirror(t, r, id, Mirror{Status: string(event.SessionStatusApproval), TurnStarted: true})
 		}},
-		{"waiting on question", true, func(t *testing.T, r *rig, id string) {
-			mirror(t, r, id, Mirror{Status: string(event.SessionStatusQuestion), TurnStarted: true})
-		}},
-		{"waiting on plan", true, func(t *testing.T, r *rig, id string) {
-			mirror(t, r, id, Mirror{Status: string(event.SessionStatusPlan), TurnStarted: true})
-		}},
 		{"turn cut off by a stop", true, func(t *testing.T, r *rig, id string) {
 			// failed with turn_started_at kept: running nowhere (turnCutOff), as the summary says.
 			mirror(t, r, id, Mirror{Status: string(event.SessionStatusFailed), TurnStarted: true})

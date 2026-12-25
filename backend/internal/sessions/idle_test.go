@@ -345,7 +345,6 @@ func TestRunIdle_endsWithCtx(t *testing.T) {
 	r.svc.IdleTick = time.Millisecond
 	ctx, cancel := context.WithCancel(t.Context())
 	r.svc.GoIdle(ctx)
-	time.Sleep(5 * time.Millisecond)
 	cancel()
 	r.svc.WaitIdle()
 	r.svc.IdleStopAfter = 0

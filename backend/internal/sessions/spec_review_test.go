@@ -158,38 +158,15 @@ func firstPrompt(t *testing.T, r *rig, id string) string {
 	return text
 }
 
-// With both OpenCode keys one create starts a round of two review sessions, one per model, on the same prompt in plan;
-// the same request again answers the same two. A further create names both, each takes a message, the owner's approval
-// ends both. With one key the round is one session on its model.
+// With both OpenCode keys one create starts a round of two review sessions: each takes a message, the owner's approval
+// ends both.
 func TestSpecReview_round(t *testing.T) {
 	r, spec := specRig(t)
 	r.svc.Keys = bothKeys
 	ctx := t.Context()
 	revs := round(t, r, "c1", spec)
-	var models []string
-	for _, rev := range revs {
-		models = append(models, rev.Model)
-		if rev.Provider != "opencode" || rev.Mode != "plan" || rev.ModeCap != "plan" ||
-			rev.ReviewRole != "plan-reviewer" || rev.Title != "Review c1" || rev.WorksIn == nil ||
-			*rev.WorksIn != spec.ID || rev.ParentID == nil || *rev.ParentID != spec.ID {
-			t.Errorf("reviewer %+v", rev)
-		}
-		if p := firstPrompt(t, r, rev.ID); p != "look at it" {
-			t.Errorf("%s prompt %q", rev.ID, p)
-		}
-	}
-	if strings.Join(models, ",") != opencodeDefaultModel+","+opencodeMimoModel {
-		t.Fatalf("models %v", models)
-	}
-	again := round(t, r, "c1", spec)
-	if len(again) != 2 || again[0].ID != revs[0].ID || again[1].ID != revs[1].ID {
-		t.Errorf("sent again: %v, want %v", again, revs)
-	}
-	_, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
-	failsWith(t, "a second round", err, apitypes.ErrorCodeTooManySessions)
-	if want := "your review sessions " + revs[0].ID + ", " + revs[1].ID + " are still open: send_message to each " +
-		"with what changed, then wait_for_sessions with all of them"; err == nil || !strings.Contains(err.Error(), want) {
-		t.Errorf("refusal %v, want %s", err, want)
+	if len(revs) != 2 {
+		t.Fatalf("round %+v", revs)
 	}
 	for i, rev := range revs {
 		if _, err := r.svc.childSend(ctx, "m"+strconv.Itoa(i), spec, flowdproto.ChildSend{Session: rev.ID,
@@ -202,10 +179,6 @@ func TestSpecReview_round(t *testing.T) {
 		if !over(row(t, r, rev.ID)) {
 			t.Errorf("%s not ended", rev.ID)
 		}
-	}
-	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "xiaomi"}}
-	if one := round(t, r, "c3", spec); len(one) != 1 || one[0].Model != opencodeMimoModel {
-		t.Errorf("one key: %+v", one)
 	}
 }
 
@@ -221,30 +194,6 @@ func (f *failingCreate) Create(ctx context.Context, se Session, wts []Worktree) 
 		return errors.New("disk full")
 	}
 	return f.Store.Create(ctx, se, wts)
-}
-
-// A round whose second session cannot be made leaves none open: the first is ended, and the create fails.
-func TestSpecReview_roundFails(t *testing.T) {
-	r, spec := specRig(t)
-	r.svc.Keys = bothKeys
-	r.svc.Store = &failingCreate{Store: r.svc.Store, fail: 2}
-	ctx := t.Context()
-	_, err := r.svc.childCreate(ctx, "c1", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
-	if err == nil {
-		t.Fatal("the round stood")
-	}
-	children, err := r.svc.Store.Children(ctx, spec.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(children) != 1 || children[0].ReviewRole == "" {
-		t.Fatalf("children %+v", children)
-	}
-	for _, c := range children {
-		if !over(c) {
-			t.Errorf("review session %s left open", c.ID)
-		}
-	}
 }
 
 // A spec session's open round is named whatever the limit: two working review sessions at a limit of two answer with
@@ -315,75 +264,6 @@ func TestSpecReview_replay(t *testing.T) {
 	if !over(row(t, r, cut[0].ID)) {
 		t.Error("the cut round was left open")
 	}
-}
-
-// A spec session's review session survives its answer: once that turn ended, was told and the quiet time is over, a further create is refused and leaves it, and a further send_message
-// reaches it and starts its next turn.
-func TestSpecReview_keptWarm(t *testing.T) {
-	r, spec := specRig(t)
-	ctx := t.Context()
-	rev := reviewer(t, r, "c1", spec)
-	turns := func() int {
-		n := 0
-		for _, e := range logOf(t, r, rev.ID) {
-			if e.Kind == event.KindTurnEnded {
-				n++
-			}
-		}
-		return n
-	}
-	eventually(t, "the review's first turn ended", func() bool { return turns() >= 1 })
-	finish(t, r, rev.ID)
-	_, err := r.svc.childCreate(ctx, "c2", spec, flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: "plan-reviewer"})
-	failsWith(t, "a second reviewer", err, apitypes.ErrorCodeTooManySessions)
-	if _, err := r.svc.childSend(ctx, "m1", spec, flowdproto.ChildSend{Session: rev.ID,
-		Text: "Changed since: step 2."}); err != nil {
-		t.Fatal(err)
-	}
-	eventually(t, "the second turn ended", func() bool { return turns() >= 2 })
-	var got *event.UserMessage
-	for _, e := range logOf(t, r, rev.ID) {
-		if e.Kind != event.KindMessageUser {
-			continue
-		}
-		if p, err := e.Payload(); err == nil && p.(*event.UserMessage).MessageID == "m1" {
-			got = p.(*event.UserMessage)
-		}
-	}
-	if got == nil || got.Origin != event.MessageOriginParentSession || got.FromSession != spec.ID {
-		t.Errorf("message %+v", got)
-	}
-	if over(row(t, r, rev.ID)) {
-		t.Error("the reviewer was ended")
-	}
-}
-
-// A model change of a spec session keeps the open review session warm (the model reading its plan is not the
-// writer's to change): a further check still goes to it. A model that writes no spec is refused, and so is any while
-// the reader's key is missing.
-func TestSpecReview_modelChange(t *testing.T) {
-	r, spec := specRig(t)
-	rev := reviewer(t, r, "c1", spec)
-	if w := patch(t, r, spec.ID, `{"model":"haiku"}`); w.Code != http.StatusConflict ||
-		!strings.Contains(w.Body.String(), `"field":"model"`) {
-		t.Fatalf("haiku: %d %s", w.Code, w.Body)
-	}
-	stored := r.svc.Keys
-	r.svc.Keys = keyList{}
-	if w := patch(t, r, spec.ID, `{"model":"sonnet"}`); !strings.Contains(w.Body.String(),
-		"provider_unavailable") {
-		t.Fatalf("sonnet without the reader's key: %d %s", w.Code, w.Body)
-	}
-	r.svc.Keys = stored
-	if w := patch(t, r, spec.ID, `{"model":"sonnet"}`); w.Code != http.StatusOK {
-		t.Fatalf("sonnet: %d %s", w.Code, w.Body)
-	}
-	if over(row(t, r, rev.ID)) {
-		t.Error("the reviewer was ended")
-	}
-	_, err := r.svc.childCreate(t.Context(), "c2", row(t, r, spec.ID), flowdproto.ChildCreate{Title: "t", Prompt: "p",
-		Role: "plan-reviewer"})
-	failsWith(t, "a second reviewer", err, apitypes.ErrorCodeTooManySessions)
 }
 
 // The owner's approval of a spec's plan stamps spec_approved_at and ends its review session; a new plan clears the

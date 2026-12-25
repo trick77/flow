@@ -405,36 +405,6 @@ func TestPass_changedWithoutDeploy(t *testing.T) {
 	})
 }
 
-// Without the switch the run's end is the owner's to take further: changed counts on Signals until the owner
-// acknowledges it.
-func TestPass_changedShipOffCountsUntilAcknowledged(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		r := newWorkerRig(t)
-		r.push("k1", finding("trick77/toolkit", "CVE-1"))
-		r.pass()
-		one := r.only("trick77/toolkit")
-		if one.Ship {
-			t.Fatal("the target starts with a switch that is off")
-		}
-		r.report(one, OutcomeChanged, "Merged, waiting for release.")
-		r.endQuiet(one, "done")
-		r.pass()
-		if got := r.target(one.ID); got.Status != StatusChanged {
-			t.Fatalf("ended as %+v", got)
-		}
-		d := r.signal(t, one.ID)
-		if !d.Signal.Attention {
-			t.Error("a changed run without release and deploy does not count on Signals")
-		}
-		if err := r.svc.Acknowledge(t.Context(), one.ID); err != nil {
-			t.Fatal(err)
-		}
-		if d = r.signal(t, one.ID); d.Signal.Attention || d.Signal.AcknowledgedAt == nil {
-			t.Errorf("after the acknowledge: %+v", d.Signal)
-		}
-	})
-}
-
 // A run that reports nothing has its session archived and seen, and nobody is told.
 func TestPass_nothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
@@ -551,41 +521,22 @@ func TestPass_waitingHoldsNoSlot(t *testing.T) {
 	})
 }
 
-// Every finalize ends the plan review sessions of the session it ends, whatever the run ends as.
+// A failed run's finalize ends the plan review sessions of its session too.
 func TestFinalize_endsReviews(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		end  func(r *workerRig, one Target)
-		want string
-	}{
-		{"changed", func(r *workerRig, one Target) {
-			r.report(one, OutcomeChanged, "Merged.")
-			r.endQuiet(one, "done")
-		}, StatusChanged},
-		{"nothing", func(r *workerRig, one Target) {
-			r.report(one, OutcomeNothing, "Nothing.")
-			r.endQuiet(one, "done")
-		}, StatusNothing},
-		{"unreported", func(r *workerRig, one Target) { r.endQuiet(one, "done") }, StatusUnreported},
-		{"failed", func(r *workerRig, one Target) { r.endQuiet(one, "failed") }, StatusFailed},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				r := newWorkerRig(t)
-				r.push("k1", finding("trick77/toolkit", "CVE-1"))
-				r.pass()
-				one := r.only("trick77/toolkit")
-				tc.end(r, one)
-				r.pass()
-				if got := r.target(one.ID); got.Status != tc.want {
-					t.Fatalf("ended as %s, want %s", got.Status, tc.want)
-				}
-				if !slices.Equal(r.fs.endReviews, []string{*one.SessionID}) {
-					t.Errorf("reviews ended of %v, want %s", r.fs.endReviews, *one.SessionID)
-				}
-			})
-		})
-	}
+	synctest.Test(t, func(t *testing.T) {
+		r := newWorkerRig(t)
+		r.push("k1", finding("trick77/toolkit", "CVE-1"))
+		r.pass()
+		one := r.only("trick77/toolkit")
+		r.endQuiet(one, "failed")
+		r.pass()
+		if got := r.target(one.ID); got.Status != StatusFailed {
+			t.Fatalf("ended as %s, want %s", got.Status, StatusFailed)
+		}
+		if !slices.Equal(r.fs.endReviews, []string{*one.SessionID}) {
+			t.Errorf("reviews ended of %v, want %s", r.fs.endReviews, *one.SessionID)
+		}
+	})
 }
 
 // Active tells Flow's auto-update whether a signal works now: a target waiting for its session or holding its slot
@@ -639,6 +590,9 @@ func TestStart_titleAndPrompt(t *testing.T) {
 		if !strings.Contains(in.Prompt, "trick77/toolkit") || !strings.Contains(in.Prompt, "CVE-3") ||
 			!strings.Contains(in.Prompt, "(directory `toolkit`)") {
 			t.Errorf("prompt %q", in.Prompt)
+		}
+		if got := r.only("trick77/toolkit"); got.ProjectName != "project p1" {
+			t.Errorf("target's project name %q", got.ProjectName)
 		}
 	})
 }

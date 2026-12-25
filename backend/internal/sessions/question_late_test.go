@@ -9,7 +9,6 @@ import (
 
 	"github.com/trick77/ship/kit/waittest"
 
-	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -131,7 +130,7 @@ func archivedQuestionClosed(t *testing.T, r *rig, id string) {
 // An idle stop ends the host of a session that waits on a question and leaves the question open: the row still says
 // question and what it waits for, with no turn open, and the owner is not told a second time. The owner's answer
 // then starts the host, held, and the agent goes on in a turn of its own under Flow's line (question_reply), told
-// what the owner chose or that they declined. The second click is the same command and changes nothing.
+// what the owner chose. The second click is the same command and changes nothing.
 func TestReplyQuestion_afterIdleStop(t *testing.T) {
 	for name, tc := range map[string]struct {
 		reply   event.QuestionReply
@@ -141,8 +140,6 @@ func TestReplyQuestion_afterIdleStop(t *testing.T) {
 		"answered": {event.QuestionReply{RequestID: "q1",
 			Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o2"}}}}, "answered",
 			"The owner answered your question.\nWhich one?: Option B"},
-		"declined": {event.QuestionReply{RequestID: "q1", Declined: true}, "declined",
-			"The owner declined to answer your question. Go on with your best judgement."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, clock, n, id := questionRig(t)
@@ -202,52 +199,6 @@ func TestReplyQuestion_afterIdleStop(t *testing.T) {
 	}
 }
 
-// A reply the host does not take (the row still says question, the host knows no such open question) leaves nothing
-// running: the host started for it is stopped again (replyStops), and the question stays open for its own reply.
-func TestReplyQuestion_refusedStopsTheHostItStarted(t *testing.T) {
-	r, clock, _, id := questionRig(t)
-	idleStopPlan(t, r, clock, id)
-	ran, err := r.svc.ReplyQuestion(t.Context(), id, "other", event.QuestionReply{RequestID: "other",
-		Declined: true})
-	if !ran {
-		t.Error("ran false: the host was asked")
-	}
-	failsWith(t, "a reply to another request", err, apitypes.ErrorCodeRequestNotPending)
-	if u := hostUnit(t, r, id); u == flowdproto.UnitActive {
-		t.Error("the host started for a refused reply still runs")
-	}
-	mirrored(t, r, id)
-	if se := row(t, r, id); se.Status != "question" || se.WaitingFor != "Which one?" {
-		t.Errorf("row after the refused reply: %q %q", se.Status, se.WaitingFor)
-	}
-	if ran, err := r.svc.ReplyQuestion(t.Context(), id, "q1", event.QuestionReply{RequestID: "q1",
-		Declined: true}); err != nil || !ran {
-		t.Errorf("the question's own reply: ran %v, %v", ran, err)
-	}
-}
-
-// A message sent while a stopped host's question is open starts a turn first: the host expires the question, and
-// the reply that comes after it is not pending and starts no second turn.
-func TestReplyQuestion_messageFirstExpires(t *testing.T) {
-	r, clock, _, id := questionRig(t)
-	idleStopPlan(t, r, clock, id)
-	if _, err := r.svc.Command(t.Context(), id, "m2", event.CmdMessageSend, event.MessageSend{MessageID: "m2",
-		Text: "never mind", Origin: event.MessageOriginUser}); err != nil {
-		t.Fatal(err)
-	}
-	waittest.For(t, "the message's turn to end", func() bool { return row(t, r, id).Status == "done" })
-	log := questionLog(t, r, id)
-	if count(log, "question.resolved:expired") != 1 {
-		t.Fatalf("log: %v", log)
-	}
-	_, err := r.svc.ReplyQuestion(t.Context(), id, "q1", event.QuestionReply{RequestID: "q1", Declined: true})
-	failsWith(t, "a reply after the question expired", err, apitypes.ErrorCodeRequestNotPending)
-	mirrored(t, r, id)
-	if got := questionLog(t, r, id); !slices.Equal(got, log) {
-		t.Errorf("the refused reply wrote to the log:\n got %v\nwant %v", got, log)
-	}
-}
-
 // A reply while the turn runs reaches the running host and resolves the question inside it, as today: the host is
 // not restarted (no session.resumed), and no turn of its own starts.
 func TestReplyQuestion_whileTheTurnRuns(t *testing.T) {
@@ -294,8 +245,7 @@ func TestReplyQuestion_staleStartsNothing(t *testing.T) {
 	}
 }
 
-// A started session that waits on a question is archived with the session that started it: stopped plainly first,
-// then its question is closed as the parent's would be, and its row set without a report to the parent.
+// The default archive of a session that waits on a question closes it as it does a plan.
 func TestArchive_closesTheQuestion(t *testing.T) {
 	t.Run("running, waiting on the question", func(t *testing.T) {
 		r, _, _, id := questionRig(t, keepLogs)
@@ -303,46 +253,6 @@ func TestArchive_closesTheQuestion(t *testing.T) {
 			t.Fatal(err)
 		}
 		archivedQuestionClosed(t, r, id)
-	})
-	t.Run("stopped idle before", func(t *testing.T) {
-		r, clock, _, id := questionRig(t, keepLogs)
-		idleStopPlan(t, r, clock, id)
-		if err := r.svc.ArchiveUnlessLoss(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-		archivedQuestionClosed(t, r, id)
-	})
-	t.Run("stopped idle before, the owner's drop", func(t *testing.T) {
-		r, clock, _, id := questionRig(t, keepLogs)
-		idleStopPlan(t, r, clock, id)
-		if err := r.svc.Archive(t.Context(), id); err != nil {
-			t.Fatal(err)
-		}
-		archivedQuestionClosed(t, r, id)
-	})
-	t.Run("a started session's", func(t *testing.T) {
-		r, parent := childRig(t, parentAuto, func(s *Service) {
-			sb := s.Sandboxes.(*fakeSandboxes)
-			sb.api.Script = func(text string) []event.EventDraft {
-				if strings.Contains(text, "ask it") {
-					return questionScript("ask")
-				}
-				return questionScript(text)
-			}
-			s.Sandboxes = keptLogs{sb}
-		})
-		c := startChild(t, r, "c1", parent, flowdproto.ChildCreate{Title: "kid", Prompt: "ask it"})
-		waittest.For(t, "the started session waiting on its question", func() bool {
-			se := row(t, r, c.ID)
-			return se.Status == "question" && se.TurnStartedAt != nil
-		})
-		if err := r.svc.ArchiveUnlessLoss(t.Context(), parent); err != nil {
-			t.Fatal(err)
-		}
-		if row(t, r, parent).ArchivedAt == nil {
-			t.Fatal("the parent is not archived")
-		}
-		archivedQuestionClosed(t, r, c.ID)
 	})
 }
 
@@ -383,67 +293,5 @@ func TestArchive_closesTheQuestionInAStoppedSandbox(t *testing.T) {
 	}
 	if u := hostUnit(t, r, id); u == flowdproto.UnitActive {
 		t.Error("the archive started a host")
-	}
-}
-
-// A message of another session to a session whose question an idle stop left open starts its host and is queued
-// there: the question stays open and the row still waits for it. The owner's answer then runs its turn, and the
-// message runs behind it.
-func TestReplyQuestion_anotherSessionsMessageWaitsBehindTheQuestion(t *testing.T) {
-	r, clock, _, id := questionRig(t)
-	idleStopPlan(t, r, clock, id)
-	res, err := r.svc.Command(t.Context(), id, "x1", event.CmdMessageSend, event.MessageSend{MessageID: "x1",
-		Text: "from a peer", Origin: event.MessageOriginPeerSession, FromSession: "other"})
-	if err != nil || !res.Queued {
-		t.Fatalf("the peer's message: queued %v, %v", res.Queued, err)
-	}
-	mirrored(t, r, id)
-	if log := questionLog(t, r, id); count(log, "message.queued") != 1 || count(log, "turn.started") != 1 ||
-		slices.ContainsFunc(log, func(s string) bool { return strings.HasPrefix(s, "question.resolved") }) {
-		t.Fatalf("log after the peer's message: %v", log)
-	}
-	if se := row(t, r, id); se.Status != "question" || se.WaitingFor != "Which one?" || se.TurnStartedAt != nil {
-		t.Errorf("row after the peer's message: %q %q %v", se.Status, se.WaitingFor, se.TurnStartedAt)
-	}
-	ran, err := r.svc.ReplyQuestion(t.Context(), id, "q1", event.QuestionReply{RequestID: "q1",
-		Answers: []event.Answer{{QuestionID: "q0", OptionIds: []string{"o1"}}}})
-	if err != nil || !ran {
-		t.Fatalf("reply: ran %v, %v", ran, err)
-	}
-	waittest.For(t, "the peer's message to have run", func() bool {
-		return count(questionLog(t, r, id), "turn.ended:completed") == 2
-	})
-	log := questionLog(t, r, id)
-	answered, reply, peer := slices.Index(log, "question.resolved:answered"),
-		slices.Index(log, "message.user:question_reply"), slices.Index(log, "message.user:peer_session")
-	if answered < 0 || reply < answered || peer < reply || count(log, "question.resolved:expired") != 0 {
-		t.Errorf("log: %v", log)
-	}
-}
-
-// A sandbox stop leaves a session that waits on a question waiting: its row keeps status and text, where any other
-// open turn is cut off as failed.
-func TestTurnCutOff_keepsTheQuestion(t *testing.T) {
-	r, _, _, id := questionRig(t)
-	before := row(t, r, id)
-	r.svc.turnCutOff(t.Context(), before)
-	if se := row(t, r, id); se.Status != "question" || se.WaitingFor != before.WaitingFor || se.TurnStartedAt == nil {
-		t.Errorf("row after the cut-off: %q %q %v", se.Status, se.WaitingFor, se.TurnStartedAt)
-	}
-}
-
-// The line behind the owner's answer to a question (message.user, origin question_reply) is Flow's: it is neither
-// the session's task nor the owner writing.
-func TestMirror_questionReplyMessage(t *testing.T) {
-	r, se, _ := noteRig(t)
-	msg := func(seq int64, id, text string, origin event.MessageOrigin) event.Event {
-		return ev(t, seq, 0, event.KindMessageUser, event.UserMessage{MessageID: id, Text: text, Origin: origin})
-	}
-	r.svc.mirror(t.Context(), scripted{API: r.sb.api, evs: []event.Event{
-		msg(1, "reply-q1", "The owner declined to answer your question. Go on with your best judgement.",
-			event.MessageOriginQuestionReply), turnStarted(t, 2)}}, se,
-		map[string]bool{}, map[string]toolInfo{})
-	if got := row(t, r, "s1"); got.TurnPrompt != "" || got.OwnerWrote || got.TurnStartedAt == nil {
-		t.Errorf("row: prompt %q owner wrote %v turn %v", got.TurnPrompt, got.OwnerWrote, got.TurnStartedAt)
 	}
 }

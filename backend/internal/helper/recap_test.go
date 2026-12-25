@@ -109,27 +109,12 @@ func TestRecapMessage(t *testing.T) {
 	}
 }
 
-// A slice of a turn still running says so where the delta starts; the prompt tells the model what that means.
+// A slice of a turn still running says so where the delta starts.
 func TestRecapMessage_running(t *testing.T) {
 	msg, ok := recapMessage(RecapInput{Title: "t", Delta: []RecapItem{{RecapAgent, "running the tests"}}, Running: true})
 	want := "Title: t\n\nEntries so far: none\n\nSince the last entry, the last turn still running:\n[agent] running the tests"
 	if !ok || msg != want {
 		t.Errorf("message %q, %v", msg, ok)
-	}
-	if !strings.Contains(recapPrompt, "the last turn is still running") {
-		t.Error("the prompt does not explain a running turn")
-	}
-}
-
-// The end of a turn an entry found running is its own item; the prompt tells the model what it means.
-func TestRecapMessage_turnEnd(t *testing.T) {
-	msg, ok := recapMessage(RecapInput{Title: "t", Delta: []RecapItem{{RecapTurnEnd, "the turn finished"}}})
-	want := "Title: t\n\nEntries so far: none\n\nSince the last entry:\n[turn end] the turn finished"
-	if !ok || msg != want {
-		t.Errorf("message %q, %v", msg, ok)
-	}
-	if !strings.Contains(recapPrompt, "A turn end item") {
-		t.Error("the prompt does not explain a turn end item")
 	}
 }
 

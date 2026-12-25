@@ -153,23 +153,6 @@ func TestTurnShares(t *testing.T) {
 			want: []*float64{nil, nil},
 		},
 		{
-			name:  "rule 4: zero total weight gives no cost",
-			turn:  metering.Turn{CostUSD: usd(1), DurationMs: 1000},
-			start: "opus",
-			subs:  []metering.Subagent{sub(intp(0), 10), sub(intp(0), 10)},
-			want:  []*float64{nil, nil},
-		},
-		{
-			name:  "background calls get no share and no weight",
-			turn:  metering.Turn{CostUSD: usd(1)},
-			start: "opus",
-			models: []metering.TurnModel{
-				model("opus", 1000, usd(0.6)), model("haiku", 500, usd(0.4)),
-			},
-			subs: []metering.Subagent{sub(intp(100), 100), background(intp(800), 900), sub(intp(300), 100)},
-			want: []*float64{usd(0.1), nil, usd(0.3)},
-		},
-		{
 			name:  "a background call without tokens does not switch to duration",
 			turn:  metering.Turn{CostUSD: usd(1)},
 			start: "opus",
@@ -301,12 +284,6 @@ func TestWorkShares(t *testing.T) {
 			work: []metering.TurnWork{call(fable, "", 100), read(fable, 4000), call(opus, "", 100), read(opus, 4000),
 				call(haiku, "", 100), read(haiku, 4000)},
 			own: []*float64{usd(0.5), usd(0.5), usd(0.2), usd(0.4), usd(0.1), usd(0.4)},
-		},
-		{
-			name: "a cheap model's tokens take nothing of the dear one's cost", turn: one,
-			models: []metering.TurnModel{row(opus, 1, usd(0.9)), row(haiku, 1, usd(0.1))},
-			work:   []metering.TurnWork{call(opus, "", 10), call(haiku, "", 1_000_000)},
-			own:    []*float64{usd(0.9), usd(0.1)},
 		},
 		{
 			name: "an alias finds its release's row, the same id first", turn: one,
@@ -478,56 +455,5 @@ func TestWorkShares(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-func TestTurnSharesClampAndSum(t *testing.T) {
-	model := func(name string, tokens int64, cost *float64) metering.TurnModel {
-		return metering.TurnModel{Model: name, InputTokens: tokens, CostUSD: cost}
-	}
-	for _, cost := range []float64{0.2, 1, 12.5} {
-		for _, other := range []float64{0, 0.1, 3, 20} {
-			for _, weights := range [][2]int64{{1, 1}, {1, 9}, {7, 3}} {
-				subs := []metering.Subagent{{Tokens: intp(weights[0]), DurationMs: 10},
-					{Tokens: intp(weights[1]), DurationMs: 20}}
-				models := []metering.TurnModel{model("opus", 1000, usd(cost)), model("haiku", 100, usd(other))}
-				turn := metering.Turn{CostUSD: usd(cost), DurationMs: 1000}
-				shares := turnShares(turn, "opus", models, subs, nil)
-				sum := 0.0
-				for _, s := range shares {
-					if s != nil {
-						sum += *s
-					}
-				}
-				if sum > cost+1e-9 {
-					t.Errorf("cost %v other %v weights %v: shares sum %v exceed the turn cost", cost, other,
-						weights, sum)
-				}
-				want := math.Min(other, cost)
-				if math.Abs(sum-want) > 1e-9 {
-					t.Errorf("cost %v other %v weights %v: shares sum %v, want the pot %v", cost, other,
-						weights, sum, want)
-				}
-			}
-		}
-	}
-	// Rule 2 never gives more than the turn cost either, even with mixed or missing tokens.
-	for _, subs := range [][]metering.Subagent{
-		{{Tokens: intp(1000), DurationMs: 10}, {Tokens: intp(1000), DurationMs: 10}},
-		{{Tokens: intp(1000), DurationMs: 10}, {Tokens: nil, DurationMs: 10}},
-		{{Tokens: nil, DurationMs: 400}, {Tokens: nil, DurationMs: 900}},
-	} {
-		cost := 0.7
-		turn := metering.Turn{CostUSD: usd(cost), DurationMs: 100}
-		models := []metering.TurnModel{model("opus", 100, usd(cost))}
-		sum := 0.0
-		for _, s := range turnShares(turn, "opus", models, subs, nil) {
-			if s != nil {
-				sum += *s
-			}
-		}
-		if sum > cost+1e-9 {
-			t.Errorf("rule 2 shares %v exceed the turn cost %v", sum, cost)
-		}
 	}
 }

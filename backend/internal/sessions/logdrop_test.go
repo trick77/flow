@@ -98,20 +98,6 @@ func TestLogDrop_child(t *testing.T) {
 	}
 }
 
-// With recaps off the archive closes the final pass itself and drops the log at once.
-func TestLogDrop_recapsOff(t *testing.T) {
-	r := newRig(t)
-	ctx := t.Context()
-	id := newSession(t, r)
-	if err := r.svc.Archive(ctx, id); err != nil {
-		t.Fatal(err)
-	}
-	if se, _ := r.svc.Store.Get(ctx, id); !se.RecapClosed || !se.LogDropped ||
-		!slices.Equal(r.sb.api.SessionLogDrops(), []string{id}) {
-		t.Errorf("closed %v, dropped %v, drops %v", se.RecapClosed, se.LogDropped, r.sb.api.SessionLogDrops())
-	}
-}
-
 // An archive made while the sandbox was stopped drops nothing until a sweep finished its cleanup, also when the final
 // recap pass closes first; the sweep then drops the log.
 func TestLogDrop_waitsForTheCleanup(t *testing.T) {

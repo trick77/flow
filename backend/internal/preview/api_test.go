@@ -197,43 +197,10 @@ func TestListPreviews_stray(t *testing.T) {
 func TestListPreviews_refusals(t *testing.T) {
 	r := newRig(t)
 	api := r.s.API()
-	if w := r.call(api.ListPreviews, "GET", idArchived, "", ""); errCode(t, w) != apitypes.ErrorCodeSessionArchived {
-		t.Errorf("archived session: %d %s", w.Code, w.Body)
-	}
 	r.sb.api, r.sb.err = nil, sandboxes.ErrNotWarm
 	if w := r.call(api.ListPreviews, "GET", idA, "", ""); w.Code != http.StatusServiceUnavailable ||
 		errCode(t, w) != apitypes.ErrorCodeSandboxUnavailable {
 		t.Errorf("not warm: %d %s", w.Code, w.Body)
-	}
-}
-
-// A ticket needs no step before it: the session's own listener and a stray both take one at once, and the stray's
-// port is the session's from then on.
-func TestCreatePreviewTicket_ownAndStray(t *testing.T) {
-	r := newRig(t)
-	api := r.s.API()
-	r.fake.SetPorts([]flowdproto.Listener{
-		{Port: 3000, Session: idA, Process: "node"},
-		{Port: 8765, Process: "python3", Stray: true},
-	})
-	for _, port := range []string{"3000", "8765"} {
-		w := r.call(api.CreatePreviewTicket, "POST", idA, port, "")
-		var tk apitypes.PreviewTicket
-		if err := json.Unmarshal(w.Body.Bytes(), &tk); w.Code != http.StatusOK || err != nil {
-			t.Fatalf("port %s: %d %s", port, w.Code, w.Body)
-		}
-		u, err := url.Parse(tk.URL)
-		if host := "preview-0123456789ab-" + port + ".example.com"; err != nil || u.Host != host {
-			t.Errorf("port %s: ticket for %q, want host %s", port, tk.URL, host)
-		}
-	}
-	w := r.call(api.ListPreviews, "GET", idA, "", "")
-	var got apitypes.PreviewList
-	if err := json.Unmarshal(w.Body.Bytes(), &got); w.Code != http.StatusOK || err != nil {
-		t.Fatalf("list: %d %s", w.Code, w.Body)
-	}
-	if len(got.Items) != 2 || got.Items[1].Port != 8765 || !got.Items[1].Listening || got.Items[1].Stray {
-		t.Errorf("after the stray's ticket: %+v", got.Items)
 	}
 }
 

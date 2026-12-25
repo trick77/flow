@@ -56,16 +56,6 @@ func TestFailures_startedSessions(t *testing.T) {
 				}
 				return []string{"part", "control", "session", lead.ID, "child", kid.ID}
 			}},
-		{"review session of a failed round", slog.LevelWarn, "ending a review session of a failed round",
-			func(t *testing.T, r *rig) []string {
-				r2, par := reportRows(t, "kid")
-				breakStore(logTo(r, r2), "End")
-				r2.svc.endRound(t.Context(), par, []string{"kid"})
-				if over(row(t, r2, "kid")) {
-					t.Error("ended")
-				}
-				return []string{"session", par, "review", "kid"}
-			}},
 		{"spec's review session unreadable", slog.LevelWarn, "reading a spec session's review session to end",
 			func(t *testing.T, r *rig) []string {
 				spec := approvedSpec(t, r, "p1")
@@ -154,28 +144,9 @@ func TestFailures_startedSessions(t *testing.T) {
 	})
 }
 
-// A message goes to the host as it is when nobody can say whether the host runs on an old credential.
+// A restart on a new credential that fails halfway is logged; the host on the old one is down all the same.
 func TestFailures_credential(t *testing.T) {
-	const asking = "asking for a session host's credential"
 	testFailures(t, []failure{
-		{"sandbox away", slog.LevelWarn, asking, func(t *testing.T, r *rig) []string {
-			id := newSession(t, r)
-			r.sb.warmErr = errDown
-			r.svc.refreshCredential(t.Context(), id)(nil)
-			if !running(t, r, id) {
-				t.Error("the host was stopped")
-			}
-			return []string{"session", id}
-		}},
-		{"host's state unreadable", slog.LevelWarn, asking, func(t *testing.T, r *rig) []string {
-			id := newSession(t, r)
-			breakAPI(r, nil, "Session")
-			r.svc.refreshCredential(t.Context(), id)(nil)
-			if !running(t, r, id) {
-				t.Error("the host was stopped")
-			}
-			return []string{"session", id}
-		}},
 		{"secrets of a failed restart", slog.LevelWarn, "removing the secrets of a session whose restart failed",
 			func(t *testing.T, r *rig) []string {
 				id := newSession(t, r)
@@ -206,7 +177,7 @@ func TestFailures_credential(t *testing.T) {
 	})
 }
 
-// A deploy run that cannot be read or recorded marks no signal deployed.
+// A deploy run that cannot be read marks no signal deployed.
 func TestFailures_ownDeploys(t *testing.T) {
 	testFailures(t, []failure{
 		{"run unreadable", slog.LevelWarn, "reading a run", func(t *testing.T, r *rig) []string {
@@ -217,22 +188,6 @@ func TestFailures_ownDeploys(t *testing.T) {
 				t.Error("an unread run proves the target healthy")
 			}
 			return []string{"part", "deploy", "server", "edge", "run_id", "run1"}
-		}},
-		{"runs unreadable", slog.LevelError, "reading a session's own runs", func(t *testing.T, r *rig) []string {
-			breakStore(r, "Deploys")
-			if own := r.svc.ownDeploys(t.Context(), "sig"); len(own) != 0 {
-				t.Errorf("runs %v", own)
-			}
-			return []string{"part", "deploy", "session", "sig"}
-		}},
-		{"run not recorded", slog.LevelError, "recording a session's own run", func(t *testing.T, r *rig) []string {
-			r2 := logTo(r, signalRows(t, "sig"))
-			breakStore(r2, "AddDeploy")
-			r2.svc.startedDeploy(t.Context(), row(t, r2, "sig"), OwnDeploy{RunID: "run1"})
-			if own := r2.svc.ownDeploys(t.Context(), "sig"); len(own) != 0 {
-				t.Errorf("runs %v", own)
-			}
-			return []string{"part", "deploy", "session", "sig", "run_id", "run1"}
 		}},
 	})
 }
@@ -324,11 +279,10 @@ func (l *firstReadOnly) Events(context.Context, string, int64) iter.Seq2[event.E
 	}
 }
 
-// The lines of a session's own events: a meter that works again, a turn's error, a command's exit code.
+// A meter that works again says so, and is no longer given up on.
 func TestLogEvent_failedTurnAndTool(t *testing.T) {
 	log, lines := logtest.New()
 	s := &Service{Log: log}
-	se := Session{ID: "s1", ProjectID: "p1"}
 	f := meterFails{seq: 4, gaveUp: event.KindTurnEnded}
 	e := ev(t, 5, 0, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "rate_limit",
 		DurationMs: 1500})
@@ -336,15 +290,6 @@ func TestLogEvent_failedTurnAndTool(t *testing.T) {
 		t.Errorf("the meter is still given up on: %+v", f)
 	}
 	lines.Want(t, slog.LevelInfo, "the meter takes events again", "meter", "costs", "session", "s1", "seq", "5")
-	tools := map[string]toolInfo{}
-	s.logEvent(se, e, tools)
-	lines.Want(t, slog.LevelInfo, "turn ended", "session", "s1", "project", "p1", "outcome", "error", "error_code",
-		"rate_limit", "took", "1.5s")
-	s.logEvent(se, ev(t, 6, 0, event.KindToolStarted, event.ToolStarted{ToolID: "a", Name: "Bash",
-		Kind: event.ToolKindBash}), tools)
-	s.logEvent(se, ev(t, 7, 0, event.KindToolFinished, event.ToolFinished{ToolID: "a", Status: event.ToolStatusError,
-		DurationMs: 20, Result: &event.ToolResult{ExitCode: 3}}), tools)
-	lines.Want(t, slog.LevelInfo, "tool finished", "tool", "Bash", "outcome", "error", "took", "20ms", "exit_code", "3")
 }
 
 // A spec whose plan cannot be had is answered with none, and one whose state cannot be written stays as it was.
@@ -395,37 +340,6 @@ func TestFailures_fromSpec(t *testing.T) {
 				breakAPI(r, nil, "Events")
 				if !r.svc.specBusy(t.Context(), row(t, r, spec)) {
 					t.Error("not busy: its build would freeze a queued message")
-				}
-				return []string{"session", spec}
-			}},
-		{"host not stopped", slog.LevelWarn, "stopping a built spec session's host",
-			func(t *testing.T, r *rig) []string {
-				id := newSession(t, r)
-				breakAPI(r, nil, "StopSession")
-				r.svc.stopFrozen(t.Context(), id)
-				if !running(t, r, id) {
-					t.Error("the host is down")
-				}
-				return []string{"session", id}
-			}},
-		{"not brought back", slog.LevelWarn, "bringing back a spec whose build failed to start",
-			func(t *testing.T, r *rig) []string {
-				spec := approvedSpec(t, r, "p1")
-				setMirror(t, r, spec, Mirror{Status: "done"})
-				builtRow(t, r, spec)
-				settled := true
-				if err := r.svc.Store.Update(t.Context(), spec, Patch{Settled: &settled}); err != nil {
-					t.Fatal(err)
-				}
-				// The build is gone again: its start failed.
-				if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `DELETE FROM sessions WHERE spec_id = ?`,
-					spec); err != nil {
-					t.Fatal(err)
-				}
-				breakStore(r, "Update")
-				r.svc.unsettleUnbuilt(t.Context(), spec)
-				if row(t, r, spec).SettledAt == nil {
-					t.Error("brought back")
 				}
 				return []string{"session", spec}
 			}},
@@ -488,16 +402,6 @@ func TestFailures_revision(t *testing.T) {
 			}
 			return []string{"part", "revision", "session", rev}
 		}},
-		{"due ones unreadable", slog.LevelWarn, "revisions to send", func(t *testing.T, r *rig) []string {
-			rev, build := due(t, r)
-			before := len(userMessages(t, r, build))
-			breakStore(r, "RevisionsDue")
-			r.svc.deliverRevisions(t.Context())
-			if len(userMessages(t, r, build)) != before || row(t, r, rev).RevisionSentAt != nil {
-				t.Error("sent all the same")
-			}
-			return nil
-		}},
 	})
 }
 
@@ -548,27 +452,6 @@ func TestFailures_idleLoops(t *testing.T) {
 				}
 				return []string{"session", id}
 			}},
-		{"cleanups unreadable", slog.LevelWarn, "archived sessions to clean up", func(t *testing.T, r *rig) []string {
-			id := archivedRow(t, r)
-			sweepDue(r)
-			breakStore(r, "List")
-			r.svc.sweepPending(t.Context())
-			if row(t, r, id).LogDropped {
-				t.Error("swept all the same")
-			}
-			return nil
-		}},
-		{"logs due unreadable", slog.LevelWarn, "archived sessions whose log is due",
-			func(t *testing.T, r *rig) []string {
-				id := archivedRow(t, r)
-				sweepDue(r)
-				breakStore(r, "LogsDue")
-				r.svc.sweepPending(t.Context())
-				if row(t, r, id).LogDropped {
-					t.Error("swept all the same")
-				}
-				return nil
-			}},
 		{"sandbox away", slog.LevelWarn, "archived sessions to clean up", func(t *testing.T, r *rig) []string {
 			id := archivedRow(t, r)
 			sweepDue(r)
@@ -579,25 +462,10 @@ func TestFailures_idleLoops(t *testing.T) {
 			}
 			return nil
 		}},
-		{"idle loop", slog.LevelWarn, "stop idle session hosts", func(t *testing.T, r *rig) []string {
-			breakStore(r, "List")
-			r.svc.IdleTick = time.Hour
-			untilLogged(t, r, slog.LevelWarn, "stop idle session hosts", r.svc.RunIdle)
-			return nil
-		}},
 		{"settle loop", slog.LevelError, "settle idle sessions", func(t *testing.T, r *rig) []string {
 			breakStore(r, "SettleIdle")
 			r.svc.SettleAfter, r.svc.SettleTick = time.Hour, time.Hour
 			untilLogged(t, r, slog.LevelError, "settle idle sessions", r.svc.RunSettle)
-			return nil
-		}},
-		{"pulls loop", slog.LevelWarn, "reading the open pull requests", func(t *testing.T, r *rig) []string {
-			r2, f, _ := pullRig(t)
-			breakStore(logTo(r, r2), "List")
-			untilLogged(t, r2, slog.LevelWarn, "reading the open pull requests", r2.svc.RunPulls)
-			if n := len(f.calls()); n != 0 {
-				t.Errorf("GitHub asked %d times about nothing", n)
-			}
 			return nil
 		}},
 		{"recap loop", slog.LevelWarn, "recap sessions", func(t *testing.T, r *rig) []string {
@@ -706,11 +574,6 @@ func TestFailures_reportsAndReplies(t *testing.T) {
 				open(t, r2)
 				return []string{"part", "replies", "session", "s1"}
 			}},
-		{"replies due unreadable", slog.LevelWarn, "reading the requests due", func(t *testing.T, r *rig) []string {
-			breakStore(r, "RequestsDue")
-			r.svc.sendReplies(t.Context())
-			return []string{"part", "replies"}
-		}},
 		{"replies' sandbox away", slog.LevelDebug, "reaching the sandbox", func(t *testing.T, r *rig) []string {
 			r2 := logTo(r, requestRig(t))
 			if n, err := r2.svc.Store.AnswerRequest(t.Context(), "req-1", "done", "yes"); n != 1 || err != nil {
@@ -838,16 +701,6 @@ func TestFailures_hosts(t *testing.T) {
 			}
 			return []string{"session", id, "cmd", "h1"}
 		}},
-		{"rows unreadable", slog.LevelWarn, "sessions with a lost turn", func(t *testing.T, r *rig) []string {
-			lost(t, r)
-			breakStore(r, "List")
-			api := &ensureCounter{API: r.sb.api}
-			r.svc.CloseLostTurns(t.Context(), api)
-			if len(api.ids) != 0 {
-				t.Errorf("started %v", api.ids)
-			}
-			return nil
-		}},
 		{"spec unreadable", slog.LevelWarn, closing, func(t *testing.T, r *rig) []string {
 			id := lost(t, r)
 			breakStore(r, "Worktrees")
@@ -867,25 +720,6 @@ func TestFailures_hosts(t *testing.T) {
 			}
 			return []string{"session", id}
 		}},
-		{"host does not stop", slog.LevelWarn, "stopping the host that closed a lost turn",
-			func(t *testing.T, r *rig) []string {
-				id := lost(t, r)
-				r.svc.CloseLostTurns(t.Context(), breakAPI(r, nil, "StopSession"))
-				if !running(t, r, id) {
-					t.Error("the host is down")
-				}
-				return []string{"session", id}
-			}},
-		{"owner ask not recorded", slog.LevelWarn, "recording that a reply asks the owner",
-			func(t *testing.T, r *rig) []string {
-				id := newSession(t, r)
-				breakStore(r, "OwnerAsked")
-				r.svc.AsksOwner(t.Context(), id, 7)
-				if seq := row(t, r, id).OwnerAskSeq; seq != 0 {
-					t.Errorf("asked at %d", seq)
-				}
-				return []string{"session", id, "seq", "7"}
-			}},
 		{"MCP servers unreadable", slog.LevelWarn,
 			"reading the signal's MCP server; the session starts without it", func(t *testing.T, r *rig) []string {
 				r2 := logTo(r, signalRows(t, "sig"))

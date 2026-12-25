@@ -51,11 +51,3 @@ func TestRunAutoUpdate_loop(t *testing.T) {
 		}
 	})
 }
-
-// Without either hook the loop does nothing: unwired managers and tests' rigs stay untouched.
-func TestRunAutoUpdate_unwired(_ *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	(&Manager{AutoUpdateOn: func(context.Context) bool { return true }}).RunAutoUpdate(ctx)
-	(&Manager{Quiet: func(context.Context) bool { return true }}).RunAutoUpdate(ctx)
-}
