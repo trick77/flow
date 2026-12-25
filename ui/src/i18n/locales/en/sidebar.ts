@@ -161,9 +161,8 @@ export const sidebar = {
   foldedWorking_other: "{{n}} working",
   foldedUnseen_one: "{{n}} unseen",
   foldedUnseen_other: "{{n}} unseen",
-  // Grouped by project: a project without sessions, its "+" button, and the
-  // list without any project.
-  noSessionsYet: "No open sessions",
+  // Grouped by project: a project's "+" button, and the list without any
+  // project.
   newSessionIn: "New session in {{project}}",
   noProjects: "No projects yet.",
   addProject: "Add a project",

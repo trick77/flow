@@ -562,7 +562,7 @@ interface ProjectRows {
   project?: Project;
   sessions: Row[];
   // The project's main sessions not on the shelf, pinned ones included: a
-  // project with none is idle; one whose open sessions are all pinned is not.
+  // project with none is not shown; one whose open sessions are all pinned is.
   open: number;
 }
 
@@ -663,7 +663,7 @@ export function heldSection(row: Row, hold: Hold | undefined): SectionId {
     : own;
 }
 
-export const QUIET_LIMIT = 5;
+const QUIET_LIMIT = 5;
 
 // cutRows keeps a long list short: loud rows (not seen-idle, or holding the
 // selected session) always show, quiet ones fill what the limit leaves, in

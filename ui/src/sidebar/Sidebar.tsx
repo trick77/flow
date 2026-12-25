@@ -53,7 +53,6 @@ import {
 import { UserMenu } from "../shell/UserMenu";
 import { useRecapCard } from "./RecapCard";
 import {
-  byLastUse,
   childBusy,
   cutRows,
   endedSpec,
@@ -67,7 +66,6 @@ import {
   lastUse,
   nest,
   orderRows,
-  QUIET_LIMIT,
   rowSection,
   rowStatus,
   SHOWN_ORDER,
@@ -1435,83 +1433,6 @@ function ProjectHead({
   );
 }
 
-// IdleProjects is the projects without open sessions (none, or all set
-// aside; pinned ones count as open), one line each after the sections, most
-// recently used first: a project a day old and forty never used stay a short,
-// calm list under the work that runs. It shows the first QUIET_LIMIT until
-// expanded, and folds like a project head. Each line is a button that starts
-// a session in it; no "+" per line, a column of them reads restless.
-function IdleProjects({
-  projects,
-  open,
-  onToggle,
-  expanded,
-  onExpand,
-  onAdd,
-}: {
-  projects: Project[];
-  open: boolean;
-  onToggle: () => void;
-  expanded: boolean;
-  onExpand: () => void;
-  onAdd?: (projectId: string) => void;
-}) {
-  const { t } = useTranslation("sidebar");
-  const hidden = Math.max(0, projects.length - QUIET_LIMIT);
-  const shown = expanded ? projects : projects.slice(0, QUIET_LIMIT);
-  return (
-    <section className="sb-section sb-idle" aria-label={t("noSessionsYet")}>
-      <FoldHeading
-        label={t("noSessionsYet")}
-        count={projects.length}
-        open={open}
-        onToggle={onToggle}
-      />
-      <Roll open={open}>
-        {() => (
-          <>
-            <ul className="sb-plist">
-              {shown.map((p) => (
-                <li key={p.id}>
-                  {onAdd ? (
-                    <button
-                      type="button"
-                      className="sb-prow"
-                      aria-label={t("newSessionIn", { project: p.name })}
-                      title={t("newSessionIn", { project: p.name })}
-                      onClick={() => onAdd(p.id)}
-                    >
-                      <ProjectBadge project={p} />
-                      <span className="nm">{p.name}</span>
-                    </button>
-                  ) : (
-                    <div className="sb-prow">
-                      <ProjectBadge project={p} />
-                      <span className="nm">{p.name}</span>
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-            {hidden > 0 && (
-              <button
-                type="button"
-                className="sb-more"
-                aria-expanded={expanded}
-                onClick={onExpand}
-              >
-                {expanded
-                  ? t("showLess")
-                  : t("showMore", { count: hidden, n: formatNumber(hidden) })}
-              </button>
-            )}
-          </>
-        )}
-      </Roll>
-    </section>
-  );
-}
-
 // GroupingSwitch is the "By status" / "By project" radio group, two icons
 // in the top bar; Left, Right, Up and Down move between the two as in any
 // radio group.
@@ -2408,8 +2329,8 @@ function SidebarBody({
 
   // Without any project there is nothing to start: say so and point to the
   // projects page (unless the list failed to load; the error shows then).
-  // With projects but none to show (only idle scratch projects) the same
-  // links point on, under the empty text.
+  // With projects but no session to show the same links point on, under the
+  // empty text.
   const none = (text: string) => (
     <div className="sb-none">
       <p className="sb-empty">{text}</p>
@@ -2435,17 +2356,7 @@ function SidebarBody({
         layoutByProject(sessions, projects),
         holds.project,
       );
-      // Idle: no session that is not set aside. A project whose open
-      // sessions are all pinned keeps its head (no rows under it); a scratch
-      // project is not listed here.
-      const idle = byLastUse(
-        layout.projects.flatMap((g) =>
-          g.project && g.open === 0 && !isScratch(g.project) ? [g.project] : [],
-        ),
-        used,
-      );
       if (
-        idle.length === 0 &&
         layout.projects.every((g) => g.open === 0) &&
         layout.pinned.length === 0 &&
         layout.settled.length === 0
@@ -2458,12 +2369,12 @@ function SidebarBody({
             <p className="sb-empty">{t("empty")}</p>
           ))
         );
-      const idleOpen = !folds.isFolded("idle");
-      const idleExpanded = more.idle === true;
       return (
         <>
           {pinnedSection(layout.pinned)}
           {layout.projects.map((g) => {
+            // No session that is not set aside: no head. A project whose
+            // open sessions are all pinned keeps its head, without rows.
             if (g.open === 0) return null;
             const key = `project:${g.projectId ?? "other"}`;
             const open = !folds.isFolded(key);
@@ -2481,16 +2392,6 @@ function SidebarBody({
               <Roll open={open}>{() => rows(key, g.sessions, true)}</Roll>,
             );
           })}
-          {idle.length > 0 && (
-            <IdleProjects
-              projects={idle}
-              open={idleOpen}
-              onToggle={() => folds.toggle("idle")}
-              expanded={idleExpanded}
-              onExpand={() => setMore((m) => ({ ...m, idle: !idleExpanded }))}
-              onAdd={startNew}
-            />
-          )}
           {settledSection(layout.settled)}
         </>
       );

@@ -173,7 +173,7 @@ describe("Sidebar", () => {
     expect(heads).toEqual(["alpha", "beta", en.otherProjects]);
   });
 
-  it("lists projects without sessions by project, each a new session there", () => {
+  it("lists only projects with open sessions by project, each a new session there", () => {
     const { props } = renderSidebar({
       sessions: [{ ...sessions[4], status: "idle" }],
       grouping: "project",
@@ -185,12 +185,18 @@ describe("Sidebar", () => {
       }),
     );
     expect(props.onNewSession).toHaveBeenLastCalledWith("pb");
-    const idle = screen.getByRole("region", { name: en.noSessionsYet });
-    expect(within(idle).getAllByRole("listitem")).toHaveLength(2);
-    fireEvent.click(
-      within(idle).getByRole("button", { name: "New session in gamma" }),
-    );
-    expect(props.onNewSession).toHaveBeenLastCalledWith("pc");
+    expect(screen.queryByText("alpha")).toBeNull();
+    expect(screen.queryByText("gamma")).toBeNull();
+  });
+
+  it("says so by project when no project has a session", () => {
+    renderSidebar({
+      sessions: [],
+      grouping: "project",
+      projects: [proj("pa", "alpha")],
+    });
+    expect(screen.getByText(en.empty)).toBeInTheDocument();
+    expect(screen.queryByText("alpha")).toBeNull();
   });
 
   it("opens the project launcher from New session, a pick starts there", () => {
