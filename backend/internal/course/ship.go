@@ -83,7 +83,7 @@ func gateLine(out string) string {
 // of one stream into another (2>&1) joins no command.
 func pushLast(command string) bool {
 	command = strings.ReplaceAll(strings.ReplaceAll(command, ">&", "> "), "<&", "< ")
-	segs := adapterkit.Segments(command)
+	segs := segments(command)
 	return len(segs) > 0 && pushes(segs[len(segs)-1])
 }
 
@@ -175,7 +175,7 @@ func (f *Fold) pullSaw(git []Git) {
 
 // prCreateCall is the command from its gh pr create on, false when it runs none.
 func prCreateCall(command string) (string, bool) {
-	command = adapterkit.JoinLines(command) // the segments are looked up in it
+	command = adapterkit.JoinLines(withoutText(command)) // the segments are looked up in it
 	for _, seg := range adapterkit.Segments(command) {
 		if rest, ok := strings.CutPrefix(seg, "gh pr create"); ok && (rest == "" || rest[0] == ' ' || rest[0] == '\t') {
 			if i := strings.Index(command, seg); i >= 0 {

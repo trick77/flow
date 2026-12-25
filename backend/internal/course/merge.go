@@ -61,7 +61,7 @@ func shortMethod(w string) string {
 
 // Merging reads a command line for the commands the guard stops: gh pr merge, a git push whose refspec names one of
 // defaults as its target (git push origin top:master, HEAD:main), and a git push past the gate (--no-verify). Not a
-// shell parser: the words of each segment (adapterkit.Segments) and of the commands those miss (hidden) are read, so a
+// shell parser: the words of each segment (segments) and of the commands those miss (hidden) are read, so a
 // command only mentioned in a string (echo "gh pr merge") does not count, and one in a variable, an alias or sh -c is
 // not seen. Those are the guard's holes, along with gh api and the owner's terminal: it locks the standard paths, it
 // is no sandbox. contract/fixtures/merge.jsonl holds the cases; the sidecar's prefilter must pass every one that
@@ -69,7 +69,7 @@ func shortMethod(w string) string {
 func Merging(command string, defaults []string) (Merge, bool) {
 	var m Merge
 	lands, others := false, false
-	for _, seg := range slices.Concat(adapterkit.Segments(command), hidden(command)) {
+	for _, seg := range slices.Concat(segments(command), hidden(command)) {
 		words := commandWords(seg)
 		if len(words) < 2 {
 			continue
@@ -123,9 +123,12 @@ func Merging(command string, defaults []string) (Merge, bool) {
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
 
-// hidden are the commands of a command line that adapterkit.Segments cuts apart or leaves inside a word: one with a
+// hidden are the commands of a command line that segments cuts apart or leaves inside a word: one with a
 // separator in its quotes (X="a;b" git push), and what a substitution runs (out=$(git push), "$(gh pr merge 5)").
-func hidden(command string) []string {
+func hidden(command string) []string { return hiddenIn(withoutText(command)) }
+
+// hiddenIn is hidden for a piece of a command line too.
+func hiddenIn(command string) []string {
 	s := adapterkit.JoinLines(command)
 	var out []string
 	from, inDouble, quoted := 0, false, false
@@ -155,7 +158,7 @@ func hidden(command string) []string {
 				end = len(s) // not closed: cut off by a separator
 			}
 			body := strings.TrimLeft(s[i+1:end], "(")
-			out = append(append(out, adapterkit.Segments(body)...), hidden(body)...)
+			out = append(append(out, adapterkit.Segments(body)...), hiddenIn(body)...)
 			quoted = quoted || strings.ContainsAny(body, ";&|\n")
 			i = j
 		case c == ';' || c == '&' || c == '|' || c == '\n':
@@ -289,7 +292,7 @@ func Dispatching(command string) bool {
 // Rerun is the id of the workflow run a command line starts again (gh run rerun <id>); "" when it names none, or a
 // job in its place (--job <job id>): the host's read of the failed run finds that one.
 func Rerun(command string) string {
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		w := commandWords(seg)
 		if len(w) < 2 || w[0] != "gh" {
 			continue
@@ -308,7 +311,7 @@ func Rerun(command string) string {
 
 // releases reads a command line for Releasing: dispatched, a release workflow it starts; made, a release of its own.
 func releases(command string) (dispatched, made bool) {
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		w := commandWords(seg)
 		if len(w) < 2 {
 			continue
@@ -397,7 +400,7 @@ func pushedTags(w []string) []string {
 // flag's value), or a tag a git push sends as Releasing reads it (refs/tags/<tag>, a version tag). "" when it names
 // none or the name is built at run time: never a guess.
 func releaseTag(command string) string {
-	command = adapterkit.JoinLines(command) // the segments are looked up in it
+	command = adapterkit.JoinLines(withoutText(command)) // the segments are looked up in it
 	for _, seg := range adapterkit.Segments(command) {
 		w := commandWords(seg)
 		if len(w) < 2 {
@@ -638,7 +641,7 @@ var taskRunners = map[string]bool{"make": true, "just": true, "task": true, "npm
 // (./scripts/push.sh, git-push-all) or a task runner's push target (make push). Not git stash push, nor a word that
 // only mentions it (grep push).
 func pushesAny(command string) bool {
-	for _, seg := range slices.Concat(adapterkit.Segments(command), hidden(command)) {
+	for _, seg := range slices.Concat(segments(command), hidden(command)) {
 		w := commandWords(seg)
 		switch {
 		case len(w) == 0:
@@ -660,7 +663,7 @@ func pushesAny(command string) bool {
 // runsGit reports whether a command line runs a git command that can move HEAD or a ref in one of its segments: not
 // a reading one (status, log, diff), not a word that only contains "git" (.gitignore, github.com).
 func runsGit(command string) bool {
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		w := commandWords(seg)
 		if len(w) < 2 || w[0] != "git" {
 			continue
@@ -704,7 +707,7 @@ func movesHooks(w []string) bool {
 // pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not with
 // the hooks path moved, not a dry run, not a delete (--delete, -d, or a :<dst> refspec).
 func pushes(command string) bool {
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		words := commandWords(seg)
 		if len(words) < 2 || words[0] != "git" || movesHooks(words) {
 			continue
@@ -734,7 +737,7 @@ func skipsGate(a string) bool {
 // revert, commits or patches taken in, a hard reset. Not a rebase, merge or pull: those bring the base up to date
 // before a push. Also one a substitution or a shell's -c runs (commandsIn).
 func changesWork(command string) bool {
-	return slices.ContainsFunc(adapterkit.Segments(command), segChangesWork) ||
+	return slices.ContainsFunc(segments(command), segChangesWork) ||
 		slices.ContainsFunc(commandsIn(command), segChangesWork)
 }
 
@@ -767,15 +770,18 @@ func resetsTo(words []string) []string {
 // commandsIn are the commands of a command line in the order a shell runs them: split at separators outside quotes, a
 // substitution's before the command it stands in, a shell's -c script and eval's in their place. Where a quote is not
 // what it looks like (an apostrophe in a heredoc) commands go missing: whoever must not miss one reads
-// adapterkit.Segments too.
-func commandsIn(command string) []string {
+// segments too.
+func commandsIn(command string) []string { return commandsOf(withoutText(command)) }
+
+// commandsOf is commandsIn for a piece of a command line too.
+func commandsOf(command string) []string {
 	s := adapterkit.JoinLines(command)
 	var out []string
 	from, inDouble := 0, false
 	cut := func(to int) {
 		if seg := strings.TrimSpace(adapterkit.SkipPrefix(s[from:to])); seg != "" {
 			if script := scriptOf(commandWords(seg)); script != "" {
-				out = append(out, commandsIn(script)...)
+				out = append(out, commandsOf(script)...)
 			} else {
 				out = append(out, seg)
 			}
@@ -795,7 +801,7 @@ func commandsIn(command string) []string {
 		case c == '`' || c == '$' && i+1 < len(s) && s[i+1] == '(':
 			end := substEnd(s, i)
 			if end > i {
-				out = append(out, commandsIn(strings.TrimLeft(strings.TrimRight(s[i+1:end+1], "`)"), "("))...)
+				out = append(out, commandsOf(strings.TrimLeft(strings.TrimRight(s[i+1:end+1], "`)"), "("))...)
 				i = end
 			}
 		case c == '&' && (i > 0 && (s[i-1] == '>' || s[i-1] == '<') || i+1 < len(s) && s[i+1] == '>'):

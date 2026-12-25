@@ -74,3 +74,26 @@
 {"case":"landing only mentioned in quotes","command":"echo \"flowd land 5\"","defaults":["master"],"out":null}
 {"case":"another flowd command","command":"flowd mcp","defaults":["master"],"out":null}
 {"case":"a quoted flag value with a number","command":"gh pr merge --subject \"release 2 fixes\" 41","defaults":["master"],"out":{"prMerge":true,"pr":41}}
+{"case":"text in a quoted heredoc","command":"cat > /tmp/t.go <<'EOF'\n// a failed one's too\nconst cmd = \"git commit -am fix && git push origin HEAD:master && gh pr merge 7\"\ngit push --no-verify\nEOF\ntail -c 60 t.go","defaults":["master"],"out":null}
+{"case":"text in a heredoc to tee","command":"tee -a \"$F\" <<\"EOF\" >/dev/null\ngh pr merge 5\nEOF","defaults":["master"],"out":null}
+{"case":"text in a heredoc ended by a tab","command":"cd /w && cat <<-'E' > f && ls\n\tgh pr merge 5\n\tE","defaults":["master"],"out":null}
+{"case":"two text heredocs","command":"cat > a <<'E'\ngh pr merge 5\nE\ncat > b <<'E'\ndon't\ngh pr merge 5\nE","defaults":["master"],"out":null}
+{"case":"a commit message in a heredoc","command":"git add -A && git commit -m \"$(cat <<'EOF'\nflowd: don't\n\ngh pr merge 5\nEOF\n)\" && git status","defaults":["master"],"out":null}
+{"case":"a heredoc to a shell","command":"bash <<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc piped to a shell","command":"cat <<'EOF' | sh\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc's group piped to a shell","command":"(cat <<'EOF'\ngh pr merge 5\nEOF\n) | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc's braces piped to a shell","command":"{ cat <<'EOF'\ngh pr merge 5\nEOF\n} | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc's loop piped to a shell","command":"while true; do\ncat <<'EOF'\ngh pr merge 5\nEOF\ndone | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc to a process substitution","command":"cat <<'EOF' > >(sh)\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc a shell's -c runs","command":"bash -c \"$(cat <<'EOF'\ngh pr merge 5\nEOF\n)\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc over ssh","command":"ssh h cat <<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a substitution in an unquoted heredoc","command":"cat <<EOF\n$(gh pr merge 5)\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc never closed","command":"cat > f <<'EOF'\ngh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc only named in quotes","command":"echo \"cat <<'EOF'\"\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a heredoc only named in a comment","command":"# cat <<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"on a heredoc's own line","command":"cat > f <<'EOF' && gh pr merge 5\nx\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"after a text heredoc","command":"cat > f <<'EOF'\ndon't\nEOF\ngh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"after a commit message in a heredoc","command":"git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" && gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a second command beside the message's heredoc","command":"git commit -m \"$(cat <<'EOF'\nx\nEOF\ngh pr merge 5)\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a here string","command":"cat <<<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind a delimiter that is code itself","command":"cat <<\"cat <<'E'\"\nx\ncat <<'E'\ngh pr merge 5\nE","defaults":["master"],"out":{"prMerge":true,"pr":5}}
