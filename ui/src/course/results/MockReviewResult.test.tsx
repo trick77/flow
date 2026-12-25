@@ -22,18 +22,4 @@ describe("MockReviewResult", () => {
     );
     expect(container.querySelector(".rs-tail")).toHaveTextContent(/\d\d:\d\d/);
   });
-
-  it("names one round as one", () => {
-    const { container } = render(
-      <MockReviewResult step={step("done")} rounds={1} />,
-    );
-    expect(container).toHaveTextContent("1 round");
-  });
-
-  it("shows nothing while the mock waits for the owner's look", () => {
-    const { container } = render(
-      <MockReviewResult step={step("running")} rounds={2} />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
 });

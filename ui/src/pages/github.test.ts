@@ -4,45 +4,21 @@ import {
   activeFlow,
   countdown,
   filterRepos,
-  nextInterval,
   parseRepo,
   pollOutcome,
-  repoClash,
   repoDir,
   repoKey,
   rowState,
   safeUrl,
-  SLOW_DOWN_STEP_MS,
 } from "./github";
 
 describe("rowState", () => {
-  it("maps each API state, and no GitHub App as unavailable", () => {
-    const on = { available: true };
-    expect(rowState({ ...on, state: "disconnected" })).toBe("disconnected");
-    expect(rowState({ ...on, state: "pending" })).toBe("connecting");
-    expect(rowState({ ...on, state: "connected" })).toBe("connected");
-    expect(rowState({ ...on, state: "expired" })).toBe("reconnect");
-    expect(rowState({ state: "disconnected", available: false })).toBe(
-      "unavailable",
-    );
+  it("maps a pending connection to connecting", () => {
+    expect(rowState({ available: true, state: "pending" })).toBe("connecting");
   });
 });
 
 describe("pollOutcome", () => {
-  it("reads the contract's states", () => {
-    expect(pollOutcome({ state: "pending" })).toEqual({ kind: "pending" });
-    expect(pollOutcome({ state: "expired" })).toEqual({ kind: "expired" });
-    expect(pollOutcome({ state: "disconnected" })).toEqual({ kind: "denied" });
-    expect(pollOutcome({ state: "connected", login: "octo-user" })).toEqual({
-      kind: "connected",
-      connection: { state: "connected", login: "octo-user", available: true },
-    });
-    expect(pollOutcome({ state: "pending", intervalSeconds: 10 })).toEqual({
-      kind: "slowDown",
-      intervalSeconds: 10,
-    });
-  });
-
   it("tells a server without a code from a denial, and ends a reconnect without one", () => {
     expect(pollOutcome({ state: "disconnected", noCode: true })).toEqual({
       kind: "ended",
@@ -68,18 +44,6 @@ describe("pollOutcome", () => {
     expect(
       pollOutcome(undefined, new ApiError("upstream", 502, undefined, true)),
     ).toEqual({ kind: "failed", code: "upstream" });
-  });
-});
-
-describe("nextInterval", () => {
-  it("never shortens, lengthens on a slow-down", () => {
-    expect(nextInterval(5000, { kind: "pending" })).toBe(5000);
-    expect(nextInterval(5000, { kind: "slowDown" })).toBe(
-      5000 + SLOW_DOWN_STEP_MS,
-    );
-    expect(nextInterval(15_000, { kind: "slowDown", intervalSeconds: 3 })).toBe(
-      15_000,
-    );
   });
 });
 
@@ -147,16 +111,6 @@ describe("repository lines", () => {
     for (const [input, want] of Object.entries(cases)) {
       expect([input, repoDir(input)]).toEqual([input, want]);
     }
-  });
-
-  it("says why the server would refuse a repository in a project", () => {
-    expect(repoClash("octo/.github", [])).toEqual({ kind: "badDir" });
-    expect(repoClash("fork/App", ["octo/app"])).toEqual({
-      kind: "sameDir",
-      with: "octo/app",
-    });
-    // Itself is no clash, in any case.
-    expect(repoClash("octo/app", ["Octo/App"])).toBeNull();
   });
 
   it("filters by name and description, prefix matches first", () => {

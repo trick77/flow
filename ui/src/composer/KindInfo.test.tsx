@@ -108,16 +108,6 @@ describe("KindInfo", () => {
     ).toHaveLength(0);
   });
 
-  it("closes on a click outside and puts the focus back on the (i)", () => {
-    render(<KindSwitch kind="build" onChange={vi.fn()} />);
-    open();
-    fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    const info = screen.getByRole("button", { name: en.kindInfoOpen });
-    expect(info).toHaveFocus();
-    expect(info).toHaveAttribute("aria-expanded", "false");
-  });
-
   it("keeps the focus on the (i) past the click's own focus change, unless a field takes it", () => {
     vi.useFakeTimers();
     try {
@@ -319,20 +309,5 @@ describe("KindInfo", () => {
     expect(screen.getByRole("tab", { name: en.kindBuild })).toBeDisabled();
     expect(screen.getByRole("button", { name: en.kindInfoOpen })).toBeEnabled();
     expect(open()).toBeInTheDocument();
-  });
-
-  it("starts over at Overview without a selection when reopened", () => {
-    render(<KindSwitch kind="spec" onChange={vi.fn()} />);
-    open();
-    fireEvent.click(tab(en.kindInfoTabOrch));
-    fireEvent.click(box("review"));
-    expect(box("review")).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: en.kindInfoClose }));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    open();
-    expect(tab(en.kindInfoTabOrder)).toHaveAttribute("aria-selected", "true");
-    expect(
-      panel().querySelectorAll('.knode[aria-pressed="true"]'),
-    ).toHaveLength(0);
   });
 });

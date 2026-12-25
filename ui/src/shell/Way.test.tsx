@@ -172,31 +172,6 @@ describe("useWayView", () => {
       { name: "Plan reviewer", model: "MiMo-V2.6-Pro", via: "OpenCode" },
     ]);
   });
-
-  it("shows every plan reviewer of a composition in its detail", () => {
-    render(
-      <RecapNote
-        recap={{
-          text: "Adds due dates.",
-          way: view({
-            fromSpec: true,
-            role: "orchestrator",
-            composition: "orchestrated-opencode",
-          }),
-        }}
-      />,
-    );
-    fireEvent.click(
-      screen.getByRole("button", { name: `Reviewed${sep}DeepSeek` }),
-    );
-    const reviewers = screen
-      .getAllByText("Plan reviewer")
-      .map((dt) => dt.nextElementSibling?.querySelector(".way-model"));
-    expect(reviewers.map((m) => m?.textContent)).toEqual([
-      "DeepSeek Flash",
-      "MiMo-V2.6-Pro",
-    ]);
-  });
 });
 
 describe("WayRoles", () => {

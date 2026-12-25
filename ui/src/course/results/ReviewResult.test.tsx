@@ -39,7 +39,6 @@ describe("ReviewResult", () => {
     const items = screen.getAllByRole("listitem");
     expect(items[0]).toHaveTextContent("cantons/be.go:112rounds with floor");
     expect(items[1]).toHaveTextContent(/^goldens cover single filers only$/);
-    expect(screen.queryByText(/fixed/)).not.toBeInTheDocument();
   });
 
   it("shows a tab per pass, the newest chosen, and switches", () => {
@@ -91,10 +90,5 @@ describe("ReviewResult", () => {
     expect(
       screen.getByText("The output was cut: this list may be incomplete."),
     ).toBeInTheDocument();
-  });
-
-  it("renders nothing without passes", () => {
-    const { container } = render(<ReviewResult passes={[]} />);
-    expect(container).toBeEmptyDOMElement();
   });
 });

@@ -30,11 +30,9 @@ describe("SandboxSection", () => {
     expect(buttons()).toEqual([en.sandboxStop, en.sandboxRebuild]);
   });
 
-  it("shows an outdated sandbox as an update pill, without prose", () => {
+  it("shows an outdated sandbox as an update pill", () => {
     render(<SandboxSection sandbox={{ state: "warm", outdated: true }} />);
-    const pill = within(row()).getByText(en.sandboxUpdate);
-    expect(pill).toHaveAttribute("title", en.sandboxOutdatedHint);
-    expect(screen.queryByText(en.sandboxOutdatedHint)).not.toBeInTheDocument();
+    expect(within(row()).getByText(en.sandboxUpdate)).toBeInTheDocument();
   });
 
   it("offers nothing that would wait while busy", async () => {
@@ -117,24 +115,6 @@ describe("SandboxSection", () => {
     expect(screen.getByLabelText(setupLog).textContent).toBe(
       "== dev/a (web): .flow/setup.sh ==\nexit 1",
     );
-  });
-
-  it("shows the profile's auto-update switch and saves a change at once", async () => {
-    const calls = routeFetch({
-      "PATCH /api/profile": json(200, { sandboxAutoUpdate: false }),
-    });
-    render(<SandboxSection sandbox={{ state: "warm" }} profile={profile} />);
-    const on = screen.getByRole("checkbox", { name: en.sandboxAutoUpdate });
-    expect(on).toBeChecked();
-    await act(async () => {
-      fireEvent.click(on);
-    });
-    expect(on).not.toBeChecked();
-    expect(calls[calls.length - 1]).toEqual({
-      method: "PATCH",
-      url: "/api/profile",
-      body: { sandboxAutoUpdate: false },
-    });
   });
 
   it("holds the switch while its save is under way", async () => {

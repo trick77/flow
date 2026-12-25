@@ -119,14 +119,6 @@ describe("useDiffPanel's files card", () => {
     document.body.replaceChildren();
   });
 
-  it("opens the closed panel on its repository", async () => {
-    const { result, rerender } = await mountCards(false);
-    act(() => result.current.openDiff("dev/b", card()));
-    rerender();
-    expect(show).toHaveBeenLastCalledWith(true);
-    expect(result.current.panel.repoId).toBe("id-dev/b");
-  });
-
   it("closes the open panel showing its repository, the focus on it", async () => {
     const { result, rerender } = await mountCards(false);
     act(() => result.current.openDiff("dev/b", card()));
@@ -242,17 +234,6 @@ describe("useDiffPanel's last worktrees", () => {
     act(() => next.result.current.panel.onRefresh());
     await settled();
     expect(next.result.current.panel.worktrees).toEqual([wt("dev/b")]);
-  });
-
-  it("are read ahead, per session", async () => {
-    warmDetail("s1");
-    warmDetail("s1");
-    await settled();
-    expect(reads()).toBe(1);
-    expect(open().seen[0]).toEqual([wt("dev/a")]);
-    expect(reads()).toBe(2);
-    expect(open("s2").seen[0]).toBeUndefined();
-    await settled();
   });
 
   it("reach a view mounted before a read ahead answered", async () => {

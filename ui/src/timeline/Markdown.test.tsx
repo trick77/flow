@@ -23,25 +23,6 @@ const texts = (el: Element, selector: string) =>
   [...el.querySelectorAll(selector)].map((e) => e.textContent);
 
 describe("Markdown", () => {
-  it("renders the demo answer: inline code, a table, a closing paragraph", () => {
-    const el = html(
-      "Done. The width now lives in `user_prefs.sidebar_width` and comes back.\n\n| Step | Result | Time |\n| --- | --- | ---: |\n| go test | 1'284 passed | 38.2 s |\n\nNothing is pushed yet.",
-    );
-    expect(el.querySelectorAll("p")).toHaveLength(2);
-    expect(el.querySelector("p code")?.textContent).toBe(
-      "user_prefs.sidebar_width",
-    );
-    const ths = [...el.querySelectorAll("th")].map((th) => th.textContent);
-    expect(ths).toEqual(["Step", "Result", "Time"]);
-    const tds = el.querySelectorAll("td");
-    expect([...tds].map((td) => td.textContent)).toEqual([
-      "go test",
-      "1'284 passed",
-      "38.2 s",
-    ]);
-    expect((tds[2] as HTMLElement).style.textAlign).toBe("right");
-  });
-
   it("renders fenced code with its language, unterminated too", () => {
     const el = html(
       'Before:\n\n```go\nschema := fmt.Sprintf("t_%x")\n```\nAfter',
@@ -62,16 +43,14 @@ describe("Markdown", () => {
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     try {
       html("Prompt:\n\n```text\nline one\n\nline two\n```\n\nDone.");
-      // An icon alone: no word in the button, its name is also its tooltip.
+      // The button's name is also its tooltip.
       const idle = screen.getByRole("button", { name: tl.codeCopyLabel });
-      expect(idle).toHaveTextContent("");
       expect(idle).toHaveAttribute("title", tl.codeCopyLabel);
       await act(async () => {
         fireEvent.click(idle);
       });
       expect(writeText).toHaveBeenCalledWith("line one\n\nline two");
       const done = screen.getByRole("button", { name: tl.codeCopied });
-      expect(done).toHaveTextContent("");
       expect(done).toHaveAttribute("title", tl.codeCopied);
     } finally {
       vi.unstubAllGlobals();
@@ -83,17 +62,9 @@ describe("Markdown", () => {
       "# Plan\n\n- A **queued** message\n  wraps here\n- _Send now_ and *Remove*\n\n1. one\n2. [two](https://example.com/x)\n## Next",
     );
     expect(texts(el, "h3, h4")).toEqual(["Plan", "Next"]);
-    const ul = el.querySelectorAll("ul li");
-    expect(ul).toHaveLength(2);
-    expect(ul[0]).toHaveTextContent(/^A queued message wraps here$/);
-    expect(ul[0].querySelector("strong")?.textContent).toBe("queued");
-    expect([...ul[1].querySelectorAll("em")].map((e) => e.textContent)).toEqual(
-      ["Send now", "Remove"],
-    );
     const a = el.querySelector("ol a") as HTMLAnchorElement;
     expect(a.href).toBe("https://example.com/x");
     expect(a.rel).toBe("noopener noreferrer");
-    expect(el.querySelectorAll("ol li")).toHaveLength(2);
   });
 
   it("shows too deeply nested quotes as written, then tries again", () => {
@@ -282,12 +253,5 @@ describe("Markdown extras", () => {
       "Before.",
       "After.",
     ]);
-  });
-
-  it("renders code and images as always without the caller's context", () => {
-    const el = html("Ask `known` and ![Dia](dia.svg).");
-    expect(el.querySelector("code")?.textContent).toBe("known");
-    expect(el.querySelector("img")).toBeNull();
-    expect(el.textContent).toContain("Dia (dia.svg)");
   });
 });

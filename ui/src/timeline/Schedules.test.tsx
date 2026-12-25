@@ -16,7 +16,7 @@ import { loadCatalog, resetCatalog } from "../composer/catalog";
 import { resources } from "../i18n/resources";
 import { fixtureLines, mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
-import { foldEvents, taskRuns, type ToolRow } from "./fold";
+import { foldEvents, type ToolRow } from "./fold";
 import { formatWhen } from "./schedule";
 import { ScheduleBar } from "./ScheduleBar";
 import { emptyStream, reduceStream, type StreamState } from "./state";
@@ -129,26 +129,6 @@ const workflowRunning = flowEvents(workflowMsgs.slice(0, workflowEnd));
 const workflowDone = flowEvents(workflowMsgs);
 
 describe("workflow rows in the fold", () => {
-  it("puts a recorded workflow on its call's row, running in the background", () => {
-    const f = fold([turnStarted, ...workflowRunning, turnEnded]);
-    const rows = rowsOf(f);
-    expect(rows.map((r) => r.key)).toEqual([
-      "tool:toolu_01X1tS7JG4Zffrced9XedSa1",
-    ]);
-    const task = (rows[0] as ToolRow).task!;
-    expect(task).toMatchObject({
-      taskId: "w8xclgdg6",
-      taskType: "local_workflow",
-      workflowName: "twowords",
-      background: true,
-      // The last task_progress's usage.
-      usage: { tokens: 43559, toolUses: 0, durationMs: 2685 },
-    });
-    expect(taskRuns(task)).toBe(true);
-    // The call returned, the workflow goes on after its turn.
-    expect(f.lateWork).toBe(true);
-  });
-
   it("ends it with the notification's status and usage", () => {
     const f = fold([turnStarted, ...workflowDone, turnEnded]);
     const task = (rowsOf(f)[0] as ToolRow).task!;

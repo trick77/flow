@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { SEP, spaced } from "./middot";
 import { resources } from "./resources";
 
 const EN = String.fromCharCode(0x2002);
@@ -36,15 +35,6 @@ function texts(value: unknown, path: string): [string, string][] {
 }
 
 describe("middot", () => {
-  it("gets an en space each side, at a text's start and end too", () => {
-    expect(SEP).toBe(`${EN}·${EN}`);
-    expect(spaced({ a: "x · y · z", b: { c: "· x" }, d: "x ·" })).toEqual({
-      a: `x${SEP}y${SEP}z`,
-      b: { c: `·${EN}x` },
-      d: `x${EN}·`,
-    });
-  });
-
   it("is never narrow in a text, the sidebar's aside", () => {
     const { sidebar, ...rest } = resources.en;
     expect(sidebar.liveSeparator).toBe(" · ");

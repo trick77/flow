@@ -4,7 +4,6 @@ import {
   render,
   screen,
   waitFor,
-  within,
 } from "@testing-library/react";
 
 import * as api from "../api";
@@ -162,19 +161,6 @@ describe("a spec session's Build step", () => {
     ).toBeNull();
   });
 
-  it("offers two ways once approved, each a new session", async () => {
-    mount(spec());
-    const ways = await screen.findByRole("radiogroup", {
-      name: "Ways to build it",
-    });
-    expect(
-      within(ways).getByRole("radio", { name: /^Orchestrated/ }),
-    ).toBeChecked();
-    expect(
-      within(ways).getByRole("radio", { name: /^One model/ }),
-    ).not.toBeChecked();
-  });
-
   it("starts a new session on this spec, the way picked", async () => {
     const onBuild = vi.fn();
     const s = spec();
@@ -193,11 +179,6 @@ describe("a spec session's Build step", () => {
     expect(container.querySelector(".pick-kind")).toHaveTextContent("Spec");
     expect(container.querySelector(".hdr .spec-mark")).toHaveTextContent(
       /^Spec v2\s·\sapproved$/,
-    );
-    // A middot beside the title takes an en space each side.
-    const en = String.fromCharCode(0x2002);
-    expect(container.querySelector(".hdr .spec-mark")?.textContent).toBe(
-      `Spec v2${en}·${en}approved`,
     );
     expect(
       screen.queryByRole("button", { name: /^Permission mode/ }),

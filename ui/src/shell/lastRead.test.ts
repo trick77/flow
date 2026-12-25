@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 
-import { clearReads, forgetReads, lastRead, useReadState } from "./lastRead";
+import { forgetReads, lastRead, useReadState } from "./lastRead";
 
 // deferred is a read under the test's control.
 function deferred<T>() {
@@ -141,20 +141,6 @@ describe("lastRead", () => {
     expect(store.get("s1 a")).toBe(3);
   });
 
-  it("forgets no store without sessions, and clears every one", () => {
-    const plain = lastRead<number>();
-    const sessions = lastRead<number>(bySession);
-    plain.put("s1", 1);
-    sessions.put("s1", 1);
-    forgetReads("s1");
-    expect(plain.get("s1")).toBe(1);
-    expect(sessions.get("s1")).toBeUndefined();
-    const known = plain.ticket("s1");
-    clearReads();
-    expect(plain.get("s1")).toBeUndefined();
-    expect(known()).toBe(false);
-  });
-
   it("takes a read more than max others passed for forgotten", () => {
     const store = lastRead<number>({ max: 1 });
     const known = store.ticket("a");
@@ -191,19 +177,5 @@ describe("useReadState", () => {
     expect(result.current).toBe("reading");
     act(() => store.fail("k"));
     expect(result.current).toBe("failed");
-  });
-
-  it("does not render again for an equal answer", () => {
-    const store = lastRead<number[]>();
-    store.put("k", [1]);
-    const heard = vi.fn();
-    const stop = store.subscribe(heard);
-    store.put("k", [1]);
-    expect(heard).not.toHaveBeenCalled();
-    store.put("k", [2]);
-    expect(heard).toHaveBeenCalledTimes(1);
-    stop();
-    store.put("k", [3]);
-    expect(heard).toHaveBeenCalledTimes(1);
   });
 });

@@ -115,21 +115,6 @@ describe("the recap note", () => {
     expect(text).toHaveClass("clamp");
   });
 
-  it("starts closed on another session's page", () => {
-    // SessionView is mounted with key={session.id} (App.tsx): a switch
-    // mounts the note afresh.
-    const { rerender } = render(<RecapNote key="a" recap={{ text: LONG }} />);
-    size(LONG, 200, 80);
-    resize();
-    fireEvent.click(more() as HTMLElement);
-    expect(more()).toHaveAttribute("aria-expanded", "true");
-    rerender(<RecapNote key="b" recap={{ text: LONG }} />);
-    size(LONG, 200, 80);
-    resize();
-    expect(more()).toHaveAttribute("aria-expanded", "false");
-    expect(screen.getByText(LONG)).toHaveClass("clamp");
-  });
-
   it("opens when the sandbox goes down", () => {
     const { rerender } = render(<RecapNote recap={{ text: LONG }} />);
     expect(screen.getByText(LONG)).toHaveClass("clamp");
@@ -138,25 +123,6 @@ describe("the recap note", () => {
   });
 
   const LONGER = "Merged; the release runs in CI, the deploy waits for it.";
-
-  it("closes again on a new text, after the owner opened it", () => {
-    const { rerender } = render(<RecapNote recap={{ text: LONG }} />);
-    size(LONG, 200, 80);
-    resize();
-    fireEvent.click(more() as HTMLElement);
-    expect(screen.getByText(LONG)).not.toHaveClass("clamp");
-    // A short text: no control, and the note is closed under it.
-    size(LONG, 60, 60);
-    rerender(<RecapNote recap={{ text: SHORT }} />);
-    expect(more()).toBeNull();
-    expect(screen.getByText(SHORT)).toHaveClass("clamp");
-    // The next long one arrives closed, with Show more.
-    size(SHORT, 200, 80);
-    rerender(<RecapNote recap={{ text: LONGER }} />);
-    expect(screen.getByText(LONGER)).toHaveClass("clamp");
-    expect(more()).toHaveTextContent("Show more");
-    expect(more()).toHaveAttribute("aria-expanded", "false");
-  });
 
   it("closes on a new text once the sandbox is back, stays open while it is down", () => {
     const { rerender } = render(

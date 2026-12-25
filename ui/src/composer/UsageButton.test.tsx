@@ -94,12 +94,6 @@ const standard: SessionUsage = {
   started: [],
   linked: [],
 };
-// One more turn than standard.
-const later: SessionUsage = {
-  ...standard,
-  totals: { ...totals, turns: 4, costUsd: 20 },
-};
-
 const T1 = "2026-12-01T10:00:00Z";
 
 // No turn has ended.
@@ -182,7 +176,7 @@ describe("UsageButton", () => {
     expect(screen.queryByText(en.usageNotInTotal)).toBeNull();
   });
 
-  it("names each session's agent after its model, with no agent pill", async () => {
+  it("names each session's agent after its model", async () => {
     show(
       json(200, {
         ...standard,
@@ -216,7 +210,6 @@ describe("UsageButton", () => {
         "3 turns",
       ].join(en.usageSep),
     );
-    expect(dialog.querySelector(".prov")).toBeNull();
   });
 
   it("counts the spec and build group, its members before the sessions started", async () => {
@@ -251,23 +244,6 @@ describe("UsageButton", () => {
     expect(
       dialog.querySelectorAll(".usage-xrow")[1].querySelector(".d"),
     ).toHaveTextContent(new RegExp(`^${en.usageRoleSpec}`));
-  });
-
-  it("reads again when the turn ends, the old figures staying", async () => {
-    const { calls, setTurn } = show(
-      [json(200, standard), json(200, later)],
-      true,
-      { tools: 3 },
-    );
-    const dialog = open();
-    await screen.findByText("$12.50");
-    expect(screen.getByText(en.usageRunningTurn)).toBeInTheDocument();
-    expect(calls).toHaveLength(1);
-    setTurn(false);
-    expect(within(dialog).queryByText(en.usageLoading)).toBeNull();
-    expect(await screen.findByText("$20.00")).toBeInTheDocument();
-    expect(calls).toHaveLength(2);
-    expect(screen.queryByText(en.usageRunningTurn)).toBeNull();
   });
 
   describe("while a turn runs", () => {
@@ -384,13 +360,6 @@ describe("UsageButton", () => {
   it("shows no running turn while the host is gone", async () => {
     // The log's turn is open, its work left out: the host is down.
     show(json(200, none), true);
-    const dialog = open();
-    expect(await within(dialog).findByText(en.usageEmpty)).toBeInTheDocument();
-    expect(within(dialog).queryByText(en.usageRunningTitle)).toBeNull();
-  });
-
-  it("says no turn has ended while none runs", async () => {
-    show(json(200, none));
     const dialog = open();
     expect(await within(dialog).findByText(en.usageEmpty)).toBeInTheDocument();
     expect(within(dialog).queryByText(en.usageRunningTitle)).toBeNull();

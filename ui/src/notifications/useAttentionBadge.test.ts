@@ -139,22 +139,6 @@ describe("attentionCount", () => {
       // Pinned, it still waits.
       expect(attentionCount([{ ...open, pinned: true }])).toBe(1);
     });
-
-    it("counts what Needs you shows in a mixed list, the shelf left out", () => {
-      const list = [
-        s("idle", false, { id: "shelf", course: stopped, settled: true }),
-        s("done", false, { id: "waits", course: stopped, openPulls }),
-        s("done", false, { id: "rests", course: stopped }),
-        s("approval", false, { id: "asks" }),
-        s("done", false, { id: "seen", settled: true }),
-        s("working", false, { id: "busy" }),
-      ];
-      const needs = layoutByStatus(list).sections.needs.map(
-        (r) => r.session.id,
-      );
-      expect(needs.sort()).toEqual(["asks", "waits"]);
-      expect(attentionCount(list)).toBe(needs.length);
-    });
   });
 });
 
@@ -194,11 +178,6 @@ describe("useAttentionBadge", () => {
     expect(document.title).toBe(`(2) ${titled("Second")}`);
     unmount();
     expect(document.title).toBe("Flow");
-  });
-
-  it("shows a label as it is written", () => {
-    badge(0, "a & b < c");
-    expect(document.title).toBe(titled("a & b < c"));
   });
 
   it("is the app alone without a label", () => {

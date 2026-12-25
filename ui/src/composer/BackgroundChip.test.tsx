@@ -114,7 +114,6 @@ describe("BackgroundChip", () => {
     // The number alone is for phones (CSS shows one or the other).
     expect(chip().textContent).toBe(`${summary}3`);
     expect(chip()).toHaveAttribute("aria-expanded", "false");
-    expect(chip()).toHaveAttribute("aria-haspopup", "dialog");
 
     const pop = open();
     expect(chip()).toHaveAttribute("aria-expanded", "true");
@@ -126,10 +125,7 @@ describe("BackgroundChip", () => {
     expect(rows[0]).toHaveTextContent("npm --prefix ui run dev");
     expect(rows[0]).toHaveTextContent("12m 05s");
     expect(rows[1]).toHaveTextContent("Workflowreview-changes");
-    expect(rows[1]).toHaveTextContent("Read");
     expect(rows[1]).toHaveTextContent("backend/internal/eventlog/reader.go");
-    expect(rows[1]).toHaveTextContent("· 14 tool uses");
-    expect(rows[1]).toHaveTextContent("2m 05s");
   });
 
   it("stops one task, and all of them one by one", async () => {

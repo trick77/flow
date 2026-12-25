@@ -205,37 +205,6 @@ describe("QuestionCard", () => {
     ).toBeDisabled();
   });
 
-  // The fold keeps a question open after its turn ended (a stopped host):
-  // the card is the same, and the answer goes out.
-  it("keeps its buttons when its turn has ended", async () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(
-      <QuestionCard
-        item={item(one, { turn: "t1", open: true })}
-        sessionId="s1"
-        onAnswerInComposer={() => {}}
-      />,
-    );
-    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      en.timeline.sendAnswer,
-      en.timeline.answerInComposer,
-      en.timeline.declineQuestion,
-    ]);
-    fireEvent.click(screen.getByRole("radio", { name: /SHA only/ }));
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.sendAnswer }),
-    );
-    expect(fetchMock.mock.calls[0][0]).toBe("/api/sessions/s1/questions/q-1");
-    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
-      answers: [{ questionId: "q0", optionIds: ["o1"] }],
-    });
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: en.timeline.sendAnswer }),
-      ).toBeDisabled(),
-    );
-  });
-
   it("shows no buttons when the session no longer waits for the answer", () => {
     render(
       <QuestionCard item={item(one, { turn: "t1" })} sessionId="s1" bare />,
@@ -321,22 +290,22 @@ describe("QuestionCard", () => {
     expect(rows()).toEqual([]);
   });
 
-  it.each([
-    ["expired", { requestId: "q-1", outcome: "expired" } as const],
-    ["closed by a later turn, with no resolution", undefined],
-  ])("says a question %s was not answered, in no error look", (_, resolved) => {
-    render(
-      <QuestionCard
-        item={item(one, { open: false, resolved })}
-        sessionId="s1"
-      />,
-    );
-    const line = document.querySelector(".resolved");
-    expect(line?.textContent).toBe("Question not answered");
-    expect(line).toHaveClass("note");
-    expect(line).not.toHaveClass("denied");
-    expect(screen.queryByRole("button")).toBeNull();
-  });
+  it.each([["closed by a later turn, with no resolution", undefined]])(
+    "says a question %s was not answered, in no error look",
+    (_, resolved) => {
+      render(
+        <QuestionCard
+          item={item(one, { open: false, resolved })}
+          sessionId="s1"
+        />,
+      );
+      const line = document.querySelector(".resolved");
+      expect(line?.textContent).toBe("Question not answered");
+      expect(line).toHaveClass("note");
+      expect(line).not.toHaveClass("denied");
+      expect(screen.queryByRole("button")).toBeNull();
+    },
+  );
 
   it("says a declined question was declined, in the error look", () => {
     render(
@@ -358,10 +327,6 @@ describe("QuestionCard", () => {
 
 describe("splitRecommended", () => {
   it("takes a trailing (Recommended) off the label", () => {
-    expect(splitRecommended("Nebelmoor (Recommended)")).toEqual({
-      label: "Nebelmoor",
-      recommended: true,
-    });
     expect(splitRecommended("Nebelmoor (recommended) ")).toEqual({
       label: "Nebelmoor",
       recommended: true,

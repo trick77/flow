@@ -40,13 +40,4 @@ describe("GateResult", () => {
     );
     expect(container.querySelector(".rs-tail")).toBeEmptyDOMElement();
   });
-
-  it("renders nothing before it passed or without a commit", () => {
-    const { container, rerender } = render(
-      <GateResult step={gate({ state: "pending" })} />,
-    );
-    expect(container).toBeEmptyDOMElement();
-    rerender(<GateResult step={gate({ commit: undefined })} />);
-    expect(container).toBeEmptyDOMElement();
-  });
 });

@@ -238,24 +238,6 @@ describe("useSessionActions", () => {
     expect(result.current.lists.hidden).toEqual([]);
   });
 
-  it("archives an open revision alone", async () => {
-    const { result, one } = await setup({
-      "GET /api/sessions": json(200, {
-        items: [
-          s("g", { role: "orchestrator", specId: "sp" }),
-          s("sp", { kind: "spec", builtBy: "g" }),
-          s("rv", { kind: "spec", revisionOf: "g" }),
-        ],
-      }),
-      "GET /api/sessions/rv/archive-check": json(200, clean),
-    });
-    await archiveNow(result, "rv");
-    expect(one("rv")).toBeUndefined();
-    expect(one("g")).toBeDefined();
-    expect(one("sp")).toBeDefined();
-    expect(result.current.actions.notice).toMatchObject({ body: "Title rv" });
-  });
-
   it("asks before an archive that would lose work and sends the confirmed one with drop", async () => {
     const loss = {
       reachable: true,

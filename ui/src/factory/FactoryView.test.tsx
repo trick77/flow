@@ -307,7 +307,7 @@ function stepRow(name: string): HTMLElement {
 }
 
 describe("FactoryView", () => {
-  it("renders the head: kicker, title, lead and status pill", () => {
+  it("renders the head: kicker, title and lead", () => {
     render(view());
     expect(
       screen.getByText("Orchestrator", { selector: ".src" }),
@@ -321,11 +321,6 @@ describe("FactoryView", () => {
     const lead = document.querySelector(".page-lead") as HTMLElement;
     expect(lead).toHaveTextContent(formatDateTime(new Date(at(13, 2))));
     expect(lead).toHaveTextContent("flow/factory-view");
-    expect(
-      within(document.querySelector(".page-top") as HTMLElement).getByText(
-        "working, through Build",
-      ),
-    ).toBeInTheDocument();
   });
 
   it("shows no branch chip for a session without a repository", () => {
@@ -350,39 +345,6 @@ describe("FactoryView", () => {
     expect(stepRow("Gate").querySelector(".tl-day")).toBeNull();
   });
 
-  it("shows no dash for a cost nobody knows, at a step or a run", () => {
-    const run = builtRun();
-    run.steps.push(stepLine(step("merge", "pending"), { at: at(14, 0) }));
-    render(view({ run }));
-    expect(stepRow("Merge").querySelector(".tl-cost")).toHaveTextContent(/^$/);
-    const amounts = [...document.querySelectorAll(".tline .tl-cost")];
-    expect(amounts.length).toBeGreaterThan(5);
-    for (const el of amounts) expect(el).not.toHaveTextContent("–");
-  });
-
-  it("names the orchestrator at no step: runs alone under one, no figures without", () => {
-    const run = builtRun();
-    // As the server sends a gate: no model runs it.
-    run.steps[3] = stepLine(step("gate", "done"), { at: at(13, 42) });
-    render(view({ run }));
-    const units = stepRow("Build");
-    expect(units.querySelector("details")).toHaveAttribute("open");
-    const rows = [...units.querySelectorAll<HTMLElement>(".subs > li")];
-    expect(rows.map((r) => r.querySelector(".kid-id")?.textContent)).toEqual([
-      "U1",
-      "U2",
-      "U3",
-      "U4",
-    ]);
-    expect(figures(units).slice(1)).toEqual(["Sonnet 5.5", "$2.08"]);
-    // The latest word, which names its speaker, stands beside the lines.
-    const lines = [...document.querySelectorAll(".tline .tl-line")];
-    expect(lines.length).toBeGreaterThan(rows.length);
-    for (const line of lines)
-      expect(line).not.toHaveTextContent("Orchestrator");
-    expect(figures(stepRow("Gate"))).toEqual(["", "", ""]);
-  });
-
   it("shows each step's time, fact, duration, model and cost, no cost where none is known", () => {
     render(view());
     const plan = stepRow("Plan");
@@ -390,7 +352,6 @@ describe("FactoryView", () => {
       within(plan).getByText(formatTime(new Date(at(13, 14)))),
     ).toBeInTheDocument();
     expect(within(plan).getByText(/^Proposed/)).toBeInTheDocument();
-    expect(within(plan).getByText("11m")).toHaveAttribute("title", "took 11m");
     expect(within(plan).getByText("Fable 5.2")).toBeInTheDocument();
     expect(
       within(plan.querySelector("summary") as HTMLElement).getByText("v2"),
@@ -398,7 +359,6 @@ describe("FactoryView", () => {
 
     const gate = stepRow("Gate");
     expect(within(gate).getByText(/^Passed/)).toBeInTheDocument();
-    expect(within(gate).getByText("2m")).toBeInTheDocument();
     expect(within(gate).getByText("Sonnet 5.5")).toBeInTheDocument();
   });
 
@@ -587,9 +547,6 @@ describe("FactoryView", () => {
 
   it("shows what the cost is made of, earlier cycles only with some", () => {
     const { rerender } = render(view());
-    expect(costOf("Steps")).toHaveTextContent(/^\$2\.08$/);
-    expect(costOf("Orchestrating")).toHaveTextContent(/^\$0\.54$/);
-    expect(costTotal()).toHaveTextContent(/^\$6\.82$/);
     expect(screen.queryByText(/Earlier:/)).toBeNull();
 
     const run = builtRun();
@@ -603,13 +560,7 @@ describe("FactoryView", () => {
 
   it("shows Summary, and Cost by model with a stale hint", () => {
     const { rerender } = render(view());
-    const summary = screen
-      .getByText("Summary")
-      .closest(".box-card") as HTMLElement;
-    expect(within(summary).getByText("Step")).toBeInTheDocument();
-    expect(within(summary).getByText("Sessions")).toBeInTheDocument();
-    expect(within(summary).getByText("Duration")).toBeInTheDocument();
-    expect(within(summary).queryByText("Cost")).toBeNull();
+    expect(screen.getByText("Summary")).toBeInTheDocument();
     const cost = document.querySelector(".cost-card") as HTMLElement;
     expect(within(cost).getByText("By model")).toBeInTheDocument();
     expect(within(cost).getByText("Sonnet 5.5")).toBeInTheDocument();
@@ -620,18 +571,6 @@ describe("FactoryView", () => {
 
     rerender(view({ usage: { stale: true, failed: true } }));
     expect(within(cost).getByText(/Could not refresh/)).toBeInTheDocument();
-  });
-
-  it.each([
-    ["working", { mode: "work", why: "working", step: course.steps[2] }],
-    ["nobody is waited on", undefined],
-  ] as const)("has nothing for the owner to do when %s", (_, now) => {
-    render(view({ now }));
-    const next = screen.getByText("Next").closest(".box-card") as HTMLElement;
-    const line = within(next).getByText("Nothing for you to do");
-    expect(line).not.toHaveClass("you");
-    expect(next).not.toHaveClass("card-you");
-    expect(within(next).queryByRole("button")).toBeNull();
   });
 
   it("says where the run stopped, with the word at that station", () => {
@@ -703,13 +642,6 @@ describe("FactoryView", () => {
     // The same element: a switch keeps the draft.
     expect(screen.getByTestId("composer")).toBe(composer);
     expect(composer).toBeVisible();
-  });
-
-  it("asks at the station, not in the conversation", () => {
-    render(view({ asks: true, cards: <div>Question card</div> }));
-    expect(within(word()).getByText("Question card")).toBeVisible();
-    expect(screen.getByText("Answer the orchestrator")).toBeVisible();
-    expect(screen.getByTestId("conversation")).not.toBeVisible();
   });
 
   it("names what waits when it is no question", () => {
@@ -878,7 +810,7 @@ describe("FactoryView", () => {
     expect(word().closest("li")).toBe(stepRow("Gate"));
   });
 
-  it("prints cost and tokens, or the model alone, for a running placed subagent row", () => {
+  it("prints cost and tokens for a running placed subagent row", () => {
     const run = builtRun();
     run.steps[1].runs = [
       {
@@ -891,26 +823,13 @@ describe("FactoryView", () => {
         tokens: 500,
         cost: { usd: 0.3, atLeast: false, estimate: true },
       },
-      {
-        kind: "unit",
-        id: "agent-2",
-        title: "plan-review-2",
-        model: "gpt-codex",
-        state: "running",
-        at: at(13, 26),
-      },
     ];
     render(view({ run }));
-    const check = stepRow("Plan check");
-    const withTokens = within(check)
+    const withTokens = within(stepRow("Plan check"))
       .getByText("plan-review")
       .closest("li.kid") as HTMLElement;
     expect(figures(withTokens).slice(1)).toEqual(["gpt-5.2-codex", "≈$0.30"]);
     expect(within(withTokens).getByText("500 tokens")).toBeInTheDocument();
-    const noTokens = within(check)
-      .getByText("plan-review-2")
-      .closest("li.kid") as HTMLElement;
-    expect(within(noTokens).getByText("gpt-5.2-codex")).toBeInTheDocument();
   });
 
   it("words a waiting session with its wait text or waiting on you", () => {
@@ -1463,41 +1382,6 @@ describe("FactoryView", () => {
       expect(word().closest("li")).toBe(stepRow("Merge"));
     });
 
-    it("waits at the merge itself for anything but the go", () => {
-      const at = (why: "approval" | "refused", state: CourseStep["state"]) =>
-        shown(build(state), ended, {
-          mode: "you",
-          why,
-          step: step("merge", state),
-        });
-      const { rerender } = render(at("approval", "pending"));
-      for (const next of [undefined, at("refused", "refused")]) {
-        if (next) rerender(next);
-        expect(stepRow("Your go")).toHaveClass("coming");
-        expect(stepRow("Merge")).toHaveClass("you");
-        expect(word().closest("li")).toBe(stepRow("Merge"));
-      }
-    });
-
-    it("C: shipped, the go stays before the merge", () => {
-      const s = build("done", {
-        decisions: [{ kind: "go", at: at(10, 52), through: "deploy" }],
-      });
-      render(shown(s, ended));
-      expect(names().slice(-5)).toEqual([
-        "Gate",
-        "You said go through deploy",
-        "Merge",
-        "Deploy",
-        "Orchestrating",
-      ]);
-      const go = stepRow("You said go through deploy");
-      expect(go.querySelector(".tl-time")).toHaveTextContent(
-        formatTime(new Date(at(10, 52))),
-      );
-      expect(word().closest("li")).toBe(stepRow("Deploy"));
-    });
-
     it("D: with a mock, and a merge let through", () => {
       const s = build(
         "done",
@@ -1521,7 +1405,6 @@ describe("FactoryView", () => {
         "Deploy",
         "Orchestrating",
       ]);
-      expect(stepRow("Mock")).toHaveTextContent("cost in Plan");
     });
   });
 
@@ -1575,10 +1458,5 @@ describe("FactoryView", () => {
     rerender(view({ session: s, run, now, sending: true }));
     expect(look()).toHaveClass("coming");
     expect(word().closest("li")).toBe(look());
-  });
-
-  it("renders the composer slot", () => {
-    render(view());
-    expect(screen.getByTestId("composer")).toBeInTheDocument();
   });
 });

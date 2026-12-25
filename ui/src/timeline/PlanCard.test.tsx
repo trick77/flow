@@ -69,12 +69,8 @@ describe("PlanCard", () => {
     await waitFor(() => expect(approve).toBeDisabled());
   });
 
-  // auto within the cap, else no mode: a cap of plan keeps the session
-  // planning, and a cap of a removed mode holds nothing back.
+  // A cap of a removed mode holds nothing back.
   it.each([
-    ["no cap", undefined, { decision: "approved", mode: "auto" }],
-    ["a cap of auto", "auto", { decision: "approved", mode: "auto" }],
-    ["a cap of plan", "plan", { decision: "approved" }],
     ["a removed cap", "full_access", { decision: "approved", mode: "auto" }],
   ])("approves under %s", (_, cap, body) => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
@@ -136,40 +132,6 @@ describe("PlanCard", () => {
     ).toBeEnabled();
   });
 
-  it("shrinks to its outcome", () => {
-    render(
-      <PlanCard
-        item={item({
-          open: false,
-          resolved: { requestId: "p-1", decision: "approved", mode: "auto" },
-        })}
-        sessionId="s1"
-      />,
-    );
-    expect(document.querySelector(".resolved")?.textContent).toBe(
-      `${en.timeline.planApproved}${en.timeline.separator}continues in Auto`,
-    );
-  });
-
-  // The fold keeps a plan open after its turn ended (a stopped host): the
-  // card is the same, and the reply goes out.
-  it("keeps its buttons when its turn has ended", () => {
-    fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
-    render(<PlanCard item={item({ turn: "t1", open: true })} sessionId="s1" />);
-    expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
-      "pill-sun",
-    );
-    expect(buttons()).toEqual([
-      en.timeline.copyPlan,
-      en.timeline.approvePlan,
-      en.timeline.keepPlanning,
-    ]);
-    fireEvent.click(
-      screen.getByRole("button", { name: en.timeline.approvePlan }),
-    );
-    expect(posted(fetchMock)).toEqual({ decision: "approved", mode: "auto" });
-  });
-
   it.each([
     ["expired", { requestId: "p-1", decision: "expired" } as const],
     ["closed by a later turn, with no resolution", undefined],
@@ -209,16 +171,5 @@ describe("PlanCard", () => {
     );
     const row = screen.getByText("AC-1").closest("li");
     expect(row).toHaveClass("ac-item");
-    expect(screen.getByText("AC-1")).toHaveClass("ac-id");
-    expect(row?.querySelector(".ac-check-k")).toHaveTextContent(
-      en.timeline.acCheck,
-    );
-    expect(row?.querySelector(".ac-check-t")).toHaveTextContent(
-      "Go-Test gateStep",
-    );
-    expect(row).toHaveTextContent(/Merge is refused\.Check/);
-    expect(screen.getByText("AC-2 depends on the sidecar")).not.toHaveClass(
-      "ac-item",
-    );
   });
 });

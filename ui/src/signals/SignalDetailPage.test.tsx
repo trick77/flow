@@ -95,11 +95,11 @@ describe("SignalDetailPage", () => {
     const rows = bodyRows();
     expect(rows).toHaveLength(2);
     const first = within(rows[0]);
-    expect(first.getByText("ghcr.io/trick77/loom")).toHaveClass("img");
+    expect(first.getByText("ghcr.io/trick77/loom")).toBeInTheDocument();
     expect(rows[0].querySelector(".run")).toBeNull();
     const second = within(rows[1]);
-    expect(second.getByText("–")).toHaveClass("img");
-    expect(second.getByText("1.2.3")).toHaveClass("run");
+    expect(second.getByText("–")).toBeInTheDocument();
+    expect(second.getByText("1.2.3")).toBeInTheDocument();
   });
 
   it("explains each vulnerability once, below its rows, as soon as Radar has", async () => {

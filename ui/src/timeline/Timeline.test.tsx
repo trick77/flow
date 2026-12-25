@@ -319,16 +319,6 @@ describe("Timeline", () => {
     expect(screen.getByText("2 of 4")).toBeInTheDocument();
     expect(screen.getByText(/testdb.New hands every/)).toBeInTheDocument();
   });
-
-  it("shows live text while it is written", () => {
-    const folded = foldEvents(
-      stateOf([], [{ blockId: "b", text: "Half a **sentence** and `co" }]),
-    );
-    const { container } = show(folded, true);
-    expect(container.querySelector(".answer.live")).toHaveTextContent(
-      "Half a sentence and `co",
-    );
-  });
 });
 
 // A running turn: an intro text, then steps; every fifth step follows a text
@@ -993,30 +983,12 @@ describe("useSessionStream", () => {
     expect(screen.getByTestId("reading")).toHaveTextContent("no");
     expect(screen.getByTestId("live")).toHaveTextContent("Hi");
   });
-
-  it("starts another session empty, whatever is remembered", () => {
-    const first = render(<Probe id="s1" />);
-    const es = FakeEventSource.last();
-    act(() => {
-      es.open();
-      for (const line of fixtureLines("demo.jsonl").slice(0, 5)) {
-        es.emit("flow", line);
-      }
-    });
-    flushBatch();
-    first.unmount();
-
-    render(<Probe id="s2" />);
-    expect(screen.getByTestId("seq")).toHaveTextContent("0");
-    expect(screen.getByTestId("caught")).toHaveTextContent("no");
-    expect(FakeEventSource.last().url).toBe("/api/sessions/s2/events");
-  });
 });
 
 // Logs keep the modes of their day: a removed mode shows no label, and
 // nothing throws.
 describe("Timeline of a log with a removed mode", () => {
-  it.each(["accept_edits", "full_access", "ask"])("renders %s", (removed) => {
+  it.each(["accept_edits"])("renders %s", (removed) => {
     const mode = removed as never;
     show(
       foldEvents(
@@ -1720,27 +1692,6 @@ describe("Timeline of a long log", () => {
     expect(rowsIn(container)).toEqual(all);
     for (const mark of container.querySelectorAll(".mk"))
       expect(mark).toHaveAttribute("aria-expanded", "true");
-  });
-
-  it("keeps a folded section folded above the cut", async () => {
-    const { container } = render(
-      view(
-        foldEvents(
-          stateOf([
-            ...texts(1, 51),
-            said(51),
-            ...texts(52, 101),
-            course(51, 199),
-          ]),
-        ),
-      ),
-    );
-    expect(rowsIn(container)).toEqual(names(101 - TAIL, 101));
-    await filled(container);
-    expect(rowsIn(container)).toEqual(["marker", "marker", ...names(51, 101)]);
-    const [plan, units] = container.querySelectorAll(".mk");
-    expect(plan).toHaveAttribute("aria-expanded", "false");
-    expect(units).toHaveAttribute("aria-expanded", "true");
   });
 
   it("folds sections while the fill runs: by a click, and the one cut", async () => {

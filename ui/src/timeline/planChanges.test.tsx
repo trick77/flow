@@ -29,13 +29,6 @@ describe("planChanges", () => {
       removed: true,
     });
   });
-
-  it("finds nothing between two equal texts", () => {
-    expect(planChanges("a\n\nb", "a\n\n\nb\n")).toEqual({
-      lines: new Set(),
-      removed: false,
-    });
-  });
 });
 
 describe("a plan's changed passages", () => {

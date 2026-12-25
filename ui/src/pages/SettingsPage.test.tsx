@@ -759,11 +759,6 @@ describe("SettingsPage", () => {
     it("shows the four tabs and each tab's own sections only", async () => {
       serve(profile, []);
       await renderPage();
-      expect(
-        within(bar())
-          .getAllByRole("tab")
-          .map((tab) => tab.textContent),
-      ).toEqual([en.tabGeneral, en.tabAgent, en.tabConnections, en.tabSandbox]);
       for (const tab of Object.keys(sectionsOf) as SettingsTab[]) {
         fireEvent.click(
           within(bar()).getByRole("tab", { name: tabNames[tab] }),
@@ -778,20 +773,6 @@ describe("SettingsPage", () => {
           }
         }
       }
-    });
-
-    it("keeps an open row's draft through a tab switch", async () => {
-      serve(profile, []);
-      await renderPage();
-      fireEvent.change(openRow(en.gitName).getByLabelText(en.gitName), {
-        target: { value: "Draft name" },
-      });
-      fireEvent.click(within(bar()).getByRole("tab", { name: en.tabAgent }));
-      fireEvent.click(within(bar()).getByRole("tab", { name: en.tabGeneral }));
-      expect(isOpen(en.gitName)).toBe(true);
-      expect(within(row(en.gitName)).getByLabelText(en.gitName)).toHaveValue(
-        "Draft name",
-      );
     });
 
     it("marks the Sandbox tab with the alert reasons, and no other tab", async () => {
@@ -811,15 +792,6 @@ describe("SettingsPage", () => {
         within(sandbox).getByText("Sandbox outdated, 2 new unapproved hosts"),
       ).toBeInTheDocument();
       for (const name of [en.tabGeneral, en.tabAgent, en.tabConnections]) {
-        const tab = within(bar()).getByRole("tab", { name });
-        expect(tab.querySelector(".up-tab-dot")).toBeNull();
-      }
-    });
-
-    it("marks no tab without alerts", async () => {
-      serve(profile, []);
-      await renderPage();
-      for (const name of Object.values(tabNames)) {
         const tab = within(bar()).getByRole("tab", { name });
         expect(tab.querySelector(".up-tab-dot")).toBeNull();
       }

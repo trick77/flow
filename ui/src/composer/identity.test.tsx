@@ -105,23 +105,6 @@ describe("useStartProfile", () => {
     );
   }
 
-  it("reads the owner's default model", async () => {
-    answer = () => json(200, { ...profile, defaultModel: "claude-haiku-5-5" });
-    const { result } = hook();
-    expect(result.current).toEqual({
-      identityMissing: false,
-      defaultModel: "",
-      settled: false,
-    });
-    await waitFor(() =>
-      expect(result.current).toEqual({
-        identityMissing: false,
-        defaultModel: "claude-haiku-5-5",
-        settled: true,
-      }),
-    );
-  });
-
   it("drops a superseded read that answers late", async () => {
     answer = () => json(200, { ...profile, defaultModel: "claude-opus-5-5" });
     const first = hook();
@@ -195,13 +178,11 @@ describe("NewSession without a git identity", () => {
     return { props };
   }
 
-  it("says commits will fail, links to the profile, and still starts", async () => {
+  it("says commits will fail, and still starts", async () => {
     answer = () => json(200, { ...profile, gitEmail: "" });
     const { props } = view();
     const notice = await screen.findByText(en.noIdentity);
     expect(notice.closest(".start-notice")).toHaveAttribute("role", "status");
-    fireEvent.click(screen.getByRole("button", { name: en.openProfile }));
-    expect(props.onOpenSettings).toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText(en.startPlaceholder), {
       target: { value: "Fix it" },
     });

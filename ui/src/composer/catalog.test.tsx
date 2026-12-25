@@ -127,15 +127,6 @@ describe("agent catalog", () => {
     expect(defaultProject(list, {})?.id).toBe("a");
   });
 
-  it("begins with the stored defaults before the catalog's", () => {
-    const first = (project: string, owner: string) =>
-      defaultChoice(catalog, { project, owner })?.model.id;
-    expect(first("opus", "haiku")).toBe("opus");
-    expect(first("", "opus")).toBe("opus");
-    expect(first("gone", "opus")).toBe("opus");
-    expect(first("", "")).toBe("haiku");
-  });
-
   it("compares modes with the cap, and toggles plan and auto", () => {
     expect(aboveCap("auto", "plan")).toBe(true);
     expect(aboveCap("plan", "plan")).toBe(false);

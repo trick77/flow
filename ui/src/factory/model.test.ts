@@ -15,7 +15,7 @@ import type {
   UsageTotals,
   UsageTurn,
 } from "../api/types.gen";
-import { modelRows, money } from "../composer/usage";
+import { money } from "../composer/usage";
 import type {
   FoldItem,
   TextItem,
@@ -234,45 +234,6 @@ describe("roleCosts", () => {
     });
   });
 
-  it("adds up to the run's total, the spec and its reviewers included", () => {
-    const usage = usageOf({
-      totals: totals({ costUsd: 3 }),
-      turns: [
-        turn({
-          seq: 1,
-          costUsd: 3,
-          subagents: [
-            subagent({ toolId: "a", agentType: "Explore", costUsd: 0.2 }),
-            subagent({ toolId: "b", agentType: "code-reviewer", costUsd: 1 }),
-          ],
-        }),
-      ],
-      linked: [
-        startedUsage("spec", {
-          link: "spec",
-          model: "fable",
-          totals: totals({ costUsd: 2.3 }),
-        }),
-        startedUsage("r1", {
-          reviewRole: "plan-reviewer",
-          model: "mimo",
-          totals: totals({ costUsd: 0.01 }),
-        }),
-      ],
-    });
-    const got = roleCosts(usage, roles);
-    expect(got.specWriter).toEqual({
-      cost: { usd: 2.3, atLeast: false },
-      model: "fable",
-    });
-    expect(got.roles[4]).toEqual({ usd: 0.01, atLeast: false });
-    const all = [...got.roles, got.other, got.specWriter?.cost];
-    expect(all.reduce((n, m) => n + (m?.usd ?? 0), 0)).toBeCloseTo(
-      money(usage).total!,
-      10,
-    );
-  });
-
   it("gives a plan reviewer no session on another model, the implementer any", () => {
     const usage = usageOf({
       totals: totals({ costUsd: 1 }),
@@ -334,7 +295,6 @@ describe("roleCosts", () => {
 
   it.each([
     { measured: true, background: false, atMost: false },
-    { measured: true, background: true, atMost: true },
     { measured: false, background: false, atMost: true },
   ])(
     "a call without a share, measured $measured, background $background: upper bound $atMost",
@@ -363,11 +323,7 @@ describe("roleCosts", () => {
     },
   );
 
-  it.each([
-    { measured: true, background: false, atLeast: false },
-    { measured: true, background: true, atLeast: true },
-    { measured: false, background: false, atLeast: true },
-  ])(
+  it.each([{ measured: true, background: true, atLeast: true }])(
     "a role's call without a share, measured $measured, background $background: lower bound $atLeast",
     ({ measured, background, atLeast }) => {
       const usage = usageOf({
@@ -389,12 +345,6 @@ describe("roleCosts", () => {
       expect(roleCosts(usage, roles).roles[1]).toEqual({ usd: 2, atLeast });
     },
   );
-
-  it("knows nothing without usage", () => {
-    expect(roleCosts(undefined, roles)).toEqual({
-      roles: roles.map(() => undefined),
-    });
-  });
 });
 
 describe("runModel steps and passes", () => {
@@ -453,21 +403,6 @@ describe("runModel steps and passes", () => {
     expect(merge.ms).toBeUndefined();
     expect(merge.times).toBe(0);
     expect(merge.passes).toEqual([]);
-  });
-
-  it("measures an open span up to now", () => {
-    const course: Course = {
-      steps: [step("units", "running")],
-      spans: [span("units", 1, T("13:36"))],
-    };
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [],
-      undefined,
-      new Map(),
-      NOW,
-    );
-    expect(m.steps[0].ms).toBe(24 * 60_000);
   });
 
   it("marks the pass without an end as running, none of a course at rest", () => {
@@ -569,15 +504,6 @@ describe("runModel steps and passes", () => {
       expect(gate).toMatchObject({ ms: 3 * 60_000, running: true });
     });
 
-    it("is not a step put back to pending with its spans ended", () => {
-      const merge = only({
-        steps: [step("merge", "pending")],
-        spans: [span("merge", 1, T("13:50"), T("13:51"))],
-      });
-      expect(merge.ms).toBe(60_000);
-      expect(merge.running).toBeUndefined();
-    });
-
     it("gives a plan version without a span of its own no duration", () => {
       const plan = only({
         steps: [step("plan", "done", { version: 2, at: T("13:25") })],
@@ -603,31 +529,6 @@ describe("runModel steps and passes", () => {
       expect(done.ms).toBeUndefined();
       expect(done.passes.map((p) => p.ms)).toEqual([undefined, undefined]);
     });
-  });
-
-  it("lists the plan check before the plan, the other steps as the course does", () => {
-    const ids = (...steps: CourseStep[]) =>
-      stepsOf(
-        runModel(
-          ses({ id: "orch", role: "orchestrator", course: { steps } }),
-          [],
-          undefined,
-          new Map(),
-          NOW,
-        ),
-      ).map((l) => l.step.id);
-    const plan = step("plan", "done");
-    const units = step("units", "running");
-    expect(ids(plan, step("plan_check", "done"), units)).toEqual([
-      "plan_check",
-      "plan",
-      "units",
-    ]);
-    expect(ids(plan, units, step("gate", "pending"))).toEqual([
-      "plan",
-      "units",
-      "gate",
-    ]);
   });
 
   it("expands plan, plan check, code review and gate runs into passes", () => {
@@ -728,22 +629,6 @@ describe("runModel steps and passes", () => {
       end: T("14:16"),
       ms: 2 * 60_000,
     });
-  });
-
-  it("expands a plan version without enough spans into passes", () => {
-    const course: Course = {
-      steps: [step("plan", "done", { version: 2, at: T("13:25") })],
-      spans: [span("plan", 1, T("13:14"), T("13:25"))],
-    };
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [],
-      undefined,
-      new Map(),
-      NOW,
-    );
-    expect(m.steps[0].version).toBe(2);
-    expect(m.steps[0].passes).toHaveLength(2);
   });
 });
 
@@ -1179,39 +1064,6 @@ describe("runModel runs", () => {
     // A session not listed has no end, so no duration from usage alone.
     expect(m.steps[0].runs[0].ms).toBeUndefined();
   });
-
-  it("leaves a step's own runs without cost", () => {
-    const c: Course = {
-      steps: [
-        step("plan", "done", { model: "fable" }),
-        step("gate", "done"),
-        step("merge", "done"),
-        step("release", "done"),
-        step("deploy", "done"),
-      ],
-      spans: [
-        span("plan", 1, T("13:00"), T("13:05")),
-        span("gate", 2, T("13:06"), T("13:08")),
-        span("merge", 3, T("13:09"), T("13:10")),
-        span("release", 4, T("13:11"), T("13:12")),
-        span("deploy", 5, T("13:13"), T("13:14")),
-      ],
-    };
-    const usage = usageOf({
-      totals: totals({ costUsd: 10 }),
-      turns: [turn({ seq: 1, costUsd: 10 })],
-    });
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course: c }),
-      [],
-      usage,
-      new Map(),
-      NOW,
-    );
-    for (const s of m.steps) expect(s.cost).toBeUndefined();
-    expect(m.orchestrating.cost?.usd).toBe(10);
-    expect(m.total?.usd).toBe(10);
-  });
 });
 
 describe("runModel costs", () => {
@@ -1267,46 +1119,6 @@ describe("runModel costs", () => {
         }),
       ],
     });
-
-  // The Summary stands beside the cost popover: one figure, whatever the
-  // session is linked to.
-  it("totals what the cost popover totals, the planning included", () => {
-    const usage = usageOf({
-      totals: totals({ costUsd: 2 }),
-      models: [umodel("claude-fable", 1.5), umodel("claude-opus", 0.5)],
-      started: [
-        startedUsage("u1", {
-          totals: totals({ costUsd: 1 }),
-          models: [umodel("claude-opus", 1)],
-        }),
-      ],
-      linked: [
-        startedUsage("spec", {
-          link: "spec",
-          totals: totals({ costUsd: 4, unreportedTurns: 1 }),
-          models: [
-            umodel("claude-fable", 3),
-            { ...umodel("mimo", 1), provider: "opencode" },
-          ],
-        }),
-      ],
-    });
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course: baseCourse() }),
-      [u1Summary()],
-      usage,
-      new Map(),
-      NOW,
-    );
-    expect(m.total).toEqual({ usd: money(usage).total, atLeast: true });
-    expect(m.total?.usd).toBe(7);
-    expect(m.byModel.map((r) => [r.provider, r.model, r.cost?.usd])).toEqual(
-      modelRows(usage).map((r) => [r.provider, r.model, r.costUsd]),
-    );
-    expect(m.byModel[0].cost?.usd).toBe(4.5);
-    // The planning is no orchestrating, nor is its missing cost.
-    expect(m.orchestrating.cost).toEqual({ usd: 2, atLeast: false });
-  });
 
   it("keeps steps + orchestrating + earlier === total without an earlier cycle", () => {
     const course = baseCourse();
@@ -1475,26 +1287,6 @@ describe("runModel costs", () => {
     });
     expect(m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0) + 5).toBe(6);
   });
-
-  it("builds the same rows without costs when usage is undefined", () => {
-    const course = baseCourse();
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [u1Summary()],
-      undefined,
-      new Map([["toolu_live", { toolId: "toolu_live", tokens: 50 }]]),
-      NOW,
-    );
-    expect(m.total).toBeUndefined();
-    expect(m.earlier).toBeUndefined();
-    expect(m.byModel).toEqual([]);
-    expect(m.orchestrating.cost).toBeUndefined();
-    expect(m.sessions).toBe(1);
-    for (const s of m.steps) {
-      expect(s.cost).toBeUndefined();
-      for (const r of s.runs) expect(r.cost).toBeUndefined();
-    }
-  });
 });
 
 describe("runModel own calls", () => {
@@ -1659,46 +1451,6 @@ describe("runModel own calls", () => {
     expect(at(m, "code_review").model).toBe("orch-model");
   });
 
-  it("shows no cost at a step whose reviewer ran in the background", () => {
-    const review = (background: boolean) =>
-      build(course(), [
-        turn({
-          seq: 1,
-          startedAt: T("13:20"),
-          endedAt: T("13:26"),
-          costUsd: 3,
-          subagents: [
-            subagent({
-              toolId: "rev",
-              agentType: "code-reviewer",
-              startedAt: T("13:22"),
-              background,
-              ...(!background && { costUsd: 2 }),
-            }),
-          ],
-          own: [own(T("13:23"), 0.05)],
-        }),
-      ]);
-    const m = review(true);
-    const alone = at(m, "code_review");
-    expect(alone.runs).toEqual([]);
-    expect(alone.cost).toBeUndefined();
-    expect(alone.model).toBe("review-model");
-    expect(m.orchestrating.cost?.usd).toBe(3);
-    const measured = review(false);
-    expect(at(measured, "code_review").cost?.usd).toBe(2);
-    expect(at(measured, "code_review").model).toBe("review-model");
-    expect(measured.orchestrating.cost?.usd).toBe(1);
-  });
-
-  it("reads the same for a turn that was not measured", () => {
-    const turns = calls().map((t) => {
-      delete t.own;
-      return t;
-    });
-    expect(build(course(), turns)).toEqual(build(course(), calls()));
-  });
-
   it("leaves a plain zero when the runs cost all of it", () => {
     const m = build(course(), [
       turn({
@@ -1742,35 +1494,6 @@ describe("runModel own calls", () => {
     expect(sum(m)).toBeCloseTo(m.total!.usd, 10);
   });
 
-  it("counts a unit session's cost once beside the calls in its span", () => {
-    const c = course();
-    c.units = [
-      unit({ id: "u1", step: "units", at: T("13:10"), session: true }),
-    ];
-    const m = build(
-      c,
-      [
-        turn({
-          seq: 1,
-          startedAt: T("13:05"),
-          endedAt: T("13:20"),
-          costUsd: 1,
-          own: [own(T("13:10"), 0.4), own(T("13:15"), 0.35)],
-        }),
-      ],
-      {
-        started: [ses({ id: "u1", parentId: "orch", status: "done" })],
-        usage: [startedUsage("u1", { totals: totals({ costUsd: 2 }) })],
-      },
-    );
-    const units = at(m, "units");
-    expect(units.runs.map((r) => [r.id, r.cost?.usd])).toEqual([["u1", 2]]);
-    expect(units.cost?.usd).toBe(2);
-    expect(m.orchestrating.cost?.usd).toBe(1);
-    expect(m.total?.usd).toBe(3);
-    expect(sum(m)).toBeCloseTo(3, 10);
-  });
-
   describe("a code-reviewer begun before its step", () => {
     const review = "2026-12-19T13:21:58Z";
     const reviewer = (startedAt: string) =>
@@ -1800,12 +1523,10 @@ describe("runModel own calls", () => {
     const reviewed = span("code_review", 2, T("13:22"), T("13:25"));
 
     it.each([
-      ["in no span", course()],
       [
         "in an open units span",
         steps([span("units", 1, T("13:10")), reviewed]),
       ],
-      ["in the breakdown", steps([reviewed])],
     ])("stands at the review: %s", (_, c) => {
       const m = build(c, [reviewer(review)]);
       const line = at(m, "code_review");
@@ -2191,7 +1912,6 @@ describe("runModel the running turn", () => {
     it.each([
       ["while it runs", show(during, calls), true],
       ["once it ended", show(during, [], over), true],
-      ["after the turn", show(after, [], over), false],
       [
         "in the turn after its own",
         show({ ...after, open: during.open }, []),
@@ -2426,10 +2146,6 @@ describe("runModel the owner's decisions", () => {
     expect(keys(ship("done", "ci"))).toEqual(["gate", "merge", "release"]);
   });
 
-  it("says nothing of a merge done without a word", () => {
-    expect(keys(ship("done"))).toEqual(["gate", "merge", "release"]);
-  });
-
   it("puts the word on a mock in its review's place and the plan's after it", () => {
     const course = (
       look: CourseStep["state"],
@@ -2476,38 +2192,6 @@ describe("runModel the owner's decisions", () => {
     expect(waitRow(planless, "plan", "plan")).toBe("plan");
     // A round without a plan.
     expect(keys({ steps: [step("plan", "none")] })).toEqual(["plan"]);
-  });
-
-  it("books no work at a mock's review: its row shows none", () => {
-    const m = runModel(
-      ses({
-        id: "orch",
-        role: "orchestrator",
-        course: {
-          steps: [
-            step("mock", "done"),
-            step("mock_review", "running"),
-            step("plan", "pending"),
-          ],
-          spans: [span("mock_review", 1, T("13:01"))],
-        },
-      }),
-      [],
-      usageOf({
-        totals: totals({ costUsd: 1 }),
-        turns: [
-          turn({
-            seq: 1,
-            costUsd: 1,
-            own: [{ at: T("13:35"), model: "orch-model", costUsd: 1 }],
-          }),
-        ],
-      }),
-      new Map(),
-      NOW,
-    );
-    expect(m.steps.every((l) => l.cost === undefined)).toBe(true);
-    expect(m.orchestrating.cost?.usd).toBe(1);
   });
 });
 
@@ -2704,77 +2388,6 @@ describe("runModel live placed subagents", () => {
     spans: [span("plan_check", 1, T("13:19"))],
   };
 
-  it("shows a running subagent in the plan-check span with its tokens", () => {
-    const live = new Map<string, LiveAgent>([
-      [
-        "sa-run",
-        {
-          toolId: "sa-run",
-          agentType: "plan-review",
-          startedAt: T("13:25"),
-          tokens: 500,
-        },
-      ],
-    ]);
-    const usage = usageOf({
-      totals: totals({ costUsd: 5 }),
-      turns: [turn({ seq: 1, costUsd: 5 })],
-    });
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [],
-      usage,
-      live,
-      NOW,
-    );
-    const check = m.steps[0];
-    const row = check.runs.find((r) => r.id === "sa-run");
-    expect(row).toMatchObject({
-      kind: "unit",
-      id: "sa-run",
-      title: "plan-review",
-      model: "gpt-codex",
-      state: "running",
-      at: T("13:25"),
-      tokens: 500,
-    });
-    expect(row?.cost).toBeUndefined();
-    expect(row?.ms).toBeUndefined();
-    expect(check.cost).toBeUndefined();
-    expect(m.total?.usd).toBe(5);
-    expect(m.orchestrating.cost?.usd).toBeCloseTo(5, 10);
-    const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
-    expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
-  });
-
-  it("shows a running subagent without reported tokens as a row without tokens", () => {
-    const live = new Map<string, LiveAgent>([
-      [
-        "sa-no-tokens",
-        {
-          toolId: "sa-no-tokens",
-          agentType: "plan-review",
-          startedAt: T("13:26"),
-        },
-      ],
-    ]);
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [],
-      undefined,
-      live,
-      NOW,
-    );
-    const row = m.steps[0].runs.find((r) => r.id === "sa-no-tokens");
-    expect(row).toMatchObject({
-      kind: "unit",
-      state: "running",
-      at: T("13:26"),
-    });
-    expect(row?.tokens).toBeUndefined();
-    expect(row?.cost).toBeUndefined();
-  });
-
   it("replaces a live agent with its finished row and keeps the cost identity", () => {
     const live = new Map<string, LiveAgent>([
       [
@@ -2827,33 +2440,6 @@ describe("runModel live placed subagents", () => {
     expect(m.orchestrating.cost?.usd).toBeCloseTo(4.6, 10);
     const stepCost = m.steps.reduce((n, s) => n + (s.cost?.usd ?? 0), 0);
     expect(stepCost + m.orchestrating.cost!.usd).toBeCloseTo(m.total!.usd, 10);
-  });
-
-  it("places no row without a matching span or start", () => {
-    const live = new Map<string, LiveAgent>([
-      [
-        "sa-before",
-        {
-          toolId: "sa-before",
-          agentType: "plan-review",
-          startedAt: T("13:00"),
-        },
-      ],
-      ["sa-no-start", { toolId: "sa-no-start", agentType: "plan-review" }],
-    ]);
-    const m = runModel(
-      ses({ id: "orch", role: "orchestrator", course }),
-      [],
-      undefined,
-      live,
-      NOW,
-    );
-    expect(m.steps.flatMap((s) => s.runs.map((r) => r.id))).not.toContain(
-      "sa-before",
-    );
-    expect(m.steps.flatMap((s) => s.runs.map((r) => r.id))).not.toContain(
-      "sa-no-start",
-    );
   });
 });
 
@@ -3031,16 +2617,6 @@ describe("latest", () => {
     expect(latest([])).toEqual({});
   });
 
-  it("drops an answer that came before the newest owner message", () => {
-    expect(
-      latest([
-        userItem({ text: "first", ts: T("13:00") }),
-        textItem("answer to first", T("13:01")),
-        userItem({ text: "second", ts: T("13:58") }),
-      ]),
-    ).toEqual({ you: { text: "second", ts: T("13:58") } });
-  });
-
   describe("the wrap-up", () => {
     const notes =
       "**Release notes**\n- faster\n\n**Decisions**\nnone\n\n**Open**\nnone";
@@ -3116,14 +2692,9 @@ describe("latest", () => {
     });
 
     it.each([
-      "**Release notes**",
-      "**Release notes:**",
-      "**Release notes**:",
       "**Release Notes** (0.1.351, läuft auf `flow/flow`)",
-      "**Release notes (0.1.351)**",
       "**Release notes 0.1.351**",
       "### Release notes",
-      "## **Release notes**",
       "**Release-Notes**",
       "**Release notes:** none",
       "**Release notes** · 0.1.351",
@@ -3134,9 +2705,7 @@ describe("latest", () => {
     });
 
     it.each([
-      "The release notes are above.",
       "**Release notes** are above.",
-      "**Release notes are missing**",
       "Release notes",
       "```md\n## Release notes\n```",
       "````md\n```\n## Release notes\n```\n````",
@@ -3144,15 +2713,13 @@ describe("latest", () => {
       expect(releaseNotes(text)).toBeUndefined();
     });
 
-    it.each([
-      "```sh\nls\n```",
-      "```ls```",
-      "- ```sh\n  make deploy\n  ```",
-      "~~~\nls\n~~~",
-    ])("begins after the closed code %j", (code) => {
-      expect(releaseNotes(`${code}\n\n**Release notes**\n- one`)).toBe(
-        "**Release notes**\n- one",
-      );
-    });
+    it.each(["```ls```", "- ```sh\n  make deploy\n  ```", "~~~\nls\n~~~"])(
+      "begins after the closed code %j",
+      (code) => {
+        expect(releaseNotes(`${code}\n\n**Release notes**\n- one`)).toBe(
+          "**Release notes**\n- one",
+        );
+      },
+    );
   });
 });

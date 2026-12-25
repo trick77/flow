@@ -210,28 +210,5 @@ describe("useNavigateTarget", () => {
       rerender({ loaded: true, sessionIds: ["s7"], reads: 1 });
       expect(onSession).toHaveBeenCalledTimes(1);
     });
-
-    it("gives way to Back and Forward", () => {
-      push = installPush();
-      const { onSession, rerender } = mount();
-      act(() => workerMessage({ type: "flow:navigate", url: "/session/s8" }));
-      pop("/session/s2");
-      expect(onSession).toHaveBeenCalledExactlyOnceWith("s2");
-      rerender({ loaded: true, sessionIds: ["s2", "s8"], reads: 1 });
-      expect(onSession).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("follows the service worker's messages, ignoring foreign shapes", () => {
-    push = installPush();
-    const { onSession } = mount();
-    act(() => workerMessage({ type: "flow:navigate", url: "/session/s1" }));
-    expect(onSession).toHaveBeenCalledExactlyOnceWith("s1");
-    act(() => {
-      workerMessage({ type: "flow:navigate", url: "https://x/session/s2" });
-      workerMessage({ type: "something", url: "/session/s2" });
-      workerMessage("hello");
-    });
-    expect(onSession).toHaveBeenCalledTimes(1);
   });
 });

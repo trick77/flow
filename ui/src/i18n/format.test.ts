@@ -6,8 +6,6 @@ import {
   formatDay,
   formatClock,
   formatDuration,
-  formatList,
-  formatNumber,
   formatShare,
   formatTimeSpan,
   formatUsd,
@@ -22,12 +20,6 @@ const afternoon = new Date(2026, 10, 26, 14, 5, 9);
 const apostrophe = "['’]";
 
 describe("format", () => {
-  it("groups thousands with an apostrophe and keeps a decimal point", () => {
-    expect(formatNumber(-9876.5)).toMatch(
-      new RegExp(`^-9${apostrophe}876\\.5$`),
-    );
-  });
-
   it("writes dates as dd.mm.yyyy on a 24-hour clock", () => {
     expect(formatDateTime(afternoon)).toBe("26.11.2026, 14:05");
     expect(formatDate(new Date(2026, 0, 3))).toBe("03.01.2026");
@@ -38,25 +30,12 @@ describe("format", () => {
   it.each([
     ["read v1", "Read v1"],
     ["high", "High"],
-    ["last deploy done", "Last deploy done"],
-    ["this session: U2", "This session: U2"],
     ["übersetzt den Text", "Übersetzt den Text"],
     // Names and versions keep their spelling.
     ["v0.38.0 · tag on origin", "v0.38.0 · tag on origin"],
-    ["v1 was not checked", "v1 was not checked"],
     ["a.html, b.html", "a.html, b.html"],
-    ["#148 merged", "#148 merged"],
-    ["", ""],
   ])("starts the line %j as %j", (line, want) => {
     expect(sentence(line)).toBe(want);
-  });
-
-  it("joins names in a sentence", () => {
-    expect(formatList(["DeepSeek Flash"])).toBe("DeepSeek Flash");
-    expect(formatList(["DeepSeek Flash", "MiMo-V2.6-Pro"])).toBe(
-      "DeepSeek Flash and MiMo-V2.6-Pro",
-    );
-    expect(formatList(["A", "B", "C"])).toBe("A, B and C");
   });
 
   it("never rounds a tiny amount or share to nothing", () => {

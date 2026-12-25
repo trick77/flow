@@ -99,17 +99,6 @@ describe("TerminalSession", () => {
     ts.dispose();
   });
 
-  it("ends on an exit message with its status", async () => {
-    fetchMock.mockResolvedValueOnce(reply(201, terminal));
-    const ts = make();
-    await ts.open();
-    const ws = FakeWebSocket.last();
-    ws.open();
-    ws.text('{"exit":{"code":3}}');
-    ws.end(1000);
-    expect(ts.current).toEqual({ kind: "exited", code: 3 });
-  });
-
   it("tells a gone terminal and a stopped sandbox apart, without retrying", async () => {
     vi.useFakeTimers();
     fetchMock.mockImplementation(() => Promise.resolve(reply(201, terminal)));

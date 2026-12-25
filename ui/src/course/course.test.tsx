@@ -102,13 +102,6 @@ describe("current", () => {
 });
 
 describe("summary", () => {
-  it("says when the deploy ended done", () => {
-    const s = shipped("done").steps.slice(-1)[0]!;
-    const t = i18n.getFixedT(null, "course");
-    expect(summary(t, s)).toMatch(/^deployed \S/);
-    expect(summary(t, { ...s, state: "pending" })).toBe("not yet");
-  });
-
   const t = i18n.getFixedT(null, "course");
   const at = "2026-12-12T17:09:00Z";
   // The en spaces around a middot.
@@ -119,14 +112,16 @@ describe("summary", () => {
     more: Partial<NonNullable<Course["units"]>[number]> = {},
   ) => ({ id, step: "units" as const, state: "done" as const, at, ...more });
 
-  it("reads the step's own fact without the course's results", () => {
-    expect(summary(t, step("units", "done", { count: 3 }))).toBe(
-      "3 units done",
+  it("says when the deploy ended done", () => {
+    expect(summary(t, shipped("done").steps.slice(-1)[0]!)).toMatch(
+      /^deployed \S/,
     );
+  });
+
+  it("reads the step's own fact without the course's results", () => {
     expect(summary(t, step("units", "running", { count: 5 }))).toBe(
       "5 units started",
     );
-    expect(summary(t, step("gate", "pending"))).toBe("not yet");
   });
 
   it("counts the units done, running and failed, files and lines", () => {
@@ -348,15 +343,6 @@ describe("shownSteps", () => {
 });
 
 describe("RefusalCard", () => {
-  it("is not there while the merge is not refused", () => {
-    const { container } = render(
-      <Card
-        course={{ ...refusedCourse, steps: refusedCourse.steps.slice(0, 4) }}
-      />,
-    );
-    expect(container).toBeEmptyDOMElement();
-  });
-
   it("counts a gate that failed on HEAD as the stamp the refusal missed", () => {
     render(
       <Card

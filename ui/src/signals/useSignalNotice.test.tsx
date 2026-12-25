@@ -115,25 +115,6 @@ describe("useSignalNotice", () => {
     expect(slot()).not.toBeNull();
   });
 
-  it("announces at once what arrived while the owner was away", () => {
-    window.localStorage.setItem(SEEN, MARK);
-    mount([signal({ id: "sig1", createdAt: T0 })]);
-    expect(slot()).toHaveTextContent(en.noticeOne);
-  });
-
-  it("keeps the stored mark on the module's very first mount", () => {
-    window.localStorage.setItem(SEEN, MARK);
-    mount([
-      signal({ id: "sig1", createdAt: T0 }),
-      signal({ id: "sig2", repo: "dev/scener", createdAt: T1 }),
-    ]);
-    expect(slot()).toHaveTextContent(
-      en.noticeMany_other.replace("{{n}}", formatNumber(2)),
-    );
-    // The first mount overwrites nothing: what arrived while away stands.
-    expect(window.localStorage.getItem(SEEN)).toBe(MARK);
-  });
-
   it("counts several new signals, names their repos and opens the list", () => {
     window.localStorage.setItem(SEEN, MARK);
     const { open } = mount([
@@ -145,6 +126,7 @@ describe("useSignalNotice", () => {
     );
     expect(slot()).toHaveTextContent("trick77/trakk");
     expect(slot()).toHaveTextContent("dev/scener");
+    expect(window.localStorage.getItem(SEEN)).toBe(MARK);
     fireEvent.click(
       within(slot()!).getByRole("button", { name: en.noticeOpen }),
     );

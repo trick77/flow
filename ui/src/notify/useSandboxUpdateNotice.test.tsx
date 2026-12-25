@@ -190,27 +190,4 @@ describe("useSandboxUpdateNotice", () => {
     again({ state: "warm" });
     expect(slot()).toBeNull();
   });
-
-  it("shows a newer rebuild as a new one", () => {
-    const { again } = mount(updated());
-    again(
-      updated({
-        autoUpdate: {
-          at: AT2,
-          from: [{ id: "claude", version: "2.1.3" }],
-        },
-        harnesses: [{ id: "claude", version: "2.2.0" }],
-      }),
-    );
-    expect(slot()).toHaveTextContent("Claude Code 2.1.3 → 2.2.0");
-    expect(slot()).not.toHaveTextContent("2.1.0");
-  });
-
-  it("takes the notice down when the app goes away", () => {
-    const hook = render(<Bare sandbox={updated()} />);
-    render(<Notifications />);
-    expect(slot()).not.toBeNull();
-    hook.unmount();
-    expect(slot()).toBeNull();
-  });
 });

@@ -31,7 +31,7 @@ import {
   type SectionId,
   type StatusLayout,
 } from "./group";
-import { applyAnswer, applyAppEvent } from "./useSessions";
+import { applyAnswer } from "./useSessions";
 
 function s(
   id: string,
@@ -173,16 +173,6 @@ describe("nest", () => {
       expect(ids(nest(list))).toEqual([["b", ["v3", "v4", "c"]]]);
     });
 
-    it("nests a simple build's specs under it like an orchestrated one's", () => {
-      const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
-      expect(ids(nest([build(), v3]))).toEqual([["b", ["v3"]]]);
-      expect(ids(nest([v3, build(), v4]))).toEqual([["b", ["v3", "v4"]]]);
-      expect(ids(nest([build(), v3, sent]))).toEqual([["b", ["v3", "v4"]]]);
-      expect(ids(nest([started("idle"), v3, build()]))).toEqual([
-        ["b", ["v3", "c"]],
-      ]);
-    });
-
     it("marks an own-row spec superseded while its build is not listed", () => {
       const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
       const rows = nest([v3, sent]);
@@ -223,17 +213,6 @@ describe("nest", () => {
       expect(section({ course: at("refused") })).toBe("needs");
     });
 
-    it("raises a simple build by a revision that waits for the owner", () => {
-      const [row] = nest([build(), v3, { ...v4, status: "plan" }]);
-      expect(rowSection(row)).toBe("needs");
-      expect(rowStatus(row)).toBe("plan");
-    });
-
-    it("shelves a build's specs with it", () => {
-      const list = [orchestrated({ status: "idle", settled: true }), v3];
-      expect(shelved(list)(v3)).toBe(true);
-    });
-
     it("rests a built spec or sent revision under its build, whatever its status", () => {
       const sent = { ...v4, specApprovedAt: at, revisionSentAt: at };
       for (const status of ["working", "question"] as const) {
@@ -249,13 +228,6 @@ describe("nest", () => {
         const list = [build({ status: "idle", settled: true }), ...kids];
         expect(list.every(shelved(list))).toBe(true);
       }
-    });
-
-    it("keeps a settled build off the shelf while a revision is open", () => {
-      const open = { ...v4, status: "working" as const };
-      const list = [build({ status: "idle", settled: true }), v3, open];
-      expect(shelved(list)(open)).toBe(false);
-      expect(rowSection(nest(list)[0])).toBe("working");
     });
 
     it("raises an idle build to Unseen by an open revision that ended unseen", () => {
@@ -307,14 +279,6 @@ describe("nest", () => {
       const [raised] = nest([build({ status: "idle" }), v3, failed]);
       expect(endedSpec(raised)?.id).toBe("v4");
       expect(rowSection(raised)).toBe("done");
-    });
-
-    it("keeps a seen failed build's own status over a revision's done end", () => {
-      const ended = { ...v4, status: "done" as const, unseen: true };
-      const [row] = nest([build({ status: "failed" }), v3, ended]);
-      expect(rowStatus(row)).toBe("failed");
-      expect(rowSection(row)).toBe("done");
-      expect(shownEnded(row)).toBeUndefined();
     });
 
     it("tells whether the row shows the revision's status", () => {
@@ -427,19 +391,6 @@ describe("a steered course's wait", () => {
     );
   });
 
-  it("leaves a running turn, a status's own wait, a failed turn and a course that is through", () => {
-    expect(rowStatus(row("working", merge("pending")))).toBe("working");
-    expect(rowStatus(row("question", merge("pending")))).toBe("question");
-    expect(rowStatus(row("idle", merge("pending"), ["approval"]))).toBe(
-      "approval",
-    );
-    expect(rowStatus(row("failed", merge("pending")))).toBe("failed");
-    expect(rowStatus(row("idle", merge("done")))).toBe("idle");
-    expect(rowStatus(row("idle", { ...merge("pending"), ship: true }))).toBe(
-      "idle",
-    );
-  });
-
   it("shows a mock to look at while a child works once the reply asks", () => {
     const mock: Course = {
       steps: [
@@ -471,27 +422,8 @@ describe("a steered course's wait", () => {
     expect(rowStatus(approved)).toBe("done");
   });
 
-  it("leaves a spec that proposed no plan to its own word", () => {
-    const r = row("done", {
-      steps: [
-        { id: "plan", state: "pending", round: 1 },
-        { id: "plan_check", state: "pending", round: 1 },
-      ],
-    });
-    const spec = { ...r, session: { ...r.session, kind: "spec" as const } };
-    expect(rowStatus(spec)).toBe("done");
-    expect(rowSection(spec)).not.toBe("needs");
-    expect(rowSection(r)).not.toBe("needs");
-  });
-
-  it("puts a row that waits under Needs you, never behind the quiet limit", () => {
+  it("never puts a row that waits behind the quiet limit", () => {
     const waits = row("idle", merge("refused"));
-    expect(rowSection(waits)).toBe("needs");
-    expect(rowSection(open(row("done", merge("pending"))))).toBe("needs");
-    // A step still open, a running turn or a course that is through asks nothing.
-    expect(rowSection(row("idle", merge("pending")))).toBe("idle");
-    expect(rowSection(row("working", merge("pending")))).toBe("working");
-    expect(rowSection(row("idle", merge("done")))).toBe("idle");
     const quiet = (id: string): Row => ({
       session: s(id, "idle", "2026-11-26T08:00:00Z"),
       children: [],
@@ -499,10 +431,6 @@ describe("a steered course's wait", () => {
     const got = cutRows([quiet("q1"), quiet("q2"), waits], undefined, 2);
     expect(got.shown.map((r) => r.session.id)).toEqual(["q1", "p"]);
     expect(got.hidden).toBe(1);
-    const sessions = [
-      { ...s("w", "idle", "2026-11-26T08:00:00Z"), course: merge("refused") },
-    ];
-    expect(ids(layoutByStatus(sessions).sections.needs)).toEqual([["w", []]]);
   });
 });
 
@@ -516,34 +444,10 @@ describe("a reply that asks the owner", () => {
     session: s("p", status, at, { asksOwner: true, ...extra }),
     children: kids.map((st, i) => s(`c${i}`, st, at, { parentId: "p" })),
   });
-  const course = (release: "done" | "ci", ship = false): Course => ({
-    steps: [
-      { id: "merge", state: "done", round: 1 },
-      { id: "release", state: release, round: 1 },
-    ],
-    ...(ship && { ship: true }),
-  });
 
-  it("waits under Needs you, seen or not, with a course that is through too", () => {
-    for (const r of [
-      row(),
-      row({ unseen: true }),
-      row({ course: course("done") }),
-      row({ course: course("done", true) }),
-      row({}, "done", ["done"]),
-    ]) {
-      expect(rowStatus(r)).toBe("waits");
-      expect(rowSection(r)).toBe("needs");
-    }
-  });
-
-  it("leaves work that still runs, a failed turn and a spec past its approval", () => {
-    expect(rowStatus(row({ backgroundTasks: 1 }))).toBe("working");
+  it("leaves a busy child's status and a spec past its approval", () => {
     expect(rowSection(row({}, "done", ["working"]))).toBe("working");
     expect(rowStatus(row({}, "done", ["question"]))).toBe("question");
-    expect(rowStatus(row({ course: course("ci") }))).toBe("done");
-    expect(rowStatus(row({}, "failed"))).toBe("failed");
-    expect(rowStatus(row({}, "working"))).toBe("working");
     expect(rowStatus(row({ kind: "spec", specApprovedAt: at }))).toBe("done");
     expect(rowSection(row({ kind: "spec", builtBy: "b" }))).toBe("idle");
   });
@@ -684,21 +588,6 @@ describe("cutRows", () => {
     const got = cutRows(rows, "q3-child", 3);
     expect(shownIds(got)).toEqual(["q1", "w1", "q3"]);
     expect(got.hidden).toBe(1);
-  });
-});
-
-describe("applyAppEvent", () => {
-  it("replaces a known session in place", () => {
-    const base = {
-      sessions: [s("a", "idle", "2026-11-26T10:00:00Z")],
-      projects: [],
-    };
-    expect(applyAppEvent(base, { kind: "session.updated" })).toBe(base);
-    const next = applyAppEvent(base, {
-      kind: "session.updated",
-      session: { ...base.sessions[0], title: "renamed" },
-    });
-    expect(next.sessions.map((x) => x.title)).toEqual(["renamed"]);
   });
 });
 

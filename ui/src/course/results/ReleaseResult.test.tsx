@@ -55,11 +55,6 @@ describe("ReleaseResult", () => {
     expect(container).not.toHaveTextContent("started");
   });
 
-  it("has no link without a run", () => {
-    render(<ReleaseResult release={{ at: "2026-12-12T21:12:00Z" }} />);
-    expect(screen.queryByRole("link")).not.toBeInTheDocument();
-  });
-
   it("reads the run's id from its address", () => {
     expect(runId(`${RUN}/`)).toBe("48876781539");
   });

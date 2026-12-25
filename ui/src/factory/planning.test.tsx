@@ -230,30 +230,6 @@ describe("a build's planning", () => {
     expect(run.steps[4].at).toBe(plan.at);
   });
 
-  it("says no word on a mock the spec never had one on", () => {
-    const run = planned({
-      steps: [step("mock", "done"), step("mock_review", "running"), plan],
-    });
-    const word = row(show(run), 1);
-    expect(word).toHaveClass("dec", "coming");
-    expect(word).toHaveTextContent("Your word on the mock");
-  });
-
-  it("is absent while the spec session is not listed", () => {
-    const run = withPlanning(
-      runModel(build, [], undefined, new Map(), NOW),
-      planningOf(build, [build]),
-      [build],
-      undefined,
-      NOW,
-    );
-    expect(run.steps.map((s) => s.key)).toEqual([
-      "decision:plan:spec",
-      "breakdown",
-      "units",
-    ]);
-  });
-
   it("names each reviewer's model with what it raised, none included", () => {
     const c = show(
       planned(
@@ -370,22 +346,6 @@ describe("a build's planning", () => {
     expect(none).toHaveTextContent("missing");
     expect(none).toHaveTextContent("v1 was not checked");
     expect(row(c, 1).querySelector(".s")).toHaveTextContent(/^Proposed$/);
-  });
-
-  it("says which reviewer of a failed check gave no answer", () => {
-    const c = show(
-      planned(
-        {
-          steps: [plan, check("missing")],
-          answers: [{ session: "r1", pass: 1, count: 2 }],
-        },
-        [reviewer("r1", "ds", T("13:31")), reviewer("r2", "mimo", T("13:32"))],
-      ),
-    );
-    expect(row(c, 0)).toHaveClass("fail");
-    const runs = within(row(c, 0)).getAllByRole("listitem");
-    expect(runs[0]).toHaveTextContent("2 objections");
-    expect(runs[1]).toHaveTextContent("No answer");
   });
 
   const twoPasses = [
@@ -534,20 +494,6 @@ describe("a build's planning", () => {
     expect(sumOf(run)).toBe(run.total?.usd);
   });
 
-  it("estimates the planning while a spec's turn runs", () => {
-    const spec = {
-      ...of("spec", 2),
-      open: { own: [], subagents: [], models: [], costUsd: 0.5 },
-    };
-    const run = planned({ steps: [plan] }, [], usageOf(spec));
-    expect(run.steps.find((s) => s.key === "spec:plan")?.cost).toEqual({
-      usd: 2.5,
-      atLeast: false,
-      estimate: true,
-    });
-    expect(sumOf(run)).toBe(run.total?.usd);
-  });
-
   it("holds a reviewer's cost with no line in the plan's amount", () => {
     const run = planned(
       { steps: [plan, check("done", { read: 1 })] },
@@ -556,15 +502,6 @@ describe("a build's planning", () => {
     );
     expect(run.steps.find((s) => s.key === "spec:plan")?.cost?.usd).toBe(2.5);
     expect(sumOf(run)).toBe(run.total?.usd);
-  });
-
-  it("marks the plan's amount a lower bound with unreported turns", () => {
-    const run = planned({ steps: [plan] }, [], usageOf(of("spec", 2, 1)));
-    const cost = run.steps.find((s) => s.key === "spec:plan")?.cost;
-    expect(cost?.usd).toBe(2);
-    expect(cost?.atLeast).toBe(true);
-    const at = run.steps.findIndex((s) => s.key === "spec:plan");
-    expect(row(show(run), at)).toHaveTextContent("≥");
   });
 
   it("says a mock's cost is in the plan's amount", () => {

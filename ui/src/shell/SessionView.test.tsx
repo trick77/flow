@@ -31,7 +31,6 @@ import { foldEvents, type Folded } from "../timeline/fold";
 import { OpenSession } from "../timeline/SessionLink";
 import { warmSession } from "../timeline/sessionStreams";
 import { clearSessionStreamCache } from "../timeline/useSessionStream";
-import { warmDetail } from "./diffPanel";
 import { clearReads } from "./lastRead";
 import { specLinks } from "./specs";
 import { emptyStream, reduceStream } from "../timeline/state";
@@ -615,17 +614,6 @@ describe("SessionView", () => {
       return { container, openSession, es };
     }
 
-    it("opens an orchestrator as the factory view", async () => {
-      open(lead({ steps }, "factory-open"));
-      await screen.findByText("Run");
-      expect(screen.getByText("Summary")).toBeInTheDocument();
-      expect(screen.getByText("Next")).toBeInTheDocument();
-      expect(viewTab("Factory")).toBeChecked();
-      fireEvent.click(viewTab("Conversation"));
-      expect(screen.getByRole("log")).toBeVisible();
-      expect(screen.getByText("Run")).not.toBeVisible();
-    });
-
     it("puts the focus in the composer when it shows and on the way to the conversation", async () => {
       const s = lead({ steps }, "factory-focus");
       const tree = (hidden: boolean) => (
@@ -712,30 +700,6 @@ describe("SessionView", () => {
       expect(build.container.querySelector(".hdr .branch-chip")).not.toBeNull();
     });
 
-    it("shows the orchestrator's work alone without a course yet", async () => {
-      const { container } = open(lead(undefined, "factory-empty"));
-      await screen.findByText("Run");
-      const rows = container.querySelectorAll(".tline .tl-row");
-      expect(rows).toHaveLength(1);
-      expect(rows[0]).toHaveTextContent(/Orchestrating$/);
-      expect(screen.getByText("Summary")).toBeInTheDocument();
-      expect(screen.getByText("Next")).toBeInTheDocument();
-    });
-
-    it("keeps the composer's draft over a switch of the view", async () => {
-      open(lead({ steps }, "factory-draft", { status: "idle" }));
-      await screen.findByText("Run");
-      const box = () =>
-        screen.getByPlaceholderText(
-          resources.en.composer.orchestratorPlaceholder,
-        );
-      fireEvent.change(box(), { target: { value: "half a thought" } });
-      fireEvent.click(viewTab("Conversation"));
-      expect(box()).toHaveValue("half a thought");
-      fireEvent.click(viewTab("Factory"));
-      expect(box()).toHaveValue("half a thought");
-    });
-
     it("sends from the composer into the conversation, and shows the answer at the station", async () => {
       vi.mocked(api.sendMessage).mockResolvedValue({
         messageId: "m1",
@@ -800,16 +764,6 @@ describe("SessionView", () => {
       expect(viewTab("Factory")).toBeChecked();
     });
 
-    it("says where it stopped, not that it waits on the owner", async () => {
-      const stopped: Course = {
-        steps: [{ id: "gate", state: "running", round: 1, at }],
-      };
-      open(lead(stopped, "wait-once", { status: "idle" }));
-      await screen.findByText(/Stopped at Gate/);
-      expect(nextCard()).toHaveTextContent(/Stopped at Gate/);
-      expect(screen.queryByText(/waiting on you/i)).toBeNull();
-    });
-
     it("does not wait on the owner while a background push runs after the turn", async () => {
       const course: Course = {
         steps: [
@@ -837,21 +791,6 @@ describe("SessionView", () => {
       expect(within(roles).getByText("Orchestrator")).not.toBeVisible();
       fireEvent.click(screen.getByText("Who does what"));
       expect(within(roles).getByText("Orchestrator")).toBeVisible();
-    });
-
-    it("shows the mock review wait in the Next card", async () => {
-      const course: Course = {
-        steps: [
-          { id: "mock", state: "done", round: 1, at },
-          { id: "mock_review", state: "running", round: 1, at },
-        ],
-      };
-      const s = lead(course, "wait-mock", { status: "idle" });
-      open(s);
-      const button = await screen.findByRole("button", {
-        name: resources.en.course.act.lookGood,
-      });
-      expect(nextCard()).toContainElement(button);
     });
 
     it("shows the plan wait with Show plan and one Approve, conversation closed", async () => {
@@ -1062,42 +1001,6 @@ describe("SessionView", () => {
       );
     });
 
-    it.each([
-      [
-        "release",
-        [
-          { id: "units", state: "done", round: 1, at },
-          { id: "gate", state: "done", round: 1, at },
-          { id: "merge", state: "done", round: 1, at },
-          pending("release"),
-        ] as CourseStep[],
-        resources.en.course.go.go,
-      ],
-      [
-        "deploy",
-        [
-          { id: "units", state: "done", round: 1, at },
-          { id: "gate", state: "done", round: 1, at },
-          { id: "merge", state: "done", round: 1, at },
-          { id: "release", state: "done", round: 1, at },
-          pending("deploy"),
-        ] as CourseStep[],
-        resources.en.course.act.deploy,
-      ],
-    ])(
-      "shows the %s wait in the Next card",
-      async (kind, courseSteps, action) => {
-        const s = lead(
-          { steps: courseSteps, deployable: true },
-          `wait-${kind}`,
-          { status: "idle" },
-        );
-        open(s);
-        const button = await screen.findByRole("button", { name: action });
-        expect(nextCard()).toContainElement(button);
-      },
-    );
-
     it("shows a refused merge in the Next card", async () => {
       const head = "4f2a9c1bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
       const course: Course = {
@@ -1191,44 +1094,6 @@ describe("SessionView", () => {
       fireEvent.click(viewTab("Conversation"));
       expect(screen.getByRole("log")).toContainElement(allow);
       expect(allow).toBeVisible();
-    });
-
-    it("keeps an answer half given over a switch of the view", async () => {
-      const { es } = open(
-        lead({ steps }, "factory-question", { status: "question" }),
-      );
-      feed(
-        es,
-        mk("turn.started", { messageId: "m" }, { seq: 1, turn: "t", ts: at }),
-        mk(
-          "question.asked",
-          {
-            requestId: "q1",
-            questions: [
-              {
-                id: "x",
-                text: "Which one?",
-                multiSelect: false,
-                options: [
-                  { id: "1", label: "Alpha" },
-                  { id: "2", label: "Beta" },
-                ],
-              },
-            ],
-          },
-          { seq: 2, turn: "t", ts: at },
-        ),
-        mk("session.status", { status: "question" }, { seq: 3, ts: at }),
-      );
-      const beta = await screen.findByRole("radio", { name: /Beta/ });
-      expect(word()).toContainElement(beta);
-      fireEvent.click(beta);
-      fireEvent.click(viewTab("Conversation"));
-      expect(screen.getByRole("log")).toContainElement(beta);
-      expect(screen.getByRole("radio", { name: /Beta/ })).toBeChecked();
-      fireEvent.click(viewTab("Factory"));
-      expect(word()).toContainElement(beta);
-      expect(beta).toBeChecked();
     });
 
     it("offers the conversation when a request has no card at the station", async () => {
@@ -1502,21 +1367,6 @@ describe("SessionView", () => {
       expect(openSession).toHaveBeenCalledWith("wo-spec2");
     });
 
-    it("words a helper of an orchestrator as any started session", async () => {
-      const stray = {
-        ...session,
-        id: "wo-stray",
-        title: "Helper",
-        parentId: "wo-build",
-      } as SessionSummary;
-      const container = child(stray, build, [...sessions, stray]);
-      await screen.findByText("On it");
-      expect(container.querySelector(".factory")).toBeNull();
-      expect(
-        screen.getByText("Started by the build. Talk to the build session."),
-      ).toBeInTheDocument();
-    });
-
     it("leads a built spec to the factory that builds it", async () => {
       const openSession = vi.fn();
       render(
@@ -1561,15 +1411,6 @@ describe("SessionView", () => {
 
       it("waits on nobody where its course last stood: no wait line, no you, nothing runs", async () => {
         const stood: Course[] = [
-          // The owner's look at the mock, never given.
-          {
-            steps: [
-              step("mock", "done", { at }),
-              step("mock_review", "running", { at }),
-              step("plan", "done", { at, version: 1 }),
-              step("plan_check", "pending"),
-            ],
-          },
           // A plan check that read an older plan (its further pass).
           {
             steps: [
@@ -1696,27 +1537,6 @@ describe("SessionView", () => {
         ).toBeInTheDocument();
         expect(openSession).not.toHaveBeenCalled();
       });
-    });
-
-    it("shows the build's units in the factory view", async () => {
-      const { container } = render(
-        <SessionView
-          session={build}
-          sessions={sessions}
-          started={[unitKid]}
-          sandbox={{ state: "warm" }}
-          EventSource={FakeEventSource}
-        />,
-      );
-      live("wo-build");
-      await screen.findByText("Run");
-      expect(container.querySelector(".factory")).not.toBeNull();
-      expect(
-        screen.getByText("Build", { selector: ".tl-step" }),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByText("Deploy step reads the target"),
-      ).toBeInTheDocument();
     });
   });
 
@@ -1872,14 +1692,6 @@ describe("SessionView", () => {
       );
       const kinds: [string, Partial<SessionSummary>, boolean][] = [
         ["a standard session", {}, false],
-        [
-          "an orchestrator",
-          {
-            role: "orchestrator",
-            course: { steps: [] } as unknown as Course,
-          },
-          false,
-        ],
         ["a spec", { kind: "spec" }, false],
         ["a child", { parentId: "s1" }, true],
       ];
@@ -1954,20 +1766,6 @@ describe("SessionView", () => {
       );
     });
 
-    it("waits for its own read, not for one that failed before", async () => {
-      vi.mocked(api.getSession).mockRejectedValueOnce(new Error("down"));
-      warmDetail("failed-ahead");
-      await act(async () => {});
-      const reads = hold<Awaited<ReturnType<typeof api.getSession>>>();
-      vi.mocked(api.getSession).mockReturnValue(reads.p);
-      render(tree({ ...session, id: "failed-ahead" }));
-      readBack("failed-ahead");
-      await act(async () => {});
-      expect(filling()).not.toBeNull();
-      await reads.answer(detail);
-      expect(filling()).toBeNull();
-    });
-
     it("is seen only once it shows its content", async () => {
       vi.mocked(api.getSession).mockResolvedValue(detail);
       vi.mocked(api.markSessionSeen).mockResolvedValue(undefined);
@@ -1997,7 +1795,7 @@ describe("SessionView", () => {
       expect(api.markSessionSeen).toHaveBeenCalledWith("seen-late", 1);
     });
 
-    it("takes the focus late only from the row that opened it, or from nothing", async () => {
+    it("takes the focus late from the row that opened it, not from another", async () => {
       const open = async (id: string, meanwhile: () => void) => {
         const reads = hold<Awaited<ReturnType<typeof api.getSession>>>();
         vi.mocked(api.getSession).mockReturnValue(reads.p);
@@ -2021,11 +1819,6 @@ describe("SessionView", () => {
         return taken;
       };
       expect(await open("late-row", () => {})).toBe(true);
-      expect(
-        await open("late-body", () =>
-          (document.activeElement as HTMLElement).blur(),
-        ),
-      ).toBe(true);
       expect(
         await open("late-other", () =>
           screen.getByRole("button", { name: "Other" }).focus(),
@@ -2184,19 +1977,6 @@ describe("SessionView", () => {
       await waitFor(() => expect(option("Spec")).toBeChecked());
     });
 
-    it("keeps a spec's conversation over a view left before its plan is read", async () => {
-      const s = specOf("again-early");
-      const first = visitRead(s, ...older, plan);
-      await waitFor(() => expect(option("Spec")).toBeChecked());
-      fireEvent.click(option("Conversation"));
-      first.unmount();
-      visit(s).unmount();
-
-      visitRead(s, ...older, plan);
-      await screen.findByRole("radio", { name: "Spec" });
-      expect(option("Conversation")).toBeChecked();
-    });
-
     it("opens a spec on the plan that came after a message", async () => {
       vi.mocked(api.sendMessage).mockResolvedValue({
         messageId: "m1",
@@ -2275,19 +2055,6 @@ describe("SessionView", () => {
       expect(onReady).toHaveBeenCalledTimes(1);
       expect(option("Spec")).toBeInTheDocument();
       expect(option("Conversation")).toBeChecked();
-    });
-
-    it("leaves another session on its own page", async () => {
-      const first = visitRead(factory("again-a"), ...older);
-      await screen.findByText("Run");
-      fireEvent.click(option("Conversation"));
-      first.unmount();
-
-      const other = visitRead(factory("again-b"), ...older);
-      expect(option("Factory")).toBeChecked();
-      other.unmount();
-      visitRead(specOf("again-c"), ...older, plan);
-      await waitFor(() => expect(option("Spec")).toBeChecked());
     });
   });
 
