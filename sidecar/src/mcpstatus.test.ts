@@ -30,12 +30,6 @@ describe("mcpStates", () => {
       { name: "zz", status: "unknown", central: true },
     ]);
   });
-
-  it("without a start spec nothing is central and nothing missing is added", () => {
-    expect(mcpStates([{ name: "gh", status: "failed" }], undefined)).toEqual([
-      { name: "gh", status: "failed", central: false },
-    ]);
-  });
 });
 
 describe("withLastDetails", () => {

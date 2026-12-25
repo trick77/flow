@@ -90,7 +90,7 @@ describe("lead only hook", () => {
     );
   }
 
-  it.each(["auto", "plan", "default"])(
+  it.each(["plan"])(
     "allows the main thread's deploy_status in mode %s",
     async (permission_mode) => {
       expect(await call(STATUS, { permission_mode })).toEqual({

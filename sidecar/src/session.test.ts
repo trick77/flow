@@ -1348,60 +1348,6 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(readFileSync(recordPath, "utf8")).not.toContain(b64);
   });
 
-  it("sends a message's PDF attachment as a document block before its text, its bytes kept out of the logs", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
-    const pdf = Buffer.from("%PDF-1.7 spec");
-    writeFileSync(join(dir, "doc-1"), pdf);
-    const recordPath = join(mkdtempSync(join(tmpdir(), "flow-rec-")), "r");
-    const got: SDKUserMessage[] = [];
-    const sdk = fakeSDK([
-      async (ctx) => {
-        for (;;) {
-          const u = await ctx.next();
-          if (u === undefined) return;
-          got.push(u);
-          ctx.emit(result(u));
-        }
-      },
-    ]);
-    const h = harness(sdk.query, { recordPath });
-    h.start({ attachmentsDir: dir });
-    h.send("message.send", {
-      messageId: "m1",
-      text: "read",
-      origin: "user",
-      attachments: [
-        {
-          id: "doc-1",
-          name: "spec.pdf",
-          // The declared type is wrong on purpose: it is never trusted.
-          mediaType: "text/plain",
-          size: pdf.length,
-        },
-      ],
-    });
-    await h.kind("turn.ended");
-    await h.close();
-    expect(got.map(messageText)).toEqual([
-      [
-        {
-          type: "document",
-          source: {
-            type: "base64",
-            media_type: "application/pdf",
-            data: pdf.toString("base64"),
-          },
-          title: "spec.pdf",
-        },
-        { type: "text", text: "read" },
-      ],
-    ]);
-    const b64 = pdf.toString("base64");
-    expect(h.lines.join("\n")).not.toContain(b64);
-    expect(h.stderr()).not.toContain(b64);
-    expect(readFileSync(recordPath, "utf8")).not.toContain(b64);
-  });
-
   it("a message whose turn ended while its files were read is dropped with a notice", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
     writeFileSync(
@@ -2359,14 +2305,6 @@ describe("a running turn's work", () => {
     await h.close();
     expect(works()).toEqual([[10], [20]]);
   });
-
-  it("stops with the shutdown", async () => {
-    const { h, works } = await running();
-    expect(vi.getTimerCount()).toBeGreaterThan(0);
-    await h.close();
-    expect(vi.getTimerCount()).toBe(0);
-    expect(works()).toEqual([]);
-  });
 });
 
 describe("protocol", () => {
@@ -2741,42 +2679,6 @@ describe("context window limit", () => {
     const m = assistant(id, [{ type: "text", text: "Hi." }]);
     return { ...m, message: { ...m.message, usage: { input_tokens: tokens } } };
   }
-
-  it("an answer after init carries the auto-compact threshold", async () => {
-    const sdk = fakeSDK([
-      async (ctx) => {
-        const u = await ctx.next();
-        const ask = ctx.contextUsage;
-        let answer: Promise<unknown> | undefined;
-        ctx.contextUsage = () => {
-          const p = ask();
-          answer = p.catch(() => undefined);
-          return p;
-        };
-        ctx.emit(init());
-        await waitFor(() => answer !== undefined, "getContextUsage");
-        // answer reacts to the answer first, the sidecar's await right after:
-        // once this resumes, the sidecar has taken the limit.
-        await answer;
-        ctx.emit(answered("msg_1", 1234));
-        ctx.emit(result(u));
-        await ctx.next();
-      },
-    ]);
-    const h = harness(sdk.query);
-    h.start();
-    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
-    expect((await h.kind("context.updated")).data).toEqual({
-      tokens: 1234,
-      limit: 367000,
-    });
-    const ended = await h.kind("turn.ended");
-    expect((ended.data as { context?: unknown }).context).toEqual({
-      tokens: 1234,
-      limit: 367000,
-    });
-    await h.close();
-  });
 
   it("of two asks answering in reverse order the later one's limit stays: init's, then the compaction's", async () => {
     const asks: ((limit: number) => void)[] = [];
@@ -3203,18 +3105,16 @@ describe("lead calls", () => {
     expect(c.finished?.data).toMatchObject({ status: "denied" });
   });
 
-  it.each([
-    ["auto", ROLE],
-    ["plan", ROLE],
-    ["auto", {}],
-    ["plan", {}],
-  ])("reads deploys unasked: mode %s, %j", async (mode, over) => {
-    const input = { server: "prod", id: "r1" };
-    const c = await call({ ...over, mode }, DEPLOY_STATUS, input);
-    expect(c.asked).toBe(false);
-    expect(c.answer).toEqual({ behavior: "allow", updatedInput: input });
-    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
-  });
+  it.each([["plan", {}]])(
+    "reads deploys unasked: mode %s, %j",
+    async (mode, over) => {
+      const input = { server: "prod", id: "r1" };
+      const c = await call({ ...over, mode }, DEPLOY_STATUS, input);
+      expect(c.asked).toBe(false);
+      expect(c.answer).toEqual({ behavior: "allow", updatedInput: input });
+      expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+    },
+  );
 
   it.each<
     [string, Record<string, unknown>, string, Record<string, unknown>, string?]

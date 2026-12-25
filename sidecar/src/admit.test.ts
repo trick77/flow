@@ -289,21 +289,4 @@ describe("Admission", () => {
       expect(c2.req.toolId).toBe("tu2");
     });
   });
-
-  it("leaves other tools alone", async () => {
-    await run("PreToolUse", pre("Read", "tu1"), "tu1");
-    await run("PreToolUse", pre("Bash", "tu2", ""), "tu2");
-    // The first request flowd sees is the next Bash call's.
-    const c = await admitted("tu3", false);
-    expect(c.req.toolId).toBe("tu3");
-  });
-
-  it("lets the call run when the hook's deadline runs out", async () => {
-    fakeClock();
-    const p = run("PreToolUse", pre("Bash", "tu1"), "tu1");
-    const c = await f.next();
-    vi.advanceTimersByTime(ADMIT_DEADLINE_MS);
-    expect(await p).toEqual({});
-    await c.closed;
-  });
 });

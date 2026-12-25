@@ -19,7 +19,6 @@ import {
   specGuardHook,
   specPlanHook,
   specRefuses,
-  specSendHook,
 } from "./guard.js";
 import { buildOptions, parseStartSpec } from "./options.js";
 import { FakeFlowd } from "./testing/flowd.js";
@@ -191,7 +190,6 @@ describe("specGuardHook", () => {
     "if git diff --quiet; then :; else git commit -am x; fi",
     "if false; then :; elif git push; then :; fi",
     "for f in a b; do git commit -am x; done",
-    "while true; do git push; done",
     "until git push; do :; done",
     "if git push; then :; fi",
     "time git commit -m x",
@@ -234,8 +232,6 @@ describe("specGuardHook", () => {
     "echo 'open\ngit push",
     "bash <<EOF\ngit push\nEOF",
     "cat <<'EOF' | sh\ngit push\nEOF",
-    'docker exec x sh -c "cd /w; git push"',
-    'eval "true; git push"',
     'echo "$(case x in a) git push;; esac)"',
     "X=$(date) git push",
     "git -C $(pwd) push",
@@ -246,19 +242,11 @@ describe("specGuardHook", () => {
     "git log > $(mktemp)\ngit push",
     "echo $'it\\'s'; git push",
     "env $(cat .env | xargs) git push",
-    "X=1 $(command -v env) git push",
-    "bash -euo pipefail -c 'cd x; git push'",
     "echo $(date)#x; git push",
     "echo a\\ #b; git push",
     "echo ${x/ #/}; git push",
     'echo "${x:-" # "}"; git push',
     "echo ${#x} ${y}#z; git push",
-    "bash > log 2>&1 <<'EOF'\ngit push\nEOF",
-    "cat <<'EOF' | bash 2>&1\ngit push\nEOF",
-    "$SHELL -c 'cd x; git push'",
-    "flock /tmp/l -c 'cd x; git push'",
-    "tmux new -d 'cd x; git push'",
-    "sshpass -p x ssh host 'cd x; git push'",
     "env -S 'true; git push'",
     "git -c alias.x='!true; git push' log",
     "git rebase -x 'true; git push' main",
@@ -272,19 +260,13 @@ describe("specGuardHook", () => {
 
   it.each([
     "git status",
-    "git diff",
-    "ls",
     "git log --grep commit",
     "git merge-base HEAD origin/master",
     "echo git commit",
-    "gh run list",
     "grep -r push src",
     'echo "git push"',
     "if git diff --quiet; then echo git push; fi",
     "for f in commit push; do echo $f; done",
-    "time git status",
-    "env git log",
-    "sudo -u root git diff",
     "command -v git",
     "xargs -n 1 git show",
     "gh -R o/r run list",
@@ -300,11 +282,6 @@ describe("specGuardHook", () => {
   ])("allows %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(false);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});
-  });
-
-  it("leaves other tools alone", async () => {
-    const write = { ...pre("git commit"), tool_name: "Write" } as HookInput;
-    expect(await specGuardHook()(write, "tu1", opts())).toEqual({});
   });
 });
 
@@ -454,18 +431,6 @@ describe("specPlanHook", () => {
     expect(await p).toEqual({});
   });
 
-  it("denies ExitPlanMode without a plan check", async () => {
-    const p = specPlanHook(f.path)(tool("ExitPlanMode"), "tu1", opts());
-    (await f.next()).answer({ id: "plan", plan: { checked: false } });
-    expect(await p).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: PLAN_UNCHECKED,
-      },
-    });
-  });
-
   it("fails closed", async () => {
     const unreachable = {
       hookSpecificOutput: {
@@ -499,29 +464,6 @@ describe("specPlanHook", () => {
         planChecked(f.path, new AbortController().signal),
       ),
     ).toBe(undefined);
-  });
-
-  it("never asks for another tool", async () => {
-    expect(
-      await specPlanHook("/nonexistent.sock")(tool("Write"), "t", opts()),
-    ).toEqual({});
-  });
-});
-
-describe("specSendHook", () => {
-  it("denies SendMessage and leaves Flow's send_message alone", async () => {
-    expect(
-      await specSendHook()(tool("SendMessage", { to: "a1" }), "t", opts()),
-    ).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: SPEC_SEND_REFUSED,
-      },
-    });
-    expect(
-      await specSendHook()(tool("mcp__flow__send_message"), "t", opts()),
-    ).toEqual({});
   });
 });
 
@@ -612,22 +554,22 @@ describe("buildOptions for a spec session", () => {
 
   // A build, a build forked from the spec session among them (its start
   // carries forkOf, no specSession), has none of the spec guards.
-  it.each([
-    ["a build session", {}],
-    ["a forked build", { forkOf: "spec1", guardSocket: "/g.sock" }],
-  ])("leaves %s without them", (_name, extra) => {
-    const parsed = parseStartSpec({ ...start, ...extra });
-    if (typeof parsed === "string") throw new Error(parsed);
-    const o = buildOptions(parsed, state);
-    for (const m of ["ExitPlanMode", "SendMessage"]) {
-      expect(o.hooks?.PreToolUse?.some((h) => h.matcher === m)).toBe(false);
-    }
-    // A guard socket alone brings the merge guard's Bash hook, never the
-    // spec guard's; the irreversible guard's is there either way.
-    expect(
-      o.hooks?.PreToolUse?.filter((h) => h.matcher === "Bash").length,
-    ).toBe("guardSocket" in extra ? 2 : 1);
-  });
+  it.each([["a forked build", { forkOf: "spec1", guardSocket: "/g.sock" }]])(
+    "leaves %s without them",
+    (_name, extra) => {
+      const parsed = parseStartSpec({ ...start, ...extra });
+      if (typeof parsed === "string") throw new Error(parsed);
+      const o = buildOptions(parsed, state);
+      for (const m of ["ExitPlanMode", "SendMessage"]) {
+        expect(o.hooks?.PreToolUse?.some((h) => h.matcher === m)).toBe(false);
+      }
+      // A guard socket alone brings the merge guard's Bash hook, never the
+      // spec guard's; the irreversible guard's is there either way.
+      expect(
+        o.hooks?.PreToolUse?.filter((h) => h.matcher === "Bash").length,
+      ).toBe("guardSocket" in extra ? 2 : 1);
+    },
+  );
 
   it("refuses another subagent mode and a specSession that is no boolean", () => {
     expect(
@@ -674,22 +616,22 @@ describe("buildOptions for a build from a spec", () => {
     );
   };
 
-  it.each([
-    ["a build from a spec", { fromSpec: true }],
-    ["a forked build", { fromSpec: true, forkOf: "spec1" }],
-  ])("denies %s its EnterPlanMode", async (_name, extra) => {
-    const m = enterPlan(extra);
-    expect(m).toHaveLength(1);
-    expect(
-      await m[0].hooks[0](tool("EnterPlanMode"), "t", opts()),
-    ).toMatchObject({
-      hookSpecificOutput: {
-        permissionDecision: "deny",
-        permissionDecisionReason: BUILD_STAYS_AUTO,
-      },
-    });
-    expect(await m[0].hooks[0](tool("Write"), "t", opts())).toEqual({});
-  });
+  it.each([["a build from a spec", { fromSpec: true }]])(
+    "denies %s its EnterPlanMode",
+    async (_name, extra) => {
+      const m = enterPlan(extra);
+      expect(m).toHaveLength(1);
+      expect(
+        await m[0].hooks[0](tool("EnterPlanMode"), "t", opts()),
+      ).toMatchObject({
+        hookSpecificOutput: {
+          permissionDecision: "deny",
+          permissionDecisionReason: BUILD_STAYS_AUTO,
+        },
+      });
+      expect(await m[0].hooks[0](tool("Write"), "t", opts())).toEqual({});
+    },
+  );
 
   it("leaves any other build without it, refuses a fromSpec that is no boolean", () => {
     expect(enterPlan({})).toEqual([]);

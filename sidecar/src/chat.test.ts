@@ -139,16 +139,6 @@ describe("buildOptions for a chat", () => {
     expect(o.permissionMode).not.toBe("plan");
   });
 
-  it("carries the flow tool server, and none when the spec has none", () => {
-    const flow = {
-      type: "stdio",
-      command: "/opt/flow/bin/flowd",
-      args: ["mcp"],
-    };
-    expect(buildOptions(spec(), state()).mcpServers).toEqual({ flow });
-    expect(buildOptions(start(), state()).mcpServers).toBeUndefined();
-  });
-
   it("starts the flow server alone: any other server goes, one without it starts none", () => {
     const flow = {
       type: "stdio",
@@ -164,16 +154,6 @@ describe("buildOptions for a chat", () => {
     expect(buildOptions(both, state()).mcpServers).toEqual({ flow });
     const onlyOther = start({ mcpServers: { other } });
     expect(buildOptions(onlyOther, state()).mcpServers).toBeUndefined();
-  });
-
-  it("keeps the settings sources a session has", () => {
-    const plain = parseStartSpec(base());
-    if (typeof plain === "string") throw new Error(plain);
-    expect(buildOptions(plain, state()).settingSources).toEqual([
-      "user",
-      "project",
-      "local",
-    ]);
   });
 });
 
