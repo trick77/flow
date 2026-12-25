@@ -209,6 +209,16 @@ runs nc first nc -h
 runs lsof lsof -v
 runs strace first strace -V
 runs gpg first gpg --version
+runs bc sh -c 'test "$(echo "1.5 + 2" | bc)" = 3.5 && echo "1.5 + 2 = 3.5"'
+runs bzip2 sh -c 'test "$(echo flow | bzip2 | bzip2 -d)" = flow && echo "round trip"'
+runs zstd zstd --version
+runs column column --version
+runs hexdump hexdump --version
+runs envsubst first envsubst --version
+runs uuidgen uuidgen
+runs socat first socat -V
+runs python-yaml python3 -c 'import yaml; print(yaml.__version__)'
+runs python-pil python3 -c 'import PIL; print(PIL.__version__)'
 
 # Docker (the agent's rootless daemon): pull, run, and the container reaches the internet (DNS and HTTPS) through
 # the sandbox's NAT.
