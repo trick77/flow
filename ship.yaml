@@ -23,7 +23,7 @@ steps:
   - { name: e2e on a new Claude Code, run: backend/internal/e2e/gate.sh }
   # The browser API's machine-readable contract (riptide's convention). Route
   # registration and the generated Go/TS types are held to it by Go tests.
-  - { name: openapi lint, run: npx --yes @stoplight/spectral-cli@6.15.0 lint backend/api/openapi.json --ruleset .spectral.yaml }
+  - { name: openapi lint, run: DO_NOT_TRACK=1 npx --yes @stoplight/spectral-cli@6.17.1 lint backend/api/openapi.json --ruleset .spectral.yaml }
 images:
   - { containerfile: backend/Containerfile }
 visibility: public
