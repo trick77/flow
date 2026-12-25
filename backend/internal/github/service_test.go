@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +22,7 @@ import (
 	"github.com/trick77/flow/internal/credentials"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/projects"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeGitHub is GitHub's OAuth and REST endpoints as Flow uses them, with rotating refresh tokens: a refresh
@@ -267,11 +266,7 @@ func (b *syncBuffer) String() string { b.mu.Lock(); defer b.mu.Unlock(); return 
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	sealer, _ := credentials.NewAESSealer(bytes.Repeat([]byte{5}, 32))
 	h := &harness{f: newFake(t), clock: &clock{t: time.Date(2026, 11, 27, 9, 0, 0, 0, time.UTC)},
 		store: credentials.SQL{DB: db}, sealer: sealer, changed: &atomic.Int32{}, logs: &syncBuffer{}}
@@ -858,11 +853,7 @@ func (n *noSandboxes) RemoveRepo(context.Context, string, string, func(context.C
 // with the repository's default branch once connected. flowd clones it through the credential helper.
 func TestCreateProject_private(t *testing.T) {
 	h := newHarness(t)
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "p.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	sb := &noSandboxes{}
 	a := &projects.API{Store: projects.SQL{DB: db}, Sandboxes: sb, DefaultBranch: h.s.DefaultBranch}
 	create := func(name string) *httptest.ResponseRecorder {

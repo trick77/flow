@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -13,17 +12,12 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 func openSQL(t *testing.T) SQL {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return SQL{DB: db}
+	return SQL{DB: storetest.Open(t)}
 }
 
 func ptr(s string) *string { return &s }

@@ -31,6 +31,7 @@ import (
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/ssewire"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // flaky wraps the fake flowd: its first event stream breaks after a few events (a flowd restart), and a reply to
@@ -170,11 +171,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	ps := projects.SQL{DB: db}
 	_ = ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}})
 	fake := &flaky{Fake: flowdfake.New()}

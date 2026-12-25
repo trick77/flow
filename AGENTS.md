@@ -27,8 +27,9 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
 ## Working conventions
 - Commit subjects + PR titles: Go style `area: what` (`server: …`, `flowd: …`, `ui: …`, `sidecar: …`), gated by ship; release notes list them by area.
 - Fresh clone: `make hooks` before the first push (no Makefile: `go run github.com/trick77/ship@master hooks`; check, conform and init install it too); without the pre-push hook a push skips the gate.
-- No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes 6 to 8 min, up to 12
-  under load (156 runs, Dec 2026): `git push` in the background, never `--no-verify`.
+- No hook → no gate at all: CI skips own PRs. In a Flow sandbox the push's gate takes 3 to 4 min on a quiet
+  machine (Dec 2026), longer under load: `git push` in the background, never `--no-verify`.
+- Go tests open a database with `storetest.Open(t)`, never `store.Open`: every migration again per test, slow without failing.
 - Merge from a Flow sandbox: `flowd land <pr>` (docs/course.md, "Landing"), so sessions on the same files take turns.
 - Env vars: `BACKEND_*`, never the project name (a rename then touches no config). Host-only names Flow never reads (`PROXY_NETWORK`, `DOCKER_NETWORK`, `INCUS_CERT_DIR`, `CONTAINER_ADDRESS`, host-setup's) stay unprefixed. `PUBLIC_FQDN` too, the family's name for the Traefik host in every repo: compose hands it to Flow as `BACKEND_PUBLIC_FQDN`. llmwire's `LLMWIRE_*` (helper model's key) too: llmwire reads them, same names in every app on it.
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.

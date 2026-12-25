@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -16,7 +15,7 @@ import (
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sessions"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 type sbs struct {
@@ -40,11 +39,7 @@ func (s *sbs) Forget() {}
 // The diff of a session's repository comes from flowd by the repository's full name; an unknown session or a
 // repository without a worktree is not_found, a stopped sandbox sandbox_unavailable (never started for it).
 func TestGetSessionDiff(t *testing.T) {
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	ps := projects.SQL{DB: db}
 	_ = ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{
 		{ID: "r1", FullName: "a/b", DefaultBranch: "main"}, {ID: "r2", FullName: "a/c", DefaultBranch: "main"}})

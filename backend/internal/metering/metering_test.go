@@ -23,6 +23,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 const (
@@ -62,11 +63,7 @@ type rig struct {
 // as the sessions and projects areas write them (metering imports neither).
 func newRig(t *testing.T, sessionID, provider, claudeAuth string) *rig {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	for _, q := range []string{
 		`INSERT INTO projects (id, name) VALUES ('p1', 'demo')`,
 		`INSERT INTO project_repos (id, project_id, full_name, default_branch) VALUES ('r1', 'p1', 'dev/scener', 'master')`,

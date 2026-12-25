@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -28,7 +27,7 @@ import (
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/sandbox"
 	"github.com/trick77/flow/internal/sandbox/sandboxfake"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // dialer hands out the fake flowd, which answers only while the fake runtime says the sandbox is reachable over
@@ -75,11 +74,7 @@ type rig struct {
 
 func newRig(t *testing.T) *rig {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	ps := projects.SQL{DB: db}
 	if err := ps.Create(t.Context(), projects.Project{ID: "01a21998-5a4f-7828-81be-b679dbb3324e", Name: "demo",
 		Dir: "demo-b3324e"},

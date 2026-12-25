@@ -7,21 +7,16 @@ import (
 	"errors"
 	"log/slog"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 func newService(t *testing.T) (*Service, *int, *bytes.Buffer) {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	sealer, _ := NewAESSealer(bytes.Repeat([]byte{3}, 32))
 	changes := 0
 	var logged bytes.Buffer

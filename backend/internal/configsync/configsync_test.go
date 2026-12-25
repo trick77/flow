@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -17,7 +16,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/profile"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeJobs answers RunJob with state and err, after release is closed when it is set.
@@ -78,11 +77,7 @@ type rig struct {
 
 func newRig(t *testing.T, repo string) *rig {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	r := &rig{jobs: &fakeJobs{state: flowdproto.JobState{Done: true, Commit: "c0ffee1", Files: 12}},
 		store: profile.SQL{DB: db}}
 	if _, err := r.store.Update(t.Context(), profile.Patch{ConfigRepo: &repo}); err != nil {

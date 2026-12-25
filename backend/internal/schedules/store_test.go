@@ -2,14 +2,13 @@ package schedules
 
 import (
 	"errors"
-	"path/filepath"
 	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/projects"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // t0 is Thursday 10 Dec 2026, 09:00 in Zurich.
@@ -20,11 +19,7 @@ func ptr[T any](v T) *T { return &v }
 // newStore is a store on a fresh database with the projects p1, p2 and p3.
 func newStore(t *testing.T) SQL {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	for _, id := range []string{"p1", "p2", "p3"} {
 		if _, err := db.ExecContext(t.Context(), `INSERT INTO projects (id, name) VALUES (?, ?)`, id, "project "+id); err != nil {
 			t.Fatal(err)

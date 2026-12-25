@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/flow/internal/runs"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 // fakeSessions stands in for the sessions area: a session is a row (the targets' foreign key) and a RunState the
@@ -186,11 +187,7 @@ func ptr[T any](v T) *T { return &v }
 // newStore is a store on a fresh database with the projects and repositories the tests push findings of.
 func newStore(t *testing.T) SQL {
 	t.Helper()
-	db, err := store.Open(t.Context(), t.TempDir()+"/flow.db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := storetest.Open(t)
 	s := SQL{DB: db}
 	now := time.Now()
 	for _, p := range []struct{ id, name, kind string }{

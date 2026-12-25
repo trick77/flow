@@ -6,23 +6,17 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/layout"
-	"github.com/trick77/flow/internal/store"
+	"github.com/trick77/flow/internal/store/storetest"
 )
 
 func open(t *testing.T) SQL {
 	t.Helper()
-	db, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "flow.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return SQL{DB: db}
+	return SQL{DB: storetest.Open(t)}
 }
 
 func TestSQL(t *testing.T) {
