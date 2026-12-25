@@ -1419,10 +1419,12 @@ var CourseStepIdValues = []CourseStepId{CourseStepIdSpec, CourseStepIdMock, Cour
 
 // CourseState: A step's stamp. stale: stamped for a commit HEAD has moved past (gate), or, in a spec session,
 // the last plan check read an older plan version than the one proposed since (plan_check), or work or a revised
-// spec came after the check (acceptance). missing: the merge needs it and Flow did not see it; acceptance, which
-// no merge needs: the branch went on without a check, or its answer was not readable. refused: Flow stopped the
-// merge. overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook,
-// so no gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan,
+// spec came after the check (acceptance), or work came after a code review with 10 or more findings or a cut
+// output and the one further review of the whole diff has not ended ok yet (code_review: it blocks the merge
+// like a missing one). missing: the merge needs it and Flow did not see it; acceptance, which no merge needs:
+// the branch went on without a check, or its answer was not readable. refused: Flow stopped the merge.
+// overridden: the owner let the merge through without it. off: the step does not apply (no pre-push hook, so no
+// gate). none: the step does not happen in this cycle: a round of work that began without a plan (plan,
 // plan_check); it blocks nothing. ci: release of a repository whose own CI releases on every push to its default
 // branch, merged and no version tag on origin holds the merge yet; or a release whose workflow a command of the
 // session dispatched, its run still to end. failed: the last gate run on HEAD failed (gate), or the run of a
@@ -1457,10 +1459,11 @@ type CourseStep struct {
 	At *time.Time `json:"at,omitempty"`
 	// The commit the stamp holds for (gate, code_review: HEAD when it ran; merge refused or overridden: HEAD then).
 	Commit string `json:"commit,omitempty"`
-	// units: implementer runs; code_review: findings (unknown when cut is set); fixes: implementer runs after the
-	// review; plan_check: review runs.
+	// units: implementer runs; code_review: findings (unknown when cut is set); while stale: those of the review
+	// before the fixes; fixes: implementer runs after the review; plan_check: review runs.
 	Count int `json:"count,omitempty"`
-	// code_review: its output was cut, so the findings were not counted.
+	// code_review: its output was cut, so the findings were not counted; while stale: that of the review before the
+	// fixes.
 	Cut bool `json:"cut,omitempty"`
 	// code_review: the level it ran at (high, medium, ...).
 	Level string `json:"level,omitempty"`
