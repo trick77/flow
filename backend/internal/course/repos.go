@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -69,7 +68,7 @@ func segTargets(cwd, command string, act func(seg string) bool, first bool) []se
 	if path.IsAbs(cwd) {
 		dir = path.Clean(cwd)
 	}
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		words := shellWords(seg)
 		if len(words) > 0 && words[0].text == "cd" {
 			dir = cdTo(dir, words[1:])
@@ -189,7 +188,7 @@ func hiddenPlaces(cwd, command string, hid []string) (places, inner []string) {
 	if path.IsAbs(cwd) {
 		dir = path.Clean(cwd)
 	}
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		if words := shellWords(seg); len(words) > 0 && words[0].text == "cd" {
 			dir = cdTo(dir, words[1:])
 		} else if !slices.Contains(places, dir) {
@@ -448,7 +447,7 @@ func (f *Fold) checkEvery(m Merge, git []Git, review bool) Verdict {
 // them cannot be read.
 func cwdAfter(cwd, command string) string {
 	dir := path.Clean(cwd)
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		if words := shellWords(seg); len(words) > 0 && words[0].text == "cd" {
 			dir = cdTo(dir, words[1:])
 		}
@@ -676,7 +675,7 @@ func (f *Fold) CommandDirs(command, cwd string) []string {
 		}
 	}
 	add(dir)
-	for _, seg := range adapterkit.Segments(command) {
+	for _, seg := range segments(command) {
 		words := shellWords(seg)
 		if len(words) > 0 && words[0].text == "cd" {
 			dir = cdTo(dir, words[1:])

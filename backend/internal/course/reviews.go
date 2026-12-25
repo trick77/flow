@@ -506,7 +506,7 @@ func (f *Fold) reviewShellGone(cmd string, start int) {
 // workIn is the commands of a command line and the first that leaves work a review has yet to see, -1: none. Work
 // after a merge counts too: a later pull request of the cycle may take it, git tells when it is read (reviewStep).
 func (f *Fold) workIn(cmd string) (cmds []string, first int) {
-	for _, cmds := range [][]string{commandsIn(cmd), slices.DeleteFunc(adapterkit.Segments(cmd), blank)} {
+	for _, cmds := range [][]string{commandsIn(cmd), slices.DeleteFunc(segments(cmd), blank)} {
 		if i := slices.IndexFunc(cmds, f.leavesWork); i >= 0 {
 			return cmds, i
 		}
