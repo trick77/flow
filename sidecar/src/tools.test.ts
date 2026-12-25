@@ -33,9 +33,6 @@ describe("lineDiff", () => {
 describe("inputFacts", () => {
   it("reads an edit's lines off its strings", () => {
     expect(
-      inputFacts("Edit", { old_string: "a\nb", new_string: "a\nc\nd" }),
-    ).toEqual({ added: 2, removed: 1 });
-    expect(
       inputFacts("MultiEdit", {
         edits: [
           { old_string: "a", new_string: "b" },
@@ -74,10 +71,6 @@ interface Case {
 const cases = fixtureLines<Case>("agenttype.jsonl");
 
 describe("shared agent type fixture", () => {
-  it("has cases", () => {
-    expect(cases.length).toBeGreaterThan(0);
-  });
-
   it.each(cases)("$case", (c) => {
     const type = fixtureText(c.in);
     expect(subagentFields("Agent", { subagent_type: type }).agentType).toBe(

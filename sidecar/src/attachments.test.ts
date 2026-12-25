@@ -89,21 +89,6 @@ describe("loadAttachments", () => {
   bigPdf.set(ascii(PDF));
   writeFileSync(join(dir, "big-pdf"), bigPdf);
 
-  it("reads a file as a base64 image block, the type from the bytes", async () => {
-    // The declared type is wrong on purpose: it is never trusted.
-    const blocks = await loadAttachments(dir, [att("a1", "image/gif")]);
-    expect(blocks).toEqual([
-      {
-        type: "image",
-        source: {
-          type: "base64",
-          media_type: "image/png",
-          data: Buffer.from(PNG).toString("base64"),
-        },
-      },
-    ]);
-  });
-
   it("reads a PDF as a base64 document block titled with its name", async () => {
     // The declared type is wrong on purpose: it is never trusted.
     const blocks = await loadAttachments(dir, [

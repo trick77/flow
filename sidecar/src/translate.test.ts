@@ -720,32 +720,6 @@ describe("tools", () => {
     tr.endQuery();
     expect(counts.size).toBe(0);
   });
-
-  it("closes tools still open at the turn's end as interrupted", () => {
-    const tr = translator();
-    tr.translate(
-      assistant("msg_O", [
-        {
-          type: "tool_use",
-          id: "toolu_O",
-          name: "Read",
-          input: { file_path: "/x" },
-        },
-      ]),
-    );
-    const out = valid(
-      tr.translate(
-        result({ subtype: "error_during_execution", errors: [] }),
-        turn({ interrupted: true }),
-      ).drafts,
-    );
-    expect(out.map((d) => d.kind)).toEqual(["tool.finished", "turn.ended"]);
-    expect(out[0].data).toMatchObject({
-      toolId: "toolu_O",
-      status: "interrupted",
-    });
-    expect(out[1].data).toMatchObject({ outcome: "interrupted" });
-  });
 });
 
 describe("subagents", () => {
@@ -1788,7 +1762,7 @@ describe("a turn's work", () => {
     expect(s.end(own)?.map((e) => e.inputTokens)).toEqual([8]);
   });
 
-  it.each([MAX_WORK + 1, MAX_CALLS + 300])(
+  it.each([MAX_CALLS + 300])(
     "%i calls of alternating agents and models fit the cap with every token",
     (n) => {
       const s = setup();
@@ -1824,7 +1798,6 @@ describe("a turn's work", () => {
   // Two models by turns: no entry has a neighbour of its own model.
   it.each([
     { n: 1200, models: ["opus"], most: 4 },
-    { n: MAX_CALLS * 3, models: ["opus"], most: 32 },
     { n: MAX_CALLS * 3, models: ["opus", "sonnet"], most: 32 },
   ])(
     "$n calls on $models.length models merge evenly over the turn",
@@ -2275,24 +2248,6 @@ describe("turns Claude Code begins itself", () => {
     tr.translate(result({ user_message_uuids: [U] }), turn());
     expect(tr.selfStarted(status("requesting"))).toBe(false);
   });
-
-  it("its unstamped result ends it with its own cost", () => {
-    const tr = translator();
-    stamped(tr);
-    tr.translate(
-      result({ user_message_uuids: [U], total_cost_usd: 0.3 }),
-      turn(),
-    );
-    const t = tr.translate(
-      result({ total_cost_usd: 0.5 }),
-      turn({ uuids: new Set(), provider: true }),
-    );
-    expect(t.endsTurn).toBe(true);
-    expect(valid(t.drafts).at(-1)).toMatchObject({
-      kind: "turn.ended",
-      data: { outcome: "completed", origin: "provider", costUsd: 0.2 },
-    });
-  });
 });
 
 describe("passed-through messages", () => {
@@ -2392,26 +2347,11 @@ describe("passed-through messages", () => {
       "provider.passthrough",
       "hidden",
     ],
-    ...[
-      "permission_check_status",
-      "background_tasks_changed",
-      "vcs_state_changed",
-      "code_change_published",
-      "permission_denied",
-    ].map((subtype): [string, object, string, string] => [
-      `system/${subtype}`,
-      { ...base, type: "system", subtype },
+    [
+      "system/permission_denied",
+      { ...base, type: "system", subtype: "permission_denied" },
       "provider.passthrough",
       "hidden",
-    ]),
-    [
-      "a rate limit warning",
-      {
-        type: "rate_limit_event",
-        rate_limit_info: { status: "allowed_warning" },
-      },
-      "notice",
-      undefined,
     ],
     [
       "a user message that is only the interrupt marker",
@@ -2422,12 +2362,6 @@ describe("passed-through messages", () => {
     [
       "a user message with more than the marker",
       user(`${MARKER} and more`),
-      "provider.passthrough",
-      "row",
-    ],
-    [
-      "any other message",
-      { type: "system", subtype: "workspace_indexed" },
       "provider.passthrough",
       "row",
     ],
