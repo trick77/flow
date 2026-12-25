@@ -572,22 +572,26 @@ repositories in one line) is checked against every repository with unmerged work
 lacks a stamp: `repo` and `head` that repository's, its merge `refused`, the owner's override of that head passes it.
 
 **A stale code review.** Heavy = 10 or more findings, or a cut output, in the review: the rounds with no work between
-them, a round whole even when work began beside it. Per worktree (the args' first absolute path) the last call that
-ended `ok` counts, the worktrees' counts are added; calls that name no worktree count each. Work = a unit or fix run
-started, or a git command that changes the branch's own work (as for the acceptance) that ended `ok`, or failed with
-another command after it (`git commit … && git push`, the push refused); told by these events, not by HEAD. A shell
-call counts from its start: one called before a review's round began is no work after or during that round, however
-late it ends. The first work after a heavy review makes the step `stale`; without any it stays `done`, and so does work
-in a repository the cycle has merged. A unit's start that never came about puts the stamp back; the build's first unit
-takes back a review from before it with all it owes.
+them, a round whole even when work began beside it. Per worktree (the args' first absolute path, else the word after the
+level, no range) the last call that ended `ok` counts, the worktrees' counts are added; calls that name no worktree
+count each. Work = a unit or fix run started or ended (one open during a review may have committed what that did not
+see), or a git command that changes the branch's own work (as for the acceptance; also in `bash -c "…"`, `eval` or a
+substitution) that ended `ok`, failed with another command after it (`git commit … && git push`, the push refused), or
+whose end was lost with its turn or agent process; told by these events, not by HEAD. A shell call counts from its
+start: one called before a review's round began is no work after or during that round, however late it ends. Work after
+a merge counts, the cycle's next pull request may take it; only a hard reset to origin's default branch is none. The
+first work after a heavy review makes the step `stale`; without any it stays `done`. A unit's start that never came
+about puts the stamp back; the build's first unit takes back a review from before it with all it owes.
 
-The further review covers every worktree of the heavy one, those whose call failed too, in one round or several: each
-call begun with no unit or fix run open (an implementer session ended with `end_session` is none), ended `ok` with a
-findings array Flow can read or a cut output, and no work since it began. Then `done`, and later work leaves it so in
-this cycle, whatever it found; until then the step stays `stale`, the passes listed all the same. While `stale`,
-`count` and `cut` are the heavy review's; a refused merge leaves the state `stale`, not `missing`. The guard also
-refuses a command that commits and merges in one after a heavy review, though the step is still `done`. The owner's
-override lets the merge through as for a missing review; a new cycle owes nothing.
+The further review covers every worktree a call of the heavy one ended `ok` for, in one round or several: each call
+begun with no unit or fix run open (an implementer session ended with `end_session` is none), ended `ok` with a
+findings array Flow can read or a cut output, and no work since it began. Such a call that names no worktree, or one no
+call of the heavy review named, covers them all: the whole diff read from where they were merged into one. Then `done`,
+and later work leaves it so in this cycle, whatever it found; until then the step stays `stale`, the passes listed all
+the same, and the refusal's sentence names the worktrees still missing. While `stale`, `count` and `cut` are the heavy
+review's; a refused merge leaves the state `stale`, not `missing`. The guard also refuses a command that commits and
+then merges after a heavy review, though the step is still `done`; that refusal makes it `stale`. The owner's override
+lets the merge through as for a missing review; a new cycle owes nothing.
 
 Ways back (`backs`), each counted where the fold already sees the case, never from a declared reason: plan check →
 plan = a further check before the approval, after a reviewer call that ended ok or a review session of an earlier

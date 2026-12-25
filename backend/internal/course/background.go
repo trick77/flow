@@ -96,7 +96,7 @@ func (f *Fold) shellBegan(s *shell, at time.Time) {
 	old := f.shells[0]
 	f.shells = slices.Delete(f.shells, 0, 1)
 	if old.launched {
-		f.shellGone(old.tool, at)
+		f.shellGone(old, at)
 	}
 }
 
@@ -255,6 +255,11 @@ func (f *Fold) turnShells(at time.Time) {
 	}
 	maps.DeleteFunc(f.pushRepos, func(tool, _ string) bool { return !f.runsOn(tool) })
 	maps.DeleteFunc(f.pushMarks, func(tool string, _ mark) bool { return !f.runsOn(tool) })
+	for tool, cmd := range f.bash {
+		if !f.runsOn(tool) && cmd != f.refusedCmd { // a refused one ran nothing
+			f.reviewShellGone(cmd, f.startOf(tool, at).seq)
+		}
+	}
 }
 
 // shellsGone gives up every background call: the agent process they ran in is gone, no task.ended comes.
@@ -263,16 +268,18 @@ func (f *Fold) shellsGone(at time.Time) {
 	f.shells = nil
 	for _, s := range shells {
 		if s.background {
-			f.shellGone(s.tool, at)
+			f.shellGone(s, at)
 		}
 	}
 }
 
-// shellGone forgets a background call whose end no event tells: git says what it did.
-func (f *Fold) shellGone(tool string, at time.Time) {
+// shellGone forgets a background call whose end no event tells: git says what it did. The review debt reads no git, to
+// it the call did its work.
+func (f *Fold) shellGone(s *shell, at time.Time) {
 	f.gitMoved = true
-	delete(f.bash, tool)
-	f.pushGone(tool, at)
+	f.reviewShellGone(f.bash[s.tool], s.start.seq)
+	delete(f.bash, s.tool)
+	f.pushGone(s.tool, at)
 }
 
 // pushGone forgets the push a background call runs: no gate waits for it.

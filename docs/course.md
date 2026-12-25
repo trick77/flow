@@ -47,7 +47,8 @@ processes.md, Session role.
 5. **Code review.** Once per worktree with changes, Claude Code's own `code-review` skill, run by the `code-reviewer`
    subagent on its model (the findings all go back
    as one brief). 10 or more findings over the worktrees, or a cut output: after the fixes one more review of the
-   whole diff, every one of those worktrees, at level medium; Flow's merge guard refuses the merge until it ended ok.
+   whole diff, every one of those worktrees (or once from where they were merged into one), at level medium; Flow's
+   merge guard refuses the merge until it ended ok and names the worktrees still missing.
    Never a third; the fixes of a review with fewer get no new one.
 6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
    push: an `acceptance-reviewer` subagent, in every composition, reads the spec and the diff and answers per
