@@ -64,10 +64,13 @@ COMPOSE_APT_VERSION=5.8.1-1~debian.13~trixie
 # postgresql-client (17), universal-ctags, ffmpeg, imagemagick, librsvg2-bin, poppler-utils (pdftoppm: Claude
 # Code's Read renders PDFs with it; pdftotext), pandoc (docx, odt, epub, rtf, html as text), python3-venv and
 # python3-pip (venvs; Debian's python3 has no ensurepip), g++ and pkgconf (node-gyp, cgo), git-lfs, wget, rsync,
-# patch, tree, bind9-dnsutils (dig), netcat-openbsd (nc), lsof, strace, gnupg. Real package names only: the
+# patch, tree, bind9-dnsutils (dig), netcat-openbsd (nc), lsof, strace, gnupg, bc, bzip2, zstd, bsdextrautils
+# (column, hexdump), gettext-base (envsubst), uuid-runtime (uuidgen), socat, python3-yaml, python3-pil (the agent
+# has no sudo; a script missing bc went on with an empty value). Real package names only: the
 # inventory's dpkg-query refuses a virtual one (dnsutils) and fails the build. Rootless Docker's own: uidmap
 # (newuidmap, newgidmap), slirp4netns (the daemon's network), dbus-user-session (the agent's systemd user manager).
 DEBIAN_PACKAGES="ca-certificates curl git make gcc libc6-dev jq python3 ripgrep unzip zip xz-utils openssh-client
 sqlite3 postgresql-client universal-ctags ffmpeg imagemagick librsvg2-bin procps less file iproute2 iputils-ping
 poppler-utils pandoc python3-venv python3-pip g++ pkgconf git-lfs wget rsync patch tree bind9-dnsutils
-netcat-openbsd lsof strace gnupg uidmap slirp4netns dbus-user-session"
+netcat-openbsd lsof strace gnupg bc bzip2 zstd bsdextrautils gettext-base uuid-runtime socat python3-yaml
+python3-pil uidmap slirp4netns dbus-user-session"
