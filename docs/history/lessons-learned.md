@@ -254,7 +254,7 @@ one shared sandbox cost the most.
 | 13.12. | The UI ships with the server at once, the sandbox host only after an idle restart; running sessions showed a half-new view | Known | |
 | 13. and 17.12. | A skill that writes into its own folder dirtied the config checkout; the sync then refused every fast-forward, the global rules stopped updating | The skill's files ignored | |
 | 16./17.12. | No live check outside the sandbox: a local server answers every area with `not_implemented`. Settings, chat tools and the plan-check card were checked in a harness, the Flow chat shipped without a run against a real agent | Known | #388, #394, #405, #409 |
-| 17.12. | The diagram skill cannot render or export: the image lacks Python Playwright | Open | |
+| 17.12. | The diagram skill cannot render or export: the image lacked Python Playwright | Python Playwright in the image, on the same browsers | |
 | 16.12. | A subagent was told to run the tests three times under the race detector: about 20 min of waiting, although the push runs the whole suite anyway | Changed packages once, the rest is the gate's | #396 |
 | 19.12. | The backup held 9.4 GB, almost all of it rebuildable: dependencies and gate output | Left out; git objects stay, unpushed branches live only there | #454 |
 | 19.12. | Parallel sessions share one test server. A build without another branch's migrations ran on its database and no session could be created | Agree who installs; only builds that hold every migration applied there | |

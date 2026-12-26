@@ -45,7 +45,8 @@ OPENCODE_SHA256_arm64=0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e26
 SHELLCHECK_MIN=0.11.0
 
 # Playwright, installed globally from npm (npm checks the registry's integrity), with its Chromium and WebKit
-# builds and their system dependencies (playwright install --with-deps).
+# builds and their system dependencies (playwright install --with-deps), and for Python from PyPI. One pin for both,
+# they share the browsers: a version PyPI lacks fails the build, so bump only to one both registries have.
 PLAYWRIGHT_VERSION=1.66.1
 
 # Docker Engine from Docker's apt repository for trixie. The repository's signing key, checked by its SHA-256

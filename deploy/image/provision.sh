@@ -374,6 +374,12 @@ ln -sf "$CHROMIUM" /usr/local/bin/chromium
 # script anywhere resolves the global Playwright, import (ESM ignores NODE_PATH) and require alike. A repository's
 # own node_modules comes first on the way up and still wins.
 ln -sfn /usr/local/lib/node_modules /node_modules
+# Playwright for Python too, for scripts that bring none (the diagram-design skill's export). The same version, so it
+# drives the browsers above. --target: a plain install would put its own `playwright` command over npm's.
+PY_SITE="$(python3 -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+python3 -m pip install --quiet --disable-pip-version-check --root-user-action=ignore --no-cache-dir \
+	--only-binary :all: --target "$PY_SITE" "playwright==$PLAYWRIGHT_VERSION"
+rm -rf "${PY_SITE:?}/bin"
 
 step "environment"
 # For every user and every way a process starts: systemd units (flowd's run as the agent user without a shell)
@@ -443,6 +449,8 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 	printf 'uv\t%s\t%s\n' "$UV_VERSION" "$(first uv --version)"
 	printf 'yq\t%s\t%s\n' "$YQ_VERSION" "$(first yq --version)"
 	printf 'playwright\t%s\t%s\n' "$PLAYWRIGHT_VERSION" "$(first playwright --version)"
+	printf 'playwright-python\t%s\t%s\n' "$PLAYWRIGHT_VERSION" \
+		"$(first python3 -c 'from importlib.metadata import version; print(version("playwright"))')"
 	for b in "$BROWSERS"/*/; do
 		printf 'browser\t-\t%s\n' "$(basename "$b")"
 	done
