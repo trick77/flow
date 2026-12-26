@@ -421,6 +421,31 @@ func TestCourse_maskedIsNotLoggedAgain(t *testing.T) {
 	}
 }
 
+// The course cuts a rejection's reason: a secret on the cut is masked before, or its first half is logged.
+func TestCourse_masksAReasonBeforeItsCut(t *testing.T) {
+	f := newFake()
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
+		Secrets: [][]byte{[]byte(secretValue)}})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "pr1", Name: "Agent", Kind: event.ToolKindSubagent,
+		AgentType: "plan-reviewer"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "pr1", Status: event.ToolStatusOk,
+		Output: "OBJECTIONS: 1\n1. a"})
+	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b1",
+		Text: "VERDICTS: 1\n1 rejected → " + strings.Repeat("x", 290) + secretValue})
+	var c event.CourseUpdated
+	waittest.For(t, "the verdict in the course", func() bool {
+		evs := r.events()
+		if count(evs, event.KindCourseUpdated) == 0 {
+			return false
+		}
+		c = lastCourse(t, evs)
+		return len(c.Objections) == 1 && c.Objections[0].Verdict != ""
+	})
+	if strings.Contains(c.Objections[0].Reason, secretValue[:8]) {
+		t.Error("the reason holds the head of the secret")
+	}
+}
+
 // A standard session keeps a ship course: its merge, release and deploy, git's word per worktree; no guard stops its
 // merge and no override is taken. One another session started and a replay keep none.
 func TestCourse_shipSession(t *testing.T) {

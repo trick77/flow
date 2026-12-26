@@ -182,6 +182,30 @@ describe("CheckResult", () => {
     });
   });
 
+  it("heads a reviewer of unknown model too, apart from the one above", () => {
+    render(
+      <CheckResult
+        objections={[
+          { claim: "a", session: "r1", pass: 1, verdict: "taken" },
+          { claim: "b", session: "r2", pass: 1, verdict: "taken" },
+        ]}
+        answers={[
+          {
+            session: "r1",
+            pass: 1,
+            count: 1,
+            provider: "opencode",
+            model: "mimo",
+          },
+        ]}
+      />,
+    );
+    expect(screen.getAllByRole("heading").map((h) => h.textContent)).toEqual([
+      "mimo",
+      "Reviewer",
+    ]);
+  });
+
   it("keeps one list with a single pass", () => {
     render(
       <CheckResult

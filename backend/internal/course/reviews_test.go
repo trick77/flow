@@ -472,6 +472,23 @@ func TestVerdicts_ofTheNewestPass(t *testing.T) {
 	wantVerdicts(t, l, "a s-rv1 rejected no 0", "b s-rv1   0", "c s-rv2   0", "d s-rv1 taken  0")
 }
 
+// A failed reviewer asked again answers the next pass; the block judges its round as one.
+func TestVerdicts_ofARetriedReviewer(t *testing.T) {
+	l := newSpecLog(t).roundStart("c1", []string{"s-rv1", "s-rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	l.waited("w1", "s-rv1", "OBJECTIONS: 2\n  1. a\n  2. b").waitedAt("w2", "s-rv2", "failed", "")
+	l.send("s1", "s-rv2").waited("w3", "s-rv2", "OBJECTIONS: 1\n  1. c")
+	l.says("VERDICTS: 4\n1 taken\ns-rv1 1 rejected → no\ns-rv1 2 taken\ns-rv2 1 = s-rv1 2")
+	wantVerdicts(t, l, "a s-rv1 rejected no 0", "b s-rv1 taken  2", "c s-rv2 taken  2")
+}
+
+// A reviewer that raised nothing in a newer pass has no objection left to judge.
+func TestVerdicts_ofAReviewerSatisfiedSince(t *testing.T) {
+	l := checkedByTwo(t).proposed().rejected().send("s1", "s-rv1").waited("w2", "s-rv1", "OBJECTIONS: 0")
+	l.says("VERDICTS: 2\ns-rv1 1 taken\ns-rv2 1 taken")
+	wantVerdicts(t, l, "a s-rv1   0", "b s-rv1   0", "c s-rv2 taken  0")
+}
+
 // A create after a round pairs with its own child: a unit started later, and one whose create ran beside the round's.
 func TestRound_laterCreatePairsWithItsChild(t *testing.T) {
 	l := newLog(t).proposed().roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})

@@ -86,6 +86,11 @@ var (
 	// verdictLine is [<reviewer>] <k> taken|rejected ..., or [<reviewer>] <k> = [<reviewer>] <k>; a list number before
 	// it is tolerated.
 	verdictLine = regexp.MustCompile(`(?i)^(?:\d+[.)]\s+)?(?:(\S+)\s+)?(\d+)[.):]?\s*(?:\b(taken|rejected)\b(.*)|=\s*(?:(\S+)\s+)?(\d+)\b.*)$`)
+	// verdictRef is a line that begins as a verdict does: [<reviewer>] <k>.
+	verdictRef = regexp.MustCompile(`^(?:\d+[.)]\s+)?(?:\S+\s+)?\d+[.):]?(?:[\s=→]|$)`)
+	// groupHead is a line that may head some of a block's verdicts: a markdown heading, a short line all emphasised,
+	// one that ends in a colon.
+	groupHead = regexp.MustCompile(`^(?:#{1,6}\s.*|\*\*[^*]{1,60}\*\*|__[^_]{1,60}__|\*[^*]{1,60}\*|_[^_]{1,60}_|.*:)$`)
 )
 
 // Verdicts reads the plan writer's verdicts on the plan reviewers' objections from its text:
@@ -95,18 +100,23 @@ var (
 //	<reviewer> <k> rejected → <why not>
 //	<reviewer> <k> = <reviewer> <k>
 //
-// at most 40, the reviewer absent where there is but one. Tolerated as in Objections: text around the block, "->", a
-// reason wrapped over several lines, markdown around a line. An unreadable line is skipped; after a blank line it ends
-// the block. ok is false when the text has no VERDICTS: line.
+// at most 40 over all such blocks, the reviewer absent where there is but one. Tolerated as in Objections: text around a
+// block, "->", a reason wrapped over several lines, markdown around a line; also one heading between two verdicts. An
+// unreadable line is skipped; after a blank line it ends the block. ok is false when the text has no VERDICTS: line.
 func Verdicts(text string) (list []ObjectionVerdict, ok bool) {
 	lines := strings.Split(text, "\n")
-	start := slices.IndexFunc(lines, verdictsHead.MatchString)
-	if start < 0 {
-		return nil, false
-	}
-	blank := false
+	in := false    // within a block
+	first := 0     // the block's first verdict in list
+	blank := false // the line before is blank
 	wraps := false // the line before belongs to a rejection's reason
-	for _, l := range lines[start+1:] {
+	for i, l := range lines {
+		if verdictsHead.MatchString(l) {
+			ok, in, first, blank, wraps = true, true, len(list), false, false
+			continue
+		}
+		if !in {
+			continue
+		}
 		l = strings.TrimSpace(l)
 		if l == "" {
 			blank = true
@@ -120,17 +130,36 @@ func Verdicts(text string) (list []ObjectionVerdict, ok bool) {
 			}
 			list = append(list, v)
 			wraps = v.Result == event.ObjectionVerdictRejected
-		case len(list) == 0:
+		case len(list) == first:
 			// text between the head and the first verdict
+		case groupHead.MatchString(l) && verdictNext(lines[i+1:]):
+			wraps = false
 		case blank, strings.HasPrefix(l, "```"):
-			return list, true // the block ended
+			in = false // the block ended
+		case verdictRef.MatchString(unmarked(bulletMark.ReplaceAllString(l, ""))):
+			wraps = false // a verdict that cannot be read, no reason's next line
 		case wraps:
 			last := &list[len(list)-1]
 			last.Reason = strings.TrimSpace(last.Reason + " " + l)
 		}
 		blank = false
 	}
-	return list, true
+	return list, ok
+}
+
+// verdictNext: the first of lines that is not blank is a verdict.
+func verdictNext(lines []string) bool {
+	i := slices.IndexFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
+	if i < 0 {
+		return false
+	}
+	_, ok := verdict(strings.TrimSpace(lines[i]))
+	return ok
+}
+
+// unmarked is l without markdown's emphasis and code marks.
+func unmarked(l string) string {
+	return strings.TrimSpace(strings.NewReplacer("*", "", "`", "").Replace(l))
 }
 
 // verdict reads one line of a VERDICTS block.
@@ -145,7 +174,7 @@ func verdict(l string) (v ObjectionVerdict, ok bool) {
 	}
 	// Markdown goes from the line's head only: a reason keeps its own.
 	head, reason, _ := strings.Cut(strings.ReplaceAll(l, "->", "→"), "→")
-	m := verdictLine.FindStringSubmatch(strings.TrimSpace(strings.NewReplacer("*", "", "`", "").Replace(head)))
+	m := verdictLine.FindStringSubmatch(unmarked(head))
 	if m == nil {
 		return v, false
 	}

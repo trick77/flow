@@ -81,10 +81,11 @@ export function CheckResult({
   const rated = (os: readonly CourseObjection[]) => {
     const groups = bySession(os);
     return groups.map(([session, own]) => {
-      const model = groups.length > 1 ? modelOf(own[0]) : undefined;
       return (
         <Fragment key={session ?? ""}>
-          {model && <h4 className="rs-by">{model}</h4>}
+          {groups.length > 1 && (
+            <h4 className="rs-by">{modelOf(own[0]) || t("res.reviewer")}</h4>
+          )}
           <ol className="rs-list rs-objections rs-rated">
             {own.map((o, i) => (
               <li key={i}>
