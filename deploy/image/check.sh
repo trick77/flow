@@ -10,8 +10,8 @@
 # internet through the nested NAT, publish a port below 1024 and reach a sandbox server through host-gateway, and
 # its user slice must have no TasksMax of its own; the agent's login shell must point at that daemon;
 # Chromium must launch headless with its own sandbox and take a
-# screenshot, WebKit must launch; a Go program must build with the race detector; npm ci must install. Prints one
-# line per check, exits 1 if any failed. Needs the internet (Docker Hub, the npm registry, example.com).
+# screenshot, from Node and from Python, WebKit must launch; a Go program must build with the race detector; npm ci
+# must install. Prints one line per check, exits 1 if any failed. Needs the internet (Docker Hub, the npm registry, example.com).
 #
 #   sh check.sh --versions    only the tools' versions against the pins (and the unpinned ones start), as any
 #                             user, no network and no Docker
@@ -62,6 +62,7 @@ versions() {
 	have="$(shellcheck --version 2>&1 | awk '/^version:/ { print $2 }')"
 	is shellcheck "$have" "want at least $SHELLCHECK_MIN, got: ${have:-nothing}" at_least "$have" "$SHELLCHECK_MIN"
 	want playwright "$PLAYWRIGHT_VERSION" playwright --version
+	want playwright-python "$PLAYWRIGHT_VERSION" python3 -c 'from importlib.metadata import version; print(version("playwright"))'
 	# docker --version: the client alone, it never dials the daemon (docker version would, and waits on the socket).
 	want docker "$DOCKER_VERSION" docker --version
 	want containerd "${CONTAINERD_APT_VERSION%%-*}" containerd --version
@@ -338,6 +339,20 @@ else
 fi
 # ESM too: import ignores NODE_PATH, only the node_modules walk reaches it.
 runs esm-import sh -c "cd '$WORK' && node --input-type=module -e 'import { chromium } from \"playwright\"; console.log(\"import playwright:\", typeof chromium.launch)'"
+# Python's Playwright drives the same browsers: a revision it does not know fails the launch.
+cat >"$WORK/browser.py" <<'EOF'
+import sys
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as p:
+    b = p.chromium.launch(chromium_sandbox=True)
+    page = b.new_page()
+    page.set_content("<h1>python</h1>")
+    shot = page.screenshot(path=sys.argv[1])
+    print(f"chromium {b.version}, screenshot {len(shot)} bytes")
+    b.close()
+EOF
+runs playwright-py python3 "$WORK/browser.py" "$WORK/shot-py.png"
 # The renderer runs in Chromium's namespace sandbox, which needs unprivileged user namespaces.
 runs userns unshare --user --map-root-user true
 
