@@ -622,6 +622,56 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+/* A plan check's objections with the plan writer's verdicts. */
+.rs-by {
+  margin: 16px 0 8px;
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+.rs-by:first-child {
+  margin-top: 0;
+}
+.rs-rated + .rs-rated {
+  margin-top: 16px;
+}
+/* Over the narrow page's two columns too. */
+.rs-list.rs-rated li {
+  grid-template-columns: 16px 12px minmax(0, 1fr);
+  column-gap: 10px;
+}
+.rs-vm {
+  align-self: start;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+}
+.rs-x {
+  display: block;
+  fill: none;
+  stroke: var(--color-muted-2);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.rs-x > circle {
+  stroke: var(--color-border-strong);
+}
+/* More than one reviewer raised the point. */
+.rs-agree {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 0 6px;
+  border: 1px solid
+    color-mix(in srgb, var(--color-accent-strong) 45%, transparent);
+  border-radius: 999px;
+  color: var(--color-accent-strong);
+  font-size: 0.6875rem;
+  font-weight: 560;
+  line-height: 15px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
 /* The mock's pages per round. */
 .rs-mockl {
   display: grid;

@@ -2,6 +2,7 @@ import type {
   Course,
   CourseEarlier,
   CourseGoThrough,
+  CourseObjection,
   CourseOwnerDecision,
   CoursePass,
   CourseSpan,
@@ -68,7 +69,23 @@ export interface RunLine {
   followUp?: true;
   // A plan review session, told apart by its model alone: its objections in
   // each check pass it answered.
-  answers?: { pass: number; count: number }[];
+  answers?: CheckAnswer[];
+}
+
+// Verdicts is what the plan writer made of a check's objections: `of` listed,
+// `taken` into the plan, `unrated` it gave no verdict on.
+export interface Verdicts {
+  of: number;
+  taken: number;
+  unrated: number;
+}
+
+// CheckAnswer is a review session's answer in a plan check pass.
+export interface CheckAnswer {
+  pass: number;
+  count: number;
+  // Once one of its objections has a verdict.
+  verdicts?: Verdicts;
 }
 
 // LiveAgent is a subagent tool row of the stream whose task has not ended.
@@ -100,6 +117,8 @@ export interface PassLine {
   read?: number;
   // Plan check: objections of this pass; plan: objections its check raised.
   objections?: number;
+  // Plan check: the verdicts on this pass's objections.
+  verdicts?: Verdicts;
   // Code review findings of this pass.
   level?: string;
   count?: number;
@@ -158,6 +177,8 @@ export interface StepLine {
   unchecked?: number;
   // A stale plan check's objections, of its last pass.
   objections?: number;
+  // The verdicts on the last pass's objections, where the row counts those.
+  verdicts?: Verdicts;
   // The planning's cost alone, its session not listed: no time, no fact.
   costOnly?: boolean;
   // A row of the owner's, no step: no model, no cost, no passes, no runs.
@@ -212,26 +233,50 @@ export function passesOf(s: CourseStep, spans: readonly CourseSpan[]): number {
 
 // objectionsIn returns the objections of one plan check pass. A host before
 // passes names none: they are the last check's (checkPass).
-function objectionsIn(c: Course, n: number): number {
+function objectionsIn(c: Course, n: number): CourseObjection[] {
   const last = checkPass(c);
-  return (c.objections ?? []).filter((o) => (o.pass ?? last) === n).length;
+  return (c.objections ?? []).filter((o) => (o.pass ?? last) === n);
 }
 
-// answersOf are a review session's answers in the course's check passes.
-export function answersOf(
+// verdictsIn counts the verdicts on one plan check pass's objections, on one
+// review session's of them when it is given. Only the listed ones count, the
+// answers still count what the course dropped; undefined with none listed.
+export function verdictsIn(
   c: Course,
-  sessionId: string,
-): { pass: number; count: number }[] {
+  n: number,
+  sessionId?: string,
+): Verdicts | undefined {
+  const listed = objectionsIn(c, n).filter(
+    (o) => sessionId === undefined || o.session === sessionId,
+  );
+  if (listed.length === 0) return undefined;
+  return {
+    of: listed.length,
+    taken: listed.filter((o) => o.verdict === "taken").length,
+    unrated: listed.filter((o) => o.verdict === undefined).length,
+  };
+}
+
+const someRated = (v: Verdicts | undefined): v is Verdicts =>
+  v !== undefined && v.unrated < v.of;
+
+// answersOf are a review session's answers in the course's check passes.
+export function answersOf(c: Course, sessionId: string): CheckAnswer[] {
   return (c.answers ?? [])
     .filter((a) => a.session === sessionId)
-    .map(({ pass, count }) => ({ pass, count }));
+    .map(({ pass, count }) => {
+      const verdicts = verdictsIn(c, pass, sessionId);
+      return someRated(verdicts)
+        ? { pass, count: verdicts.of, verdicts }
+        : { pass, count };
+    });
 }
 
 // passObjections is how many objections a plan check pass raised; undefined
 // while nothing says so. Its reviewers' answers know best: the course drops
 // an old pass's objections and keeps none for an answer nobody could read.
 function passObjections(c: Course, n: number): number | undefined {
-  const listed = objectionsIn(c, n);
+  const listed = objectionsIn(c, n).length;
   const answers = (c.answers ?? []).filter((a) => a.pass === n);
   const told = Math.max(
     listed,
@@ -334,7 +379,11 @@ export function passRows(
       line.objections = passObjections(c, n);
     } else if (s.id === "plan_check") {
       line.read = n === count && s.read !== undefined ? s.read : n;
-      line.objections = passObjections(c, n);
+      const verdicts = verdictsIn(c, n);
+      line.objections = someRated(verdicts)
+        ? verdicts.of
+        : passObjections(c, n);
+      if (verdicts) line.verdicts = verdicts;
     } else if (s.id === "code_review" && review) {
       if (review.level !== undefined) line.level = review.level;
       if (review.count !== undefined) line.count = review.count;
@@ -538,7 +587,7 @@ function sessionRun(
 export function reviewerRun(
   s: SessionSummary,
   usage: UsageStarted | undefined,
-  answers: { pass: number; count: number }[],
+  answers: CheckAnswer[],
 ): RunLine {
   const line = sessionRun(s, s.createdAt, usage, 0);
   delete line.title;
@@ -1439,6 +1488,8 @@ export function runModel(
       passes: repeats ? passRows(c, s, spans, now) : [],
       runs: [],
     };
+    if (s.id === "plan_check" && s.state === "done")
+      line.verdicts = verdictsIn(c, checkPass(c));
     return line;
   });
   const stepById = new Map<CourseStepId, StepLine>();

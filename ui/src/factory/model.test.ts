@@ -550,8 +550,8 @@ describe("runModel steps and passes", () => {
         span("gate", 8, T("14:14"), T("14:16")),
       ],
       objections: [
-        { claim: "a", pass: 1 },
-        { claim: "b", pass: 1 },
+        { claim: "a", pass: 1, verdict: "taken" },
+        { claim: "b", pass: 1, verdict: "rejected" },
         { claim: "c", pass: 1 },
       ],
       passes: [
@@ -586,7 +586,9 @@ describe("runModel steps and passes", () => {
       ms: 4 * 60_000,
       read: 1,
       objections: 3,
+      verdicts: { of: 3, taken: 1, unrated: 1 },
     });
+    expect(check.passes[1]).not.toHaveProperty("verdicts");
     expect(check.passes[1]).toMatchObject({
       n: 2,
       at: T("13:29"),

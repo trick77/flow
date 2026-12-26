@@ -659,6 +659,11 @@
   color: var(--color-faint);
 }
 
+/* A plan check's objections without a verdict. */
+.factory .nr {
+  color: var(--color-muted-2);
+}
+
 .factory .counts {
   font-family: var(--font-mono);
   font-size: 0.75rem;

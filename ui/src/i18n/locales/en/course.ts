@@ -58,6 +58,12 @@ export const course = {
     noneRecorded: "No objections recorded.",
     why: "why: {{text}}",
     change: "change: {{text}}",
+    // What the plan writer made of an objection (its mark's name).
+    taken: "taken",
+    rejected: "rejected",
+    // As many reviewers raised the same point.
+    models_one: "{{count}} model",
+    models_other: "{{count}} models",
     colUnit: "Unit",
     colTitle: "Title",
     colFiles: "Files",
@@ -307,6 +313,11 @@ export const course = {
     noObjections: "no objections",
     objections_one: "{{count}} objection",
     objections_other: "{{count}} objections",
+    // After that count: those the plan writer worked into the plan, and those
+    // it gave no verdict on, all of them or some.
+    taken: "{{count}} taken",
+    notRated: "not rated",
+    notRatedN: "{{count}} not rated",
     unitsOf: "{{done}} of {{total}} done",
     unitsRunningN: "{{count}} running",
     unitsFailedN: "{{count}} failed",

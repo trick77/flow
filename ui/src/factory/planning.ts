@@ -19,6 +19,7 @@ import {
   stepTime,
   sumCosts,
   sumSpent,
+  verdictsIn,
   type Money,
   type PassLine,
   type RunModel,
@@ -251,6 +252,8 @@ export function withPlanning(
           ),
         )
         .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+      if (s.state === "done" || stale)
+        line.verdicts = verdictsIn(c, checkPass(c));
       if (stale) {
         const last = checkPass(c);
         line.objections = (c.objections ?? []).filter(
