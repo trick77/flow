@@ -268,7 +268,7 @@ describe("a build's planning", () => {
             { step: "plan_check", seq: 2, at: T("13:20"), end: T("13:25") },
             { step: "plan_check", seq: 3, at: T("13:30"), end: T("13:40") },
           ],
-          objections: [{ claim: "a", pass: 1 }],
+          objections: [{ claim: "a", pass: 1, verdict: "taken" }],
           answers: [
             { session: "r1", pass: 1, count: 1 },
             { session: "r2", pass: 1, count: 0 },
@@ -280,9 +280,72 @@ describe("a build's planning", () => {
     );
     const passes = c.querySelectorAll(".kid.pass");
     expect(passes).toHaveLength(2);
+    expect(passes[0]).toHaveTextContent("1 objection·1 taken");
     expect(passes[0]).toHaveTextContent("DeepSeek 1, MiMo 0");
     expect(passes[1]).toHaveTextContent("DeepSeek 0");
     expect(passes[1]).not.toHaveTextContent("MiMo");
+  });
+
+  it("says how many objections were taken, of the check and of each reviewer", () => {
+    // Listed objections by reviewer: t taken, r rejected, - no verdict.
+    const shown = (r1: string, r2: string, counts = [r1.length, r2.length]) => {
+      const objections = Object.entries({ r1, r2 }).flatMap(([session, vs]) =>
+        [...vs].map((v, i) => ({
+          claim: `${session} ${i}`,
+          pass: 1,
+          session,
+          ...(v !== "-" && {
+            verdict: v === "t" ? ("taken" as const) : ("rejected" as const),
+          }),
+        })),
+      );
+      const c = show(
+        planned(
+          {
+            steps: [plan, check("done", { read: 1 })],
+            ...(objections.length > 0 && { objections }),
+            answers: [
+              { session: "r1", pass: 1, count: counts[0] },
+              { session: "r2", pass: 1, count: counts[1] },
+            ],
+          },
+          [
+            reviewer("r1", "ds", T("13:41")),
+            reviewer("r2", "mimo", T("13:42")),
+          ],
+        ),
+      );
+      const r = row(c, 0);
+      return [
+        r.querySelector("summary > .s")?.textContent,
+        ...[...r.querySelectorAll(".kid .s")].map((s) => s.textContent),
+      ];
+    };
+    expect(shown("ttrt", "trt")).toEqual([
+      ["Read v1", "7 objections", "5 taken"].join(SEP),
+      "4 objections·3 taken",
+      "3 objections·2 taken",
+    ]);
+    // An answer that counts more than the course lists changes no ratio.
+    expect(shown("tr", "t", [5, 1])).toEqual([
+      ["Read v1", "3 objections", "2 taken"].join(SEP),
+      "2 objections·1 taken",
+      "1 objection·1 taken",
+    ]);
+    expect(shown("tr-", "--")).toEqual([
+      ["Read v1", "5 objections", "1 taken", "3 not rated"].join(SEP),
+      "3 objections·1 taken",
+      "2 objections",
+    ]);
+    expect(shown("--", "-")).toEqual([
+      ["Read v1", "3 objections", "not rated"].join(SEP),
+      "2 objections",
+      "1 objection",
+    ]);
+    // The host dropped them, the answers still count.
+    const dropped = shown("", "", [3, 2]);
+    expect(dropped.slice(1)).toEqual(["3 objections", "2 objections"]);
+    expect(dropped[0]).not.toMatch(/taken|rated/);
   });
 
   it("shows the check's passes though its reviewers are no longer listed", () => {
@@ -321,7 +384,7 @@ describe("a build's planning", () => {
     expect(stale).toHaveClass("hint");
     expect(within(stale).getByText("stale")).toHaveClass("ftag", "hint");
     expect(stale.querySelector(".s")?.textContent).toBe(
-      ["Read v1", "v2 is not checked", "1 objection"].join(SEP),
+      ["Read v1", "v2 is not checked", "1 objection", "not rated"].join(SEP),
     );
     expect(row(c, 1).querySelector(".s")).toHaveTextContent(/^Proposed$/);
   });

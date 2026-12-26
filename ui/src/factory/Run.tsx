@@ -37,6 +37,7 @@ import {
   type RunLine,
   type RunModel,
   type StepLine,
+  type Verdicts,
 } from "./model";
 
 export function moneyText(money: Money | undefined): string {
@@ -95,6 +96,38 @@ function useTag(st: StepLine): string | undefined {
 
 function Sep() {
   return <span className="fsep">·</span>;
+}
+
+// VerdictFigures says, after a count of objections, how many of them the plan
+// writer took. What it rejected is not said: it is the rest.
+function VerdictFigures({
+  verdicts,
+  sep = <Sep />,
+}: {
+  verdicts: Verdicts;
+  sep?: ReactNode;
+}) {
+  const { t } = useTranslation("course");
+  const { of, taken, unrated } = verdicts;
+  if (unrated === of)
+    return (
+      <>
+        {sep}
+        <span className="nr">{t("sm.notRated")}</span>
+      </>
+    );
+  return (
+    <>
+      {sep}
+      <span>{t("sm.taken", { count: taken })}</span>
+      {unrated > 0 && (
+        <>
+          {sep}
+          <span className="nr">{t("sm.notRatedN", { count: unrated })}</span>
+        </>
+      )}
+    </>
+  );
 }
 
 // Figures are a row's columns after its name and fact: how long it took (so far),
@@ -184,7 +217,12 @@ function PassRow({
       <div className="tl-line">
         <div className="tl-step">
           <span className="kid-id">{label}</span>
-          {found !== undefined && <span>{found}</span>}
+          {found !== undefined && (
+            <span>
+              {found}
+              {pass.verdicts && <VerdictFigures verdicts={pass.verdicts} />}
+            </span>
+          )}
           <span className="s">
             {facts.map((fact, i) => (
               <Fragment key={i}>
@@ -384,9 +422,17 @@ function ReviewerRow({
   else if (silent) said = <span className="bad">{t("noAnswer")}</span>;
   else if (answer)
     said =
-      answer.count > 0
-        ? tc("sm.objections", { count: answer.count })
-        : sentence(tc("sm.noObjections"));
+      answer.count > 0 ? (
+        <>
+          {tc("sm.objections", { count: answer.count })}
+          {/* What is missing the step's row says. */}
+          {answer.verdicts && (
+            <VerdictFigures verdicts={{ ...answer.verdicts, unrated: 0 }} />
+          )}
+        </>
+      ) : (
+        sentence(tc("sm.noObjections"))
+      );
 
   return (
     <li className="kid run">
@@ -637,6 +683,7 @@ function StepRow({
           )}
           {said !== undefined && rest.length > 0 && SEP}
           {said === undefined ? sentence(rest.join(SEP)) : rest.join(SEP)}
+          {st.verdicts && <VerdictFigures verdicts={st.verdicts} sep={SEP} />}
         </div>
       )}
       <Figures

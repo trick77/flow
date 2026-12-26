@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 
-import type { Course, CourseStep } from "../../api/types.gen";
+import type { Course, CourseObjection, CourseStep } from "../../api/types.gen";
 import { resultData, resultOf } from ".";
 import { CheckResult } from "./CheckResult";
 
@@ -95,6 +95,91 @@ describe("CheckResult", () => {
     expect(at("done", 2, [first], 2)).toEqual([unknown, race]);
     // One that still reads has said nothing yet.
     expect(at("running", 2, [first])).toEqual([race, ""]);
+  });
+
+  it("gives a rated pass its verdicts by reviewer, an unrated one its whys", () => {
+    const r1 = { session: "r1", pass: 1 };
+    const r2 = { session: "r2", pass: 1 };
+    const wordy = { why: "a why", change: "a change" };
+    const at = (objections: CourseObjection[]) => {
+      const step: CourseStep = {
+        id: "plan_check",
+        state: "done",
+        round: 1,
+        count: 1,
+      };
+      const course: Course = {
+        steps: [step],
+        objections,
+        answers: [
+          { ...r1, count: 3, provider: "opencode", model: "mimo" },
+          {
+            ...r2,
+            count: 1,
+            provider: "claude",
+            model: "claude-opus-5-5",
+          },
+        ],
+      };
+      const d = resultData(course, step);
+      const { container, unmount } = render(<>{resultOf(d!, "s1")}</>);
+      const said = {
+        heads: screen.queryAllByRole("heading").map((h) => h.textContent),
+        rows: screen
+          .getAllByRole("listitem")
+          .map((li) => [
+            within(li).queryByRole("img")?.getAttribute("aria-label"),
+            li.textContent,
+          ]),
+        failed: container.querySelector('[fill="#d9534f"]'),
+      };
+      unmount();
+      return said;
+    };
+    const shared: CourseObjection = {
+      ...r1,
+      ...wordy,
+      claim: "Two units share a file.",
+      verdict: "taken",
+      models: 2,
+    };
+    expect(
+      at([
+        shared,
+        {
+          ...r1,
+          ...wordy,
+          claim: "No migration.",
+          verdict: "rejected",
+          reason: "it exists",
+        },
+        { ...r1, claim: "No golden." },
+        { ...shared, ...r2, claim: "One file, two units." },
+      ]),
+    ).toEqual({
+      heads: ["mimo", "Opus 5.5"],
+      rows: [
+        ["taken", "1Two units share a file.2 models"],
+        ["rejected", "2No migration.it exists"],
+        [undefined, "3No golden."],
+        ["taken", "1One file, two units.2 models"],
+      ],
+      failed: null,
+    });
+    // One reviewer needs no name.
+    expect(at([shared]).heads).toEqual([]);
+    expect(
+      at([
+        { ...r1, ...wordy, claim: "a" },
+        { ...r2, claim: "b" },
+      ]),
+    ).toMatchObject({
+      heads: [],
+      rows: [
+        [undefined, "1awhy: a whychange: a change"],
+        [undefined, "2b"],
+      ],
+    });
   });
 
   it("keeps one list with a single pass", () => {

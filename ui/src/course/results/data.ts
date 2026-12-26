@@ -1,6 +1,7 @@
 import type {
   Course,
   CourseAcceptance,
+  CourseCheckAnswer,
   CourseMockFile,
   CourseObjection,
   CoursePass,
@@ -34,6 +35,7 @@ export type ResultData =
       passes: number;
       running: boolean;
       said: CheckSaid[];
+      answers: CourseCheckAnswer[];
     }
   | { id: "units"; units: CourseUnit[]; total?: number }
   | { id: "code_review"; passes: CoursePass[]; level?: string }
@@ -75,6 +77,7 @@ export function resultData(
             passes: checkPass(c),
             running: step.state === "running",
             said: checkSaid(c, step),
+            answers: c.answers ?? [],
           }
         : undefined;
     case "units": {
