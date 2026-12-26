@@ -1353,7 +1353,22 @@ export interface CourseObjection {
    * round reads the same pass.
    */
   pass?: number;
+  /** The review session that raised it; absent for the plan-reviewer subagent. */
+  session?: string;
+  /** The plan writer's verdict, read from its VERDICTS: block; absent while it gave none. */
+  verdict?: ObjectionVerdict;
+  /** Why it was rejected, cut to 300 bytes; only with verdict rejected, absent when the line gave none. */
+  reason?: string;
+  /**
+   * How many reviewers of the pass raised this point, as the plan writer matched them, from 2; absent
+   * otherwise.
+   */
+  models?: number;
 }
+
+/** The plan writer's verdict on a plan check objection. taken: worked into the plan. */
+export type ObjectionVerdict = "taken" | "rejected";
+export const OBJECTION_VERDICT_VALUES: readonly ObjectionVerdict[] = ["taken", "rejected"];
 
 /**
  * A plan review session's readable answer to a check pass. One that raised nothing is here with count
@@ -1366,6 +1381,10 @@ export interface CourseCheckAnswer {
   pass: number;
   /** Its objections in that pass, at most 5. */
   count: number;
+  /** The provider of model. */
+  provider?: Provider;
+  /** The model the review session runs on; absent when not known. */
+  model?: string;
 }
 
 /** One finding of a code review pass, read from the skill's JSON result. */

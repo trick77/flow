@@ -2,7 +2,11 @@ package adapterkit
 
 import (
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+
+	"github.com/trick77/flow/internal/event"
 )
 
 // PlanReviewerPrompt is the text of an agent that checks a plan, the same whatever the provider.
@@ -59,6 +63,109 @@ func Objections(answer string) (list []Objection, ok bool) {
 		blank = false
 	}
 	return objections(items), true
+}
+
+// maxVerdicts is the verdict lines Verdicts reads: 8 reviewers with maxObjections each.
+const maxVerdicts = 8 * maxObjections
+
+// ObjectionVerdict is one line of a plan writer's VERDICTS block. It names objection N of reviewer Reviewer ("": the
+// line has no reviewer) and gives its Result, a rejected one's with the Reason; or Result is "" and the objection makes
+// the same point as objection SameN of SameReviewer.
+type ObjectionVerdict struct {
+	Reviewer     string
+	N            int
+	Result       event.ObjectionVerdict
+	Reason       string
+	SameReviewer string
+	SameN        int
+}
+
+var (
+	verdictsHead = regexp.MustCompile("^[\\s*_#>`]*VERDICTS\\s*:")
+	bulletMark   = regexp.MustCompile(`^[-*+•]\s+`)
+	// verdictLine is [<reviewer>] <k> taken|rejected ..., or [<reviewer>] <k> = [<reviewer>] <k>; a list number before
+	// it is tolerated.
+	verdictLine = regexp.MustCompile(`(?i)^(?:\d+[.)]\s+)?(?:(\S+)\s+)?(\d+)[.):]?\s*(?:\b(taken|rejected)\b(.*)|=\s*(?:(\S+)\s+)?(\d+)\b.*)$`)
+)
+
+// Verdicts reads the plan writer's verdicts on the plan reviewers' objections from its text:
+//
+//	VERDICTS: <n>
+//	<reviewer> <k> taken
+//	<reviewer> <k> rejected → <why not>
+//	<reviewer> <k> = <reviewer> <k>
+//
+// at most 40, the reviewer absent where there is but one. Tolerated as in Objections: text around the block, "->", a
+// reason wrapped over several lines, markdown around a line. An unreadable line is skipped; after a blank line it ends
+// the block. ok is false when the text has no VERDICTS: line.
+func Verdicts(text string) (list []ObjectionVerdict, ok bool) {
+	lines := strings.Split(text, "\n")
+	start := slices.IndexFunc(lines, verdictsHead.MatchString)
+	if start < 0 {
+		return nil, false
+	}
+	blank := false
+	wraps := false // the line before belongs to a rejection's reason
+	for _, l := range lines[start+1:] {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			blank = true
+			continue
+		}
+		v, read := verdict(l)
+		switch {
+		case read:
+			if len(list) == maxVerdicts {
+				return list, true
+			}
+			list = append(list, v)
+			wraps = v.Result == event.ObjectionVerdictRejected
+		case len(list) == 0:
+			// text between the head and the first verdict
+		case blank, strings.HasPrefix(l, "```"):
+			return list, true // the block ended
+		case wraps:
+			last := &list[len(list)-1]
+			last.Reason = strings.TrimSpace(last.Reason + " " + l)
+		}
+		blank = false
+	}
+	return list, true
+}
+
+// verdict reads one line of a VERDICTS block.
+func verdict(l string) (v ObjectionVerdict, ok bool) {
+	l = bulletMark.ReplaceAllString(l, "")
+	for _, mark := range []string{"**", "`", "*", "_"} { // around the whole line
+		if in, ok := strings.CutPrefix(l, mark); ok {
+			if in, ok = strings.CutSuffix(in, mark); ok && !strings.Contains(in, mark) {
+				l = in
+			}
+		}
+	}
+	// Markdown goes from the line's head only: a reason keeps its own.
+	head, reason, _ := strings.Cut(strings.ReplaceAll(l, "->", "→"), "→")
+	m := verdictLine.FindStringSubmatch(strings.TrimSpace(strings.NewReplacer("*", "", "`", "").Replace(head)))
+	if m == nil {
+		return v, false
+	}
+	v = ObjectionVerdict{Reviewer: m[1], Result: event.ObjectionVerdict(strings.ToLower(m[3]))}
+	var err error
+	if v.N, err = strconv.Atoi(m[2]); err != nil {
+		return ObjectionVerdict{}, false
+	}
+	switch v.Result {
+	case "":
+		v.SameReviewer = m[5]
+		if v.SameN, err = strconv.Atoi(m[6]); err != nil {
+			return ObjectionVerdict{}, false
+		}
+	case event.ObjectionVerdictRejected:
+		if v.Reason = strings.TrimSpace(reason); v.Reason == "" {
+			v.Reason = strings.Trim(m[4], " \t:,–—-")
+		}
+	}
+	return v, true
 }
 
 func objections(items []string) []Objection {

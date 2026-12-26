@@ -668,7 +668,27 @@ none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
 reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.
 
-`answers` says which review session answered which pass, with its `count` of objections: `OBJECTIONS: 0` is an answer
+Each objection names its review `session` (absent: the `plan-reviewer` subagent's) and, once the plan writer judged it,
+its `verdict` (`taken`, `rejected`), a rejection's `reason` (at most 300 bytes) and `models`, how many reviewers raised
+the same point (from 2). Read from a block in the session's own `assistant.text`, never a subagent's:
+
+```
+VERDICTS: <n>
+<ref> taken
+<ref> rejected → <why not>
+<ref> = <ref>
+```
+
+`<ref>` is `<session id> <k>`, `<k>` the objection's number in that reviewer's answer, or `<k>` alone where one reviewer
+raised them all (the subagent). The end of an id will do when no other reviewer with objections in the pass ends so.
+`=`: the left objection makes the right one's point and takes its verdict and reason, wherever in the block that stands;
+without one it has none either, and no `models`. The block is for the newest pass that has objections; a later block
+replaces the verdicts of those it names, the others keep theirs. Text around it, unreadable lines and unknown objections
+are skipped, `->` and a wrapped reason tolerated. An answer that replaces a reviewer's objections drops their verdicts
+and takes them out of the `models` of the others.
+
+`answers` says which review session answered which pass, with its `count` of objections and the `provider` and `model` it
+runs on (absent when not known): `OBJECTIONS: 0` is an answer
 with count 0, a reviewer that failed or got no message in that pass has none. Kept, cleared and replaced as the
 objections are, but capped on its own (24, the oldest go): a pass whose objections were dropped may still be in it. Only
 sessions: the `plan-reviewer` subagent's answer is in `objections` alone.

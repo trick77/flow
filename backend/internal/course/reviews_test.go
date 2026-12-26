@@ -100,8 +100,8 @@ func TestObjections_fromAReviewSession(t *testing.T) {
 	out := "other \"x\" status=done mode=auto\n  OBJECTIONS: 1\n  1. not this → no → no\n" +
 		"rv1 \"plan check\" status=done mode=auto review=plan-reviewer\n  OBJECTIONS: 2\n  1. a long\n  claim → b → c\n  \n  2. d → e → f"
 	l.add(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk, Output: out})
-	want := []event.CourseObjection{{Claim: "a long claim", Why: "b", Change: "c", Pass: 1},
-		{Claim: "d", Why: "e", Change: "f", Pass: 1}}
+	want := []event.CourseObjection{{Claim: "a long claim", Why: "b", Change: "c", Pass: 1, Session: "rv1"},
+		{Claim: "d", Why: "e", Change: "f", Pass: 1, Session: "rv1"}}
 	if got := l.f.Objections(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("objections %+v, want %+v", got, want)
 	}
@@ -336,8 +336,9 @@ func TestRound_twoReviewersOnePass(t *testing.T) {
 		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateRunning, 1)
 		l.waited("w2", "rv2", "OBJECTIONS: 2\n  1. d → e → f\n  2. a → b → c")
 		want(t, l.f.Steps(nil), event.CourseStepIdPlanCheck, event.CourseStateDone, 1)
-		wantObjections := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1},
-			{Claim: "d", Why: "e", Change: "f", Pass: 1}, {Claim: "a", Why: "b", Change: "c", Pass: 1}}
+		wantObjections := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1, Session: "rv1"},
+			{Claim: "d", Why: "e", Change: "f", Pass: 1, Session: "rv2"},
+			{Claim: "a", Why: "b", Change: "c", Pass: 1, Session: "rv2"}}
 		if got := l.f.Objections(); !reflect.DeepEqual(got, wantObjections) {
 			t.Fatalf("spec %v: objections %+v, want %+v", spec, got, wantObjections)
 		}
@@ -373,14 +374,14 @@ func TestAnswers_perReviewerAndPass(t *testing.T) {
 	l := newSpecLog(t).roundStart("c1", []string{"rv1", "rv2"}, []Model{flash, mimo})
 	pcFinished(l, "c1", event.ToolStatusOk)
 	l.waited("w1", "rv1", "OBJECTIONS: 0")
-	one := event.CourseCheckAnswer{Session: "rv1", Pass: 1}
+	one := event.CourseCheckAnswer{Session: "rv1", Pass: 1, Provider: flash.Provider, Model: flash.Model}
 	answers(l, one)
 	l.waited("w2", "rv2", "I could not read it.")
 	answers(l, one)
 
 	l.proposed().rejected().send("s1", "rv2")
 	l.waited("w3", "rv2", "OBJECTIONS: 2\n  1. a → b\n  2. c → d")
-	two := event.CourseCheckAnswer{Session: "rv2", Pass: 2, Count: 2}
+	two := event.CourseCheckAnswer{Session: "rv2", Pass: 2, Count: 2, Provider: mimo.Provider, Model: mimo.Model}
 	answers(l, one, two)
 	// Cut short behind its block: it did not review the plan.
 	l.proposed().rejected().send("s2", "rv1").waitedAt("w4", "rv1", "failed", "OBJECTIONS: 1\n  1. a → b")
@@ -390,6 +391,85 @@ func TestAnswers_perReviewerAndPass(t *testing.T) {
 	answers(l, one, two)
 	l.session("c2", "rv3", "plan-reviewer")
 	answers(l)
+}
+
+// says is a text of the session itself.
+func (l *log) says(text string) *log {
+	return l.add(event.KindAssistantText, event.AssistantText{BlockID: "b", Text: text})
+}
+
+// checkedByTwo is a spec session whose round of two answered pass 1: s-rv1 with a and b, s-rv2 with c.
+func checkedByTwo(t *testing.T) *log {
+	l := newSpecLog(t).roundStart("c1", []string{"s-rv1", "s-rv2"}, []Model{flash, mimo})
+	pcFinished(l, "c1", event.ToolStatusOk)
+	return l.waitedAll("w1", map[string]string{"s-rv1": "OBJECTIONS: 2\n1. a\n2. b", "s-rv2": "OBJECTIONS: 1\n1. c"},
+		"s-rv1", "s-rv2")
+}
+
+// wantVerdicts compares each objection as "<claim> <session> <verdict> <reason> <models>".
+func wantVerdicts(t *testing.T, l *log, want ...string) {
+	t.Helper()
+	var got []string
+	for _, o := range l.f.Objections() {
+		got = append(got, fmt.Sprintf("%s %s %s %s %d", o.Claim, o.Session, o.Verdict, o.Reason, o.Models))
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("objections %q, want %q", got, want)
+	}
+	wantReplay(t, l)
+}
+
+func TestVerdicts_ofARound(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		texts []string
+		want  []string
+	}{
+		{"same point, its verdict further down", []string{"VERDICTS: 3\ns-rv1 1 taken\ns-rv1 2 = s-rv2 1\ns-rv2 1 rejected → no"},
+			[]string{"a s-rv1 taken  0", "b s-rv1 rejected no 2", "c s-rv2 rejected no 2"}},
+		{"unknown objections, a cut id", []string{"VERDICTS: 4\ns-rv1 3 taken\nrv 1 taken\nx 1 taken\nrv2 1 taken"},
+			[]string{"a s-rv1   0", "b s-rv1   0", "c s-rv2 taken  0"}},
+		{"same point as one without a verdict", []string{"VERDICTS: 2\ns-rv1 1 = s-rv2 1\ns-rv1 2 = s-rv1 2"},
+			[]string{"a s-rv1   0", "b s-rv1   0", "c s-rv2   0"}},
+		{"same point twice from one reviewer", []string{"VERDICTS: 2\ns-rv1 1 = s-rv1 2\ns-rv1 2 taken"},
+			[]string{"a s-rv1 taken  0", "b s-rv1 taken  0", "c s-rv2   0"}},
+		{"a later block replaces what it names", []string{
+			"VERDICTS: 3\ns-rv1 1 rejected → no\ns-rv1 2 = s-rv2 1\ns-rv2 1 rejected → never", "VERDICTS: 1\ns-rv2 1 taken"},
+			[]string{"a s-rv1 rejected no 0", "b s-rv1 rejected never 0", "c s-rv2 taken  0"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l := checkedByTwo(t)
+			for _, text := range c.texts {
+				l.says(text)
+			}
+			wantVerdicts(t, l, c.want...)
+		})
+	}
+}
+
+// An answer read again takes its objections' verdicts and their group with it.
+func TestVerdicts_answeredAgain(t *testing.T) {
+	l := checkedByTwo(t).says("VERDICTS: 2\ns-rv1 1 = s-rv2 1\ns-rv2 1 taken")
+	l.f.checkAnswered("OBJECTIONS: 1\n1. d", 1, "s-rv2")
+	if got := l.f.Objections(); got[0].Models != 0 || got[2].Claim != "d" || got[2].Verdict != "" {
+		t.Fatalf("objections %+v", got)
+	}
+}
+
+func TestVerdicts_ofASubagentCheck(t *testing.T) {
+	l := newLog(t).proposed().checked("pr1", "OBJECTIONS: 2\n1. a\n2. b")
+	l.parent = "pr1"
+	l.says("VERDICTS: 1\n1 rejected → a subagent's own word")
+	l.parent = ""
+	wantVerdicts(t, l, "a    0", "b    0")
+	l.says("VERDICTS: 2\n1 taken\n2 rejected → no")
+	wantVerdicts(t, l, "a  taken  0", "b  rejected no 0")
+}
+
+func TestVerdicts_ofTheNewestPass(t *testing.T) {
+	l := checkedByTwo(t).says("VERDICTS: 1\ns-rv1 1 rejected → no").proposed().rejected().send("s1", "s-rv1")
+	l.waited("w2", "s-rv1", "OBJECTIONS: 1\n  1. d").says("VERDICTS: 1\ns-rv1 1 taken")
+	wantVerdicts(t, l, "a s-rv1 rejected no 0", "b s-rv1   0", "c s-rv2   0", "d s-rv1 taken  0")
 }
 
 // A create after a round pairs with its own child: a unit started later, and one whose create ran beside the round's.

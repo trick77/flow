@@ -35,6 +35,36 @@ func TestObjections(t *testing.T) {
 	}
 }
 
+func TestVerdicts(t *testing.T) {
+	t.Parallel()
+	type V = adapterkit.ObjectionVerdict
+	for _, c := range []struct {
+		name string
+		text string
+		want []V
+		ok   bool
+	}{
+		{"no block", "All objections judged: 1 taken.", nil, false},
+		{"plain", "VERDICTS: 2\nrv1 1 taken\nrv2 3 rejected → the owner asked for it",
+			[]V{{Reviewer: "rv1", N: 1, Result: "taken"}, {Reviewer: "rv2", N: 3, Result: "rejected", Reason: "the owner asked for it"}}, true},
+		{"ascii arrow", "VERDICTS: 1\nrv1 2 rejected -> no", []V{{Reviewer: "rv1", N: 2, Result: "rejected", Reason: "no"}}, true},
+		{"same point", "VERDICTS: 1\nrv1 2 = rv2 1", []V{{Reviewer: "rv1", N: 2, SameReviewer: "rv2", SameN: 1}}, true},
+		{"no reviewer", "VERDICTS: 3\n1 Taken\n2. rejected → no\n3 = 1",
+			[]V{{N: 1, Result: "taken"}, {N: 2, Result: "rejected", Reason: "no"}, {N: 3, SameN: 1}}, true},
+		{"text around", "Both answered.\n\n**VERDICTS: 1**\n\n1 taken\n\nNow the plan.\n2 taken", []V{{N: 1, Result: "taken"}}, true},
+		{"unreadable line", "VERDICTS: 3\n1 taken\n2 maybe\n3 taken", []V{{N: 1, Result: "taken"}, {N: 3, Result: "taken"}}, true},
+		{"markdown", "VERDICTS: 2\n- `rv1 1` **rejected** → keep `foo`\n- `rv1 2 taken`",
+			[]V{{Reviewer: "rv1", N: 1, Result: "rejected", Reason: "keep `foo`"}, {Reviewer: "rv1", N: 2, Result: "taken"}}, true},
+		{"wrapped reason in a fence", "```\nVERDICTS: 1\n1 rejected → too\n  long\n```\nNow the plan.",
+			[]V{{N: 1, Result: "rejected", Reason: "too long"}}, true},
+	} {
+		got, ok := adapterkit.Verdicts(c.text)
+		if ok != c.ok || !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %+v %v, want %+v %v", c.name, got, ok, c.want, c.ok)
+		}
+	}
+}
+
 // The text ends with the block its report is read by.
 func TestPlanReviewerPrompt(t *testing.T) {
 	t.Parallel()

@@ -1605,7 +1605,27 @@ type CourseObjection struct {
 	// highest is the last check's, lower ones an earlier pass's; every review session of a round reads the same
 	// pass.
 	Pass int `json:"pass,omitempty"`
+	// The review session that raised it; absent for the plan-reviewer subagent.
+	Session string `json:"session,omitempty"`
+	// The plan writer's verdict, read from its VERDICTS: block; absent while it gave none.
+	Verdict ObjectionVerdict `json:"verdict,omitempty"`
+	// Why it was rejected, cut to 300 bytes; only with verdict rejected, absent when the line gave none.
+	Reason string `json:"reason,omitempty"`
+	// How many reviewers of the pass raised this point, as the plan writer matched them, from 2; absent otherwise.
+	Models int `json:"models,omitempty"`
 }
+
+// ObjectionVerdict: The plan writer's verdict on a plan check objection. taken: worked into the plan.
+type ObjectionVerdict string
+
+// ObjectionVerdict values.
+const (
+	ObjectionVerdictTaken    ObjectionVerdict = "taken"
+	ObjectionVerdictRejected ObjectionVerdict = "rejected"
+)
+
+// ObjectionVerdictValues lists every ObjectionVerdict.
+var ObjectionVerdictValues = []ObjectionVerdict{ObjectionVerdictTaken, ObjectionVerdictRejected}
 
 // CourseCheckAnswer: A plan review session's readable answer to a check pass. One that raised nothing is here
 // with count 0; a reviewer that failed, or was not asked in the pass, is not.
@@ -1616,6 +1636,10 @@ type CourseCheckAnswer struct {
 	Pass int `json:"pass"`
 	// Its objections in that pass, at most 5.
 	Count int `json:"count"`
+	// The provider of model.
+	Provider Provider `json:"provider,omitempty"`
+	// The model the review session runs on; absent when not known.
+	Model string `json:"model,omitempty"`
 }
 
 // CourseFinding: One finding of a code review pass, read from the skill's JSON result.
