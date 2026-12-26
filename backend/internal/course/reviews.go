@@ -147,8 +147,8 @@ func (f *Fold) checkAnswered(answer string, pass int, by string) (n int, ok bool
 	return len(list), true
 }
 
-// verdictsGiven takes the plan writer's VERDICTS block, when its text has one, for the newest pass with objections. A
-// verdict replaces the objection's earlier one; those the block does not name keep theirs.
+// verdictsGiven takes the plan writer's VERDICTS blocks, when its text has any, for each reviewer's newest objections
+// (objectionAt). A verdict replaces the objection's earlier one; those no line names keep theirs.
 func (f *Fold) verdictsGiven(text string) {
 	if len(f.rv.objections) == 0 {
 		return
@@ -157,18 +157,17 @@ func (f *Fold) verdictsGiven(text string) {
 	if !ok {
 		return
 	}
-	last := f.rv.objections[len(f.rv.objections)-1].Pass
-	round := f.rv.objections[slices.IndexFunc(f.rv.objections, func(o objection) bool { return o.Pass == last }):]
-	same := map[int]int{} // objection → the one whose point it makes, both in round
+	all := f.rv.objections
+	same := map[int]int{} // objection → the one whose point it makes, both in all
 	for _, v := range list {
-		i, to := objectionAt(round, v.Reviewer, v.N), -1
+		i, to := f.objectionAt(v.Reviewer, v.N), -1
 		if v.Result == "" {
-			to = objectionAt(round, v.SameReviewer, v.SameN)
+			to = f.objectionAt(v.SameReviewer, v.SameN)
 		}
 		if i < 0 || v.Result == "" && to < 0 {
 			continue
 		}
-		o := &round[i]
+		o := &all[i]
 		o.Verdict, o.Reason, o.group = v.Result, cutTitle(v.Reason, maxReviewText), 0
 		delete(same, i)
 		if to >= 0 {
@@ -176,45 +175,54 @@ func (f *Fold) verdictsGiven(text string) {
 		}
 	}
 	// Only now: a line may name an objection whose own verdict follows further down.
-	for i := range round {
+	for i := range all {
 		to, linked := same[i]
 		for range same { // a chain ends within its links, a circle never
 			if next, more := same[to]; more {
 				to = next
 			}
 		}
-		if _, circle := same[to]; !linked || circle || round[to].Verdict == "" {
+		if _, circle := same[to]; !linked || circle || all[to].Verdict == "" {
 			continue
 		}
-		if round[to].group == 0 {
-			for _, o := range f.rv.objections {
-				round[to].group = max(round[to].group, o.group+1)
+		if all[to].group == 0 {
+			for _, o := range all {
+				all[to].group = max(all[to].group, o.group+1)
 			}
 		}
-		round[i].Verdict, round[i].Reason, round[i].group = round[to].Verdict, round[to].Reason, round[to].group
+		all[i].Verdict, all[i].Reason, all[i].group = all[to].Verdict, all[to].Reason, all[to].group
 	}
 }
 
-// objectionAt is the index in a pass's objections of reviewer's n-th, from 1; -1: none. The reviewer may be the end of
-// its session id, when no other one ends so: a copied id may be cut.
-func objectionAt(round []objection, reviewer string, n int) int {
-	var full string
-	matches := 0
-	for i, o := range round {
-		if o.by == reviewer {
-			full, matches = o.by, 1
+// objectionAt is the index in the objections of reviewer's n-th, from 1, in the newest pass it objected in: a failed
+// reviewer asked again answers a later pass than the rest of its round. -1: none, also when the reviewer answered a
+// newer pass without objections, for the older ones are not what is judged then. The reviewer may be the end of its
+// session id, when no other one ends so (a copied id may be cut), or "" when a single one objected in all passes.
+func (f *Fold) objectionAt(reviewer string, n int) int {
+	var by []string // the reviewers it may mean
+	for _, o := range f.rv.objections {
+		if reviewer != "" && o.by == reviewer {
+			by = []string{o.by}
 			break
 		}
-		if strings.HasSuffix(o.by, reviewer) && !slices.ContainsFunc(round[:i], func(p objection) bool { return p.by == o.by }) {
-			full = o.by
-			matches++
+		if strings.HasSuffix(o.by, reviewer) && !slices.Contains(by, o.by) {
+			by = append(by, o.by)
 		}
 	}
-	if matches != 1 {
+	if len(by) != 1 {
 		return -1
 	}
-	for i, o := range round {
-		if o.by != full {
+	pass := 0
+	for _, o := range f.rv.objections {
+		if o.by == by[0] {
+			pass = o.Pass // the oldest pass comes first
+		}
+	}
+	if slices.ContainsFunc(f.rv.answers, func(a event.CourseCheckAnswer) bool { return a.Session == by[0] && a.Pass > pass }) {
+		return -1
+	}
+	for i, o := range f.rv.objections {
+		if o.by != by[0] || o.Pass != pass {
 			continue
 		}
 		if n--; n == 0 {

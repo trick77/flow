@@ -61,6 +61,8 @@ export const course = {
     // What the plan writer made of an objection (its mark's name).
     taken: "taken",
     rejected: "rejected",
+    // Heads a reviewer's objections when its model is not known.
+    reviewer: "Reviewer",
     // As many reviewers raised the same point.
     models_one: "{{count}} model",
     models_other: "{{count}} models",

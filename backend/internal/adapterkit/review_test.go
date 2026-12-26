@@ -57,6 +57,13 @@ func TestVerdicts(t *testing.T) {
 			[]V{{Reviewer: "rv1", N: 1, Result: "rejected", Reason: "keep `foo`"}, {Reviewer: "rv1", N: 2, Result: "taken"}}, true},
 		{"wrapped reason in a fence", "```\nVERDICTS: 1\n1 rejected → too\n  long\n```\nNow the plan.",
 			[]V{{N: 1, Result: "rejected", Reason: "too long"}}, true},
+		{"unreadable line after a reason", "VERDICTS: 2\nrv1 1 rejected → owner asked for it\n- **rv1 2** partly taken → only the test\nand more",
+			[]V{{Reviewer: "rv1", N: 1, Result: "rejected", Reason: "owner asked for it"}}, true},
+		{"two blocks", "VERDICTS: 1\nrv1 1 taken\n\nThe other one.\n\nVERDICTS: 1\nrv2 1 taken",
+			[]V{{Reviewer: "rv1", N: 1, Result: "taken"}, {Reviewer: "rv2", N: 1, Result: "taken"}}, true},
+		{"grouped", "VERDICTS: 3\nrv1 1 rejected → no\n**MiMo**\nrv2 1 taken\n\n### GLM\n\nrv3 1 taken\n\n**Plan**\nIt stands.\nrv3 2 taken",
+			[]V{{Reviewer: "rv1", N: 1, Result: "rejected", Reason: "no"}, {Reviewer: "rv2", N: 1, Result: "taken"},
+				{Reviewer: "rv3", N: 1, Result: "taken"}}, true},
 	} {
 		got, ok := adapterkit.Verdicts(c.text)
 		if ok != c.ok || !reflect.DeepEqual(got, c.want) {

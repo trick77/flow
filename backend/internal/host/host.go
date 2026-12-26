@@ -757,6 +757,10 @@ func (h *Host) tryWrite(e event.Event) error {
 	if e.Kind == event.KindTurnEnded {
 		h.turnEnd = e.TS
 	}
+	// Except the agent's text in the course, which cuts what it quotes from it: half a secret would match no mask.
+	if e.Kind == event.KindAssistantText {
+		o.Data = e.Data
+	}
 	h.courseApply(o)
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
 	h.courseAfter(o) // after the broadcast: a course.updated it logs comes after the event it follows

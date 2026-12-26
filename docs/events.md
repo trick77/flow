@@ -680,12 +680,14 @@ VERDICTS: <n>
 ```
 
 `<ref>` is `<session id> <k>`, `<k>` the objection's number in that reviewer's answer, or `<k>` alone where one reviewer
-raised them all (the subagent). The end of an id will do when no other reviewer with objections in the pass ends so.
+raised them all, in every pass kept (the subagent). The end of an id will do when no other reviewer with objections in
+any pass kept ends so. It means the newest pass its reviewer has objections in (a failed reviewer asked again answers a
+later pass than the rest of its round), and nothing once that reviewer answered a newer pass without any.
 `=`: the left objection makes the right one's point and takes its verdict and reason, wherever in the block that stands;
-without one it has none either, and no `models`. The block is for the newest pass that has objections; a later block
-replaces the verdicts of those it names, the others keep theirs. Text around it, unreadable lines and unknown objections
-are skipped, `->` and a wrapped reason tolerated. An answer that replaces a reviewer's objections drops their verdicts
-and takes them out of the `models` of the others.
+without one it has none either, and no `models`. Every such block of a text is read; a later one replaces the verdicts
+of those it names, the others keep theirs. Text around it, unreadable lines, a heading between two verdicts and unknown
+objections are skipped, `->` and a wrapped reason tolerated (a line that begins like a `<ref>` is none). An answer that
+replaces a reviewer's objections drops their verdicts and takes them out of the `models` of the others.
 
 `answers` says which review session answered which pass, with its `count` of objections and the `provider` and `model` it
 runs on (absent when not known): `OBJECTIONS: 0` is an answer
