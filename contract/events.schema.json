@@ -1130,8 +1130,17 @@
         "claim": { "type": "string", "description": "The claim in the plan it objects to, cut to 300 bytes." },
         "why": { "type": "string", "description": "Why it is wrong, cut to 300 bytes; absent when the line had no such part." },
         "change": { "type": "string", "description": "What to change, cut to 300 bytes; absent when the line had no such part." },
-        "pass": { "type": "integer", "description": "The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass began): the highest is the last check's, lower ones an earlier pass's; every review session of a round reads the same pass." }
+        "pass": { "type": "integer", "description": "The check pass of the cycle that raised it, from 1 (the plan_check step's count when that pass began): the highest is the last check's, lower ones an earlier pass's; every review session of a round reads the same pass." },
+        "session": { "type": "string", "description": "The review session that raised it; absent for the plan-reviewer subagent." },
+        "verdict": { "$ref": "#/$defs/ObjectionVerdict", "description": "The plan writer's verdict, read from its VERDICTS: block; absent while it gave none." },
+        "reason": { "type": "string", "description": "Why it was rejected, cut to 300 bytes; only with verdict rejected, absent when the line gave none." },
+        "models": { "type": "integer", "description": "How many reviewers of the pass raised this point, as the plan writer matched them, from 2; absent otherwise." }
       }
+    },
+    "ObjectionVerdict": {
+      "type": "string",
+      "description": "The plan writer's verdict on a plan check objection. taken: worked into the plan.",
+      "enum": ["taken", "rejected"]
     },
     "CourseCheckAnswer": {
       "type": "object",
@@ -1140,7 +1149,9 @@
       "properties": {
         "session": { "type": "string", "description": "The review session that answered." },
         "pass": { "type": "integer", "description": "The check pass it answered, as CourseObjection's." },
-        "count": { "type": "integer", "description": "Its objections in that pass, at most 5." }
+        "count": { "type": "integer", "description": "Its objections in that pass, at most 5." },
+        "provider": { "$ref": "#/$defs/Provider", "description": "The provider of model." },
+        "model": { "type": "string", "description": "The model the review session runs on; absent when not known." }
       }
     },
     "CourseFinding": {

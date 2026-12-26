@@ -23,6 +23,8 @@ processes.md, Session role.
    once (tools.md, Review sessions). The reviewers also check the waves: units of one wave that share a file or
    need another's result, units run one after another that could share a wave. Each reviewer's objections are
    judged one by one, one raised twice counts once; those that hold are worked in; no plan is proposed unchecked.
+   The orchestrator states its verdict on each objection, taken or rejected and why, in a `VERDICTS:` block in its
+   text, and Flow shows it with the objection (events.md, `objections`).
    The course's plan check is one pass per round: it ends once every session of the round answered (missing when one
    gave no readable answer, its objections kept per reviewer), names the round's first model, and messages to the
    round's sessions side by side in one turn are one pass.

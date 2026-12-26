@@ -1488,7 +1488,14 @@ export interface CourseObjection {
   why?: string;
   change?: string;
   pass?: number;
+  session?: string;
+  verdict?: ObjectionVerdict;
+  reason?: string;
+  models?: number;
 }
+
+export type ObjectionVerdict = "taken" | "rejected";
+export const OBJECTION_VERDICT_VALUES: readonly ObjectionVerdict[] = ["taken", "rejected"];
 
 /**
  * A plan review session's readable answer to a check pass, as course.updated logs it
@@ -1498,6 +1505,8 @@ export interface CourseCheckAnswer {
   session: string;
   pass: number;
   count: number;
+  provider?: Provider;
+  model?: string;
 }
 
 /**

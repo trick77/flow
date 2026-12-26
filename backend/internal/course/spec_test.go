@@ -370,7 +370,7 @@ func TestSpec_checkReadsTheVersionAfterIt(t *testing.T) {
 		t.Fatalf("plan %+v", p)
 	}
 	wantBacks(t, l.f.Backs(nil), back(event.CourseStepIdPlanCheck, event.CourseStepIdPlan, 1))
-	wantObj := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1}, {Claim: "d", Why: "e", Change: "f", Pass: 2}}
+	wantObj := []event.CourseObjection{{Claim: "a", Why: "b", Change: "c", Pass: 1, Session: "rv1"}, {Claim: "d", Why: "e", Change: "f", Pass: 2, Session: "rv1"}}
 	if got := l.f.Objections(); !reflect.DeepEqual(got, wantObj) {
 		t.Fatalf("objections %+v, want %+v", got, wantObj)
 	}

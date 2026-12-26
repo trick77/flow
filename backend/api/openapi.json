@@ -2120,16 +2120,23 @@
           "claim": { "type": "string" },
           "why": { "type": "string" },
           "change": { "type": "string" },
-          "pass": { "type": "integer" }
+          "pass": { "type": "integer" },
+          "session": { "type": "string" },
+          "verdict": { "$ref": "#/components/schemas/ObjectionVerdict" },
+          "reason": { "type": "string" },
+          "models": { "type": "integer" }
         }
       },
+      "ObjectionVerdict": { "type": "string", "enum": ["taken", "rejected"] },
       "CourseCheckAnswer": {
         "type": "object", "required": ["session", "pass", "count"],
         "description": "A plan review session's readable answer to a check pass, as course.updated logs it (contract/events.schema.json, CourseCheckAnswer).",
         "properties": {
           "session": { "type": "string" },
           "pass": { "type": "integer" },
-          "count": { "type": "integer" }
+          "count": { "type": "integer" },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "model": { "type": "string" }
         }
       },
       "CourseFinding": {

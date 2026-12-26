@@ -1734,18 +1734,36 @@ type CourseMockFile struct {
 // CourseObjection: One objection of a plan check, as course.updated logs it (contract/events.schema.json,
 // CourseObjection).
 type CourseObjection struct {
-	Claim  string `json:"claim"`
-	Why    string `json:"why,omitempty"`
-	Change string `json:"change,omitempty"`
-	Pass   int    `json:"pass,omitempty"`
+	Claim   string           `json:"claim"`
+	Why     string           `json:"why,omitempty"`
+	Change  string           `json:"change,omitempty"`
+	Pass    int              `json:"pass,omitempty"`
+	Session string           `json:"session,omitempty"`
+	Verdict ObjectionVerdict `json:"verdict,omitempty"`
+	Reason  string           `json:"reason,omitempty"`
+	Models  int              `json:"models,omitempty"`
 }
+
+// ObjectionVerdict is part of the contract.
+type ObjectionVerdict string
+
+// ObjectionVerdict values.
+const (
+	ObjectionVerdictTaken    ObjectionVerdict = "taken"
+	ObjectionVerdictRejected ObjectionVerdict = "rejected"
+)
+
+// ObjectionVerdictValues lists every ObjectionVerdict.
+var ObjectionVerdictValues = []ObjectionVerdict{ObjectionVerdictTaken, ObjectionVerdictRejected}
 
 // CourseCheckAnswer: A plan review session's readable answer to a check pass, as course.updated logs it
 // (contract/events.schema.json, CourseCheckAnswer).
 type CourseCheckAnswer struct {
-	Session string `json:"session"`
-	Pass    int    `json:"pass"`
-	Count   int    `json:"count"`
+	Session  string   `json:"session"`
+	Pass     int      `json:"pass"`
+	Count    int      `json:"count"`
+	Provider Provider `json:"provider,omitempty"`
+	Model    string   `json:"model,omitempty"`
 }
 
 // CourseFinding: One finding of a code review pass, as course.updated logs it (contract/events.schema.json,

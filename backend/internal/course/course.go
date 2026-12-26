@@ -839,6 +839,8 @@ func (f *Fold) apply(e event.Event) {
 		if f.spec && p.Spec != nil && p.Spec.Revision == event.SpecRevisionBase && f.planVersion == 0 && !f.approved {
 			f.planVersion = max(p.Spec.Version, 0)
 		}
+	case *event.AssistantText:
+		f.verdictsGiven(p.Text)
 	case *event.QuestionAsked:
 		// A spec session asks about the mock in the turn that wrote it: the owner looks at it now, not at the turn's end.
 		// With no page written there is nothing to look at: the round goes on.

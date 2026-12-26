@@ -48,10 +48,12 @@ type reviewerSession struct {
 }
 
 // objection is a plan check objection and the review session that raised it ("": the plan-reviewer subagent): the
-// reviewers of a round each answer the same pass.
+// reviewers of a round each answer the same pass. The plan writer's verdict and reason are the embedded ones; group is
+// shared by the objections it matched as one point (0: none).
 type objection struct {
 	event.CourseObjection
-	by string
+	by    string
+	group int
 }
 
 // checkWait is a plan review session whose answer to a check pass is due.
@@ -128,8 +130,9 @@ func (f *Fold) checkAnswered(answer string, pass int, by string) (n int, ok bool
 	}
 	f.rv.objections = slices.DeleteFunc(f.rv.objections, func(o objection) bool { return o.Pass == pass && o.by == by })
 	for _, o := range list {
-		f.rv.objections = append(f.rv.objections, objection{event.CourseObjection{Claim: cutTitle(o.Claim, maxReviewText),
-			Why: cutTitle(o.Why, maxReviewText), Change: cutTitle(o.Change, maxReviewText), Pass: pass}, by})
+		f.rv.objections = append(f.rv.objections, objection{by: by, CourseObjection: event.CourseObjection{
+			Claim: cutTitle(o.Claim, maxReviewText), Why: cutTitle(o.Why, maxReviewText),
+			Change: cutTitle(o.Change, maxReviewText), Pass: pass}})
 	}
 	slices.SortStableFunc(f.rv.objections, func(a, b objection) int { return a.Pass - b.Pass })
 	// Whole passes go, the oldest first, never the latest: a pass the list holds is all of it. A reviewer's answer holds
@@ -144,13 +147,92 @@ func (f *Fold) checkAnswered(answer string, pass int, by string) (n int, ok bool
 	return len(list), true
 }
 
+// verdictsGiven takes the plan writer's VERDICTS block, when its text has one, for the newest pass with objections. A
+// verdict replaces the objection's earlier one; those the block does not name keep theirs.
+func (f *Fold) verdictsGiven(text string) {
+	if len(f.rv.objections) == 0 {
+		return
+	}
+	list, ok := adapterkit.Verdicts(text)
+	if !ok {
+		return
+	}
+	last := f.rv.objections[len(f.rv.objections)-1].Pass
+	round := f.rv.objections[slices.IndexFunc(f.rv.objections, func(o objection) bool { return o.Pass == last }):]
+	same := map[int]int{} // objection → the one whose point it makes, both in round
+	for _, v := range list {
+		i, to := objectionAt(round, v.Reviewer, v.N), -1
+		if v.Result == "" {
+			to = objectionAt(round, v.SameReviewer, v.SameN)
+		}
+		if i < 0 || v.Result == "" && to < 0 {
+			continue
+		}
+		o := &round[i]
+		o.Verdict, o.Reason, o.group = v.Result, cutTitle(v.Reason, maxReviewText), 0
+		delete(same, i)
+		if to >= 0 {
+			same[i] = to
+		}
+	}
+	// Only now: a line may name an objection whose own verdict follows further down.
+	for i := range round {
+		to, linked := same[i]
+		for range same { // a chain ends within its links, a circle never
+			if next, more := same[to]; more {
+				to = next
+			}
+		}
+		if _, circle := same[to]; !linked || circle || round[to].Verdict == "" {
+			continue
+		}
+		if round[to].group == 0 {
+			for _, o := range f.rv.objections {
+				round[to].group = max(round[to].group, o.group+1)
+			}
+		}
+		round[i].Verdict, round[i].Reason, round[i].group = round[to].Verdict, round[to].Reason, round[to].group
+	}
+}
+
+// objectionAt is the index in a pass's objections of reviewer's n-th, from 1; -1: none. The reviewer may be the end of
+// its session id, when no other one ends so: a copied id may be cut.
+func objectionAt(round []objection, reviewer string, n int) int {
+	var full string
+	matches := 0
+	for i, o := range round {
+		if o.by == reviewer {
+			full, matches = o.by, 1
+			break
+		}
+		if strings.HasSuffix(o.by, reviewer) && !slices.ContainsFunc(round[:i], func(p objection) bool { return p.by == o.by }) {
+			full = o.by
+			matches++
+		}
+	}
+	if matches != 1 {
+		return -1
+	}
+	for i, o := range round {
+		if o.by != full {
+			continue
+		}
+		if n--; n == 0 {
+			return i
+		}
+	}
+	return -1
+}
+
 // answerCounted keeps that a review session answered a pass with count objections. Only a session at status done: a
 // cut-short one's text may hold a block, yet it did not review the plan.
 func (f *Fold) answerCounted(pass int, by string, count int) {
 	f.rv.answers = slices.DeleteFunc(f.rv.answers, func(a event.CourseCheckAnswer) bool {
 		return a.Pass == pass && a.Session == by
 	})
-	f.rv.answers = append(f.rv.answers, event.CourseCheckAnswer{Session: by, Pass: pass, Count: count})
+	m := f.reviewerModel(by)
+	f.rv.answers = append(f.rv.answers, event.CourseCheckAnswer{Session: by, Pass: pass, Count: count,
+		Provider: m.Provider, Model: m.Model})
 	slices.SortStableFunc(f.rv.answers, func(a, b event.CourseCheckAnswer) int { return a.Pass - b.Pass })
 	if n := len(f.rv.answers) - maxAnswers; n > 0 {
 		f.rv.answers = slices.Delete(f.rv.answers, 0, n)
@@ -865,14 +947,29 @@ func reviewFindings(out string) (list []event.CourseFinding, n int, full bool) {
 	return list, 0, false
 }
 
-// Objections is the last finished plan check's objections (nil: none, or its answer was not readable).
+// Objections is the cycle's plan check objections with the plan writer's verdicts (nil: none, or no answer was
+// readable).
 func (f *Fold) Objections() []event.CourseObjection {
 	if len(f.rv.objections) == 0 {
 		return nil
 	}
+	raised := map[int]map[string]bool{} // group → its reviewers
+	for _, o := range f.rv.objections {
+		if o.group == 0 {
+			continue
+		}
+		if raised[o.group] == nil {
+			raised[o.group] = map[string]bool{}
+		}
+		raised[o.group][o.by] = true
+	}
 	out := make([]event.CourseObjection, len(f.rv.objections))
 	for i, o := range f.rv.objections {
 		out[i] = o.CourseObjection
+		out[i].Session = o.by
+		if n := len(raised[o.group]); n > 1 {
+			out[i].Models = n
+		}
 	}
 	return out
 }
