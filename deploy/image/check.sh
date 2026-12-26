@@ -209,7 +209,9 @@ runs nc first nc -h
 runs lsof lsof -v
 runs strace first strace -V
 runs gpg first gpg --version
+# shellcheck disable=SC2016 # the inner sh expands it
 runs bc sh -c 'test "$(echo "1.5 + 2" | bc)" = 3.5 && echo "1.5 + 2 = 3.5"'
+# shellcheck disable=SC2016 # the inner sh expands it
 runs bzip2 sh -c 'test "$(echo flow | bzip2 | bzip2 -d)" = flow && echo "round trip"'
 runs zstd zstd --version
 runs column column --version
