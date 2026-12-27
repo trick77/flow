@@ -536,9 +536,26 @@ function LineLead({ lead }: { lead: LineTwo }) {
         );
       }
       const text = waitText(t, lead);
-      return (
-        <span className={`s-lead waiting ${lead.status}`} title={text}>
+      const risk = lead.status === "pull" ? lead.risk : undefined;
+      const after =
+        risk && t(risk === "serious" ? "mergeSerious" : "mergeLook");
+      const said = (
+        <span
+          className={`s-lead waiting ${lead.status}`}
+          title={text + (after ?? "")}
+        >
           {text}
+        </span>
+      );
+      if (!after) return said;
+      return (
+        <span className="flex">
+          {said}
+          <span
+            className={`s-more s-lead waiting${risk === "serious" ? " course warn" : ""}`}
+          >
+            {after}
+          </span>
         </span>
       );
     }

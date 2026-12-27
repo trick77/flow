@@ -26,11 +26,13 @@ import {
   chainOf,
   deployOffered,
   firstRepo,
+  mergeWait,
   ownersStep,
   planVersion,
   pullOf,
   refused,
   repoName,
+  riskOf,
   selfReleasing,
   shownCurrent,
   staleCheck,
@@ -38,6 +40,7 @@ import {
   stepOf,
   type Now,
 } from "./model";
+import { RiskLine } from "./RiskLine";
 import "./course.css";
 
 // WaitKind is what the owner is asked: look at the mock, decide the plan,
@@ -106,6 +109,8 @@ export function waitOf(
       : {};
   if (at.id === "mock_review" && at.state === "running")
     return { kind: "mockReview", ...offer };
+  const merge = mergeWait(course);
+  if (merge) return { kind: "merge", repo: merge.repo, ...offer };
   const kind = ownersStep(course, at);
   if (kind === undefined) return undefined;
   return kind === "deploy"
@@ -468,14 +473,31 @@ export function WaitLine({
         ? offered
         : t(bare || offer ? `waitBare.${kind}` : `wait.${kind}`);
 
+  const risk = kind === "merge" ? riskOf(course, repo) : undefined;
+  // The rail says it for the merge, in the colour of its risk.
+  const line = (
+    <div className={offer ? "wl offer" : "wl"}>
+      {kind !== "merge" && <Mark kind={offer ? "pending" : "wait"} />}
+      <span className="wl-txt">{text}</span>
+      <span className="wl-acts">{acts}</span>
+      {sub && <span className="wl-sub">{sub}</span>}
+    </div>
+  );
+  const ships = kind === "merge" || kind === "release" || kind === "deploy";
+  const rail = `rail-${risk?.level ?? (offer ? "none" : "look")}`;
+
   return (
     <div className="wl-wrap">
-      <div className={offer ? "wl offer" : "wl"}>
-        <Mark kind={offer ? "pending" : "wait"} />
-        <span className="wl-txt">{text}</span>
-        <span className="wl-acts">{acts}</span>
-        {sub && <span className="wl-sub">{sub}</span>}
-      </div>
+      {ships ? (
+        <div
+          className={`wl-rail ${rail}${kind === "merge" ? " wl-merge" : ""}`}
+        >
+          {line}
+          <RiskLine risk={risk} />
+        </div>
+      ) : (
+        line
+      )}
       {kind === "merge" && (
         <AcceptanceLine
           sessionId={sessionId}

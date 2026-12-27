@@ -108,6 +108,10 @@ export const sidebar = {
   waitsMergeRelease: "Merge #{{pr}}, release",
   waitsMergeDeploy: "Merge #{{pr}}, deploy",
   waitsMergeReleaseDeploy: "Merge #{{pr}}, release, deploy",
+  // After it, never cut: what the merge's diff shows (course namespace, risk).
+  // A box of its own, which would drop a plain space in front.
+  mergeLook: "\u00a0· look first",
+  mergeSerious: "\u00a0· changed its checks",
   // A steered course's step: its station and
   // step (course namespace), the units done, the wait on the owner, the stamp
   // for a step that wants a look. Plain spaces round the middot: rail text.

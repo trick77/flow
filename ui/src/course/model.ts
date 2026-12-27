@@ -8,6 +8,7 @@ import type {
   CourseObjection,
   CoursePull,
   CourseRelease,
+  CourseRisk,
   CourseSpan,
   CourseState,
   CourseStep,
@@ -675,6 +676,22 @@ export function shownSteps(
 // is never where the course stands.
 export function shownCurrent(c: Course): CourseStep | undefined {
   return current({ ...c, steps: shownSteps(c) });
+}
+
+// mergeWait is the merge the course asks the owner for and the repository it
+// is for (none with one repository); undefined while no merge is theirs to
+// ask. The merge line and the sidebar's words on it both read it here: with
+// two repositories they must not speak of different ones.
+export function mergeWait(c: Course): { repo?: string } | undefined {
+  const at = shownCurrent(c);
+  return at && ownersStep(c, at) === "merge" ? { repo: at.repo } : undefined;
+}
+
+// riskOf is what the host read from repo's diff; without a repo the course's
+// own, the first worktree's. Undefined: nothing was read, which is not none.
+export function riskOf(c: Course, repo?: string): CourseRisk | undefined {
+  if (repo === undefined) return c.work?.[0]?.risk;
+  return c.work?.find((w) => w.repo === repo && w.risk)?.risk;
 }
 
 // The newest mock round's files.

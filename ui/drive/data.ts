@@ -5,6 +5,9 @@ import type {
   AgentCatalog,
   ApiToken,
   Connections,
+  CourseRisk,
+  CourseRiskItem,
+  CourseStep,
   DeployServers,
   EgressOverview,
   EgressUnapproved,
@@ -229,6 +232,144 @@ export const readySpecs: SessionSummary[] = [
 export const builtSpec = spec("sp3", "Sort todos by due date", {
   builtBy: "bld",
 });
+
+// waiting is an orchestrated session that waits on the owner at its merge; at
+// its release, whose run failed (one only still to come is an offer); or at its
+// deploy, while a session it started asks (wait-deploy-kid).
+const waiting = (
+  id: string,
+  title: string,
+  at: "merge" | "release" | "deploy",
+  risk?: CourseRisk,
+): SessionSummary => {
+  const pull = { number: 612, base: "main", branch: "flow/a-session" };
+  const merged = at !== "merge";
+  const released = at === "deploy";
+  const step = (
+    stepId: CourseStep["id"],
+    more: Partial<CourseStep> = {},
+  ): CourseStep => ({
+    id: stepId,
+    state: "done",
+    round: 1,
+    ...(more.state !== "pending" && { at: ago(40) }),
+    ...more,
+  });
+  return session({
+    id,
+    title,
+    role: "orchestrator",
+    composition: "orchestrated-opencode",
+    status: "done",
+    openPulls: merged ? [] : [{ repo: "example/todo-api", number: 612 }],
+    course: {
+      deployable: true,
+      steps: [
+        step("plan", { version: 1 }),
+        step("units"),
+        step("code_review", { count: 7 }),
+        step("acceptance"),
+        step("gate"),
+        step("merge", merged ? { pr: 612 } : { state: "pending" }),
+        step(
+          "release",
+          released ? {} : { state: merged ? "failed" : "pending" },
+        ),
+        step("deploy", { state: "pending" }),
+      ],
+      pull: merged ? { ...pull, mergedAt: ago(35) } : pull,
+      ...(released && { release: { at: ago(32), version: "v0.9.1" } }),
+      acceptance: {
+        criteria: [
+          {
+            id: "AC-1",
+            text: "The list comes a page at a time",
+            result: "met",
+            evidence: "internal/list/page.go",
+          },
+          {
+            id: "AC-2",
+            text: "A page holds 50 todos",
+            result: "changed",
+            note: "holds 40: the phone has no room for more",
+            evidence: "internal/list/page.go",
+          },
+        ],
+      },
+      work: [{ repo: "example/todo-api", ahead: 3, pushed: true, risk }],
+    },
+  });
+};
+const testsGone: CourseRiskItem = {
+  kind: "tests_removed",
+  where: "7 files",
+  removed: 18,
+  added: 2,
+  files: [
+    "internal/list/page_test.go",
+    "internal/export/export_test.go",
+    "web/src/list/List.test.tsx",
+    "web/src/export/columns.test.ts",
+  ],
+  more: 3,
+};
+// What waits on the owner's go, one session each. The merge by what its diff
+// shows: risk-routine, risk-look, risk-serious; then wait-release, wait-deploy.
+// In the conversation it has the timeline's width, in the factory a column.
+export const waitingSessions: SessionSummary[] = [
+  waiting("risk-routine", "Order the list by day", "merge", {
+    level: "none",
+    files: 3,
+    added: 41,
+    removed: 6,
+    items: [],
+  }),
+  waiting("risk-look", "Export with a new library", "merge", {
+    level: "look",
+    files: 14,
+    added: 612,
+    removed: 88,
+    items: [
+      testsGone,
+      {
+        kind: "dependency_added",
+        where: "backend/go.mod",
+        name: "foo/bar",
+        to: "v1.4.2",
+      },
+    ],
+  }),
+  waiting("risk-serious", "A goal line per list", "merge", {
+    level: "serious",
+    files: 19,
+    added: 402,
+    removed: 517,
+    items: [
+      {
+        kind: "floor_lowered",
+        where: "ship.yaml",
+        name: "go.floor",
+        from: "75",
+        to: "60",
+      },
+      { kind: "step_removed", where: "ship.yaml", name: "docs references" },
+      {
+        kind: "patch_skipped",
+        where: "a3f9c1e",
+        name: "server: store a list's goal",
+      },
+      testsGone,
+    ],
+  }),
+  waiting("wait-release", "Paging in the export", "release"),
+  waiting("wait-deploy", "Filter by owner", "deploy"),
+  session({
+    id: "wait-deploy-kid",
+    title: "U1: Filter in the query",
+    parentId: "wait-deploy",
+    status: "approval",
+  }),
+];
 
 // Short, over two lines, with a line break of its own, and done.
 export const ideas: Idea[] = [
@@ -608,7 +749,7 @@ const flaky: FlakyTest[] = [
 export const base = (): Record<string, unknown> => ({
   "/api/auth/session": { signedIn: true, mode: "dev", name: "dev" },
   "/api/projects": { items: projects },
-  "/api/sessions": { items: [...sessions, ...readySpecs] },
+  "/api/sessions": { items: [...sessions, ...readySpecs, ...waitingSessions] },
   "/api/sessions?archived=true&course=false": { items: [] },
   "/api/agents": catalog,
   "/api/sandbox": warm,
