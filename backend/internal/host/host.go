@@ -314,6 +314,8 @@ type Host struct {
 	specPlan      string // the approved spec in force of an orchestrator session started from one (specfile.go)
 	courseReading bool
 	courseAgain   bool
+	// courseFolded is closed once the course folded another event or is gone; nil while nobody waits (PlanCheck).
+	courseFolded chan struct{}
 	// courseTold is the course as the agent was told it last (courseNote), from the log's turn.started; "" once
 	// the provider compacted its context, so the next turn tells it again.
 	courseTold string
@@ -650,6 +652,7 @@ func (h *Host) Close() error {
 		h.stopping = nil
 	}
 	h.course = nil // a git read still running finds no course to log
+	h.courseWake()
 	for c := range h.subs {
 		close(c)
 		delete(h.subs, c)
@@ -762,6 +765,7 @@ func (h *Host) tryWrite(e event.Event) error {
 		o.Data = e.Data
 	}
 	h.courseApply(o)
+	h.courseWake()
 	h.broadcast(hostproto.Frame{Appended: e.Seq})
 	h.courseAfter(o) // after the broadcast: a course.updated it logs comes after the event it follows
 	return nil

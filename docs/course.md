@@ -142,16 +142,21 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   or after it failed, and may be another session's. A `gh release create` or a pushed tag has no run to ask, so it is
   not covered. It opens a door and closes none, so a failure answers no.
 - Spec session, two more hooks with the spec guard (`specSession`; off where it is off, a forked build too), both
-  rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, no payload,
-  answer `{plan: {checked}}`): whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
+  rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, request
+  `{plan: {tool}}`, the call's tool-use id, answer `{plan: {checked, unrated}}`). The host answers once that call's
+  `tool.started` is folded, so a VERDICTS block in the same reply counts (10 s hang guard, then denied as
+  unreachable). `checked`: whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
   `create_session` with role plan-reviewer or a `send_message` to one of its review sessions, ended ok, refused, undelivered
   or open at its turn's end; calls, not sessions: a create that started a round of several counts once; not one in flight, not an `Agent` plan-reviewer call, which a spec session does not
   define; an approval resets it, a rejection does not). An attempt, not a pass: a refused reviewer (no key for its
   model) counted as no pass denied the plan for good, the owner's "propose it anyway" included; the course shows the
   check missing, the role text governs retry and asking. None: denied, the agent told a mock needs no `ExitPlanMode`
-  and a plan goes to the check first; a "plan for the mock" approved without a check was taken for the real plan. Fail closed as the merge
-  guard. Claude Code's `SendMessage` is denied outright: a continued mock-writer runs without its write window
-  (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
+  and a plan goes to the check first; a "plan for the mock" approved without a check was taken for the real plan.
+  `unrated` (`Fold.Unrated`): the objections of each reviewer's newest pass with no verdict; any: denied, each named as
+  `<session id> <k>`. Why: the VERDICTS block was role text only and missing in 4 of 5 plan sessions on 2026-12-27. A
+  `checked` answer without `unrated` (an older host) is denied; a reviewer still running holds nothing: a hung one would
+  lock the plan. Fail closed as the merge guard. Claude Code's `SendMessage` is denied outright: a continued
+  mock-writer runs without its write window (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a
   change is a new mock-writer run. Flow's `send_message` (check again) is another tool. Hooks, not `disallowedTools`:
   a fork that is no orchestrator shares the spec session's tool list (prompt cache).
 - `AskUserQuestion` is denied while a mock-writer runs, `ExitPlanMode` until the owner's answer to the mock too
