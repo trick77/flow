@@ -108,7 +108,14 @@ interface Data {
   allowances: EgressAllowance[];
   log: EgressLogEntry[];
   unapproved: EgressUnapproved;
+  // How far the browser's clock runs ahead of the server's (ms, negative:
+  // behind), taken at the read.
+  ahead: number;
 }
+
+// While a read still lists an allowance past its end, or fails, the next one
+// comes after this.
+const REREAD_MS = 60_000;
 
 const keyOf = (e: { host: string; port: number }) => `${e.host}:${e.port}`;
 
@@ -253,7 +260,9 @@ export function NetworkPage({
     ]).then(
       ([overview, rules, allowances, log, unapproved]) => {
         if (gen !== generation.current) return;
-        setData({ overview, rules, allowances, log, unapproved });
+        // through is the server's time of this read.
+        const ahead = Date.now() - Date.parse(unapproved.through);
+        setData({ overview, rules, allowances, log, unapproved, ahead });
         setFresh((had) => {
           const add = unapproved.entries
             .filter((e) => e.new && !had.has(keyOf(e)))
@@ -271,24 +280,25 @@ export function NetworkPage({
     load();
   }, [load, rev]);
 
-  // An allowance ends without an event: at the nearest end the page drops it
-  // and reads again. now is the last such end passed.
-  const [now, setNow] = useState(() => Date.now());
+  // An allowance ends without an event: at the nearest end, by the server's
+  // clock, the page reads again. The row goes once a read lists it no more.
   const allowances = data?.allowances;
+  const ahead = data?.ahead ?? 0;
   useEffect(() => {
-    const ends = (allowances ?? [])
-      .map((a) => Date.parse(a.until))
-      .filter((end) => end > now);
-    if (ends.length === 0) return;
-    const timer = window.setTimeout(
-      () => {
-        setNow(Date.now());
-        load();
-      },
-      Math.max(0, Math.min(...ends) - Date.now()),
-    );
+    if (!allowances || allowances.length === 0) return;
+    const now = Date.now() - ahead;
+    const waits = allowances.map((a) => {
+      const rest = Date.parse(a.until) - now;
+      return rest > 0 ? rest : REREAD_MS;
+    });
+    let timer = 0;
+    const reread = () => {
+      load();
+      timer = window.setTimeout(reread, REREAD_MS);
+    };
+    timer = window.setTimeout(reread, Math.min(...waits));
     return () => window.clearTimeout(timer);
-  }, [allowances, now, load]);
+  }, [allowances, ahead, load]);
 
   const q = find.trim().toLowerCase();
   const shownTab = q === "" ? tab : null;
@@ -376,7 +386,7 @@ export function NetworkPage({
   }
 
   const own = data.overview.own;
-  const running = data.allowances.filter((a) => Date.parse(a.until) > now);
+  const running = data.allowances;
 
   // To decide's groups: an open question's host stands under Waiting now only.
   const waiting = [...asks].sort(
@@ -447,6 +457,7 @@ export function NetworkPage({
       rules={k === "allowed" ? allowed : blocked}
       own={k === "blocked" ? own : []}
       hours={k === "allowed" ? running : []}
+      ahead={data.ahead}
       log={data.log}
       since={marks.before[k] ?? latest[k]}
       empty={t(k === "allowed" ? "emptyAllowed" : "emptyBlocked")}
@@ -491,6 +502,7 @@ export function NetworkPage({
               f.texts.some((s) => s.toLowerCase().includes(q)),
             )}
             fresh={fresh}
+            ahead={data.ahead}
             nameOf={nameOf}
             busy={busy}
             onClear={() => setFind("")}
@@ -808,12 +820,13 @@ function AskLeft({ at }: { at: string }) {
   return <span className="eg-left">{t("left", { time })}</span>;
 }
 
-// MinutesLeft is the minutes until until, the one begun counted. Mount it per
-// end (key).
-function MinutesLeft({ until }: { until: string }) {
+// MinutesLeft is the minutes until until by the server's clock (ahead: how far
+// the browser's runs ahead of it), the one begun counted. Mount it per end
+// (key).
+function MinutesLeft({ until, ahead }: { until: string; ahead: number }) {
   const { t } = useTranslation("egress");
   const n = useClock((now) =>
-    Math.max(0, Math.ceil((Date.parse(until) - now) / 60_000)),
+    Math.max(0, Math.ceil((Date.parse(until) - (now - ahead)) / 60_000)),
   );
   return <>{t("minutesLeft", { n: formatNumber(n) })}</>;
 }
@@ -1011,6 +1024,7 @@ function RuleTable({
   rules,
   own,
   hours,
+  ahead,
   log,
   since,
   empty,
@@ -1023,6 +1037,7 @@ function RuleTable({
   rules: EgressRule[];
   own: EgressOverview["own"];
   hours: EgressAllowance[];
+  ahead: number;
   log: EgressLogEntry[];
   since: string;
   empty: string;
@@ -1075,7 +1090,7 @@ function RuleTable({
                 <span className="label-pill pill-sun eg-kind">
                   {t("hourUntil", { time: formatTime(new Date(a.until)) })}
                   &ensp;·&ensp;
-                  <MinutesLeft key={a.until} until={a.until} />
+                  <MinutesLeft key={a.until} until={a.until} ahead={ahead} />
                 </span>
                 {a.description && (
                   <span className="eg-sub eg-what">{a.description}</span>
@@ -1726,6 +1741,7 @@ function lastOf(f: Found): number | undefined {
 function FoundTable({
   found,
   fresh,
+  ahead,
   nameOf,
   busy,
   onClear,
@@ -1737,6 +1753,7 @@ function FoundTable({
 }: {
   found: Found[];
   fresh: ReadonlySet<string>;
+  ahead: number;
   nameOf: NameOf;
   busy: boolean;
   onClear: () => void;
@@ -1817,7 +1834,11 @@ function FoundTable({
           </span>
           {f.allowance && (
             <span className="eg-left">
-              <MinutesLeft key={f.allowance.until} until={f.allowance.until} />
+              <MinutesLeft
+                key={f.allowance.until}
+                until={f.allowance.until}
+                ahead={ahead}
+              />
             </span>
           )}
           {f.wider && <span className="eg-left">{t("byWider")}</span>}

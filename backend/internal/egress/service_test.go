@@ -101,11 +101,11 @@ type putFailStore struct {
 	fail bool
 }
 
-func (s *putFailStore) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+func (s *putFailStore) PutRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error) {
 	if s.fail {
 		return RuleRow{}, errors.New("store down")
 	}
-	return s.RuleStore.PutRule(ctx, r)
+	return s.RuleStore.PutRule(ctx, r, ended...)
 }
 
 // A rule put again replaces the verdict and keeps the first asker; the project's delete takes the rules it asked.
@@ -413,6 +413,50 @@ func TestService_hourAllowanceRunsOut(t *testing.T) {
 	r.advance(HourAllow)
 	if v := Decide("d.example", 443, r.svc.Policy()); v != AskOwner {
 		t.Errorf("after the hour: %s", v)
+	}
+}
+
+// A deny ends the allowances it covers, in the store too: listed no longer, and its removal within the hour revives
+// none. An allowance on a port it does not cover runs on.
+func TestService_denyEndsCoveredAllowances(t *testing.T) {
+	const host = "build1.x.example"
+	for _, pattern := range []string{host, "*.x.example", "build*.x.example"} {
+		t.Run(pattern, func(t *testing.T) {
+			r := newSvc(t, ModeStrict)
+			for _, port := range []int{443, 8443} {
+				if _, err := r.svc.AllowHour(t.Context(), host, port); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.advance(time.Minute)
+			deny, err := r.svc.Put(t.Context(), RuleRow{Pattern: pattern, Verdict: Deny})
+			if err != nil {
+				t.Fatal(err)
+			}
+			check := func(when string) {
+				t.Helper()
+				for _, a := range r.svc.Allowances() {
+					if a.Running(r.clock()) != (a.Port == 8443) {
+						t.Errorf("%s: %+v at %s", when, a, r.clock())
+					}
+				}
+				if v := Decide(host, 443, r.svc.Policy()); v != Deny {
+					t.Errorf("%s: 443 %s", when, v)
+				}
+				if v := Decide(host, 8443, r.svc.Policy()); v != Allow {
+					t.Errorf("%s: 8443 %s", when, v)
+				}
+			}
+			check("blocked")
+			if err := r.svc.Remove(t.Context(), deny.ID); err != nil {
+				t.Fatal(err)
+			}
+			check("unblocked")
+			if err := r.svc.Load(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			check("restarted")
+		})
 	}
 }
 

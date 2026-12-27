@@ -324,10 +324,10 @@ func EgressAlarmNote(notLocked bool) Note {
 	if notLocked {
 		return Note{Kind: KindSystem, Title: "Egress not locked",
 			Body: "The sandbox reaches the internet past Flow's proxy. Run host-setup.sh with EGRESS_LOCK=1.",
-			URL:  "/settings/sandbox", Tag: "egress"}
+			URL:  "/network", Tag: "egress"}
 	}
 	return Note{Kind: KindSystem, Title: "Egress proxy not running",
-		Body: "The sandbox has no way out through Flow. Open Settings to see why.", URL: "/settings/sandbox", Tag: "egress"}
+		Body: "The sandbox has no way out through Flow. Open Network to see why.", URL: "/network", Tag: "egress"}
 }
 
 // in appends " in <project>" to s, nothing for no project.

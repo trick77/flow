@@ -596,20 +596,32 @@ describe("NetworkPage", () => {
     ...o,
   });
 
-  it("allows for an hour and drops the row at its end by itself", async () => {
+  it.each([
+    ["right", 0],
+    ["10 min ahead", 10 * 60_000],
+    ["10 min behind", -10 * 60_000],
+  ])("allows for an hour, the browser's clock %s", async (_, ahead) => {
     vi.useFakeTimers();
     try {
-      vi.setSystemTime("2026-12-11T10:00:00Z");
+      vi.setSystemTime(Date.parse("2026-12-11T10:00:00Z") + ahead);
+      const through = () => new Date(Date.now() - ahead).toISOString();
       const calls = routes({
         "GET /api/egress/unapproved": [
-          json(200, unapproved()),
-          json(200, unapproved({ entries: [], total: 0 })),
+          () => json(200, unapproved({ through: through() })),
+          () =>
+            json(
+              200,
+              unapproved({ entries: [], total: 0, through: through() }),
+            ),
         ],
         "POST /api/egress/allowances": json(201, hour("w.example")),
-        // The last read still has it: the browser's clock ends it alone.
+        // Still listed by the read at its end, the next one fails.
         "GET /api/egress/allowances": [
           json(200, []),
           json(200, [hour("w.example")]),
+          json(200, [hour("w.example")]),
+          json(500, { code: "internal" }),
+          json(200, []),
         ],
       });
       const pass = (ms: number) =>
@@ -638,9 +650,18 @@ describe("NetworkPage", () => {
       expect(screen.getByText("w.example")).toBeInTheDocument();
       expect(reads()).toBe(before);
       await pass(1);
+      expect(reads()).toBe(before + 1);
+      // Listed is shown, and read again a minute later, also after a failure.
+      for (const n of [1, 2]) {
+        await pass(60_000 - 1);
+        expect(rowOf("w.example")).toHaveTextContent("· 0 min left");
+        expect(buttonsOf("w.example")).toContain(en.endNow);
+        expect(reads()).toBe(before + n);
+        await pass(1);
+      }
+      expect(reads()).toBe(before + 3);
       expect(screen.queryByText("w.example")).toBeNull();
       expect(tab(/Allowed 1/)).toBeInTheDocument();
-      expect(reads()).toBe(before + 1);
       view.unmount();
       expect(vi.getTimerCount()).toBe(0);
     } finally {
@@ -648,8 +669,7 @@ describe("NetworkPage", () => {
     }
   });
 
-  // An allowance running whatever the clock says.
-  const running = hour("h.example", { until: "2999-01-01T00:00:00Z" });
+  const running = hour("h.example");
 
   it("makes a rule of an hour's allowance, then ends it, also one just over", async () => {
     const calls = routes({
@@ -733,7 +753,7 @@ describe("NetworkPage", () => {
         en.standsDecide,
         [en.allow, en.allowHour, en.block],
       ],
-      ["h.example", "Allowed until 01:00", [en.allowAlways, en.endNow]],
+      ["h.example", "Allowed until 12:00", [en.allowAlways, en.endNow]],
       ["allow.find.example", en.standsAllowed, [en.remove]],
       ["wide.find.example", en.standsAllowed, [en.block]],
       ["deny.find.example", en.standsBlocked, [en.unblock]],
