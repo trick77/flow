@@ -186,6 +186,12 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   merge on a misreading. The line under a merge that waits on the owner shows it instead (criteria met, the ones that
   are not, "Ask for a fix", "Check again"), and the step never becomes the one the course stands at for being stale
   or missing.
+- The diff's risk (`work[].risk`: checks weakened, tests removed, dependencies added, the size) never reaches the guard
+  either. The host reads it by fixed rules, no model, after each of its git reads: HEAD against its fork point from the
+  BaseRef the push state is read against. It does not fetch for it: commits of the default branch the ref does not know
+  yet count as the branch's until the next fetch. A failed read leaves it out, which is not `none`; the guard's own read
+  only takes what is remembered. The list is narrow by the owner's decision: measured on 582 commits, migrations,
+  `AGENTS.md` and touched areas were noise.
 - The owner's pass: `course.override {head}` holds for that commit; a new commit needs the stamps again. It is keyed
   on the HEAD of the repository the command merges in (unknown: the first with commits of its own).
 - The guard is a default, not a setting: the owner's pass is the one way past it, per commit.

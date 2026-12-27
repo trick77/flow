@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -103,12 +104,106 @@ func shapedCourse(spec Spec) *course.Fold {
 	return f
 }
 
-// reposFor is the host's git for the course's repositories: none for a replay session.
+// reposFor is the host's git for the course's repositories, with the reader of their risk: none for a replay session.
 func reposFor(spec Spec) turnfacts.RepoGit {
 	if spec.Session.Replay {
 		return nil
 	}
-	return turnfacts.Repos{}
+	return &riskRepos{RepoGit: turnfacts.Repos{}, read: turnfacts.Risk}
+}
+
+// RiskReader reads what the diff of a worktree's HEAD against its fork point from base holds (turnfacts.Risk).
+type RiskReader func(ctx context.Context, dir, base string) (*event.CourseRisk, error)
+
+// courseRiskWait bounds one directory's risk read.
+const courseRiskWait = 5 * time.Second
+
+// riskRepos is a Config.Repos that also reads a worktree's risk, and remembers it per directory for the commits it was
+// read at.
+type riskRepos struct {
+	turnfacts.RepoGit
+	read RiskReader
+
+	mu   sync.Mutex
+	seen map[string]riskSeen // by directory
+}
+
+// riskSeen is a risk as read with HEAD and the base at these commits; nil when HEAD had nothing of its own.
+type riskSeen struct {
+	head, base string
+	risk       *event.CourseRisk
+}
+
+// risk is the risk of dir at head: the one remembered while neither HEAD nor the commit base names moved, else, with
+// fresh, a new read. nil without an error: none is known for head.
+func (r *riskRepos) risk(ctx context.Context, dir, base, head string, fresh bool) (*event.CourseRisk, error) {
+	ctx, cancel := context.WithTimeout(ctx, courseRiskWait)
+	defer cancel()
+	tip, at, err := turnfacts.RiskKey(ctx, dir, base)
+	if err != nil || tip != head {
+		return nil, err
+	}
+	r.mu.Lock()
+	s, ok := r.seen[dir]
+	r.mu.Unlock()
+	if ok && s.head == head && s.base == at {
+		return s.risk, nil
+	}
+	if !fresh {
+		return nil, nil
+	}
+	risk, err := r.read(ctx, dir, base)
+	if err != nil {
+		return nil, err
+	}
+	// A commit or a fetch during the read: the answer may be the new state's.
+	if tip, now, err := turnfacts.RiskKey(ctx, dir, base); err != nil || tip != head || now != at {
+		return nil, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.seen == nil {
+		r.seen = map[string]riskSeen{}
+	}
+	r.seen[dir] = riskSeen{head: head, base: at, risk: risk}
+	return risk, nil
+}
+
+// keep forgets the directories git no longer lists.
+func (r *riskRepos) keep(git []course.Git) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	maps.DeleteFunc(r.seen, func(dir string, _ riskSeen) bool {
+		return !slices.ContainsFunc(git, func(g course.Git) bool { return g.Dir == dir })
+	})
+}
+
+// courseRisk puts the risk of each worktree with commits of its own into git, as readGit read it from wts. A read that
+// fails leaves it out until the next one; nothing else in git changes. The merge guard passes fresh false: it waits
+// for no diff and takes what is remembered. Called without mu.
+func (h *Host) courseRisk(git []course.Git, wts []event.WorktreeAdded, fresh bool) {
+	repos, ok := h.cfg.Repos.(*riskRepos)
+	if !ok || git == nil {
+		return
+	}
+	if fresh {
+		repos.keep(git)
+	}
+	for i := range git {
+		g := &git[i]
+		j := slices.IndexFunc(wts, func(w event.WorktreeAdded) bool { return w.Path == g.Dir })
+		if g.Ahead == 0 || g.Head == "" || j < 0 {
+			continue
+		}
+		risk, err := repos.risk(h.jobsCtx, g.Dir, wts[j].BaseRef, g.Head, fresh)
+		if err != nil {
+			if h.jobsCtx.Err() == nil {
+				h.courseLog().Warn("risk not read", "repo", g.Repo, logging.Err(err))
+			}
+			continue
+		}
+		g.Risk = risk
+	}
 }
 
 // courseLog is the log of the course's reads.
@@ -523,8 +618,9 @@ func (h *Host) courseAfter(e event.Event) {
 	}
 }
 
-// courseReadGit reads the worktrees' push state off the lock and logs the course again with it. One read at a time;
-// a trigger while one runs reads again after it. Callers hold mu.
+// courseReadGit reads the worktrees' push state and risk off the lock and logs the course again with both. One read at
+// a time; a trigger while one runs reads again after it, and so does a merge guard that read git meanwhile: this
+// read's push state may be the older one by the time its risk is there. Callers hold mu.
 func (h *Host) courseReadGit() {
 	if h.course == nil || h.course.Spec() || h.cfg.Push == nil || h.stopped {
 		return
@@ -534,14 +630,16 @@ func (h *Host) courseReadGit() {
 		return
 	}
 	h.courseReading = true
-	wts := h.gitDirs()
+	wts, before := h.gitDirs(), h.courseGit
 	go func() {
 		for {
 			began := time.Now()
 			git := h.readGit(wts)
+			h.courseRisk(git, wts, true)
 			h.mu.Lock()
+			overtaken := !sameRead(before, h.courseGit)
 			switch {
-			case h.course == nil:
+			case h.course == nil || overtaken:
 			case git != nil:
 				h.courseGit = git
 				h.course.SawGit(git, began)
@@ -550,9 +648,9 @@ func (h *Host) courseReadGit() {
 				h.course.GitUnread()
 			}
 			h.courseWrite()
-			again := h.courseAgain && !h.stopped
+			again := (h.courseAgain || overtaken) && !h.stopped
 			h.courseAgain = false
-			wts = h.gitDirs()
+			wts, before = h.gitDirs(), h.courseGit
 			if !again {
 				h.courseReading = false
 				h.mu.Unlock()
@@ -561,6 +659,11 @@ func (h *Host) courseReadGit() {
 			h.mu.Unlock()
 		}
 	}()
+}
+
+// sameRead reports whether a and b are one read of git: its very slice, not an equal one.
+func sameRead(a, b []course.Git) bool {
+	return len(a) == len(b) && (len(a) == 0 || &a[0] == &b[0])
 }
 
 // readGit reads every worktree's push state, bounded by courseGitWait in all. A worktree whose directory is gone
@@ -687,6 +790,7 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 
 	began := time.Now()
 	git := h.readGit(wts)
+	h.courseRisk(git, wts, false)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.course == nil { // closed meanwhile: the host goes, so does its agent

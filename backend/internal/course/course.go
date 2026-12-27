@@ -62,7 +62,8 @@ type checkRead struct {
 // gate (ship.yaml in HEAD), and the commits on HEAD its base does not have. Only a worktree with commits of its own
 // is merged, so only those count for the gate; read at check time, so a turn's commits count before its
 // commits.added (logged at the turn's end). Dir is where it lies, Branch what it has checked out ("": detached): a
-// bare push there sends that branch.
+// bare push there sends that branch. Risk is what the host found in its diff (nil: not read), only handed on to Work:
+// no step, stamp or guard reads it.
 type Git struct {
 	Repo   string
 	Dir    string
@@ -72,6 +73,7 @@ type Git struct {
 	Hook   bool
 	Gated  bool
 	Ahead  int
+	Risk   *event.CourseRisk
 }
 
 // ahead is the worktrees with commits of their own.
@@ -2618,7 +2620,7 @@ func (f *Fold) Work(git []Git) []event.CourseWork {
 	}
 	out := make([]event.CourseWork, 0, len(git))
 	for _, g := range git {
-		w := event.CourseWork{Repo: g.Repo, Ahead: g.Ahead, Pushed: g.Head != "" && g.Pushed == g.Head}
+		w := event.CourseWork{Repo: g.Repo, Ahead: g.Ahead, Pushed: g.Head != "" && g.Pushed == g.Head, Risk: g.Risk}
 		if r, ok := f.gates[g.Repo]; ok && r.failed && r.head != "" && r.head == g.Head {
 			w.GateFailed, w.GateStep = true, r.step
 		}
