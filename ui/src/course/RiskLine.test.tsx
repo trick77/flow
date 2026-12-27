@@ -67,8 +67,9 @@ describe("RiskLine", () => {
   });
 });
 
-// GitHub lists o/b's pull request first; the course asks for o/a's merge.
-it("the sidebar speaks of the repository the merge line shows", () => {
+// The course asks for o/a's merge; the row names the pull request GitHub lists
+// first.
+it("the sidebar gives a pull request only its own repository's risk", () => {
   const course: Course = {
     steps: ["o/a", "o/b"].flatMap((repo) => [
       { id: "gate", state: "done", round: 1, repo },
@@ -88,6 +89,8 @@ it("the sidebar speaks of the repository the merge line shows", () => {
       },
     ],
   };
+  const a = { repo: "o/a", number: 1 };
+  const b = { repo: "o/b", number: 2 };
   const session = {
     id: "s1",
     status: "done",
@@ -95,15 +98,18 @@ it("the sidebar speaks of the repository the merge line shows", () => {
     backgroundTasks: 0,
     lastActivityAt: "2026-12-12T09:00:00Z",
     course,
-    openPulls: [
-      { repo: "o/b", number: 2 },
-      { repo: "o/a", number: 1 },
-    ],
+    openPulls: [a, b],
   } as unknown as SessionSummary;
   expect(lineTwo({ session, children: [] }, false)).toMatchObject({
-    status: "pull",
+    pull: 1,
     risk: "serious",
   });
+  const other = lineTwo(
+    { session: { ...session, openPulls: [b, a] }, children: [] },
+    false,
+  );
+  expect(other).toMatchObject({ status: "pull", pull: 2 });
+  expect(other).not.toHaveProperty("risk");
   const wait = waitOf(course, now(session, []), undefined, {
     idle: true,
     sending: false,

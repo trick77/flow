@@ -1822,10 +1822,10 @@ const (
 var CourseRiskLevelValues = []CourseRiskLevel{CourseRiskLevelNone, CourseRiskLevelLook, CourseRiskLevelSerious}
 
 // CourseRiskKind: What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower),
-// step_removed (a step is gone from it), check_off (go.race or ui.lint switched off), waiver_added (a new allow
-// entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip patch-coverage]). Look:
-// checks_changed (ship.yaml changed in another way), tests_removed (more tests removed than added),
-// dependency_added (a dependency the base does not have).
+// step_removed (a step is gone from it), check_off (go.race or ui.lint switched off, or all UI checks: name ui),
+// waiver_added (a new allow entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds
+// [skip patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed (more tests
+// removed than added), dependency_added (a dependency the base does not have).
 type CourseRiskKind string
 
 // CourseRiskKind values.
@@ -1847,7 +1847,7 @@ var CourseRiskKindValues = []CourseRiskKind{CourseRiskKindFloorLowered, CourseRi
 // CourseRiskItem: One thing the host read from the diff.
 type CourseRiskItem struct {
 	Kind CourseRiskKind `json:"kind"`
-	// The file's path, or a commit's short sha.
+	// The file's path (the first of files for tests_removed), or a commit's short sha.
 	Where string `json:"where"`
 	// The step, key, rule, dependency or commit subject; absent when the kind has none.
 	Name string `json:"name,omitempty"`
@@ -1859,7 +1859,7 @@ type CourseRiskItem struct {
 	Removed int `json:"removed,omitempty"`
 	// Test heads added.
 	Added int `json:"added,omitempty"`
-	// The files' paths, at most 4.
+	// The files' paths, at most 4; a waiver's is the path it covers.
 	Files []string `json:"files,omitempty"`
 	// Further files not listed in files.
 	More int `json:"more,omitempty"`

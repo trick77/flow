@@ -265,6 +265,7 @@ export const course = {
     stepRemoved: "Check step removed: {{name}}",
     raceOff: "Race detector switched off",
     lintOff: "Lint switched off",
+    uiOff: "UI checks switched off",
     waiver: "Waiver added: {{name}}",
     gateRemoved: "Gate configuration removed",
     patchSkipped: "Patch coverage switched off by a commit message",

@@ -302,7 +302,7 @@ const waiting = (
 };
 const testsGone: CourseRiskItem = {
   kind: "tests_removed",
-  where: "7 files",
+  where: "internal/list/page_test.go",
   removed: 18,
   added: 2,
   files: [

@@ -217,10 +217,15 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
       ownersStep(s.course, step) === "merge" &&
       pullOf(s.course, step.repo)?.number === pull;
     const then = ready ? chainOf(s.course, "merge", step.repo).slice(1) : [];
-    // The risk the merge line shows: of its repository, not of the pull
-    // request GitHub lists first.
+    // The risk the merge line shows, where the row names that repository's
+    // pull request: GitHub may list another's first, and that one is not at
+    // risk for it.
     const merge = mergeWait(s.course);
-    const level = merge && riskOf(s.course, merge.repo)?.level;
+    const own = merge && (merge.repo ?? s.course.work?.[0]?.repo);
+    const level =
+      own !== undefined && s.openPulls?.[0]?.repo === own
+        ? riskOf(s.course, own)?.level
+        : undefined;
     const risk = level === "none" ? undefined : level;
     return {
       kind: "waiting",

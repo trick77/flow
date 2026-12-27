@@ -1580,10 +1580,10 @@ export const COURSE_RISK_LEVEL_VALUES: readonly CourseRiskLevel[] = ["none", "lo
 
 /**
  * What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower), step_removed
- * (a step is gone from it), check_off (go.race or ui.lint switched off), waiver_added (a new allow
- * entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip
- * patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed (more tests
- * removed than added), dependency_added (a dependency the base does not have).
+ * (a step is gone from it), check_off (go.race or ui.lint switched off, or all UI checks: name ui),
+ * waiver_added (a new allow entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message
+ * holds [skip patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed
+ * (more tests removed than added), dependency_added (a dependency the base does not have).
  */
 export type CourseRiskKind = "floor_lowered" | "step_removed" | "check_off" | "waiver_added" | "gate_removed" | "patch_skipped" | "checks_changed" | "tests_removed" | "dependency_added";
 export const COURSE_RISK_KIND_VALUES: readonly CourseRiskKind[] = ["floor_lowered", "step_removed", "check_off", "waiver_added", "gate_removed", "patch_skipped", "checks_changed", "tests_removed", "dependency_added"];
@@ -1591,7 +1591,7 @@ export const COURSE_RISK_KIND_VALUES: readonly CourseRiskKind[] = ["floor_lowere
 /** One thing the host read from the diff. */
 export interface CourseRiskItem {
   kind: CourseRiskKind;
-  /** The file's path, or a commit's short sha. */
+  /** The file's path (the first of files for tests_removed), or a commit's short sha. */
   where: string;
   /** The step, key, rule, dependency or commit subject; absent when the kind has none. */
   name?: string;
@@ -1603,7 +1603,7 @@ export interface CourseRiskItem {
   removed?: number;
   /** Test heads added. */
   added?: number;
-  /** The files' paths, at most 4. */
+  /** The files' paths, at most 4; a waiver's is the path it covers. */
   files?: string[];
   /** Further files not listed in files. */
   more?: number;

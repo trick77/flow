@@ -45,8 +45,8 @@ func TestRisk(t *testing.T) {
 		changed             = event.CourseRiskKindChecksChanged
 	)
 	for name, c := range map[string]struct {
+		was   map[string]string // what the fork point holds in base's place
 		files map[string]string // what the branch writes; "" removes the file
-		msg   string
 		level event.CourseRiskLevel
 		items []event.CourseRiskItem
 	}{
@@ -62,8 +62,9 @@ func TestRisk(t *testing.T) {
 			level: serious, items: []event.CourseRiskItem{ship(event.CourseRiskKindCheckOff, "go.race"),
 				ship(event.CourseRiskKindCheckOff, "ui.lint")}},
 		"waiver added": {
-			files: map[string]string{"ship.yaml": riskShip + "  - { rule: gomod, why: y }\n"},
-			level: serious, items: []event.CourseRiskItem{ship(event.CourseRiskKindWaiverAdded, "gomod")}},
+			files: map[string]string{"ship.yaml": riskShip + "  - { rule: makefile, path: ./sub/Makefile, why: y }\n"},
+			level: serious, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindWaiverAdded, Where: "ship.yaml",
+				Name: "makefile", Files: []string{"sub/Makefile"}}}},
 		"gate removed": {
 			files: map[string]string{"ship.yaml": ""},
 			level: serious, items: []event.CourseRiskItem{ship(event.CourseRiskKindGateRemoved, "")}},
@@ -71,12 +72,24 @@ func TestRisk(t *testing.T) {
 			files: map[string]string{"ship.yaml": replace(t, replace(t, riskShip, "go vet ./...", "true"), "floor: 80",
 				"floor: 80, exclude: [x/]") + "postgres: \"17\"\n"},
 			level: look, items: []event.CourseRiskItem{ship(changed, "go.exclude"), ship(changed, "postgres"), ship(changed, "vet")}},
-		"the ui gate dropped": {
+		"the ui checks dropped": {
 			files: map[string]string{"ship.yaml": replace(t, riskShip, "ui: { floor: 70 }\n", "")},
-			level: look, items: []event.CourseRiskItem{ship(changed, "ui")}},
+			level: serious, items: []event.CourseRiskItem{ship(event.CourseRiskKindCheckOff, "ui")}},
+		"the ui checks added, below the default floor": {
+			was:   map[string]string{"ship.yaml": replace(t, riskShip, "ui: { floor: 70 }\n", "")},
+			files: map[string]string{"ship.yaml": replace(t, riskShip, "floor: 70", "floor: 60")},
+			level: none, items: []event.CourseRiskItem{}},
+		"step renamed": {
+			files: map[string]string{"ship.yaml": replace(t, riskShip, "name: vet", "name: go vet")},
+			level: none, items: []event.CourseRiskItem{}},
+		"typed table test removed": {
+			was:   map[string]string{"ui/b.test.tsx": uiTests + "it.each<[string, number]>([])(\"three\", () => {});\n"},
+			files: map[string]string{"ui/b.test.tsx": uiTests},
+			level: look, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindTestsRemoved, Where: "ui/b.test.tsx",
+				Removed: 1, Files: []string{"ui/b.test.tsx"}}}},
 		"tests removed": {
 			files: map[string]string{"a_test.go": "package a\n\nfunc TestC(t *testing.T) {\n}\n", "ui/b.test.tsx": ""},
-			level: look, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindTestsRemoved, Where: "2 files",
+			level: look, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindTestsRemoved, Where: "a_test.go",
 				Removed: 4, Added: 1, Files: []string{"a_test.go", "ui/b.test.tsx"}}}},
 		"dependencies added, one in a new manifest": {
 			files: map[string]string{
@@ -86,6 +99,20 @@ func TestRisk(t *testing.T) {
 				"node_modules/x/package.json": pkg},
 			level: look, items: []event.CourseRiskItem{dep("go.mod", "c.io/z", "v0.1.0"),
 				dep("sidecar/go.mod", "d.io/w", "v1.0.0"), dep("ui/package.json", "zod", "4.0.0")}},
+		"next majors": {
+			was: map[string]string{"go.mod": goMod + "require gopkg.in/w.v2 v2.0.0\n"},
+			files: map[string]string{"go.mod": replace(t, goMod, "a.io/x v1.0.0", "a.io/x/v2 v2.0.0") +
+				"require gopkg.in/w.v3 v3.0.0\n"},
+			level: none, items: []event.CourseRiskItem{}},
+		"manifest moved": {
+			files: map[string]string{"ui/package.json": "", "web/package.json": pkg},
+			level: none, items: []event.CourseRiskItem{}},
+		"dependencies added as a replacement and as optional": {
+			files: map[string]string{
+				"go.mod":          goMod + "replace a.io/x => e.io/fork v1.0.1\n\nreplace b.io/y => ./y\n",
+				"ui/package.json": replace(t, pkg, `"devDependencies"`, `"optionalDependencies": {"fsevents": "2.3.3"}, "devDependencies"`)},
+			level: look, items: []event.CourseRiskItem{dep("go.mod", "e.io/fork", "v1.0.1"),
+				dep("ui/package.json", "fsevents", "2.3.3")}},
 		"ship.yaml broken, tests still counted": {
 			files: map[string]string{"ship.yaml": "go: [", "a_test.go": replace(t, goTests, "func TestB(t *testing.T) {\n}\n", "")},
 			level: look, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindTestsRemoved, Where: "a_test.go", Removed: 1,
@@ -105,6 +132,9 @@ func TestRisk(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := repo(t)
 			for f, s := range base {
+				write(t, dir, f, []byte(s))
+			}
+			for f, s := range c.was {
 				write(t, dir, f, []byte(s))
 			}
 			commit(t, dir, "first")

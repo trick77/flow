@@ -62,6 +62,7 @@ function what(t: T, i: CourseRiskItem): string {
     case "step_removed":
       return t("risk.stepRemoved", { name });
     case "check_off":
+      if (name === "ui") return t("risk.uiOff");
       return t(name === "ui.lint" ? "risk.lintOff" : "risk.raceOff");
     case "waiver_added":
       return t("risk.waiver", { name });
@@ -91,7 +92,8 @@ function what(t: T, i: CourseRiskItem): string {
 export function RiskLine({ risk }: { risk?: CourseRisk }) {
   const { t } = useTranslation("course");
   const id = useId();
-  // The row open, by what it says: a newer read may shift the rows.
+  // The row open, by what it says and its place: two may say the same
+  // (a rule waived for two paths).
   const [open, setOpen] = useState<string>();
   if (!risk) return null;
   const files = risk.files ?? 0;
@@ -111,7 +113,7 @@ export function RiskLine({ risk }: { risk?: CourseRisk }) {
       <p className="rk-verdict">{verdict(t, risk)}</p>
       <ul className="rk">
         {risk.items.map((item, n) => {
-          const key = `${item.kind}:${item.where}:${item.name ?? ""}`;
+          const key = `${item.kind}:${item.where}:${item.name ?? ""}:${n}`;
           return (
             <Row
               key={key}
@@ -150,9 +152,7 @@ function Row({
   const more = item.more ?? 0;
   const count = (item.files?.length ?? 0) + more;
   const where =
-    count > 1
-      ? t("risk.files", { count, n: formatNumber(count) })
-      : (item.files?.[0] ?? item.where);
+    count > 1 ? t("risk.files", { count, n: formatNumber(count) }) : item.where;
   // The path's last part stays whole, what is before it gives way.
   const cut = where.lastIndexOf("/") + 1;
   return (
