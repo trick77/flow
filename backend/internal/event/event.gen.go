@@ -1861,7 +1861,8 @@ type CourseRiskItem struct {
 	Added int `json:"added,omitempty"`
 	// The files' paths, at most 4; a waiver's is the path it covers.
 	Files []string `json:"files,omitempty"`
-	// Further files not listed in files.
+	// Further files not listed in files; on the last checks_changed or dependency_added item, further items of that
+	// kind left out.
 	More int `json:"more,omitempty"`
 }
 

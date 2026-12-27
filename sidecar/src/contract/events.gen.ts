@@ -1605,7 +1605,10 @@ export interface CourseRiskItem {
   added?: number;
   /** The files' paths, at most 4; a waiver's is the path it covers. */
   files?: string[];
-  /** Further files not listed in files. */
+  /**
+   * Further files not listed in files; on the last checks_changed or dependency_added item, further
+   * items of that kind left out.
+   */
   more?: number;
 }
 

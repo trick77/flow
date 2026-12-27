@@ -1,20 +1,22 @@
 import type { TFunction } from "i18next";
 
-import type {
-  Course,
-  CourseAcceptance,
-  CourseCriterion,
-  CourseGoThrough,
-  CourseObjection,
-  CoursePull,
-  CourseRelease,
-  CourseRisk,
-  CourseSpan,
-  CourseState,
-  CourseStep,
-  CourseStepId,
-  CourseUnit,
-  SessionSummary,
+import {
+  type Course,
+  COURSE_RISK_LEVEL_VALUES,
+  type CourseAcceptance,
+  type CourseCriterion,
+  type CourseGoThrough,
+  type CourseObjection,
+  type CoursePull,
+  type CourseRelease,
+  type CourseRisk,
+  type CourseSpan,
+  type CourseState,
+  type CourseStep,
+  type CourseStepId,
+  type CourseUnit,
+  type CourseWork,
+  type SessionSummary,
 } from "../api/types.gen";
 import {
   formatDateTime,
@@ -689,10 +691,18 @@ export function mergeWait(c: Course): { repo?: string } | undefined {
 
 // riskOf is what the host read from repo's diff; without a repo the course's
 // own, the first worktree's. A repository may have several worktrees: the
-// first with a risk. Undefined: nothing was read, which is not none.
+// highest level of those ahead, without one the first with a risk. Undefined:
+// nothing was read, which is not none.
 export function riskOf(c: Course, repo?: string): CourseRisk | undefined {
   const own = repo ?? c.work?.[0]?.repo;
-  return c.work?.find((w) => w.repo === own && w.risk)?.risk;
+  const read = (c.work ?? []).filter((w) => w.repo === own && w.risk);
+  const rank = (w: CourseWork) =>
+    w.risk ? COURSE_RISK_LEVEL_VALUES.indexOf(w.risk.level) : -1;
+  // The sort is stable: the first stays first on a tie.
+  const [top] = read
+    .filter((w) => w.ahead > 0)
+    .sort((a, b) => rank(b) - rank(a));
+  return (top ?? read[0])?.risk;
 }
 
 // The newest mock round's files.

@@ -2,6 +2,7 @@ package turnfacts
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -40,6 +41,16 @@ func TestRisk(t *testing.T) {
 	dep := func(where, name, version string) event.CourseRiskItem {
 		return event.CourseRiskItem{Kind: event.CourseRiskKindDependencyAdded, Where: where, Name: name, To: version}
 	}
+	var many []event.CourseRiskItem // what is told of the 25 dependencies in manyJSON
+	manyJSON := ""
+	for i := range 25 {
+		name := fmt.Sprintf("d%02d", i)
+		manyJSON += fmt.Sprintf("%q: \"1.0.0\", ", name)
+		if i < 20 {
+			many = append(many, dep("ui/package.json", name, "1.0.0"))
+		}
+	}
+	many[19].More = 5
 	const (
 		none, look, serious = event.CourseRiskLevelNone, event.CourseRiskLevelLook, event.CourseRiskLevelSerious
 		changed             = event.CourseRiskKindChecksChanged
@@ -113,6 +124,14 @@ func TestRisk(t *testing.T) {
 				"ui/package.json": replace(t, pkg, `"devDependencies"`, `"optionalDependencies": {"fsevents": "2.3.3"}, "devDependencies"`)},
 			level: look, items: []event.CourseRiskItem{dep("go.mod", "e.io/fork", "v1.0.1"),
 				dep("ui/package.json", "fsevents", "2.3.3")}},
+		"npm source swapped, another one kept": {
+			was: map[string]string{"ui/package.json": replace(t, pkg, `"vite"`, `"own": "file:../own", "vite"`)},
+			files: map[string]string{"ui/package.json": replace(t, replace(t, pkg, `"vite"`, `"own": "file:../own", "vite"`),
+				"19.0.0", "npm:evil@19.0.0")},
+			level: look, items: []event.CourseRiskItem{dep("ui/package.json", "react", "npm:evil@19.0.0")}},
+		"dependencies beyond the cap": {
+			files: map[string]string{"ui/package.json": replace(t, pkg, `"vite"`, manyJSON+`"vite"`)},
+			level: look, items: many},
 		"ship.yaml broken, tests still counted": {
 			files: map[string]string{"ship.yaml": "go: [", "a_test.go": replace(t, goTests, "func TestB(t *testing.T) {\n}\n", "")},
 			level: look, items: []event.CourseRiskItem{{Kind: event.CourseRiskKindTestsRemoved, Where: "a_test.go", Removed: 1,
