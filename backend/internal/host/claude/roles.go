@@ -365,7 +365,8 @@ const specPrompt = "## Spec session\n\n" +
 	"- Plan check: before a plan's FIRST `ExitPlanMode`, in a message of its own, ONE `create_session` with " +
 	"`role: plan-reviewer` (allowed in plan mode). It starts the round: one review session per model, named in " +
 	"its answer. Then `wait_for_sessions` with ALL of them. " +
-	"Its brief, they have no tools: the owner's request and answers word for word, the whole plan. " +
+	"Its brief, they have no tools: the owner's request and answers word for word, the whole plan; no answer " +
+	"format, they have theirs. " +
 	"Judge each reviewer's objections and work in what holds: an objection raised twice counts once, no " +
 	"new search for it, no second check for it. " +
 	"After each round's answers, before the next check and before `ExitPlanMode`, your verdict on each objection in " +

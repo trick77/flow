@@ -454,8 +454,8 @@ session's report ends the pass, before the plan it checked is proposed, once no 
 still waited for or whose `create_session` for this pass has no `child.started` yet; one an `end_session` that
 ended `ok` ended is
 due no more; else the approval ends it): `done`
-only when every session the pass waited for is at status `done` with an `OBJECTIONS:` block Flow can read, else
-`missing` (failed, idle, an answer without the block: the plan was not reviewed; an approval leaves it so, the next
+only when every session the pass waited for is at status `done` with an answer Flow can read (`objections` below), else
+`missing` (failed, idle, an answer in prose: the plan was not reviewed; an approval leaves it so, the next
 pass is a retry, no way back), and a
 plan proposed with a higher version than a finished check's `read` makes the check `stale` until the next pass; an
 orchestrator's check keeps its state (it does not check twice). `provider`/`model` = what the latest pass ran on: the
@@ -656,14 +656,16 @@ keeps them exactly when it keeps the mock step.
 Objections (`objections`) are the cycle's plan check passes', `pass` the plan check's `count` when the pass began
 (the highest is the last check's), read from the reviewer's answer in the block
 `PlanReviewerPrompt` asks for (`OBJECTIONS: <n>`, then `<k>. <claim> → <why> → <change>`; text around the block, an
-objection wrapped over lines and `->` tolerated): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
+objection wrapped over lines and `->` tolerated; without the `OBJECTIONS:` line an answer that is only a list
+numbered 1, 2, 3 is read too, when each point is `<claim> → <why> → <change>` or a bold claim and its why: some models
+drop the line; any other is unreadable, since nothing says its points are objections): a `plan-reviewer` Agent call's output when it ends `ok`, or a review
 session's last text in a `wait_for_sessions` answer telling it at rest (the indented lines under its head line). Each
 part at most 300 bytes, a missing `why`/`change` absent; at most 5 per reviewer of a pass (the review sessions of a
 round each answer the same pass, in the order their answers came); past 20 in all whole passes are dropped, the oldest
 first, never the latest (a pass present is complete, one below the lowest `pass` present may have been dropped; the
 latest alone may hold more, 5 for each of its reviewers, at most 8 review sessions waited for at once).
 A further pass keeps the earlier passes'; the cycle's first check (count 1 again) clears them; an answer replaces its
-own reviewer's objections of its pass, another reviewer's of that pass stay; one without an `OBJECTIONS:` line adds
+own reviewer's objections of its pass, another reviewer's of that pass stay; one Flow cannot read adds
 none. A new cycle keeps them exactly when it keeps the plan check
 step. This is the
 reviewer's word, relayed: no stamp depends on what it says, only a review session's check on whether it could be read.

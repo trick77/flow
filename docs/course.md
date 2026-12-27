@@ -18,7 +18,7 @@ processes.md, Session role.
    each other form a wave. A session built from an approved spec does not plan: the spec is its plan, carries the
    same table, and the session takes its waves from it.
 2. **Plan check.** Before the plan goes to the owner (`ExitPlanMode`) a `plan-reviewer` reads the plan's text
-   alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`): a subagent in `orchestrated`, in the other
+   alone, no tools, and answers `OBJECTIONS: n` (`internal/adapterkit`; a bare list of objections is read too): a subagent in `orchestrated`, in the other
    compositions a round of started sessions, one per OpenCode model with a stored key, all reading the same plan at
    once (tools.md, Review sessions). The reviewers also check the waves: units of one wave that share a file or
    need another's result, units run one after another that could share a wave. Each reviewer's objections are

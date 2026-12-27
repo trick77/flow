@@ -33,8 +33,8 @@ type reviews struct {
 	passes     []reviewPass              // the cycle's code review passes, in order of their start
 	sessions   []checkWait               // plan review sessions whose answer is due (Fold.checkChild)
 	// unread: a review session at rest gave the current pass no answer Flow could read (it failed, it is not done,
-	// no OBJECTIONS: line): the pass then ends missing, never reviewed, also when another reviewer of its round
-	// answered (its objections stay); a message to the one that failed checks again.
+	// adapterkit.Objections refused it): the pass then ends missing, never reviewed, also when another reviewer of its
+	// round answered (its objections stay); a message to the one that failed checks again.
 	unread bool
 	// reviewers are the plan review sessions the session started, oldest first: a message to one is a further check
 	// pass. Kept across cycles: the session is a reviewer whatever plan it checks.
@@ -257,7 +257,7 @@ func (f *Fold) checkEnded(id string) {
 // text follows its head line, indented by two spaces. The answer ends the check's pass (at), once no other answer or
 // reviewer call is due: the check is over before the plan it checked is proposed. A reviewer still waited for, or
 // one whose create_session has no child.started yet, leaves the pass running (at the latest, the approval ends it).
-// Only a session at status done whose answer has an OBJECTIONS: block reviewed the plan: one that
+// Only a session at status done whose answer Flow can read (adapterkit.Objections) reviewed the plan: one that
 // failed, sits idle or answered otherwise ends the pass all the same (it waits no longer), but missing.
 func (f *Fold) checkWaited(output string, at time.Time) {
 	if len(f.rv.sessions) == 0 {

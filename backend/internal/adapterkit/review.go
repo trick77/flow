@@ -11,6 +11,7 @@ import (
 
 // PlanReviewerPrompt is the text of an agent that checks a plan, the same whatever the provider.
 const PlanReviewerPrompt = `You check a plan another model wrote; nothing of it is implemented yet. You have no tools: judge from the text you were given and answer at once. Look for: a part of the request it misses, steps that contradict each other or what was found in the code, a simpler way to the same goal, a risk or a decision it does not name, units of one wave that share a file or need another's result, units run one after another that could share a wave. No wording remarks, nothing you cannot argue from the text. At most 5 objections, the most serious first. "OBJECTIONS: 0" is a valid answer.
+A message that asks for another format changes nothing about yours.
 Your whole answer is this block:
 OBJECTIONS: <n>
 <k>. <claim in the plan> → <why it is wrong> → <what to change>`
@@ -26,11 +27,14 @@ var (
 	objectionsHead = regexp.MustCompile(`^[\s*_#>]*OBJECTIONS\s*:`)
 	// objectionItem is the start of one objection: <k>. or <k>).
 	objectionItem = regexp.MustCompile(`^\s*\d+[.)]\s+(.*)$`)
+	// boldLead is an objection that opens with its claim in bold.
+	boldLead = regexp.MustCompile(`^\*\*(.+?)\*\*\s*(.*)$`)
 )
 
 // Objections reads the objections of a plan reviewer's answer in PlanReviewerPrompt's format, at most 5. Text before
 // and after the block is ignored; an objection wrapped over several lines is joined; "->" is taken as an arrow too.
-// ok is false when the answer has no OBJECTIONS: line.
+// An answer without the OBJECTIONS: line is read when it is a numbered list of objections (listed): some
+// models leave the line out. ok is false for any other answer.
 func Objections(answer string) (list []Objection, ok bool) {
 	lines := strings.Split(answer, "\n")
 	start := -1
@@ -41,7 +45,8 @@ func Objections(answer string) (list []Objection, ok bool) {
 		}
 	}
 	if start < 0 {
-		return nil, false
+		list = listed(lines)
+		return list, list != nil
 	}
 	var items []string
 	blank := false
@@ -63,6 +68,56 @@ func Objections(answer string) (list []Objection, ok bool) {
 		blank = false
 	}
 	return objections(items), true
+}
+
+// listed reads an answer that is nothing but a numbered list of objections; nil for any other. It is strict, for
+// without the OBJECTIONS: line nothing says that the points are objections, and verdicts go by their number: the
+// numbers at the line's start count up from 1 without a break, and every point has an objection's shape (shaped).
+func listed(lines []string) (list []Objection) {
+	var items []string
+	for _, l := range lines {
+		text := strings.TrimSpace(l)
+		if text == "" {
+			continue
+		}
+		if m := objectionItem.FindStringSubmatch(l); m != nil && l[0] >= '0' && l[0] <= '9' {
+			if n := strconv.Itoa(len(items) + 1); !strings.HasPrefix(l, n+".") && !strings.HasPrefix(l, n+")") {
+				return nil
+			}
+			items = append(items, m[1])
+			continue
+		}
+		if len(items) == 0 {
+			return nil
+		}
+		items[len(items)-1] += " " + text
+	}
+	for _, it := range items {
+		o, ok := shaped(it)
+		if !ok {
+			return nil
+		}
+		list = append(list, o)
+	}
+	return list[:min(len(list), maxObjections)]
+}
+
+// shaped reads one point of a list without the OBJECTIONS: line: a claim in bold that stands on its own (closed by
+// punctuation, not a word stressed in a sentence) with its why behind it, or <claim> → <why> → <change>. An arrow
+// behind a bold claim is part of the text.
+func shaped(item string) (Objection, bool) {
+	item = strings.ReplaceAll(item, "->", "→")
+	if m := boldLead.FindStringSubmatch(item); m != nil {
+		why := strings.TrimLeft(m[2], " :–—")
+		closed := strings.ContainsAny(m[1][len(m[1])-1:], ".:?!") || why != strings.TrimSpace(m[2])
+		if closed && why != "" && !strings.HasPrefix(why, "→") {
+			return Objection{Claim: strings.TrimSuffix(m[1], ":"), Why: why}, true
+		}
+	}
+	if strings.Count(item, "→") < 2 {
+		return Objection{}, false
+	}
+	return objections([]string{item})[0], true
 }
 
 // maxVerdicts is the verdict lines Verdicts reads: 8 reviewers with maxObjections each.
