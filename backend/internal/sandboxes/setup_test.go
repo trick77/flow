@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -326,6 +327,133 @@ func TestSetup_runsOnARecreatedWarmInstance(t *testing.T) {
 	}
 	if specs := r.d.fake.JobSpecs(); len(specs) != 1 || specs[0].ID != setupID("demo-b3324e", "trick77/toolkit", 0) {
 		t.Errorf("jobs %+v", specs)
+	}
+}
+
+// oneRepoProjects makes n projects with one repository and a held setup script each, and returns their job ids in
+// project order.
+func (r *rig) oneRepoProjects(t *testing.T, n int) []string {
+	t.Helper()
+	r.d.fake.SetupScripts = map[string]bool{}
+	r.d.fake.HoldJobs = true
+	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) { return []string{"ran " + j.Repo}, 0 }
+	ids := make([]string, n)
+	for i := range n {
+		k := strconv.Itoa(i)
+		repo, dir := "dev/p"+k, "p"+k+"-00000"+k
+		if err := r.ps.Create(t.Context(), projects.Project{ID: "p" + k, Name: "p" + k, Dir: dir},
+			[]projects.Repo{{ID: "pr" + k, FullName: repo, DefaultBranch: "main"}}); err != nil {
+			t.Fatal(err)
+		}
+		r.d.fake.SetupScripts[repo] = true
+		ids[i] = setupID(dir, repo, 0)
+	}
+	return ids
+}
+
+// A bring-up runs several projects' scripts at once, bounded: none is finished until setupParallel of them run. The
+// setup log meanwhile ends with the first running one, so no number it gave out changes later.
+func TestSetup_projectsAtOnce(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ids := r.oneRepoProjects(t, setupParallel+1)
+	ctx := t.Context()
+	done := make(chan error, 1)
+	go func() { _, err := r.m.Ensure(ctx); done <- err }()
+	started := func() int { return len(r.d.fake.JobSpecs()) }
+	waittest.For(t, "scripts at once", func() bool { return started() >= setupParallel })
+	if n := started(); n != setupParallel {
+		t.Errorf("%d scripts at once, want %d", n, setupParallel)
+	}
+	log, err := r.m.SetupLog(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	headers := 0
+	for _, l := range log.Lines {
+		if l.Header {
+			headers++
+		}
+	}
+	if headers != 1 {
+		t.Errorf("%d parts while the first script runs: %+v", headers, log.Lines)
+	}
+	for _, id := range ids {
+		finishWhenStarted(t, r, id)
+	}
+	if err := waittest.Recv(t, "bring-up", done); err != nil {
+		t.Fatal(err)
+	}
+	if n := started(); n != len(ids) {
+		t.Errorf("%d scripts ran, want %d", n, len(ids))
+	}
+	if log, err = r.m.SetupLog(ctx, 0); err != nil || len(log.Lines) != 2*len(ids) {
+		t.Errorf("log at the end: %d lines, %v", len(log.Lines), err)
+	}
+}
+
+// goneFor answers one repository's checkout with flowd unavailable, once gone closes.
+type goneFor struct {
+	flowdproto.API
+	repo string
+	gone <-chan struct{}
+}
+
+func (g goneFor) EnsureRepo(ctx context.Context, s flowdproto.RepoSpec) (flowdproto.RepoState, error) {
+	if s.Repo == g.repo {
+		<-g.gone
+		return flowdproto.RepoState{}, flowdproto.ErrUnavailable
+	}
+	return g.API.EnsureRepo(ctx, s)
+}
+
+// flowd gone for one project ends the waits of the others, whose scripts would hold the bring-up up to their time
+// limit; a script cut short so stays running in its row.
+func TestSetup_flowdGoneEndsTheOtherWaits(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ids := r.oneRepoProjects(t, 2)
+	gone := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- r.m.bringInAll(t.Context(), goneFor{API: r.d.fake, repo: "dev/p1", gone: gone}, InstanceName, namesAll)
+	}()
+	waittest.For(t, "the other script", func() bool {
+		return slices.ContainsFunc(r.d.fake.JobSpecs(), func(j flowdproto.JobSpec) bool { return j.ID == ids[0] })
+	})
+	close(gone)
+	if err := waittest.Recv(t, "bring-in", done); !errors.Is(err, flowdproto.ErrUnavailable) {
+		t.Errorf("bring-in: %v", err)
+	}
+	if row := repoRow(t, r, "p0", "dev/p0"); row.SetupStatus != projects.SetupRunning {
+		t.Errorf("cut short: %+v", row)
+	}
+}
+
+// A no-start reconnect with two scripts running stays bringing until the last one ended.
+func TestWarm_bringingUntilTheLastScript(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ids := r.oneRepoProjects(t, 2)
+	done := make(chan error, 1)
+	go func() { done <- r.m.bringInAll(t.Context(), r.d.fake, InstanceName, namesNone) }()
+	bringing := func() int {
+		r.m.mu.Lock()
+		defer r.m.mu.Unlock()
+		return r.m.bringing
+	}
+	waittest.For(t, "both scripts", func() bool { return bringing() == 2 })
+	r.d.fake.FinishJob(ids[0])
+	waittest.For(t, "the first one's end", func() bool { return bringing() < 2 })
+	if !r.m.isBringing() {
+		t.Error("not bringing while a script runs")
+	}
+	r.d.fake.FinishJob(ids[1])
+	if err := waittest.Recv(t, "bring-in", done); err != nil {
+		t.Fatal(err)
+	}
+	if r.m.isBringing() {
+		t.Error("still bringing at the end")
 	}
 }
 

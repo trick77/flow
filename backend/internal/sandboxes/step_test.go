@@ -53,6 +53,10 @@ func TestStep_bringUpInOrder(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
 	r.twoRepoProject(t)
+	// The only project: another one's sync runs at once and its steps would come in between.
+	if err := r.ps.Delete(t.Context(), pid); err != nil {
+		t.Fatal(err)
+	}
 	r.d.fake.SetRelease("old") // a delivery
 	r.d.fake.HoldJobs = true   // the scripts run until finished, as real ones do
 	steps := recordSteps(r)

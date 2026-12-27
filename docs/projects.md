@@ -130,7 +130,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
   repositories: a new job id, a new run, no rebuild needed. `Project.setup` (`state` the worst repository's,
   `repos[]`) follows each change through `project.updated`. Each bring-up asks flowd for every repository's current
   job: after a create or Rebuild the results are gone (they were on the root filesystem) and every script runs again
-  under the same id; otherwise flowd only answers. Jobs of a project run in project order, one at a time, under the
+  under the same id; otherwise flowd only answers. A bring-up takes up to 6 projects in at once (one after another
+  cost about 0.9 s a repository in waiting alone). Jobs of a project run in project order, one at a time, under the
   project's lock, never the sandbox's (a new project's clones and scripts never hold up the others): `PUT /v1/jobs/{id}`, then
   `GET /v1/jobs/{id}` every 2 s (no call waits for the script, so the
   5 min call timeout never cuts it; flowd away for a moment is waited out, the set pushed again, the start asked
@@ -153,7 +154,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
   job whose unit ended without a result (the sandbox stopped under it) counts as cut off: the next run starts it
   again from line 1. Exit status not 0 or time limit reached: that repository's project is marked failed (its
   sessions blocked), not the sandbox, which goes on serving the other projects; a failed result keeps the project
-  blocked until the script's hash changes or the owner retries. `getSetupLog` reads the jobs in project order
+  blocked until the script's hash changes or the owner retries. `getSetupLog` reads the jobs in project order, up to the
+  first one still running (line numbers after a growing part would shift under a reader),
   without the sandbox's lock (a bring-up holds it): a header line per repository (`== owner/name (project): … ==`, a project's card keeps its own parts by it),
   numbered across all; 1000 lines
   per answer, from `after` or the last `tail` lines (the UI reads the end first: a failed script's error is there);

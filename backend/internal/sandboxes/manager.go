@@ -165,9 +165,10 @@ type Manager struct {
 	// held is the sandbox's lock (sandboxLock).
 	held chan struct{}
 	api  cachedAPI
-	// bringing: a bring-up that may start the sandbox holds the lock, or a no-start reconnect waits for a setup
-	// script that really runs (syncRepo): Warm answers at once.
-	bringing bool
+	// bringing counts what Warm answers at once for instead of waiting: a bring-up that may start the sandbox and
+	// holds the lock, and each setup script that really runs under a no-start reconnect (syncRepo; several projects'
+	// run at once).
+	bringing int
 	// failedBefore: the row was failed when its current run of on-the-way states began (setState); settle reads it
 	// for a row on the way. In memory: after a restart Reconcile's failed row counts as failed before.
 	failedBefore bool
@@ -420,13 +421,18 @@ func (m *Manager) tryLock() (func(), error) {
 func (m *Manager) isBringing() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.bringing
+	return m.bringing > 0
 }
 
+// setBringing counts one more (on) or one less; every on has its off.
 func (m *Manager) setBringing(on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.bringing = on
+	if on {
+		m.bringing++
+	} else {
+		m.bringing--
+	}
 }
 
 func (m *Manager) base() context.Context {
@@ -1009,24 +1015,12 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 			m.deriveSession(mem)
 		}
 	}
-	ps, err := m.Projects.List(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("projects: %w", err)
+	naming := namesAll
+	if steps == nil {
+		naming = namesNone // a no-start reconnect
 	}
-	for _, p := range ps {
-		// Every job is asked for again: a new instance holds no results and runs them; a kept one only answers.
-		naming := namesAll
-		if steps == nil {
-			naming = namesNone // a no-start reconnect
-		}
-		err := m.bringInNaming(ctx, api, p, true, naming)
-		switch {
-		case err == nil:
-		case errors.Is(err, flowdproto.ErrUnavailable):
-			return nil, err // flowd went away: the sandbox's trouble
-		default:
-			m.Log.Warn("project setup", "sandbox", sb.Instance, "project", p.ID, logging.Err(err))
-		}
+	if err := m.bringInAll(ctx, api, sb.Instance, naming); err != nil {
+		return nil, err
 	}
 	now := time.Now()
 	sb.FlowdVersion, sb.LastUsedAt = cmp.Or(hello.Release, hello.Version), &now
