@@ -477,7 +477,12 @@ export function WaitLine({
         {sub && <span className="wl-sub">{sub}</span>}
       </div>
       {kind === "merge" && (
-        <AcceptanceLine course={course} say={say} off={off} />
+        <AcceptanceLine
+          sessionId={sessionId}
+          course={course}
+          say={say}
+          off={off}
+        />
       )}
       {stale && <p className="wl-fine wl-stale">{recheck}</p>}
       {(kind === "recheck" || stale) && (

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 
 import type { Course, CourseStep, SessionSummary } from "../api/types.gen";
+import { PreviewProvider } from "../preview";
 import { now, shownCurrent } from "./model";
 import { resultData, resultPrint } from "./results/data";
 import { WaitLine, waitOf } from "./WaitLine";
@@ -46,15 +47,17 @@ const session = (c: Course) =>
     course: c,
   }) as unknown as SessionSummary;
 
-const line = (c: Course) => {
+const line = (c: Course, previews = false) => {
   const say = vi.fn();
   render(
-    <WaitLine
-      kind="merge"
-      sessionId="s1"
-      course={c}
-      say={{ say, held: false, failed: false }}
-    />,
+    <PreviewProvider sessionId="s1" enabled={previews}>
+      <WaitLine
+        kind="merge"
+        sessionId="s1"
+        course={c}
+        say={{ say, held: false, failed: false }}
+      />
+    </PreviewProvider>,
   );
   return say;
 };
@@ -107,6 +110,49 @@ describe("AcceptanceLine", () => {
     expect(say).toHaveBeenCalledExactlyOnceWith(
       expect.stringMatching(/^Bring AC-2 in line/),
     );
+  });
+
+  it("shows the defects it saw at once, each with its screenshot, and asks no fix for them", async () => {
+    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ items: [] })));
+    const opened = vi.fn(() => null);
+    vi.stubGlobal("open", opened);
+    line(
+      build("done", {
+        criteria: [
+          {
+            id: "AC-1",
+            text: "Kept",
+            result: "met",
+            evidence: "/w/.scratch/acceptance/kept.png",
+            to: "/w/.scratch/acceptance/kept.png",
+          },
+        ],
+        defects: [
+          {
+            what: "The badge is cut off",
+            where: "/w/.scratch/acceptance/badge.png",
+            to: "/w/.scratch/acceptance/badge.png",
+          },
+          { what: "An empty row", where: "/tmp/row.png" },
+        ],
+      }),
+      true,
+    );
+    const box = screen.getByRole("region", { name: "Acceptance" });
+    expect(box).toHaveTextContent("1 criterion met · 2 defects seen");
+    expect(box).toHaveTextContent("The badge is cut off");
+    // The second lies outside the session: named, nothing to open.
+    expect(box).toHaveTextContent("/tmp/row.png");
+    expect(screen.queryByRole("button", { name: "Ask for a fix" })).toBeNull();
+    // Nothing opens until the previews are known to be on: the path stands.
+    expect(box).toHaveTextContent("/w/.scratch/acceptance/badge.png");
+    fireEvent.click(await screen.findByRole("button", { name: "Screenshot" }));
+    expect(opened).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(screen.getAllByRole("button", { name: "Screenshot" })).toHaveLength(
+      2,
+    );
+    vi.unstubAllGlobals();
   });
 
   // What nobody could check yet is no failure: it never counts in "x of y".
