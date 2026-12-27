@@ -28,6 +28,8 @@ type Instance struct {
 	// HostIface is the host side of the NIC while running; Attached whether it is still a port of the bridge.
 	HostIface string
 	Attached  bool
+	// stale is ImageStale's answer (SetImageStale).
+	stale bool
 }
 
 // Runtime is the fake. The zero value is not usable; call New.
@@ -51,26 +53,30 @@ type Runtime struct {
 	// HostRAM is what HostMemory reports, 16 GiB from New; HostRAMErr fails HostMemory.
 	HostRAM    int64
 	HostRAMErr error
-	// stale and staleErr are ImageStale's answer for an existing instance (SetImageStale); false, nil by default.
-	stale    bool
+	// staleErr fails ImageStale (SetImageStale).
 	staleErr error
 }
 
-// SetImageStale sets what ImageStale answers for an existing instance.
+// SetImageStale sets what ImageStale answers for the instances there are now; one created later is made from the
+// current image. err fails every comparison.
 func (r *Runtime) SetImageStale(stale bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stale, r.staleErr = stale, err
+	for _, in := range r.instances {
+		in.stale = stale
+	}
+	r.staleErr = err
 }
 
 // ImageStale implements sandbox.Runtime: the answer SetImageStale set, ErrNotFound for a missing instance.
 func (r *Runtime) ImageStale(_ context.Context, name, _ string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if _, err := r.get(name); err != nil {
+	in, err := r.get(name)
+	if err != nil {
 		return false, err
 	}
-	return r.stale, r.staleErr
+	return in.stale, r.staleErr
 }
 
 var _ sandbox.Runtime = (*Runtime)(nil)
@@ -150,6 +156,26 @@ func (r *Runtime) Create(_ context.Context, s sandbox.Spec) error {
 	}
 	r.instances[s.Name] = &Instance{Spec: s, Status: sandbox.StatusStopped, Limits: s.Limits, NIC: s.NIC,
 		Guest: guest(s.NIC), Files: map[string]sandbox.File{}}
+	return nil
+}
+
+// Rename implements sandbox.Runtime.
+func (r *Runtime) Rename(_ context.Context, from, to string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	in, err := r.get(from)
+	if err != nil {
+		return err
+	}
+	if in.Status != sandbox.StatusStopped {
+		return fmt.Errorf("%w: %s is %s", sandbox.ErrState, from, in.Status)
+	}
+	if _, ok := r.instances[to]; ok {
+		return fmt.Errorf("%w: %s", sandbox.ErrExists, to)
+	}
+	delete(r.instances, from)
+	in.Spec.Name = to
+	r.instances[to] = in
 	return nil
 }
 

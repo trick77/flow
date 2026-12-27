@@ -70,19 +70,24 @@ func (f *failingCreate) Create(ctx context.Context, s sandbox.Spec) error {
 	return f.Runtime.Create(ctx, s)
 }
 
-// gatedCreate is the fake runtime whose Create waits for the test's release: a bring-up in flight the test holds
-// (an auto-update mid-rebuild).
+// gatedCreate is the fake runtime whose Create of the instance named gate waits for the test's release, as does the
+// Rename to it: with InstanceName a bring-up in flight the test holds (an auto-update mid-rebuild), with
+// NextInstanceName the replacement made ahead.
 type gatedCreate struct {
 	sandbox.Runtime
+	gate    string
 	started chan struct{}
 	release chan struct{}
 }
 
-func newGatedCreate(rt sandbox.Runtime) *gatedCreate {
-	return &gatedCreate{Runtime: rt, started: make(chan struct{}, 1), release: make(chan struct{})}
+func newGatedCreate(rt sandbox.Runtime, gate string) *gatedCreate {
+	return &gatedCreate{Runtime: rt, gate: gate, started: make(chan struct{}, 1), release: make(chan struct{})}
 }
 
-func (g *gatedCreate) Create(ctx context.Context, s sandbox.Spec) error {
+func (g *gatedCreate) wait(ctx context.Context, name string) error {
+	if name != g.gate {
+		return nil
+	}
 	select {
 	case g.started <- struct{}{}:
 	case <-ctx.Done():
@@ -93,7 +98,21 @@ func (g *gatedCreate) Create(ctx context.Context, s sandbox.Spec) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+	return nil
+}
+
+func (g *gatedCreate) Create(ctx context.Context, s sandbox.Spec) error {
+	if err := g.wait(ctx, s.Name); err != nil {
+		return err
+	}
 	return g.Runtime.Create(ctx, s)
+}
+
+func (g *gatedCreate) Rename(ctx context.Context, from, to string) error {
+	if err := g.wait(ctx, to); err != nil {
+		return err
+	}
+	return g.Runtime.Rename(ctx, from, to)
 }
 
 // switches turns the auto-update hooks on or off.
@@ -456,7 +475,7 @@ func TestAutoUpdatePass_rebuilds(t *testing.T) {
 	if err := r.m.Store.Put(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
-	gated := newGatedCreate(r.rt)
+	gated := newGatedCreate(r.rt, InstanceName)
 	r.m.Runtime = gated
 	r.rt.SetImageStale(true, nil)
 	took := false
@@ -489,6 +508,114 @@ func TestAutoUpdatePass_rebuilds(t *testing.T) {
 	got, _ = r.m.Store.Get(ctx)
 	if got.AutoUpdateRunning || got.AutoUpdateAt == nil {
 		t.Errorf("run not finished: %+v", got)
+	}
+}
+
+// The replacement is made while the sandbox runs on with its lock free; a moment no longer good afterwards leaves it
+// for a later pass, which takes it without a create of its own.
+func TestAutoUpdatePass_replacementAhead(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	starts := autoWarm(t, r)
+	gated := newGatedCreate(r.rt, NextInstanceName)
+	counted := &failingCreate{Runtime: gated}
+	r.m.Runtime = counted
+	r.rt.SetImageStale(true, nil)
+	var quiet atomic.Bool
+	quiet.Store(true)
+	r.m.AutoUpdateOn = func(context.Context) bool { return true }
+	r.m.Quiet = func(context.Context) bool { return quiet.Load() }
+	done := make(chan struct{})
+	go func() { defer close(done); r.m.AutoUpdatePass(ctx) }()
+	<-gated.started
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Errorf("the sandbox while its replacement is made: %v", err)
+	}
+	if r.m.Busy() {
+		t.Error("busy while the replacement is made")
+	}
+	quiet.Store(false) // a turn began meanwhile
+	close(gated.release)
+	<-done
+	if in, ok := r.rt.Instance(NextInstanceName); !ok || in.NIC.Address.IsValid() || in.Status != sandbox.StatusStopped {
+		t.Fatalf("replacement %+v, %t", in, ok)
+	}
+	if got, _ := r.m.Store.Get(ctx); r.rt.Starts != starts || got.State != StateWarm || got.AutoUpdateRunning {
+		t.Fatalf("dropped under a turn: starts %d, row %+v", r.rt.Starts, got)
+	}
+	quiet.Store(true)
+	r.m.AutoUpdatePass(ctx)
+	waitIdle(t, r.m)
+	if n := counted.attempts.Load(); n != 1 {
+		t.Errorf("%d creates, want the replacement's alone", n)
+	}
+	in, _ := r.rt.Instance(InstanceName)
+	if in.Status != sandbox.StatusRunning || in.NIC.Address.Addr() != r.m.Address || in.Limits.MemoryBytes == 0 {
+		t.Errorf("sandbox after the swap: %+v", in)
+	}
+	if _, ok := r.rt.Instance(NextInstanceName); ok {
+		t.Error("the replacement is still there")
+	}
+	if d := r.m.Describe(ctx); d.State != apitypes.SandboxStateWarm || d.AutoUpdate == nil {
+		t.Errorf("after the update: %+v", d)
+	}
+}
+
+// A replacement of an image that is no longer the current one is made again, never taken; one from before Flow's
+// restart too, its create may have been cut off.
+func TestAutoUpdatePass_replacementMadeAgain(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		known nextState
+		stale bool
+	}{{"image moved on", nextReady, true}, {"from before a restart", nextUnknown, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx := t.Context()
+			autoWarm(t, r)
+			old := sandbox.Spec{Name: NextInstanceName, Image: "old"}
+			if !c.stale {
+				r.rt.SetImageStale(true, nil)
+			}
+			if err := r.rt.Create(ctx, old); err != nil {
+				t.Fatal(err)
+			}
+			if c.stale {
+				r.rt.SetImageStale(true, nil)
+			}
+			r.m.setNext(c.known)
+			switches(r, true, true)
+			r.m.AutoUpdatePass(ctx)
+			waitIdle(t, r.m)
+			if in, _ := r.rt.Instance(InstanceName); in.Spec.Image != r.m.Image || in.Status != sandbox.StatusRunning {
+				t.Errorf("sandbox %+v", in)
+			}
+		})
+	}
+}
+
+// A rebuild by hand takes no replacement whose image moved on, and a pass that finds the sandbox current deletes it.
+func TestAutoUpdatePass_replacementLeftOver(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	autoWarm(t, r)
+	if err := r.rt.Create(ctx, sandbox.Spec{Name: NextInstanceName, Image: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	r.m.setNext(nextReady)
+	r.rt.SetImageStale(true, nil)
+	if err := r.m.Rebuild(ctx); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if in, _ := r.rt.Instance(InstanceName); in.Spec.Image != r.m.Image {
+		t.Errorf("rebuild took the old replacement: %+v", in)
+	}
+	switches(r, true, true)
+	starts := r.rt.Starts
+	r.m.AutoUpdatePass(ctx)
+	if _, ok := r.rt.Instance(NextInstanceName); ok || r.rt.Starts != starts {
+		t.Errorf("left over %t, starts %d, want none and %d", ok, r.rt.Starts, starts)
 	}
 }
 
@@ -557,7 +684,7 @@ func TestAutoUpdatePass_unseenNoticeStays(t *testing.T) {
 	if err := r.m.Store.Put(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
-	gated := newGatedCreate(r.rt)
+	gated := newGatedCreate(r.rt, InstanceName)
 	r.m.Runtime = gated
 	r.rt.SetImageStale(true, nil)
 	switches(r, true, true)

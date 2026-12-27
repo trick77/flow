@@ -169,6 +169,8 @@ type Manager struct {
 	// holds the lock, and each setup script that really runs under a no-start reconnect (syncRepo; several projects'
 	// run at once).
 	bringing int
+	// nextIs: the replacement instance an auto-update pass makes ahead (manager_autoupdate.go).
+	nextIs nextState
 	// failedBefore: the row was failed when its current run of on-the-way states began (setState); settle reads it
 	// for a row on the way. In memory: after a restart Reconcile's failed row counts as failed before.
 	failedBefore bool
@@ -866,12 +868,15 @@ func (m *Manager) bring(ctx context.Context, sb *Sandbox, mayStart bool, touched
 			return cachedAPI{}, lerr
 		}
 		steps.set(apitypes.SandboxStepCreate, "")
-		err = m.Runtime.Create(ctx, sandbox.Spec{Name: sb.Instance, Image: m.Image, NIC: nic, Nesting: true,
-			Limits: limits})
-		if err != nil {
-			return cachedAPI{}, fmt.Errorf("create: %w", err)
+		ahead := m.takeNext(ctx, sb.Instance) // no NIC, no limits yet: the start sets both
+		if !ahead {
+			err = m.Runtime.Create(ctx, sandbox.Spec{Name: sb.Instance, Image: m.Image, NIC: nic, Nesting: true,
+				Limits: limits})
+			if err != nil {
+				return cachedAPI{}, fmt.Errorf("create: %w", err)
+			}
 		}
-		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "took", time.Since(t0))
+		m.Log.Info("sandbox created", "sandbox", sb.Instance, "address", addr, "ahead", ahead, "took", time.Since(t0))
 		m.setImageStale(false) // made from the image the alias names now
 		created = true
 		// The run's instance stands even when this bring-up fails past here: the row remembers it (only while a run

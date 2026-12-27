@@ -77,8 +77,14 @@ What the owner changes on projects and the profile, and what tells the owner tha
   Harness-only outdated (the pins newer than the image the instance was made from) only shows: a rebuild would
   change nothing and loop against the same image. A stale base image rebuilds by itself
   (`sandboxes/manager_autoupdate.go`): a pass every 5 min (the first 5 min after Flow's start, on its own clock,
-  independent of the janitor) re-reads the image under the sandbox's lock and, the moment being good, records the
-  run and drops the instance as Rebuild does. Good is: the owner's switch on (`sandboxAutoUpdate`, Settings, on by
+  independent of the janitor) re-reads the image under the sandbox's lock and, the moment being good, makes the
+  replacement `flow-sandbox-next` beside the running sandbox, without the lock (unpacking the image is about 30 s, half
+  of a rebuild; the swap about 4 s), judges the moment anew, records the run and drops the instance as Rebuild does;
+  the bring-up renames the replacement instead of creating an instance. It has no NIC until then (Incus refuses an
+  address a second instance holds, stopped ones too). A moment gone meanwhile leaves it for a later pass (or a rebuild
+  by hand, which takes it too); it is made again when the image moved on or Flow restarted (its create may have been cut
+  off), and deleted by the first pass that finds the sandbox on the current image. One that cannot be made costs only
+  the time: the bring-up creates as before. While the switch is off or the sandbox is not warm no pass cleans up. Good is: the owner's switch on (`sandboxAutoUpdate`, Settings, on by
   default), the sandbox warm (a stopped or failed one is never started or touched for it) and nothing working — no
   session, main or child, with a working turn or in the queue, no send on its way and no host start (a send may start the host for
   minutes while the row is still idle), no background task of a session active within the last 24 h, no timer or

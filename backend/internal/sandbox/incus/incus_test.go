@@ -233,6 +233,10 @@ func (f *fake) instance(w http.ResponseWriter, r *http.Request, parts []string, 
 		}
 		delete(f.instances, name)
 		f.async(w, "", nil)
+	case sub == "" && r.Method == http.MethodPost:
+		delete(f.instances, name)
+		f.instances[body["name"].(string)] = in
+		f.async(w, "", nil)
 	case sub == "" && r.Method == http.MethodPatch:
 		// PATCH replaces each device it is given whole and keeps the others.
 		if d, ok := body["devices"].(map[string]any); ok {
@@ -418,6 +422,31 @@ func TestLifecycle(t *testing.T) {
 		if p != "flow" {
 			t.Fatalf("a request outside the project: %q", p)
 		}
+	}
+}
+
+// An instance made without an address has no NIC; renamed, it gets one like any other.
+func TestCreateAheadAndRename(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := t.Context()
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb-next", Image: "flow-base"}); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok := f.instances["sb-next"].devices["eth0"]; ok {
+		t.Errorf("eth0 without an address: %v", d)
+	}
+	if err := c.Rename(ctx, "sb-next", "sb"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.State(ctx, "sb-next"); !errors.Is(err, sandbox.ErrNotFound) {
+		t.Errorf("old name: %v", err)
+	}
+	if err := c.SetNIC(ctx, "sb", testNIC("172.30.128.1")); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.instances["sb"].devices["eth0"]["ipv4.address"]; got != "172.30.128.1" {
+		t.Errorf("address %q", got)
 	}
 }
 
