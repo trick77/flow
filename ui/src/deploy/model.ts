@@ -26,6 +26,10 @@ export function plainVersion(v: string): string {
   return /^v\d/.test(v) ? v.slice(1) : v;
 }
 
+// UNASKED is the reason of a target whose run was going when its server
+// stopped answering: how the run ended is not known, so nothing is offered.
+export const UNASKED = "unasked";
+
 // runsOpen: the agent's latest run for a target is not over.
 export function runOpen(t: DeployProjectTarget): boolean {
   const last = t.target.lastDeploy;

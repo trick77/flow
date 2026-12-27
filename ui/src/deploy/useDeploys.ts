@@ -9,7 +9,13 @@ import {
 } from "../api";
 import type { DeployProjectTarget, DeployTargets } from "../api/types.gen";
 import { lastRead, useReadState, type ReadState } from "../shell/lastRead";
-import { deployKey, runOpen, runsWell, type DeployRunState } from "./model";
+import {
+  deployKey,
+  runOpen,
+  runsWell,
+  UNASKED,
+  type DeployRunState,
+} from "./model";
 
 // How often the targets are read again: they change without an event. After a
 // failed deploy sooner, a service often gets healthy after its deploy gave up.
@@ -25,7 +31,8 @@ export const START_TRIES = 5;
 // merged is a new answer with what was last known of the servers it could not
 // ask: a service does not vanish because its server was slow once. A run that
 // was going is not kept: it ends unseen, and would show as going for as long
-// as the server stays away.
+// as the server stays away. It may still go, so its target offers no deploy
+// until the server answers.
 function merged(
   was: DeployTargets | null | undefined,
   list: DeployTargets,
@@ -35,7 +42,17 @@ function merged(
   const kept = was.targets
     .filter((t) => down.has(t.server.id))
     .map((t) =>
-      runOpen(t) ? { ...t, target: { ...t.target, lastDeploy: undefined } } : t,
+      runOpen(t)
+        ? {
+            ...t,
+            target: {
+              ...t.target,
+              lastDeploy: undefined,
+              deployable: false,
+              reason: UNASKED,
+            },
+          }
+        : t,
     );
   return { ...list, targets: [...list.targets, ...kept] };
 }
