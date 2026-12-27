@@ -144,8 +144,9 @@ before, under load it yields CPU to the sandbox; I/O and the packing of the imag
 work) are not slowed.
 What counts: the hashes of `versions.sh`,
 `provision.sh`, `check.sh` and `sandbox-image.sh`, the inventory's tool versions, every installed Debian package's
-version (so security updates count) and the global npm tree. What does not: the fingerprint of
-`images:debian/13`, new upstream daily (it would force a publish every day); base-image content that changes
+version (so security updates count) and the global npm tree. What does not: the skills
+(they come with the next image that changes otherwise; a skill repository that fails leaves the last good copy); the
+fingerprint of `images:debian/13`, new upstream daily (it would force a publish every day); base-image content that changes
 without a package version change waits for the next real change. An unchanged run logs
 `unchanged (manifest …), nothing published` and keeps the alias and its fingerprint, so no sandbox rebuild
 follows; a run by hand skips an unchanged image too, `FORCE=1` publishes anyway. A second run during a build stops

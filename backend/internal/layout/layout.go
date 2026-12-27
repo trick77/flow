@@ -98,6 +98,10 @@ const AgentConfigEntry = "common.md"
 // AgentConfigSkills is the directory of the config repository (in AgentConfig) Flow links as ClaudeSkills.
 const AgentConfigSkills = "skills"
 
+// DiagramProfiles holds the diagram-design skill's style profiles: the image links ~/.diagram-design here, since the
+// home directory goes with a rebuild (deploy/image/provision.sh).
+const DiagramProfiles = HomeVolume + "/diagram-design"
+
 // HomeDirs are the agent-owned directories flowd makes on the home volume (at its start and on every environment
 // push), parents first. A new volume's root is root 0711, so the agent can make none of them itself; root must
 // never run go or npm there either, or it leaves directories in the shared caches the agent cannot write.
@@ -106,7 +110,7 @@ var HomeDirs = []struct {
 	Path string
 	Mode uint32
 }{
-	{ClaudeConfig, 0o700}, {XDGConfig, 0o755}, {XDGData, 0o755}, {AgentConfig, 0o755},
+	{ClaudeConfig, 0o700}, {XDGConfig, 0o755}, {XDGData, 0o755}, {AgentConfig, 0o755}, {DiagramProfiles, 0o755},
 	{HomeVolume + "/cache", 0o755}, {GoModCache, 0o755}, {NPMCache, 0o755},
 	{GoBuildCache, 0o755}, {LintCache, 0o755},
 }
@@ -150,6 +154,11 @@ const (
 // PlaywrightDir holds Playwright's browsers: in the image (owned by the agent user), not on the home volume, which
 // is not mounted when the image is built.
 const PlaywrightDir = "/opt/ms-playwright"
+
+// ImageSkills holds the skills the image brings, fetched anew by every build (deploy/image/provision.sh). It is
+// Claude Code's managed skills directory: read whatever setting sources a session has, and its skill wins over a user
+// skill of the same name (measured, 2.1.358).
+const ImageSkills = "/etc/claude-code/.claude/skills"
 
 // /run (tmpfs).
 const (

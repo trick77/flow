@@ -41,7 +41,8 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // Claude session's start or Sync now). OpenCode 2.4.5 collects `plugins` from every config document rather than
 // letting the later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on
 // flow-dev: a plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the
-// owner's plugins stay. `providers` sets apiPrices (below). docs/transport.md, "Sandbox layout".
+// owner's plugins stay. `skills` names layout.ImageSkills too, last: of two skills of one name OpenCode takes the
+// later directory's (measured, 2.6.7), so the image's wins as it does in Claude Code. `providers` sets apiPrices (below). docs/transport.md, "Sandbox layout".
 var OpenCodeConfig = openCodeConfig()
 
 func openCodeConfig() string {
@@ -80,7 +81,7 @@ func openCodeConfig() string {
 		Skills     []string            `json:"skills"`
 		Providers  map[string]provider `json:"providers"`
 	}{"disabled", false, []plugin{{openCodePluginDir, map[string]string{"socket": layout.FlowdSocket}}},
-		[]string{layout.ClaudeSkills}, providers})
+		[]string{layout.ClaudeSkills, layout.ImageSkills}, providers})
 	if err != nil {
 		panic(err)
 	}

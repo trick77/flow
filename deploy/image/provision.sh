@@ -18,6 +18,7 @@ CLAUDE_CONFIG=$HOME_VOLUME/claude
 XDG_CONFIG=$HOME_VOLUME/config
 XDG_DATA=$HOME_VOLUME/data
 AGENT_CONFIG=$HOME_VOLUME/agent-config
+DIAGRAM_PROFILES=$HOME_VOLUME/diagram-design
 GO_MOD_CACHE=$HOME_VOLUME/cache/go-mod
 NPM_CACHE=$HOME_VOLUME/cache/npm
 GO_BUILD_CACHE=$HOME_VOLUME/cache/go-build
@@ -26,6 +27,8 @@ LINT_CACHE=$HOME_VOLUME/cache/golangci-lint
 GO_FLAGS=-gcflags=github.com/ncruces/go-sqlite3-wasm/...=-race=false
 # layout.PlaywrightDir: browsers live in the image, the home volume is not there at build time.
 BROWSERS=/opt/ms-playwright
+# layout.ImageSkills: Claude Code's managed skills directory.
+SKILLS=/etc/claude-code/.claude/skills
 
 ARCH="$(dpkg --print-architecture)"
 case "$ARCH" in
@@ -50,7 +53,7 @@ CACHE=/var/cache/flow-image
 CACHED=0
 if mountpoint -q "$CACHE"; then
 	CACHED=1
-	mkdir -p "$CACHE/dl" "$CACHE/apt/partial" "$CACHE/playwright"
+	mkdir -p "$CACHE/dl" "$CACHE/apt/partial" "$CACHE/playwright" "$CACHE/skills"
 	# Leftovers of a build that died mid-copy.
 	rm -rf "$CACHE"/dl/.tmp-* "$CACHE"/playwright/.tmp-*
 	: >"$CACHE/.used"
@@ -175,7 +178,7 @@ install -d -m 0755 "$WORK_VOLUME"
 # must create the same directories on it, owned 65532:65532.
 install -d -m 0755 "$HOME_VOLUME"
 install -d -o "$AGENT" -g "$AGENT" -m 0700 "$CLAUDE_CONFIG"
-install -d -o "$AGENT" -g "$AGENT" -m 0755 "$XDG_CONFIG" "$XDG_DATA" "$AGENT_CONFIG" "$HOME_VOLUME/cache" \
+install -d -o "$AGENT" -g "$AGENT" -m 0755 "$XDG_CONFIG" "$XDG_DATA" "$AGENT_CONFIG" "$DIAGRAM_PROFILES" "$HOME_VOLUME/cache" \
 	"$GO_MOD_CACHE" "$NPM_CACHE" "$GO_BUILD_CACHE" "$LINT_CACHE"
 
 step "rootless Docker for $AGENT"
@@ -381,6 +384,47 @@ python3 -m pip install --quiet --disable-pip-version-check --root-user-action=ig
 	--only-binary :all: --target "$PY_SITE" "playwright==$PLAYWRIGHT_VERSION"
 rm -rf "${PY_SITE:?}/bin"
 
+# skill REPO NAME: skills/NAME of a GitHub repository's default branch, into the image's skills directory (root's: a
+# skill cannot rewrite itself). Its git tree hash is its version in the inventory. A repository that does not answer
+# or lost the skill must not hold back the toolchain and Debian's security updates: the last good copy, from the
+# cache, goes in instead.
+skill() {
+	src="$DL/skill-$2" copy="$CACHE/skills/$2"
+	for try in 1 2 3; do
+		rm -rf "$src"
+		if timeout 120 git clone -q --depth 1 --filter=blob:none --sparse "https://github.com/$1" "$src" &&
+			timeout 120 git -C "$src" sparse-checkout set "skills/$2"; then
+			break
+		fi
+		sleep "$((try * 2))"
+	done
+	if [ -s "$src/skills/$2/SKILL.md" ]; then
+		git -C "$src" rev-parse "HEAD:skills/$2" >"$DL/skill-$2.hash"
+		cp -R "$src/skills/$2" "$SKILLS/"
+		if [ "$CACHED" = 1 ]; then
+			rm -rf "$copy" "$copy.hash"
+			cp -R "$src/skills/$2" "$copy"
+			cp "$DL/skill-$2.hash" "$copy.hash"
+		fi
+	elif [ "$CACHED" = 1 ] && [ -s "$copy/SKILL.md" ] && [ -s "$copy.hash" ]; then
+		echo "provision: WARNING: no skills/$2 from $1, the last good copy goes in" >&2
+		cp "$copy.hash" "$DL/skill-$2.hash"
+		cp -R "$copy" "$SKILLS/"
+	else
+		echo "provision: no skills/$2 from $1 and no earlier copy" >&2
+		exit 1
+	fi
+	printf 'skill\t%s\t%s\n' "$2" "$(cat "$DL/skill-$2.hash")" >>"$DL/skills"
+}
+step "skills, latest"
+install -d -m 0755 "$SKILLS"
+skill cathrynlavery/diagram-design diagram-design
+skill anthropics/skills frontend-design
+chmod -R u=rwX,go=rX /etc/claude-code
+# diagram-design keeps the owner's style profiles in ~/.diagram-design, on the root filesystem: on the home volume
+# they outlive a rebuild.
+ln -sfn "$DIAGRAM_PROFILES" "$HOME_DIR/.diagram-design"
+
 step "environment"
 # For every user and every way a process starts: systemd units (flowd's run as the agent user without a shell)
 # through DefaultEnvironment, PAM sessions (su, login) through /etc/environment, other shells through profile.d.
@@ -451,6 +495,7 @@ first() { env DISABLE_AUTOUPDATER=1 OPENCODE_DISABLE_AUTOUPDATE=1 "$@" 2>&1 | he
 	printf 'playwright\t%s\t%s\n' "$PLAYWRIGHT_VERSION" "$(first playwright --version)"
 	printf 'playwright-python\t%s\t%s\n' "$PLAYWRIGHT_VERSION" \
 		"$(first python3 -c 'from importlib.metadata import version; print(version("playwright"))')"
+	cat "$DL/skills"
 	for b in "$BROWSERS"/*/; do
 		printf 'browser\t-\t%s\n' "$(basename "$b")"
 	done
@@ -466,7 +511,7 @@ chmod 0644 "$INVENTORY"
 
 # The manifest: the content a publish's key is hashed from (sandbox-image.sh appends its own hash). Deterministic,
 # no timestamps, the whole file sorted: two builds of the same content make the same key. What counts: the scripts'
-# hashes, the inventory, every installed package's version and the global npm tree.
+# hashes, the inventory without the skills, every installed package's version and the global npm tree.
 step "manifest"
 # npm's exit status is not its output's: it exits non-zero on extraneous or peer issues. A silently empty section
 # would hide changes, so it must hold at least one line. The root line (path:name@) has no version and goes; what
@@ -480,7 +525,9 @@ npm_lines="$(npm ls -g --all --parseable --long | awk -F: '$2 ~ /@/ && $2 !~ /@$
 	for f in versions.sh provision.sh check.sh; do
 		printf 'script\t%s\t%s\n' "$f" "$(sha256sum "$SHARE/$f" | cut -c1-64)"
 	done
-	tail -n +2 "$INVENTORY"
+	# Not the skills: upstream edits diagram-design every other day, and each publish costs the sandbox a rebuild with
+	# its Docker data. They ride along with the next image that changes for another reason.
+	tail -n +2 "$INVENTORY" | grep -v '^skill	'
 	# Every installed package (Status-Abbrev: 3 chars, "ii " is installed), so a security update counts as a change.
 	dpkg-query -W -f='${db:Status-Abbrev}\t${Package}\t${Version}\t${Architecture}\n' |
 		awk -F '\t' 'substr($1, 1, 2) == "ii" { printf "dpkg\t%s\t%s\t%s\n", $2, $3, $4 }'
