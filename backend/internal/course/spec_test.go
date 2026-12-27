@@ -488,8 +488,8 @@ func TestSpec_planAfterCheckAgainIsItsOwnPass(t *testing.T) {
 	}
 }
 
-// Only a review session done with a readable OBJECTIONS: block reviewed the plan: a failed or idle one, or an answer
-// without the block, ends the pass missing; the next pass through the session is a retry, no way back.
+// Only a review session done with a readable answer reviewed the plan: a failed or idle one, or an answer
+// in prose, ends the pass missing; the next pass through the session is a retry, no way back.
 func TestSpec_unreadCheckIsMissing(t *testing.T) {
 	for name, wait := range map[string][2]string{
 		"idle":       {"idle", "OBJECTIONS: 0"},

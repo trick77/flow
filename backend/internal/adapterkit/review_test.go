@@ -27,6 +27,12 @@ func TestObjections(t *testing.T) {
 		{"missing parts", "OBJECTIONS: 2\n1. only a claim\n2. a → b", []O{{Claim: "only a claim"}, {Claim: "a", Why: "b"}}, true},
 		{"more arrows", "OBJECTIONS: 1\n1. a → b → c → d", []O{{"a", "b", "c → d"}}, true},
 		{"at most 5", "OBJECTIONS: 6\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f", []O{{Claim: "a"}, {Claim: "b"}, {Claim: "c"}, {Claim: "d"}, {Claim: "e"}}, true},
+		{"no head", "\n1. **a b.** why, Foo -> Bar\n - U1: x\n 2. y\n\nmore\n\n2) **c** d → e → f\n3. **g**: h", []O{
+			{Claim: "a b.", Why: "why, Foo → Bar - U1: x 2. y more"}, {"**c** d", "e", "f"}, {Claim: "g", Why: "h"}}, true},
+		{"no head, no objection", "1. The request is covered.\n2. The waves are disjoint.\n\nNo objections.", nil, false},
+		{"no head, a word stressed", "1. **U2** and U3 both edit a.go", nil, false},
+		{"no head, a list within", "1. **a.** b:\n1. c\n2. d\n\n2. **e.** f", nil, false},
+		{"no head, text first", "The plan holds:\n1. a → b → c", nil, false},
 	} {
 		got, ok := adapterkit.Objections(c.answer)
 		if ok != c.ok || !reflect.DeepEqual(got, c.want) {
