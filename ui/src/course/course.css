@@ -426,6 +426,9 @@
    path wraps. */
 .rs-criteria .rs-what code {
   margin-right: 0;
+}
+.rs-criteria .rs-what code,
+.rs-subl code {
   overflow-wrap: anywhere;
 }
 .rs-criteria .rs-tail.acc-not_met {

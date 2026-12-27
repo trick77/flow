@@ -44,7 +44,9 @@ export function resultOf(d: ResultData, sessionId: string): ReactNode {
     case "fixes":
       return <FixesResult runs={d.runs} />;
     case "acceptance":
-      return <AcceptanceResult acceptance={d.acceptance} />;
+      return (
+        <AcceptanceResult sessionId={sessionId} acceptance={d.acceptance} />
+      );
     case "gate":
       return <GateResult step={d.step} line={d.line} ms={d.ms} />;
     case "merge":

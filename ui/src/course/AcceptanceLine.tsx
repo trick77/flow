@@ -3,19 +3,26 @@ import { useTranslation } from "react-i18next";
 
 import type { Course } from "../api/types.gen";
 import { acceptanceFact, deviations, stepOf } from "./model";
-import { AcceptanceResult, Criteria } from "./results/AcceptanceResult";
+import {
+  AcceptanceResult,
+  Criteria,
+  Defects,
+} from "./results/AcceptanceResult";
 import type { Say } from "./WaitLine";
 
 // AcceptanceLine is the acceptance check under a merge that waits on the
 // owner: how many criteria of the spec are met, the ones that are not open,
-// the rest on a click. It holds nothing: Go stays as it is. A deviation can be
-// sent back as a fix; a check that is missing or from before the last changes
-// can be asked for. Nothing in a course without the step.
+// as are the defects it saw, the rest on a click. It holds nothing: Go stays
+// as it is. A deviation can be sent back as a fix; a check that is missing or
+// from before the last changes can be asked for. Nothing in a course without
+// the step.
 export function AcceptanceLine({
+  sessionId,
   course,
   say,
   off,
 }: {
+  sessionId: string;
   course: Course;
   say: Say;
   // The line's buttons are off (a message is on its way, the session works).
@@ -70,9 +77,14 @@ export function AcceptanceLine({
       {a && (
         <div id={id}>
           {all ? (
-            <AcceptanceResult acceptance={a} />
+            <AcceptanceResult sessionId={sessionId} acceptance={a} />
           ) : (
-            open.length > 0 && <Criteria items={open} />
+            <>
+              {open.length > 0 && (
+                <Criteria sessionId={sessionId} items={open} />
+              )}
+              <Defects sessionId={sessionId} items={a.defects ?? []} />
+            </>
           )}
         </div>
       )}

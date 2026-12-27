@@ -689,7 +689,8 @@ const NAMED = 2;
 
 // acceptanceFact is the acceptance step's short line: the criteria met of
 // those checked, which are not, which nobody could check yet, what was built
-// beyond the spec, and whether work came since; undefined without an answer.
+// beyond the spec, the defects seen, and whether work came since; undefined
+// without an answer.
 // An unchecked one stays out of "x of y met": there it reads as failed.
 export function acceptanceFact(
   t: T,
@@ -718,6 +719,8 @@ export function acceptanceFact(
     parts.push(t("sm.acceptUnchecked", { count: unchecked.length }));
   else name(unchecked);
   if (extras > 0) parts.push(t("sm.acceptExtras", { count: extras }));
+  const defects = a.defects?.length ?? 0;
+  if (defects > 0) parts.push(t("sm.acceptDefects", { count: defects }));
   if (s.state === "stale") parts.push(t("sm.acceptStale"));
   return parts.join(t("sm.sep"));
 }
