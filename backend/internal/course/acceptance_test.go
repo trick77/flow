@@ -2,6 +2,7 @@ package course
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -148,6 +149,18 @@ func TestAcceptance_paths(t *testing.T) {
 		if got := l.f.Acceptance().Criteria[0].Evidence; got != want {
 			t.Errorf("%d worktrees: %q, want %q", i+1, got, want)
 		}
+	}
+	// A screenshot in the session directory opens in its preview; code, and a file elsewhere, does not.
+	l.judged("shot", "ACCEPTANCE: 3\nAC-1 met → Seen → `/w/.scratch/acceptance/1.png`\nAC-2 met → Read → /w/app/a.ts:1\n"+
+		"DEFECTS: 2\n1. Cut → /w/.scratch/acceptance/2.png\n2. Gone → /tmp/3.png")
+	got := l.f.Acceptance()
+	if got.Criteria[0].To != "/.scratch/acceptance/1.png" || got.Criteria[1].To != "" {
+		t.Errorf("criteria %+v", got.Criteria)
+	}
+	if want := []event.CourseDefect{
+		{What: "Cut", Where: "/w/.scratch/acceptance/2.png", To: "/.scratch/acceptance/2.png"},
+		{What: "Gone", Where: "/tmp/3.png"}}; !slices.Equal(got.Defects, want) {
+		t.Errorf("defects %+v", got.Defects)
 	}
 }
 

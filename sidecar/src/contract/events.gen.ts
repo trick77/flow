@@ -1436,8 +1436,17 @@ export interface CourseCriterion {
   result: CourseAcceptanceResult;
   /** What the check found, cut to 300 bytes; absent when it gave none. */
   note?: string;
-  /** Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none. */
+  /**
+   * Where it saw it (file:line, a test's name, a screenshot), cut to 200 bytes; absent when it named
+   * none.
+   */
   evidence?: string;
+  /**
+   * The evidence is a screenshot: its path below the session directory with a leading slash
+   * (/.scratch/<path>), as the session's files preview serves it; absent for any other evidence and for
+   * a file outside the session directory.
+   */
+  to?: string;
 }
 
 /** Something built the approved spec does not ask for. */
@@ -1448,12 +1457,27 @@ export interface CourseExtra {
   where?: string;
 }
 
+/** Something the acceptance check saw broken in the running UI that no criterion names. */
+export interface CourseDefect {
+  /** What is seen, cut to 300 bytes. */
+  what: string;
+  /** The screenshot as the check named it, cut to 200 bytes; absent when none was given. */
+  where?: string;
+  /**
+   * The screenshot's path as the session's files preview serves it (CourseCriterion.to); absent when it
+   * has none.
+   */
+  to?: string;
+}
+
 /** The last acceptance check's answer: every criterion of the spec, in its order. */
 export interface CourseAcceptance {
   /** At most 20. */
   criteria: CourseCriterion[];
   /** At most 5; absent when there are none. */
   extras?: CourseExtra[];
+  /** At most 5; absent when there are none, or the check did not drive the UI. */
+  defects?: CourseDefect[];
 }
 
 /** How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase). */

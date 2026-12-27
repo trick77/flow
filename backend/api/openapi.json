@@ -2169,8 +2169,14 @@
           "text": { "type": "string" },
           "result": { "$ref": "#/components/schemas/CourseAcceptanceResult" },
           "note": { "type": "string" },
-          "evidence": { "type": "string" }
+          "evidence": { "type": "string" },
+          "to": { "type": "string" }
         }
+      },
+      "CourseDefect": {
+        "type": "object", "required": ["what"],
+        "description": "Something the acceptance check saw broken in the running UI that no criterion names, as course.updated logs it (contract/events.schema.json, CourseDefect).",
+        "properties": { "what": { "type": "string" }, "where": { "type": "string" }, "to": { "type": "string" } }
       },
       "CourseExtra": {
         "type": "object", "required": ["what"],
@@ -2182,7 +2188,8 @@
         "description": "The last acceptance check's answer, as course.updated logs it (contract/events.schema.json, CourseAcceptance).",
         "properties": {
           "criteria": { "type": "array", "items": { "$ref": "#/components/schemas/CourseCriterion" } },
-          "extras": { "type": "array", "items": { "$ref": "#/components/schemas/CourseExtra" } }
+          "extras": { "type": "array", "items": { "$ref": "#/components/schemas/CourseExtra" } },
+          "defects": { "type": "array", "items": { "$ref": "#/components/schemas/CourseDefect" } }
         }
       },
       "CourseMergeMethod": { "type": "string", "enum": ["merge", "squash", "rebase"] },

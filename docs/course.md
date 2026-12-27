@@ -56,7 +56,10 @@ processes.md, Session role.
 6. **Acceptance** (from an approved spec that names acceptance criteria). The review's fixes committed, before the
    push: an `acceptance-reviewer` subagent, in every composition, reads the spec and the diff and answers per
    criterion `met`, `not_met`, `changed` or `not_checked` with its evidence, then what was built beyond the spec
-   (`internal/adapterkit`). The orchestrator starts it and acts on it but does not judge: it wrote the briefs, so it
+   (`internal/adapterkit`). Where the repository's `AGENTS.md` says how under "Driving the UI", it opens the changed UI
+   for the criteria with a visible result, at most 10 minutes, a screenshot the proof; elsewhere it only reads (guessing
+   its way into an unknown app costs time and brings false alarms). A defect it sees that no criterion names is told to
+   the owner, never sent back: the build would grow past its spec. The orchestrator starts it and acts on it but does not judge: it wrote the briefs, so it
    would miss again what they miss. The spec comes word for word from the host (`.scratch/spec.md` in the session
    directory, written at every turn's start from the log, a revision's once approved), never as the orchestrator's
    account of it. What is not met goes back as one brief, then one more check, never a third; the rest is told to

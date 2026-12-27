@@ -160,7 +160,9 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   Claude Code's own `code-review` skill, run by a subagent `code-reviewer` on `opus` that does nothing else:
   the skill runs on the model of whoever calls it (measured on Claude Code 2.1.341), and called by the orchestrator it
   was 69 % of a session's Fable spend (three sessions, 19.12.2026); a subagent `acceptance-reviewer` on `opus` (Read, Grep, Glob,
-  Bash) checks a build from a spec against it, defined only there. Why: a fresh context per step re-read the code every time (measured: 19.5 min
+  Bash, Write for the scripts that drive a UI) checks a build from a spec against it, defined only there. It drives the
+  UI since a trial on three merged builds (26.12.2026): on 23 criteria it never contradicted the reading, but saw five
+  defects no criterion named, in about 8 min. Why: a fresh context per step re-read the code every time (measured: 19.5 min
   to a small request's first plan), so whatever the next step needs again stays in one warm
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. An orchestrator built from a spec forks the spec session like any Claude build and keeps its role,

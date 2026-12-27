@@ -1807,6 +1807,15 @@ type CourseCriterion struct {
 	Result   CourseAcceptanceResult `json:"result"`
 	Note     string                 `json:"note,omitempty"`
 	Evidence string                 `json:"evidence,omitempty"`
+	To       string                 `json:"to,omitempty"`
+}
+
+// CourseDefect: Something the acceptance check saw broken in the running UI that no criterion names, as
+// course.updated logs it (contract/events.schema.json, CourseDefect).
+type CourseDefect struct {
+	What  string `json:"what"`
+	Where string `json:"where,omitempty"`
+	To    string `json:"to,omitempty"`
 }
 
 // CourseExtra: Something built the approved spec does not ask for, as course.updated logs it
@@ -1821,6 +1830,7 @@ type CourseExtra struct {
 type CourseAcceptance struct {
 	Criteria []CourseCriterion `json:"criteria"`
 	Extras   []CourseExtra     `json:"extras,omitempty"`
+	Defects  []CourseDefect    `json:"defects,omitempty"`
 }
 
 // CourseMergeMethod is part of the contract.

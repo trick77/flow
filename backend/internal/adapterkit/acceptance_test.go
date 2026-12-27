@@ -42,13 +42,14 @@ func TestAcceptanceCriteria(t *testing.T) {
 
 func TestAcceptance(t *testing.T) {
 	t.Parallel()
-	list, extras, ok := adapterkit.Acceptance("I read it.\n\n**ACCEPTANCE: 5**\n" +
+	list, extras, defects, ok := adapterkit.Acceptance("I read it.\n\n**ACCEPTANCE: 5**\n" +
 		"AC-1 met → The toggle is stored → ui/theme.ts:12\n" +
 		"- AC-2 not_met -> No test\n  covers it -> none\n" +
 		"AC-3: **changed** → Stored in the session → a.go:1\n" +
 		"AC-4 not checked → Needs a phone\n" +
 		"AC-5 perhaps → x\n" +
-		"EXTRAS: 1\n1. A reset button → ui/theme.ts:40\n\nagentId: x")
+		"EXTRAS: 1\n1. A reset button → ui/theme.ts:40\n" +
+		"**DEFECTS: 2**\n1. The hint is cut\n  at 390 px → /s/.scratch/acceptance/a.png\n2. A gap\n\nagentId: x")
 	want := []adapterkit.Verdict{
 		{ID: "AC-1", Result: "met", Note: "The toggle is stored", Evidence: "ui/theme.ts:12"},
 		{ID: "AC-2", Result: "not_met", Note: "No test covers it", Evidence: "none"},
@@ -61,18 +62,22 @@ func TestAcceptance(t *testing.T) {
 	if !reflect.DeepEqual(extras, []adapterkit.Extra{{What: "A reset button", Where: "ui/theme.ts:40"}}) {
 		t.Errorf("extras %+v", extras)
 	}
+	if !reflect.DeepEqual(defects, []adapterkit.Extra{
+		{What: "The hint is cut at 390 px", Where: "/s/.scratch/acceptance/a.png"}, {What: "A gap"}}) {
+		t.Errorf("defects %+v", defects)
+	}
 	for _, bad := range []string{"", "All good.", "ACCEPTANCE: 2\nboth are fine", "AC-1 met → no head"} {
-		if _, _, ok := adapterkit.Acceptance(bad); ok {
+		if _, _, _, ok := adapterkit.Acceptance(bad); ok {
 			t.Errorf("%q read as an answer", bad)
 		}
 	}
 	// Arrows of the note's own stay in it.
-	if l, _, _ := adapterkit.Acceptance("ACCEPTANCE: 1\nAC-1 met → Cycles light → dark, p->next → ui/theme.ts:12"); len(l) != 1 ||
+	if l, _, _, _ := adapterkit.Acceptance("ACCEPTANCE: 1\nAC-1 met → Cycles light → dark, p->next → ui/theme.ts:12"); len(l) != 1 ||
 		l[0].Note != "Cycles light → dark, p->next" || l[0].Evidence != "ui/theme.ts:12" {
 		t.Errorf("arrows in the note: %+v", l)
 	}
 	// The format quoted first: the last block is the answer.
-	if l, _, _ := adapterkit.Acceptance("ACCEPTANCE: 1\nAC-1 met → a\n\nACCEPTANCE: 1\nAC-1 not_met → b"); len(l) != 1 || l[0].Result != "not_met" {
+	if l, _, _, _ := adapterkit.Acceptance("ACCEPTANCE: 1\nAC-1 met → a\n\nACCEPTANCE: 1\nAC-1 not_met → b"); len(l) != 1 || l[0].Result != "not_met" {
 		t.Errorf("two blocks: %+v", l)
 	}
 }

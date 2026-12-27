@@ -90,7 +90,7 @@ func (f *Fold) acceptanceEnded(at time.Time, p *event.ToolFinished) {
 func (f *Fold) acceptanceAnswered(at time.Time, answer string) {
 	f.acc.tool = ""
 	f.finish(event.CourseStepIdAcceptance, at)
-	list, extras, ok := adapterkit.Acceptance(answer)
+	list, extras, defects, ok := adapterkit.Acceptance(answer)
 	if !ok {
 		f.steps[event.CourseStepIdAcceptance].state, f.acc.result = event.CourseStateMissing, nil
 		return
@@ -105,6 +105,7 @@ func (f *Fold) acceptanceAnswered(at time.Time, answer string) {
 			out.Result = event.CourseAcceptanceResult(v.Result)
 			out.Note = cutTitle(f.fromTrees(v.Note), maxReviewText)
 			out.Evidence = cutTitle(f.fromTrees(v.Evidence), maxFindingFile)
+			out.To = f.screenshot(v.Evidence)
 		}
 		res.Criteria = append(res.Criteria, out)
 	}
@@ -112,10 +113,25 @@ func (f *Fold) acceptanceAnswered(at time.Time, answer string) {
 		res.Extras = append(res.Extras, event.CourseExtra{What: cutTitle(x.What, maxReviewText),
 			Where: cutTitle(f.fromTrees(x.Where), maxFindingFile)})
 	}
+	for _, d := range defects {
+		res.Defects = append(res.Defects, event.CourseDefect{What: cutTitle(d.What, maxReviewText),
+			Where: cutTitle(f.fromTrees(d.Where), maxFindingFile), To: f.screenshot(d.Where)})
+	}
 	f.acc.result = res
 	if f.acc.moved {
 		f.acceptanceStale()
 	}
+}
+
+// screenshot is the preview path of a proof that names a picture ("": any other proof, or a file outside the session
+// directory).
+func (f *Fold) screenshot(proof string) string {
+	p := strings.Trim(proof, "`*_ ")
+	switch strings.ToLower(path.Ext(p)) {
+	case ".png", ".jpg", ".jpeg", ".webp":
+		return f.previewPath(p)
+	}
+	return ""
 }
 
 // fromTrees shortens the paths in s below a worktree to its part, the worktree's name in front where there are several:
@@ -216,5 +232,6 @@ func (f *Fold) Acceptance() *event.CourseAcceptance {
 	if f.acc.result == nil || !f.acceptanceShown() {
 		return nil
 	}
-	return &event.CourseAcceptance{Criteria: slices.Clone(f.acc.result.Criteria), Extras: slices.Clone(f.acc.result.Extras)}
+	return &event.CourseAcceptance{Criteria: slices.Clone(f.acc.result.Criteria), Extras: slices.Clone(f.acc.result.Extras),
+		Defects: slices.Clone(f.acc.result.Defects)}
 }
