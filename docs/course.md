@@ -145,15 +145,16 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   rules broken in production while they were role text only. `ExitPlanMode` asks the host (`plan_check`, request
   `{plan: {tool}}`, the call's tool-use id, answer `{plan: {checked, unrated}}`). The host answers once that call's
   `tool.started` is folded, so a VERDICTS block in the same reply counts (10 s hang guard, then denied as
-  unreachable). `checked`: whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
+  unreachable). A subagent's call is no main-thread call the fold sees begin: asked without `plan`, answered at once,
+  not held for `unrated`; `canUseTool` refuses it afterwards. `checked`: whether a plan reviewer session call ended in the current cycle (`Fold.PlanChecked`: a
   `create_session` with role plan-reviewer or a `send_message` to one of its review sessions, ended ok, refused, undelivered
   or open at its turn's end; calls, not sessions: a create that started a round of several counts once; not one in flight, not an `Agent` plan-reviewer call, which a spec session does not
   define; an approval resets it, a rejection does not). An attempt, not a pass: a refused reviewer (no key for its
   model) counted as no pass denied the plan for good, the owner's "propose it anyway" included; the course shows the
   check missing, the role text governs retry and asking. None: denied, the agent told a mock needs no `ExitPlanMode`
   and a plan goes to the check first; a "plan for the mock" approved without a check was taken for the real plan.
-  `unrated` (`Fold.Unrated`): the objections of each reviewer's newest pass with no verdict; any: denied, each named as
-  `<session id> <k>`. Why: the VERDICTS block was role text only and missing in 4 of 5 plan sessions on 2026-12-27. A
+  `unrated` (`Fold.Unrated`): the objections of each reviewer's newest pass with no verdict, none of a check from before
+  the latest approval; any: denied, each named as `<session id> <k>`. Why: the VERDICTS block was role text only and missing in 4 of 5 plan sessions on 2026-12-27. A
   `checked` answer without `unrated` (an older host) is denied; a reviewer still running holds nothing: a hung one would
   lock the plan. Fail closed as the merge guard. Claude Code's `SendMessage` is denied outright: a continued
   mock-writer runs without its write window (`mockWriterHook` opens one at an `Agent` launch only), in plan, every edit refused, no mock round counted; a

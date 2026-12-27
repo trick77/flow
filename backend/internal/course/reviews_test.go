@@ -516,6 +516,11 @@ func TestUnrated(t *testing.T) {
 			l := newSpecLog(t).roundStart("c1", []string{"s-rv1"}, []Model{flash})
 			return pcFinished(l, "c1", event.ToolStatusOk).waited("w1", "s-rv1", "OBJECTIONS: 0")
 		}, []string{}},
+		{"an approved plan's, put back by a message not delivered", func(t *testing.T) *log {
+			l := checkedByTwo(t).proposed().approved()
+			pcStarted(l, "s1", "mcp__flow__send_message", map[string]string{"session": "s-rv1", "text": "again"})
+			return pcFinished(l, "s1", event.ToolStatusError)
+		}, []string{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := c.log(t).f.Unrated(); got == nil || !slices.Equal(got, c.want) {

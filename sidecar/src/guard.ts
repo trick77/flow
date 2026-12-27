@@ -572,18 +572,25 @@ export function deny(reason: string): HookJSONOutput {
 // that ended, refused, failed or not yet answered, counts as a check (the
 // role text: one retry, then ask the owner; the course shows the check
 // missing), one still in flight does not.
+// A subagent's call is asked about without its id: the course never sees it
+// begin, the host would wait for it in vain. Nor is it held for a verdict,
+// which is the main thread's to give: canUseTool refuses it
+// (PLAN_FROM_SUBAGENT).
 export function specPlanHook(socket: string | undefined): HookCallback {
   return async (input, toolUseID, o): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
     if (input.tool_name !== "ExitPlanMode") return {};
-    const id = toolUseID ?? input.tool_use_id;
+    const main = input.agent_id === undefined;
+    const id = main ? (toolUseID ?? input.tool_use_id) : undefined;
     const plan =
       socket === undefined
         ? undefined
         : await planChecked(socket, id, o.signal);
     if (plan === undefined) return deny(PLAN_UNREACHABLE);
     if (!plan.checked) return deny(PLAN_UNCHECKED);
-    return plan.unrated.length > 0 ? deny(planUnrated(plan.unrated)) : {};
+    return main && plan.unrated.length > 0
+      ? deny(planUnrated(plan.unrated))
+      : {};
   };
 }
 
