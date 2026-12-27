@@ -159,7 +159,7 @@ const (
 	planCheckRules = "Its brief, all it knows since it has no tools: the owner's request and answers word for word, " +
 		"the whole plan, what `Explore` reported. Judge each objection yourself and work in what holds: no new search " +
 		"for it, no second check, none for a plan revised within the same request. After the answers, before " +
-		"`ExitPlanMode`, your verdict on each objection in your text: `VERDICTS: <n>`, then per line `<ref> taken` or " +
+		"`ExitPlanMode`, your verdict on each objection at the end of the plan, in place of an older one: `VERDICTS: <n>`, then per line `<ref> taken` or " +
 		"`<ref> rejected → <why not>`; `<ref>` is its number `<k>`, from a review session `<session id> <k>`; the same " +
 		"point as another's: `<ref> = <ref>`.\n"
 	briefRules = "One brief per unit of work, " +
@@ -369,8 +369,8 @@ const specPrompt = "## Spec session\n\n" +
 	"format, they have theirs. " +
 	"Judge each reviewer's objections and work in what holds: an objection raised twice counts once, no " +
 	"new search for it, no second check for it. " +
-	"After each round's answers, before the next check and before `ExitPlanMode`, your verdict on each objection in " +
-	"your text: `VERDICTS: <n>`, then per line `<session id> <k> taken`, `<session id> <k> rejected → <why not>`, or " +
+	"After each round's answers, before `ExitPlanMode`, your verdict on each objection at the end of the plan file, " +
+	"in place of an older round's: `VERDICTS: <n>`, then per line `<session id> <k> taken`, `<session id> <k> rejected → <why not>`, or " +
 	"for the same point as another's `<id> <k> = <id> <k>`. " +
 	"No `ExitPlanMode` unchecked: one failed or hung but another answered: that answer stands, the failed one gets one " +
 	"retry (`send_message` to it). All refused/failed/hung: one retry (`send_message` to each review session that is " +

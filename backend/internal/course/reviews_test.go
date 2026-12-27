@@ -447,6 +447,13 @@ func TestVerdicts_ofARound(t *testing.T) {
 	}
 }
 
+// The verdicts come in the plan itself.
+func TestVerdicts_ofThePlan(t *testing.T) {
+	l := checkedByTwo(t)
+	pcStarted(l, "x1", "ExitPlanMode", map[string]string{"plan": "# Plan\n\n1. a\n\nVERDICTS: 2\ns-rv1 1 taken\ns-rv2 1 rejected → no"})
+	wantVerdicts(t, l, "a s-rv1 taken  0", "b s-rv1   0", "c s-rv2 rejected no 0")
+}
+
 // An answer read again takes its objections' verdicts and their group with it.
 func TestVerdicts_answeredAgain(t *testing.T) {
 	l := checkedByTwo(t).says("VERDICTS: 2\ns-rv1 1 = s-rv2 1\ns-rv2 1 taken")

@@ -89,3 +89,25 @@ func TestPlanReviewerPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestCutVerdicts(t *testing.T) {
+	t.Parallel()
+	const plan = "# Plan\n\n1. a\n2. b\n"
+	for _, c := range []struct{ name, text, want string }{
+		{"no block", plan, plan},
+		{"at the end", plan + "\nVERDICTS: 3\nrv1 1 taken\nrv1 2 = rv2 1\nrv2 1 rejected → too\n  long\n", plan},
+		{"under a heading, in a fence", plan + "\n## Verdicts\n\n```\nVERDICTS: 1\nrv1 1 taken\n```\n", plan},
+		{"grouped", plan + "\n**VERDICTS: 2**\n\nrv1 1 rejected → no\n### GLM\n\n- rv2 1 taken", plan},
+		{"two blocks", plan + "\nVERDICTS: 1\nrv1 1 taken\n\nVERDICTS: 1\nrv2 1 taken\n", plan},
+		{"a plan's own fence before it", "```\nx\n```\n\nVERDICTS: 1\n1 taken\n", "```\nx\n```\n"},
+		{"text after it", "VERDICTS: 1\n1 taken\n\nU1: a", "VERDICTS: 1\n1 taken\n\nU1: a"},
+		{"a section right after a reason", "a\nVERDICTS: 1\n1 rejected → no\n## Units\n", "a\nVERDICTS: 1\n1 rejected → no\n## Units\n"},
+		{"units right after a reason", "a\nVERDICTS: 1\n1 rejected → no\n- U1: a.go\n", "a\nVERDICTS: 1\n1 rejected → no\n- U1: a.go\n"},
+		{"a bold heading right after a reason", "a\nVERDICTS: 1\n1 rejected → no\n**Units**\nU1", "a\nVERDICTS: 1\n1 rejected → no\n**Units**\nU1"},
+		{"nothing else", "VERDICTS: 1\n1 taken", "VERDICTS: 1\n1 taken"},
+	} {
+		if got := adapterkit.CutVerdicts(c.text); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+}

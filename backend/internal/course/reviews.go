@@ -148,14 +148,15 @@ func (f *Fold) checkAnswered(answer string, pass int, by string) (n int, ok bool
 }
 
 // verdictsGiven takes the plan writer's VERDICTS blocks, when its text has any, for each reviewer's newest objections
-// (objectionAt). A verdict replaces the objection's earlier one; those no line names keep theirs.
-func (f *Fold) verdictsGiven(text string) {
+// (objectionAt). A verdict replaces the objection's earlier one; those no line names keep theirs. false: no objection
+// got one.
+func (f *Fold) verdictsGiven(text string) (judged bool) {
 	if len(f.rv.objections) == 0 {
-		return
+		return false
 	}
 	list, ok := adapterkit.Verdicts(text)
 	if !ok {
-		return
+		return false
 	}
 	all := f.rv.objections
 	same := map[int]int{} // objection → the one whose point it makes, both in all
@@ -167,6 +168,7 @@ func (f *Fold) verdictsGiven(text string) {
 		if i < 0 || v.Result == "" && to < 0 {
 			continue
 		}
+		judged = true
 		o := &all[i]
 		o.Verdict, o.Reason, o.group = v.Result, cutTitle(v.Reason, maxReviewText), 0
 		delete(same, i)
@@ -192,7 +194,12 @@ func (f *Fold) verdictsGiven(text string) {
 		}
 		all[i].Verdict, all[i].Reason, all[i].group = all[to].Verdict, all[to].Reason, all[to].group
 	}
+	return judged
 }
+
+// PlanJudged reports whether the plan that call tool proposed gave a verdict on an objection: its VERDICTS block is in
+// the course then.
+func (f *Fold) PlanJudged(tool string) bool { return tool != "" && f.planJudged == tool }
 
 // objectionAt is the index in the objections of reviewer's n-th, from 1, in the newest pass it objected in: a failed
 // reviewer asked again answers a later pass than the rest of its round. -1: none, also when the reviewer answered a
