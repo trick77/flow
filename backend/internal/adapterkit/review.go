@@ -148,7 +148,7 @@ var (
 	groupHead = regexp.MustCompile(`^(?:#{1,6}\s.*|\*\*[^*]{1,60}\*\*|__[^_]{1,60}__|\*[^*]{1,60}\*|_[^_]{1,60}_|.*:)$`)
 )
 
-// Verdicts reads the plan writer's verdicts on the plan reviewers' objections from its text:
+// Verdicts reads the plan writer's verdicts on the plan reviewers' objections from its text or its plan:
 //
 //	VERDICTS: <n>
 //	<reviewer> <k> taken
@@ -200,6 +200,71 @@ func Verdicts(text string) (list []ObjectionVerdict, ok bool) {
 		blank = false
 	}
 	return list, ok
+}
+
+// CutVerdicts is text without the VERDICTS blocks it ends with, each with the heading or fence right above it. A block
+// other text follows stays, as does a text that is nothing else.
+func CutVerdicts(text string) string {
+	lines := strings.Split(text, "\n")
+	end := len(lines)
+	for {
+		head := end - 1
+		for head >= 0 && !verdictsHead.MatchString(lines[head]) {
+			head--
+		}
+		if head < 0 || !verdictsOnly(lines[head+1:end]) {
+			break
+		}
+		end = lastLine(lines[:head])
+		if end > 0 && strings.HasPrefix(strings.TrimSpace(lines[end-1]), "```") && fenced(lines[head+1:]) {
+			end = lastLine(lines[:end-1])
+		}
+		if end > 0 && blockHeading.MatchString(lines[end-1]) {
+			end = lastLine(lines[:end-1])
+		}
+	}
+	if end == 0 || end == len(lines) {
+		return text
+	}
+	return strings.Join(lines[:end], "\n") + "\n"
+}
+
+// blockHeading is a markdown heading over a VERDICTS block: any but a title, for nothing but the block follows it.
+var blockHeading = regexp.MustCompile(`^#{2,6}\s`)
+
+// ownLine begins a list item, a table row or a quote: the plan's own, no reason's next line.
+var ownLine = regexp.MustCompile(`^(?:[-*+•|>]|\d+[.)])(?:\s|$)`)
+
+// verdictsOnly: lines, those after a VERDICTS: line, hold its verdicts and nothing else.
+func verdictsOnly(lines []string) bool {
+	wraps := false // the line before belongs to a rejection's reason
+	for i, l := range lines {
+		l = strings.TrimSpace(l)
+		v, read := verdict(l)
+		switch {
+		case read:
+			wraps = v.Result == event.ObjectionVerdictRejected
+		case l == "", strings.HasPrefix(l, "```"), groupHead.MatchString(l) && verdictNext(lines[i+1:]):
+			wraps = false
+		case !wraps, ownLine.MatchString(l), groupHead.MatchString(l):
+			return false
+		}
+	}
+	return true
+}
+
+// fenced: lines hold a code fence.
+func fenced(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return strings.HasPrefix(strings.TrimSpace(l), "```") })
+}
+
+// lastLine is the length of lines without the blank ones at the end.
+func lastLine(lines []string) int {
+	n := len(lines)
+	for n > 0 && strings.TrimSpace(lines[n-1]) == "" {
+		n--
+	}
+	return n
 }
 
 // verdictNext: the first of lines that is not blank is a verdict.

@@ -672,7 +672,11 @@ reviewer's word, relayed: no stamp depends on what it says, only a review sessio
 
 Each objection names its review `session` (absent: the `plan-reviewer` subagent's) and, once the plan writer judged it,
 its `verdict` (`taken`, `rejected`), a rejection's `reason` (at most 300 bytes) and `models`, how many reviewers raised
-the same point (from 2). Read from a block in the session's own `assistant.text`, never a subagent's:
+the same point (from 2). Read from a block at the end of the plan, in the input of the
+`ExitPlanMode` call's `tool.started`, or in the session's own `assistant.text`, never a subagent's. Not the text alone:
+what Claude writes between two calls may arrive reworded, as `assistant.thinking`, a call's input arrives as written.
+The host logs `plan.proposed` without the block, so neither the plan card nor a build from the plan has it; a block
+that judged no objection (none kept, no `<ref>` known, a call whose input held no plan) stays in the plan:
 
 ```
 VERDICTS: <n>

@@ -31,6 +31,7 @@ const (
 	toolAgent        = "Agent"
 	toolTask         = "Task" // an older SDK's name for Agent
 	toolSkill        = "Skill"
+	toolPlan         = "ExitPlanMode"
 	toolCreate       = "mcp__flow__create_session"
 	toolSend         = "mcp__flow__send_message"
 	toolWait         = "mcp__flow__wait_for_sessions"
@@ -219,6 +220,8 @@ type Fold struct {
 	// and a mock it writes itself (zero: an older log that names none).
 	turnModel Model
 	turnOpen  bool // a turn runs
+	// planJudged is the latest ExitPlanMode call when its plan gave a verdict on an objection (PlanJudged), else "".
+	planJudged string
 	// spec: a spec session's course (NewSpec): mock, mock review, plan and plan check only. Its mock is a mock-writer
 	// run; nothing it runs is a unit, a review, a push, a merge, a release or a deploy, and the guard never stops it.
 	spec bool
@@ -1243,6 +1246,17 @@ func (f *Fold) toolStarted(e event.Event, p *event.ToolStarted) {
 		fixed, mockTurn := f.fixed, f.mockTurn
 		f.sends[p.ToolID] = send{session: in.Session, was: was, mockTurn: mockTurn,
 			begun: f.unitStarted(here, model), fixed: fixed}
+	case toolPlan:
+		// The verdicts come with the plan: text between two calls reaches Flow reworded, as thinking, a call's input as
+		// it was written. plan.proposed has the plan without them (host, planLogged).
+		var in struct {
+			Plan string `json:"plan"`
+		}
+		_ = json.Unmarshal(p.Input, &in)
+		f.planJudged = ""
+		if f.verdictsGiven(in.Plan) {
+			f.planJudged = p.ToolID
+		}
 	case toolWait:
 		f.waits[p.ToolID] = true
 	case toolEnd:

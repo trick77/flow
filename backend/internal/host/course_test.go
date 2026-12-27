@@ -426,6 +426,21 @@ func TestCourse_maskedIsNotLoggedAgain(t *testing.T) {
 
 // The course cuts a rejection's reason: a secret on the cut is masked before, or its first half is logged.
 func TestCourse_masksAReasonBeforeItsCut(t *testing.T) {
+	block := "VERDICTS: 1\n1 rejected → " + strings.Repeat("x", 290) + secretValue
+	plan, err := json.Marshal(map[string]string{"plan": "# Plan\n\n" + block})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, d := range map[string]event.EventDraft{
+		"text": draft(event.KindAssistantText, event.AssistantText{BlockID: "b1", Text: block}),
+		"plan": draft(event.KindToolStarted, event.ToolStarted{ToolID: "x1", Name: "ExitPlanMode",
+			Kind: event.ToolKindPlan, Input: plan}),
+	} {
+		t.Run(name, func(t *testing.T) { masksAReason(t, d) })
+	}
+}
+
+func masksAReason(t *testing.T, verdict event.EventDraft) {
 	f := newFake()
 	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f,
 		Secrets: [][]byte{[]byte(secretValue)}})
@@ -433,8 +448,7 @@ func TestCourse_masksAReasonBeforeItsCut(t *testing.T) {
 		AgentType: "plan-reviewer"})
 	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "pr1", Status: event.ToolStatusOk,
 		Output: "OBJECTIONS: 1\n1. a"})
-	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b1",
-		Text: "VERDICTS: 1\n1 rejected → " + strings.Repeat("x", 290) + secretValue})
+	f.out <- verdict
 	var c event.CourseUpdated
 	waittest.For(t, "the verdict in the course", func() bool {
 		evs := r.events()
@@ -446,6 +460,48 @@ func TestCourse_masksAReasonBeforeItsCut(t *testing.T) {
 	})
 	if strings.Contains(c.Objections[0].Reason, secretValue[:8]) {
 		t.Error("the reason holds the head of the secret")
+	}
+}
+
+// The logged plan has no VERDICTS block once the course has the verdicts; one it could not use stays with the plan.
+func TestCourse_planLoggedWithoutItsVerdicts(t *testing.T) {
+	const plan = "# Plan\n\nVERDICTS: 1\n1 taken"
+	in, err := json.Marshal(map[string]string{"plan": plan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name, answer string
+		input        json.RawMessage
+		want         string
+	}{
+		{"judged", "OBJECTIONS: 1\n1. a", in, "# Plan\n"},
+		{"no objection to judge", "I would not do that.", in, plan},
+		{"a call without the plan", "OBJECTIONS: 1\n1. a", json.RawMessage(`{}`), plan},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFake()
+			r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f})
+			if _, err := r.h.Command(send(t, "m1", "go")); err != nil {
+				t.Fatal(err)
+			}
+			<-f.got
+			f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "pr1", Name: "Agent",
+				Kind: event.ToolKindSubagent, AgentType: "plan-reviewer"})
+			f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "pr1", Status: event.ToolStatusOk,
+				Output: c.answer})
+			f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "x1", Name: "ExitPlanMode",
+				Kind: event.ToolKindPlan, Input: c.input})
+			f.out <- draft(event.KindPlanProposed, event.PlanProposed{RequestID: "p1", ToolID: "x1", Plan: plan})
+			var p event.PlanProposed
+			e := last(t, r.waitKind(event.KindPlanProposed, 1), event.KindPlanProposed)
+			if err := json.Unmarshal(e.Data, &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.Plan != c.want {
+				t.Errorf("logged plan %q, want %q", p.Plan, c.want)
+			}
+		})
 	}
 }
 

@@ -757,8 +757,9 @@ func (h *Host) tryWrite(e event.Event) error {
 	if e.Kind == event.KindTurnEnded {
 		h.turnEnd = e.TS
 	}
-	// Except the agent's text in the course, which cuts what it quotes from it: half a secret would match no mask.
-	if e.Kind == event.KindAssistantText {
+	// Except the agent's text and its plan in the course, which cuts what it quotes from them: half a secret would match
+	// no mask.
+	if e.Kind == event.KindAssistantText || e.Kind == event.KindToolStarted && planCall(orig) {
 		o.Data = e.Data
 	}
 	h.courseApply(o)
@@ -2660,6 +2661,9 @@ func (h *Host) userTool(d event.EventDraft) bool {
 // only when it is in the log inside a turn: a request nobody can see (its event not written) or that nothing would
 // ever expire (no turn open) would leave the session waiting for good, so the adapter is told no at once instead.
 func (h *Host) request(d event.EventDraft) {
+	if d.Kind == event.KindPlanProposed {
+		d.Data = h.planLogged(d.Data)
+	}
 	var req struct {
 		RequestID string `json:"requestId"`
 	}
@@ -2701,6 +2705,34 @@ func (h *Host) request(d event.EventDraft) {
 	}
 	h.setStatus(map[event.EventKind]event.SessionStatus{event.KindPermissionRequested: event.SessionStatusApproval,
 		event.KindQuestionAsked: event.SessionStatusQuestion, event.KindPlanProposed: event.SessionStatusPlan}[d.Kind])
+}
+
+// planLogged is a plan.proposed's data without the VERDICTS block the plan ends with, once the course has the verdicts
+// from the call's tool.started: neither the owner's plan nor the one a build gets is about them. A block the course
+// could not use stays, the owner would see it nowhere else. Callers hold mu.
+func (h *Host) planLogged(data json.RawMessage) json.RawMessage {
+	var p event.PlanProposed
+	if json.Unmarshal(data, &p) != nil || h.course == nil || !h.course.PlanJudged(p.ToolID) {
+		return data
+	}
+	plan := adapterkit.CutVerdicts(p.Plan)
+	if plan == p.Plan {
+		return data
+	}
+	p.Plan = plan
+	out, err := json.Marshal(p)
+	if err != nil {
+		return data
+	}
+	return out
+}
+
+// planCall reports whether a tool.started's data is the call that proposes a plan.
+func planCall(data json.RawMessage) bool {
+	var p struct {
+		Kind event.ToolKind `json:"kind"`
+	}
+	return json.Unmarshal(data, &p) == nil && p.Kind == event.ToolKindPlan
 }
 
 // allowRemembered answers a logged permission request the owner allowed for this session before (exactly this one):
