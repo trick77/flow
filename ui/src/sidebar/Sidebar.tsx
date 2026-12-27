@@ -1601,8 +1601,6 @@ function SidebarBody({
   unitId,
   onSelect,
   onUnit,
-  unfoldId,
-  onUnfolded,
   onNewSession,
   onNewScratch,
   newSessionOpen = false,
@@ -1653,11 +1651,6 @@ function SidebarBody({
   // the line shows the build.
   unitId?: string;
   onUnit?: (sessionId: string, unitId: string) => void;
-  // A main session whose lines unfold once it is listed: a build just
-  // started from a spec.
-  unfoldId?: string;
-  // The unfold asked for happened: the asker forgets it.
-  onUnfolded?: () => void;
   // projectId: the project to start in (a project's "+"); without one the
   // new session's own default.
   onNewSession?: (projectId?: string) => void;
@@ -1746,16 +1739,6 @@ function SidebarBody({
   // on a loaded list: stream frames land before the first load answers, a
   // list of those alone would forget every other fold.
   const { keys: foldKeys, forget, unfold } = folds;
-  // Only once the session is listed: the clean-up below forgets the fold of
-  // one that is not.
-  const unfoldListed =
-    unfoldId !== undefined && sessions.some((s) => s.id === unfoldId);
-  useEffect(() => {
-    if (!unfoldListed || unfoldId === undefined) return;
-    unfold(childrenKey(unfoldId));
-    // Once: the owner's fold afterwards stands.
-    onUnfolded?.();
-  }, [unfoldListed, unfoldId, unfold, onUnfolded]);
   useEffect(() => {
     if (!loaded || error) return;
     const all = [...sessions, ...hidden];
