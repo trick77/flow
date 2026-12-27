@@ -414,6 +414,26 @@ describe("useDeploys' last targets", () => {
     expect(line()).toHaveTextContent("Running 0.3.92");
   });
 
+  it("show no run as going once its server cannot be asked", async () => {
+    const { answerWith } = await reopen(openRun());
+    expect(line()).toHaveTextContent(en.deployingAny);
+    await answerWith(down());
+    expect(line()).not.toHaveTextContent(en.deployingAny);
+    // Nor does the next view, before its own read.
+    cleanup();
+    render(<Page />);
+    expect(line()).not.toHaveTextContent(en.deployingAny);
+    await pass(0);
+  });
+
+  it("are not told to a view that reads none", async () => {
+    routeFetch({ [LIST]: listed(openRun()) });
+    warmDeploys("p1");
+    await pass(0);
+    const { result } = renderHook(() => useDeploys("p1", false));
+    expect(result.current).toMatchObject({ listed: null, runs: {} });
+  });
+
   it("are forgotten once a deploy starts, those of all projects too", async () => {
     const { of } = await show({
       [LIST]: listed(target()),
