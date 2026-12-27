@@ -244,6 +244,55 @@ export const course = {
     checkText:
       "Have the acceptance check run against the approved spec, then tell me what it found.",
   },
+  // What a waiting merge's diff shows, under its line: the verdict (look: its
+  // parts joined as one sentence, "Adds a dependency."), a row per finding,
+  // and on opening a row why it matters (why).
+  risk: {
+    none: "Nothing delicate in this change.",
+    serious: "This build changed its own checks.",
+    look: "{{parts}}.",
+    part: {
+      checks_changed: "changes how it is checked",
+      tests_removed: "removes tests",
+      dependency_added: "adds a dependency",
+    },
+    // A row's mark in words, for screen readers.
+    srRed: "Serious: ",
+    srGold: "Look here: ",
+    floor: "Coverage floor lowered from {{from}}\u00a0% to {{to}}\u00a0%",
+    patchFloor:
+      "Patch coverage floor lowered from {{from}}\u00a0% to {{to}}\u00a0%",
+    stepRemoved: "Check step removed: {{name}}",
+    raceOff: "Race detector switched off",
+    lintOff: "Lint switched off",
+    waiver: "Waiver added: {{name}}",
+    gateRemoved: "Gate configuration removed",
+    patchSkipped: "Patch coverage switched off by a commit message",
+    stepChanged: "Check step changed: {{name}}",
+    settingChanged: "Check setting changed: {{name}}",
+    testsRemoved_one: "{{removed}} test removed, {{added}} added",
+    testsRemoved_other: "{{removed}} tests removed, {{added}} added",
+    dependency: "New dependency {{name}} {{to}}",
+    dependencyNote:
+      "Not in the project before. A version bump of something already used is not shown.",
+    files_one: "{{n}} file",
+    files_other: "{{n}} files",
+    more: "and {{n}} more",
+    size: "{{files}}, +{{added}} −{{removed}}",
+    fine: "Read from the diff. It holds nothing.",
+    why: {
+      floor_lowered:
+        "The build is checked less strictly than the work before it.",
+      step_removed: "One of the checks every push ran is gone.",
+      check_off: "A check every push ran no longer runs.",
+      waiver_added: "A rule of the gate no longer applies to this path.",
+      gate_removed: "Nothing checks a push any more.",
+      patch_skipped: "New lines were not held to the coverage rule.",
+      checks_changed: "What a push is checked by is different now.",
+      tests_removed: "Fewer tests guard this code than before.",
+      dependency_added: "Code from outside the project ships with this change.",
+    },
+  },
   // In the composer's bar: on whom the course waits.
   who: {
     you: "waiting on: you",

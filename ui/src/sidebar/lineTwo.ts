@@ -10,9 +10,11 @@ import type {
 import {
   chainOf,
   firstRepo,
+  mergeWait,
   ownersStep,
   pullOf,
   releaseOf,
+  riskOf,
   stationOf,
   unitCount,
   waitsAtStep,
@@ -45,8 +47,15 @@ export type LineTwo =
   | { kind: "waiting"; status: Waiting; text?: string }
   | { kind: "waiting"; status: "course"; line: StationLine }
   | { kind: "waiting"; status: "reply" }
-  // The merge of pull, and the steps the owner's word can take on after it.
-  | { kind: "waiting"; status: "pull"; pull: number; then: CourseGoThrough[] }
+  // The merge of pull, the steps the owner's word can take on after it, and
+  // the level of its risk where that wants a look.
+  | {
+      kind: "waiting";
+      status: "pull";
+      pull: number;
+      then: CourseGoThrough[];
+      risk?: "look" | "serious";
+    }
   | { kind: "station"; line: StationLine }
   | { kind: "busy"; child: SessionSummary; more: number }
   | { kind: "ended"; child: SessionSummary }
@@ -208,7 +217,18 @@ export function lineTwo(row: Row, open: boolean): LineTwo {
       ownersStep(s.course, step) === "merge" &&
       pullOf(s.course, step.repo)?.number === pull;
     const then = ready ? chainOf(s.course, "merge", step.repo).slice(1) : [];
-    return { kind: "waiting", status: "pull", pull, then };
+    // The risk the merge line shows: of its repository, not of the pull
+    // request GitHub lists first.
+    const merge = mergeWait(s.course);
+    const level = merge && riskOf(s.course, merge.repo)?.level;
+    const risk = level === "none" ? undefined : level;
+    return {
+      kind: "waiting",
+      status: "pull",
+      pull,
+      then,
+      ...(risk && { risk }),
+    };
   }
   // The steered course speaks for the session while it stands at a step.
   // Once all is through its work lines follow.

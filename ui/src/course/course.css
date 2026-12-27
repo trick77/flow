@@ -273,8 +273,9 @@
     animation: none;
   }
 }
-/* The line where the course waits on the owner: sun-tinted, its words, its
-   buttons at the right. */
+/* The line where the course waits on the owner: sun-tinted (a merge, release
+   or deploy on a rail instead: .wl-rail), its words, its buttons at the
+   right. */
 .wl {
   display: flex;
   flex-wrap: wrap;
@@ -388,11 +389,172 @@
   font-weight: 400;
   opacity: 0.8;
 }
+/* A merge, release or deploy that waits stands on a rail at its left edge, no
+   box: the rail is the only colour, and it is not the refusal card's frame. */
+.wl-rail {
+  position: relative;
+}
+.wl-rail::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-sun);
+}
+.rail-none::before {
+  background: var(--color-border-strong);
+}
+.rail-serious::before {
+  background: var(--color-danger);
+}
+.wl-rail .wl {
+  border-color: transparent;
+  background: none;
+}
+/* The merge: its line, then what its diff shows, one left edge for the text;
+   the rows' dots stand between the rail and the text. */
+.wl-merge {
+  padding: 2px 0 2px 28px;
+}
+.wl-merge .wl {
+  padding: 0;
+  border: 0;
+  color: var(--color-ink-bright);
+}
+.wl-merge .wl-sub {
+  padding-left: 0;
+  color: var(--color-muted);
+  opacity: 1;
+}
+.rk-verdict {
+  max-width: 64ch;
+  margin: 14px 0 0;
+  color: var(--color-ink);
+  font-size: 1rem;
+  font-weight: 560;
+  line-height: 1.5;
+}
+.rk-quiet {
+  margin: 4px 0 0;
+  color: var(--color-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.rk-size {
+  color: var(--color-muted-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rk {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+/* Clear of the composer once a row opens (RiskLine scrolls it into view). */
+.rk > li {
+  scroll-margin-bottom: 200px;
+}
+/* A fold button to the timeline (it stops following its end, so the row stays
+   where it is): two classes, index.css has a .fold-btn. */
+.rk .rk-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: fit-content(70%) minmax(0, 1fr) 12px;
+  gap: 0 16px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 0;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.rk > li > .rk-row:hover {
+  color: var(--color-ink);
+}
+.rk-row > .chev {
+  align-self: center;
+  justify-self: center;
+  color: var(--color-faint);
+}
+.rk-dot {
+  position: absolute;
+  top: 12px;
+  left: -17px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-sun);
+}
+.rk-dot.serious {
+  background: var(--color-danger);
+}
+/* Where: at the right; a long path gives way before its last part. */
+.rk-where {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.rk-dir {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rk-total {
+  padding: 6px 0;
+  color: var(--color-muted);
+  font-size: 0.8125rem;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+/* A row's detail: why it matters, then the files or names as the proof. */
+.rk-more {
+  max-width: 64ch;
+  padding-bottom: 10px;
+  color: var(--color-ink-dim);
+  font-size: 0.8125rem;
+  line-height: 20px;
+}
+.rk-more ul {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.rk-more code {
+  color: var(--color-ink-dim);
+  font-family: var(--font-mono);
+}
+.rk-note {
+  margin-left: 8px;
+}
+/* The orchestrator page's side column: the task is large and full width
+   there (factory.css), the rail stands closer. */
+.d-side .wl-rail {
+  padding-left: 25px;
+}
+.d-side .rk-row {
+  grid-template-columns: minmax(0, 1fr) 12px;
+}
+.d-side .rk-where {
+  grid-row: 2;
+  justify-content: flex-start;
+}
 /* The acceptance check under a merge that waits: its line, then the criteria
    not met (all on a click). Quiet: it holds nothing. */
 .wl-acc {
-  margin-top: 8px;
-  padding: 0 12px 0 16px;
+  margin-top: 14px;
+  padding: 0 0 0 28px;
 }
 .wl-acc-h {
   display: flex;
@@ -892,6 +1054,19 @@
     flex-basis: 100%;
     margin-left: 0;
     padding-left: 28px;
+  }
+  .wl-merge .wl-acts {
+    padding-left: 0;
+  }
+  /* Where under what, on its left edge; a long path wraps. */
+  .rk .rk-row {
+    grid-template-columns: minmax(0, 1fr) 12px;
+  }
+  .rk-where {
+    display: block;
+    grid-row: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .rs-units {
     grid-template-columns: 16px 48px minmax(0, 1fr) 60px 64px;
