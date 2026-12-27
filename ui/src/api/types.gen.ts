@@ -1545,6 +1545,17 @@ export interface CourseCriterion {
   result: CourseAcceptanceResult;
   note?: string;
   evidence?: string;
+  to?: string;
+}
+
+/**
+ * Something the acceptance check saw broken in the running UI that no criterion names, as
+ * course.updated logs it (contract/events.schema.json, CourseDefect).
+ */
+export interface CourseDefect {
+  what: string;
+  where?: string;
+  to?: string;
 }
 
 /**
@@ -1563,6 +1574,7 @@ export interface CourseExtra {
 export interface CourseAcceptance {
   criteria: CourseCriterion[];
   extras?: CourseExtra[];
+  defects?: CourseDefect[];
 }
 
 export type CourseMergeMethod = "merge" | "squash" | "rebase";

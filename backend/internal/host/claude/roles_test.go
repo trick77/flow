@@ -299,14 +299,13 @@ func TestRole_fromSpec(t *testing.T) {
 }
 
 // A build from a spec has the acceptance-reviewer and the rule when to call it, whoever implements; any other
-// orchestrator, and one whose server names no such agent, has neither. It reads only.
+// orchestrator, and one whose server names no such agent, has neither. It edits nothing: Write is for its scripts.
 func TestRole_acceptance(t *testing.T) {
 	t.Parallel()
 	accept := flowdproto.AgentSpec{Name: AcceptanceReviewer, Model: "a"}
 	for _, agents := range [][]flowdproto.AgentSpec{{{Name: "implementer", Model: "i"}, accept}, {accept}} {
 		prompt, defs, _ := Role(RoleOrchestrator, agents, true)
-		if d, ok := defs[AcceptanceReviewer]; !ok || d.Model != "a" || slices.Contains(d.Tools, "Write") ||
-			slices.Contains(d.Tools, "Edit") || !strings.HasSuffix(prompt, "\n"+acceptanceRules) {
+		if d, ok := defs[AcceptanceReviewer]; !ok || d.Model != "a" || slices.Contains(d.Tools, "Edit") || !strings.HasSuffix(prompt, "\n"+acceptanceRules) {
 			t.Errorf("agents %v: definition %+v, prompt %q", agents, d, prompt)
 		}
 		planned, defs, _ := Role(RoleOrchestrator, agents, false)

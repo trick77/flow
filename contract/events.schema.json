@@ -1191,7 +1191,8 @@
         "text": { "type": "string", "description": "The criterion as the spec words it, cut to 300 bytes." },
         "result": { "$ref": "#/$defs/CourseAcceptanceResult" },
         "note": { "type": "string", "description": "What the check found, cut to 300 bytes; absent when it gave none." },
-        "evidence": { "type": "string", "description": "Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none." }
+        "evidence": { "type": "string", "description": "Where it saw it (file:line, a test's name, a screenshot), cut to 200 bytes; absent when it named none." },
+        "to": { "type": "string", "description": "The evidence is a screenshot: its path below the session directory with a leading slash (/.scratch/<path>), as the session's files preview serves it; absent for any other evidence and for a file outside the session directory." }
       }
     },
     "CourseExtra": {
@@ -1203,13 +1204,24 @@
         "where": { "type": "string", "description": "Where it is, cut to 200 bytes; absent when none was given." }
       }
     },
+    "CourseDefect": {
+      "type": "object",
+      "description": "Something the acceptance check saw broken in the running UI that no criterion names.",
+      "required": ["what"],
+      "properties": {
+        "what": { "type": "string", "description": "What is seen, cut to 300 bytes." },
+        "where": { "type": "string", "description": "The screenshot as the check named it, cut to 200 bytes; absent when none was given." },
+        "to": { "type": "string", "description": "The screenshot's path as the session's files preview serves it (CourseCriterion.to); absent when it has none." }
+      }
+    },
     "CourseAcceptance": {
       "type": "object",
       "description": "The last acceptance check's answer: every criterion of the spec, in its order.",
       "required": ["criteria"],
       "properties": {
         "criteria": { "type": "array", "items": { "$ref": "#/$defs/CourseCriterion" }, "description": "At most 20." },
-        "extras": { "type": "array", "items": { "$ref": "#/$defs/CourseExtra" }, "description": "At most 5; absent when there are none." }
+        "extras": { "type": "array", "items": { "$ref": "#/$defs/CourseExtra" }, "description": "At most 5; absent when there are none." },
+        "defects": { "type": "array", "items": { "$ref": "#/$defs/CourseDefect" }, "description": "At most 5; absent when there are none, or the check did not drive the UI." }
       }
     },
     "CourseMergeMethod": {

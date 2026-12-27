@@ -1695,8 +1695,12 @@ type CourseCriterion struct {
 	Result CourseAcceptanceResult `json:"result"`
 	// What the check found, cut to 300 bytes; absent when it gave none.
 	Note string `json:"note,omitempty"`
-	// Where it saw it (file:line, a test's name), cut to 200 bytes; absent when it named none.
+	// Where it saw it (file:line, a test's name, a screenshot), cut to 200 bytes; absent when it named none.
 	Evidence string `json:"evidence,omitempty"`
+	// The evidence is a screenshot: its path below the session directory with a leading slash (/.scratch/<path>), as
+	// the session's files preview serves it; absent for any other evidence and for a file outside the session
+	// directory.
+	To string `json:"to,omitempty"`
 }
 
 // CourseExtra: Something built the approved spec does not ask for.
@@ -1707,12 +1711,24 @@ type CourseExtra struct {
 	Where string `json:"where,omitempty"`
 }
 
+// CourseDefect: Something the acceptance check saw broken in the running UI that no criterion names.
+type CourseDefect struct {
+	// What is seen, cut to 300 bytes.
+	What string `json:"what"`
+	// The screenshot as the check named it, cut to 200 bytes; absent when none was given.
+	Where string `json:"where,omitempty"`
+	// The screenshot's path as the session's files preview serves it (CourseCriterion.to); absent when it has none.
+	To string `json:"to,omitempty"`
+}
+
 // CourseAcceptance: The last acceptance check's answer: every criterion of the spec, in its order.
 type CourseAcceptance struct {
 	// At most 20.
 	Criteria []CourseCriterion `json:"criteria"`
 	// At most 5; absent when there are none.
 	Extras []CourseExtra `json:"extras,omitempty"`
+	// At most 5; absent when there are none, or the check did not drive the UI.
+	Defects []CourseDefect `json:"defects,omitempty"`
 }
 
 // CourseMergeMethod: How gh pr merge merged a pull request: the flag it was given (--merge, --squash, --rebase).

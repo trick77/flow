@@ -1,6 +1,7 @@
 package course
 
 import (
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -353,7 +354,7 @@ func (f *Fold) sawWorktree(p string) {
 	f.fig.dirs = append(f.fig.dirs, d)
 }
 
-// previewPath is file below the session directory, with a leading slash ("": outside it, or unknown).
+// previewPath is file below the session directory as a URL path, with a leading slash ("": outside it, or unknown).
 func (f *Fold) previewPath(file string) string {
 	p := file
 	if !path.IsAbs(p) {
@@ -368,7 +369,7 @@ func (f *Fold) previewPath(file string) string {
 		if !ok || rel == "" || slices.Contains(strings.Split(rel, "/"), "..") {
 			continue
 		}
-		return "/" + rel
+		return (&url.URL{Path: "/" + rel}).EscapedPath()
 	}
 	return ""
 }

@@ -702,7 +702,7 @@ has the step again only once a revision was approved, and a cycle merged without
 `acceptance-reviewer` Agent call of the orchestrator, its answer the message of the subagent's own `SubagentHandback`
 call (the Agent call's output only points at it; without a handback the output is the answer). `done` once it ended `ok` with an answer Flow can read
 (`ACCEPTANCE: <n>`, then `AC-<n> <met|not_met|changed|not_checked> → <note> → <evidence>` each, `EXTRAS: <n>`, then
-`<k>. <what> → <where>`), `missing` with one it cannot; a call that failed, was stopped or is still open at its turn's
+`<k>. <what> → <where>`, `DEFECTS: <n>`, then the same; without `DEFECTS` there are none), `missing` with one it cannot; a call that failed, was stopped or is still open at its turn's
 end puts the step back to what it was. `stale` = a unit or fix run started, a git command that changes the branch's own
 work (`commit`, `revert`, `cherry-pick`, `am`, `reset --hard`) ended ok or a revision was approved after it (or while it ran), told by these events and not by HEAD: a rebase before the push rewrites HEAD and
 changes nothing that was checked. `missing` also once the work went on past a finished code review without a check:
@@ -710,7 +710,9 @@ pushed, a pull request, a merge tried, or at rest in a repository without a gate
 With several repositories the cycle counts as merged once none has work left to merge. Never guarded, and no state of it
 holds a later step. `acceptance` is the cycle's last answer: `criteria` every criterion of the spec in its words
 (`id`, `text`, `result`, `note`, `evidence`; one the answer leaves out is `not_checked`), `extras` what was built
-beyond it (`what`, `where`; at most 5). The checker's word, relayed.
+beyond it (`what`, `where`; at most 5), `defects` what it saw broken in the running UI and no criterion names (`what`,
+`where`, `to`; at most 5). `to`, of a criterion too, is the path in the files preview of a proof that is a screenshot in
+the session directory. The checker's word, relayed.
 
 Passes (`passes`) list the cycle's code review passes in order, one per `code-review` Skill call that counts for the
 step: `level` (its args' first word), `at` its start, `end`, `count` and `cut` once it ended `ok` (`count`/`cut` as the

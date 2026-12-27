@@ -60,7 +60,8 @@ var orchestratorAgents = map[string]roleAgent{
 		disallowedTools: []string{"Agent", "Task", endSessionTool, deployTool, deployStatusTool}},
 	"plan-reviewer": {description: planReviewerDescription, prompt: adapterkit.PlanReviewerPrompt, tools: []string{}},
 	AcceptanceReviewer: {description: acceptanceDescription, prompt: adapterkit.AcceptancePrompt,
-		tools: []string{"Read", "Grep", "Glob", "Bash"}, disallowedTools: []string{endSessionTool, deployTool, deployStatusTool}},
+		// Write: its scripts that drive a UI, in the scratch directory.
+		tools: []string{"Read", "Grep", "Glob", "Bash", "Write"}, disallowedTools: []string{endSessionTool, deployTool, deployStatusTool}},
 	// No tool list: the skill it runs brings what it needs.
 	CodeReviewer: {description: codeReviewerDescription, prompt: codeReviewerPrompt,
 		disallowedTools: []string{"Edit", "MultiEdit", "Write", "NotebookEdit", endSessionTool, deployTool, deployStatusTool}},
@@ -184,7 +185,7 @@ const (
 		"` in the worktree's parent directory (Flow keeps it there; give the absolute path), each worktree's path and " +
 		"`<base>...HEAD`, the owner's corrections since the spec word for word; no view of your own, no summary of the " +
 		"work. What is `not_met` and holds goes out as ONE brief; committed, the check runs once more, never a third time. " +
-		"`changed`, `not_checked` and extras: change nothing for them, name them to the owner when you call the work done. " +
+		"`changed`, `not_checked`, extras and defects: change nothing for them, name them to the owner when you call the work done. " +
 		"The check never holds a push or merge: failed twice → go on and say so."
 	// landRules: agents rebased between the green gate and the owner's word, "to be safe", and gated again each time.
 	landRules = "- Gate green, waiting for the owner's merge word: no rebase because the default branch moved. " +
@@ -200,7 +201,7 @@ const (
 		"item: Release notes (what changed for the user, by area, no file or commit detail; at most 5) only once the change is " +
 		"on the default branch, before that State instead (branch, pushed or not, PR, check result; not what " +
 		"changed); Decisions (what you decided on your own, with the reason; at most 5); Open (what is left: " +
-		"findings not fixed, the acceptance check's changed, not_checked and extras, follow-ups), every item, as a " +
+		"findings not fixed, the acceptance check's changed, not_checked, extras and defects, follow-ups), every item, as a " +
 		"statement, never a question. " +
 		"An offer beside the task (to remember something) the owner passed over, in the spec session too, is a no: " +
 		"never repeat it; a question about the work itself you need answered goes to the question tool. An " +
@@ -315,8 +316,8 @@ const AcceptanceReviewer = "acceptance-reviewer"
 // acceptance-reviewer reads the owner's approved words there, not the orchestrator's account of them.
 const SpecFile = ".scratch/spec.md"
 
-const acceptanceDescription = "Checks what was built against the approved spec's acceptance criteria, read-only. " +
-	"Reports ACCEPTANCE: n and EXTRAS: n."
+const acceptanceDescription = "Checks what was built against the approved spec's acceptance criteria, in the code and, where the " +
+	"repository says how, in the running UI. Changes nothing. Reports ACCEPTANCE: n, EXTRAS: n and DEFECTS: n."
 
 // MockWriter is the subagent that writes a spec session's UI mock.
 const MockWriter = "mock-writer"
