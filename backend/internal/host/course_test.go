@@ -147,7 +147,7 @@ func TestCourse_guardReadsTheBranchOfABarePush(t *testing.T) {
 }
 
 // The spec guard's plan_check answers from the fold, over the host's socket: no check pass in the cycle, then one a
-// reviewer session's call began.
+// reviewer session's call began, then its objections until each has a verdict.
 func TestCourse_planCheck(t *testing.T) {
 	s := spec()
 	s.Session.Replay, s.Session.ProjectID, s.Session.Spec = false, "p1", true
@@ -198,12 +198,48 @@ func TestCourse_planCheck(t *testing.T) {
 	if resp := ask(); resp.Error != "" || resp.Plan == nil || !resp.Plan.Checked {
 		t.Fatalf("after the reviewer call: %+v", resp)
 	}
+
+	// A reviewer answers with two objections: both named until the plan writer judged them.
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "c2", Name: "mcp__flow__create_session",
+		Kind: event.ToolKindMCP, Input: in})
+	f.out <- draft(event.KindChildStarted, event.ChildStarted{Session: "s-rv1", Title: "plan check",
+		Mode: event.PermissionModePlan, Provider: event.ProviderOpencode, Model: "m"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "c2", Status: event.ToolStatusOk})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "w1", Name: "mcp__flow__wait_for_sessions",
+		Kind: event.ToolKindMCP})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "w1", Status: event.ToolStatusOk,
+		Output: "s-rv1 \"plan check\" status=done mode=plan review=plan-reviewer\n  OBJECTIONS: 2\n  1. a\n  2. b"})
+	r.waitKind(event.KindToolFinished, 3)
+	if resp := ask(); resp.Plan == nil || !resp.Plan.Checked || !slices.Equal(resp.Plan.Unrated, []string{"s-rv1 1", "s-rv1 2"}) {
+		t.Fatalf("objections without a verdict: %+v", resp.Plan)
+	}
+
+	// The hook asks before the reply's own events came: the answer waits for the call, the verdicts before it count.
+	if err := enc.Encode(hostproto.Request{ID: "plan", Op: hostproto.OpPlanCheck,
+		Plan: &hostproto.PlanCheck{Tool: "x1"}}); err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the ask waiting for its call", func() bool {
+		r.h.mu.Lock()
+		defer r.h.mu.Unlock()
+		return r.h.courseFolded != nil
+	})
+	f.out <- draft(event.KindAssistantText, event.AssistantText{BlockID: "b1",
+		Text: "VERDICTS: 2\ns-rv1 1 taken\ns-rv1 2 rejected → no"})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "x1", Name: "ExitPlanMode", Kind: event.ToolKindPlan})
+	var line json.RawMessage
+	if err := dec.Decode(&line); err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"id":"plan","plan":{"checked":true,"unrated":[]}}`; string(line) != want {
+		t.Fatalf("verdicts in the call's own reply: %s, want %s", line, want)
+	}
 }
 
 // A host without a course answers plan_check as one stopping: the hook denies.
 func TestCourse_planCheckWithoutACourse(t *testing.T) {
 	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), replay(t))
-	if _, ok := r.h.PlanCheck(); ok {
+	if _, ok := r.h.PlanCheck(t.Context(), ""); ok {
 		t.Fatal("a replay session answered plan_check")
 	}
 }

@@ -35,8 +35,9 @@ const (
 	// Claude sidecar's Bash hook of the same host's session, never by flowd; the host hands the sidecar this socket
 	// only when it answers the op.
 	OpCourseCheck Op = "course_check"
-	// OpPlanCheck asks whether a plan reviewer session call ended in the course's current cycle (Response.Plan): the spec guard's
-	// ExitPlanMode hook of the same host's spec session asks it, never flowd. No request payload.
+	// OpPlanCheck asks whether a plan reviewer session call ended in the course's current cycle and which objections have
+	// no verdict yet (Request.Plan, Response.Plan): the spec guard's ExitPlanMode hook of the same host's spec session
+	// asks it, never flowd. Without the payload the host answers at once.
 	OpPlanCheck Op = "plan_check"
 	// OpDeployCheck asks whether a deploy is of a release this session made (Request.Deploy, Response.Deploy). Sent by
 	// the Claude sidecar's deploy hook of the same host's session, never by flowd.
@@ -52,6 +53,13 @@ type Request struct {
 	Task    *TaskRead      `json:"task,omitempty"`
 	Check   *CourseCheck   `json:"check,omitempty"`
 	Deploy  *DeployCheck   `json:"deploy,omitempty"`
+	Plan    *PlanCheck     `json:"plan,omitempty"`
+}
+
+// PlanCheck is the ExitPlanMode call the agent is about to make: Tool is its tool-use id. The host answers once that
+// call's tool.started is in the course, and with it the text written before the call.
+type PlanCheck struct {
+	Tool string `json:"tool,omitempty"`
 }
 
 // DeployCheck is a deploy the agent is about to start: its target and the version it expects.
@@ -99,9 +107,12 @@ type Response struct {
 }
 
 // PlanFact is the course's answer to OpPlanCheck, a fact the sidecar judges: Checked, a plan reviewer session call
-// ended in the current cycle, whatever its outcome (course.Fold.PlanChecked).
+// ended in the current cycle, whatever its outcome (course.Fold.PlanChecked); Unrated, the objections still without a
+// verdict (course.Fold.Unrated). Unrated is always sent, [] when none: the sidecar takes an answer without it for a
+// host that does not know it, and denies.
 type PlanFact struct {
-	Checked bool `json:"checked"`
+	Checked bool     `json:"checked"`
+	Unrated []string `json:"unrated"`
 }
 
 // TaskRead names a read of a background task's output: at most Limit bytes from Offset; a negative Offset is the

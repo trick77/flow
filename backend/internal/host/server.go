@@ -113,7 +113,11 @@ func (h *Host) serveConn(ctx context.Context, conn net.Conn) {
 			v := h.CourseCheckIn(req.Check.Command, req.Check.Cwd)
 			resp.Check = &v
 		case hostproto.OpPlanCheck:
-			if p, ok := h.PlanCheck(); ok {
+			tool := ""
+			if req.Plan != nil {
+				tool = req.Plan.Tool
+			}
+			if p, ok := h.PlanCheck(ctx, tool); ok {
 				resp.Plan = &p
 			} else {
 				resp.Error = hostproto.CodeShutdown
