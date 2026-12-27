@@ -297,9 +297,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
     { sessionId: string; ask: Reveal } | undefined
   >(undefined);
   const askN = useRef(0);
-  // A build just started from a spec: its lines unfold in the sidebar.
-  const [unfoldId, setUnfoldId] = useState<string | undefined>(undefined);
-  const forgetUnfold = useCallback(() => setUnfoldId(undefined), []);
   // Counts archives flushed on the way to the archived page: it reads its
   // list again when one has been sent.
   const [flushedRev, setFlushedRev] = useState(0);
@@ -999,7 +996,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
         onSelect(s.summary.id);
         setFresh(s.summary.id);
       }
-      if (s.summary.specId) setUnfoldId(s.summary.id);
       // The next one begins empty, on its own default project.
       setNewFor(undefined);
       setNewSpec(undefined);
@@ -1123,8 +1119,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             unitId={shownAsk?.toolId}
             onSelect={onSelect}
             onUnit={onUnit}
-            unfoldId={unfoldId}
-            onUnfolded={forgetUnfold}
             onNewSession={startNew}
             onNewScratch={newScratch}
             newSessionOpen={view === "new"}

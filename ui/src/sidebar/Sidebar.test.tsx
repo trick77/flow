@@ -1672,23 +1672,6 @@ describe("Sidebar", () => {
     expect(line("r").querySelector(".k-ico.build")).toBeNull();
   });
 
-  it("unfolds the group asked for once its session is listed, and lets the owner fold it", () => {
-    const onUnfolded = vi.fn();
-    const { update } = renderSidebar({
-      sessions: [s({ id: "plain", title: "Plain" })],
-      unfoldId: "lead",
-      onUnfolded,
-    });
-    expect(kids()).toEqual([]);
-    expect(onUnfolded).not.toHaveBeenCalled();
-    update({ sessions: [lead(), kid("a")], unfoldId: "lead", onUnfolded });
-    expect(kids()).toEqual(["Kid a"]);
-    // Told once, so the asker forgets it and a later listing unfolds nothing.
-    expect(onUnfolded).toHaveBeenCalledTimes(1);
-    fireEvent.click(chevron());
-    expect(kids()).toEqual([]);
-  });
-
   it("opens the group of the selected child; folding it selects the main session", () => {
     render(<Owned list={[lead(), kid("a")]} start="a" />);
     expect(kids()).toEqual(["Kid a"]);
