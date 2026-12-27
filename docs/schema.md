@@ -1097,6 +1097,8 @@ Go types:
 | `replacement` | TEXT | no | `''` |  |
 | `set_aside` | INTEGER | no | `0` |  |
 | `left_open` | INTEGER | no | `0` |  |
+| `spec_request` | TEXT | no | `''` |  |
+| `spec_title` | TEXT | no | `''` |  |
 
 Foreign keys:
 
@@ -2117,6 +2119,8 @@ erDiagram
         TEXT replacement
         INTEGER set_aside
         INTEGER left_open
+        TEXT spec_request
+        TEXT spec_title
     }
     schedule_runs {
         TEXT id PK

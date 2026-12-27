@@ -126,6 +126,7 @@ func TestLoad_knobs(t *testing.T) {
 		{"BACKEND_SCHEDULE_PARALLEL", 3, 12, "12", "three", func(c Config) any { return c.ScheduleParallel }},
 		{"BACKEND_SCHEDULE_RUN_MAX", 6 * time.Hour, 30 * time.Minute, "30m", "0",
 			func(c Config) any { return c.ScheduleRunMax }},
+		{"BACKEND_SCHEDULE_SPECS", 2, 0, "0", "11", func(c Config) any { return c.ScheduleSpecs }},
 		{"BACKEND_JANITOR_HOURS", 24, 0, "0", "24h", func(c Config) any { return c.JanitorHours }},
 		{"BACKEND_BACKUP_HOURS", 1, 6, "6", "-1", func(c Config) any { return c.BackupHours }},
 		{"BACKEND_JANITOR_CACHE_GB", 10, 25, "25", "10GB", func(c Config) any { return c.JanitorCacheGB }},

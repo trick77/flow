@@ -87,6 +87,9 @@ type Config struct {
 	// ScheduleRunMax: a schedule's session that runs longer, not waiting for the owner, counts as failed
 	// (schedules.Service.RunMax).
 	ScheduleRunMax time.Duration
+	// ScheduleSpecs is how many spec sessions one run of a schedule may start for what it leaves open, over all its
+	// projects (schedules.Service.MaxSpecs); 0 turns it off.
+	ScheduleSpecs int
 	// JanitorHours is the interval of the sandbox janitor while the sandbox runs (sandboxes.Manager.RunJanitor);
 	// 0 turns it off.
 	JanitorHours int
@@ -195,6 +198,12 @@ const maxScheduleParallel = 50
 // DefaultScheduleRunMax is BACKEND_SCHEDULE_RUN_MAX when unset.
 const DefaultScheduleRunMax = 6 * time.Hour
 
+// DefaultScheduleSpecs is BACKEND_SCHEDULE_SPECS when unset.
+const DefaultScheduleSpecs = 2
+
+// maxScheduleSpecs bounds BACKEND_SCHEDULE_SPECS: every one is a plan the owner has to read, on the costliest model.
+const maxScheduleSpecs = 10
+
 // DefaultJanitorHours is the janitor's interval when BACKEND_JANITOR_HOURS is unset: once a day.
 const DefaultJanitorHours = 24
 
@@ -244,6 +253,7 @@ func Load(getenv func(string) string) (Config, error) {
 		SessionIdleStop:     r.Duration("BACKEND_SESSION_IDLE_STOP", DefaultSessionIdleStop),
 		ScheduleParallel:    r.Int("BACKEND_SCHEDULE_PARALLEL", DefaultScheduleParallel),
 		ScheduleRunMax:      r.Duration("BACKEND_SCHEDULE_RUN_MAX", DefaultScheduleRunMax),
+		ScheduleSpecs:       r.Int("BACKEND_SCHEDULE_SPECS", DefaultScheduleSpecs),
 		JanitorHours:        r.Int("BACKEND_JANITOR_HOURS", DefaultJanitorHours),
 		JanitorCacheGB:      r.Int("BACKEND_JANITOR_CACHE_GB", DefaultJanitorCacheGB),
 		BackupHours:         r.Int("BACKEND_BACKUP_HOURS", DefaultBackupHours),
@@ -287,6 +297,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if cfg.ScheduleRunMax <= 0 {
 		r.Fail("BACKEND_SCHEDULE_RUN_MAX: want a duration above zero")
+	}
+	if cfg.ScheduleSpecs < 0 || cfg.ScheduleSpecs > maxScheduleSpecs {
+		r.Fail("BACKEND_SCHEDULE_SPECS: want 0 (off) to %d", maxScheduleSpecs)
 	}
 	if cfg.JanitorHours < 0 || cfg.JanitorHours > maxJanitorHours {
 		r.Fail("BACKEND_JANITOR_HOURS: want 0 (off) to %d", maxJanitorHours)

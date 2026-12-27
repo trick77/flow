@@ -115,16 +115,32 @@ func TestLeftOpen_nothingIsTold(t *testing.T) {
 	}
 }
 
-// A changed run says in its one note that something stayed undone, and counts once.
+// A changed run says in its one note that something stayed undone. Its session stays in the main list, unseen, unless a
+// spec session took the matter on: then it is set aside and counts, as any changed run's.
 func TestLeftOpen_changedIsToldOnce(t *testing.T) {
-	r := newLeftRig(t)
-	r.read(OutcomeChanged, "Released; the deploy was blocked.", readAnswer{open: true})
-	r.endQuiet(r.tg, "done")
-	r.pass()
-	notes := r.sent()
-	if len(notes) != 1 || notes[0].Body != "Left open: Released; the deploy was blocked." ||
-		notes[0].URL != "/session/"+*r.tg.SessionID || r.unacknowledged() != 1 {
-		t.Errorf("notes %+v, unacknowledged %d", notes, r.unacknowledged())
+	for _, spec := range []bool{false, true} {
+		r := newLeftRig(t)
+		r.svc.MaxSpecs = 1
+		if spec {
+			if _, err := r.svc.ReserveSpec(t.Context(), r.tg.ID, "req", "Port it"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		r.read(OutcomeChanged, "Released; the deploy was blocked.", readAnswer{open: true})
+		r.endQuiet(r.tg, "done")
+		r.pass()
+		notes := r.sent()
+		if len(notes) != 1 || notes[0].Body != "Left open: Released; the deploy was blocked." ||
+			notes[0].URL != "/session/"+*r.tg.SessionID {
+			t.Errorf("spec %t: notes %+v", spec, notes)
+		}
+		aside := 0
+		if spec {
+			aside = 1
+		}
+		if len(r.fs.settled) != aside || len(r.fs.seen) != aside || r.unacknowledged() != aside {
+			t.Errorf("spec %t: settled %v, seen %v, unacknowledged %d", spec, r.fs.settled, r.fs.seen, r.unacknowledged())
+		}
 	}
 }
 
@@ -135,16 +151,16 @@ func TestLeftOpen_leftWorkIsToldOnce(t *testing.T) {
 	r.fs.archiveErr = lost(true)
 	r.endQuiet(r.tg, "done")
 	r.pass()
-	if got := target(t, r.st, r.tg.ID); got.Status != StatusChanged || !got.SetAside {
+	if got := target(t, r.st, r.tg.ID); got.Status != StatusChanged || got.SetAside {
 		t.Fatalf("target %+v", got)
 	}
-	if notes := r.sent(); len(notes) != 1 || r.unacknowledged() != 1 {
-		t.Errorf("notes %+v, unacknowledged %d", notes, r.unacknowledged())
+	if notes := r.sent(); len(notes) != 1 || len(r.fs.seen) != 0 {
+		t.Errorf("notes %+v, seen %v", notes, r.fs.seen)
 	}
 }
 
-// The page was opened between the end and the flip: the session that holds work after all counts again.
-func TestLeftOpen_flipCountsAgain(t *testing.T) {
+// The page was opened between the end and the flip: the session that holds work after all is unseen in the main list.
+func TestLeftOpen_flipStaysUnseen(t *testing.T) {
 	r := newLeftRig(t)
 	r.read(OutcomeNothing, "The push was blocked.", readAnswer{open: true})
 	r.fs.archiveErr = lost(false)
@@ -155,8 +171,8 @@ func TestLeftOpen_flipCountsAgain(t *testing.T) {
 	}
 	r.fs.archiveErr = lost(true)
 	r.pass()
-	if got := target(t, r.st, r.tg.ID); got.Status != StatusChanged || r.unacknowledged() != 1 {
-		t.Errorf("target %+v, unacknowledged %d", got, r.unacknowledged())
+	if got := target(t, r.st, r.tg.ID); got.Status != StatusChanged || len(r.fs.settled)+len(r.fs.seen) != 0 {
+		t.Errorf("target %+v, settled %v, seen %v", got, r.fs.settled, r.fs.seen)
 	}
 }
 

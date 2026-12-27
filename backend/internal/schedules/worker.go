@@ -169,9 +169,16 @@ func (a area) Start(ctx context.Context, t Target) error {
 	if t.ProjectID == nil {
 		return fail(CodeProjectGone)
 	}
+	var specs []Spec
+	if s.MaxSpecs > 0 {
+		if specs, err = s.Store.Specs(ctx, sch.ID, *t.ProjectID, maxSpecsTold); err != nil {
+			return err
+		}
+	}
+	prompt := sch.Prompt + runSuffix + specsText(s.MaxSpecs, specs)
 	sessionID, code, err := runs.Create(ctx, func(ctx context.Context) (string, error) {
 		return s.Sessions.CreateForSchedule(ctx, sessions.ScheduleStart{TargetID: t.ID, ProjectID: *t.ProjectID,
-			Title: sch.Name, Prompt: sch.Prompt + runSuffix, Provider: sch.Provider, Model: sch.Model, Effort: sch.Effort,
+			Title: sch.Name, Prompt: prompt, Provider: sch.Provider, Model: sch.Model, Effort: sch.Effort,
 			ClaudeAuth: sch.ClaudeAuth, Mode: sch.Mode})
 	})
 	if code != "" {
@@ -221,7 +228,8 @@ func (a area) Closed(ctx context.Context, t Target) error {
 }
 
 // LeftWork makes the target changed: the owner is told, unless the nothing already was (LeftOpen), and it follows the
-// changed rule: its session is set aside and marked seen, and the target counts on Schedules until its page was opened.
+// changed rule: its session is set aside and marked seen, and the target counts on Schedules until its page was opened,
+// or the session stays in the main list (Stays).
 func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lost bool) error {
 	s := a.s
 	ok, err := s.Store.FlipChanged(ctx, t.ID)
@@ -237,6 +245,10 @@ func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lo
 	s.publish(t.ScheduleID)
 	return s.replaceFor(ctx, t) // its session stays after all
 }
+
+// Stays: a run that left something undone and started no spec session for it keeps its session in the main list,
+// unseen. Set aside, only the note would tell the owner, and one missed is found by chance.
+func (a area) Stays(t Target) bool { return t.LeftOpen && t.SpecRequest == "" }
 
 // SetAside counts the target until the schedule's page was opened.
 func (a area) SetAside(ctx context.Context, t Target) {

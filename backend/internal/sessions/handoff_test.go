@@ -228,6 +228,65 @@ func TestHandoffRefused(t *testing.T) {
 	})
 }
 
+// The agent of a schedule's run starts a spec session with no turn of the owner's, when the schedules say yes, its brief
+// headed as nobody's word. Never a build, and not a signal's session. A session that cannot be made gives the
+// reservation back.
+func TestHandoffScheduledRun(t *testing.T) {
+	var asked, released []string
+	var refusal error
+	r, _ := childRig(t, parentAuto, handoffKeys, func(s *Service) {
+		s.ReserveScheduleSpec = func(_ context.Context, target, reqID, title string) (func(), error) {
+			asked = append(asked, target+" "+reqID+" "+title)
+			return func() { released = append(released, reqID) }, refusal
+		}
+	})
+	id, err := r.svc.CreateForSchedule(t.Context(), scheduleStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec := flowdproto.ChildCreate{Title: "Port to 13", Prompt: "The bump is blocked", Kind: "spec"}
+	se := row(t, r, info(t, ask(t, r, "req-1", id, flowdproto.ControlChildCreate, spec)).Session)
+	if se.Kind != "spec" || se.Mode != "plan" || se.ParentID != nil || se.ScheduleTargetID != nil || se.ClientID != "req-1" {
+		t.Errorf("row %+v", se)
+	}
+	brief := ""
+	for _, e := range logOf(t, r, se.ID) {
+		if e.Kind == event.KindMessageUser && brief == "" {
+			var m event.UserMessage
+			if err := json.Unmarshal(e.Data, &m); err != nil {
+				t.Fatal(err)
+			}
+			brief = m.Text
+		}
+	}
+	if brief != unattendedBrief+"The bump is blocked" {
+		t.Errorf("brief %q", brief)
+	}
+	if len(asked) != 1 || asked[0] != "t1 req-1 Port to 13" || len(released) != 0 {
+		t.Fatalf("asked %q, released %q", asked, released)
+	}
+	build := spec
+	build.Kind = "build"
+	refused(t, ask(t, r, "req-build", id, flowdproto.ControlChildCreate, build), apitypes.ErrorCodeForbidden)
+	sig := "t2"
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "sig", ProjectID: "p1", Name: "sig", Provider: "claude",
+		Model: "m", Mode: "auto", SignalTargetID: &sig}, nil); err != nil {
+		t.Fatal(err)
+	}
+	refused(t, ask(t, r, "req-sig", "sig", flowdproto.ControlChildCreate, spec), apitypes.ErrorCodeForbidden)
+	if len(asked) != 1 {
+		t.Errorf("asked for a build or a signal: %q", asked)
+	}
+	unclean := spec
+	unclean.Title = "Port\x01"
+	refused(t, ask(t, r, "req-bad", id, flowdproto.ControlChildCreate, unclean), apitypes.ErrorCodeInvalidRequest)
+	if len(released) != 1 || released[0] != "req-bad" {
+		t.Errorf("released %q", released)
+	}
+	refusal = apitypes.Fail(apitypes.ErrorCodeConflict, "as many as it may")
+	refused(t, ask(t, r, "req-2", id, flowdproto.ControlChildCreate, spec), apitypes.ErrorCodeConflict)
+}
+
 // The same request id after the owner turn ended answers the same session, with one session of that client id and
 // one card; a request id of a child of some session is taken.
 func TestHandoffIdempotent(t *testing.T) {

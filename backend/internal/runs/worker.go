@@ -123,6 +123,8 @@ type Area[T any] interface {
 	// LeftWork ends the archiving of a nothing target whose session stays: its check found work (lost), or it could
 	// not be archived MaxArchiveTries times.
 	LeftWork(ctx context.Context, t T, tell Tell[T], lost bool) error
+	// Stays reports whether a changed run's session is kept in the main list instead of being set aside.
+	Stays(t T) bool
 	// SetAside is told of a changed run's session that was set aside.
 	SetAside(ctx context.Context, t T)
 	// Publish tells the area's page that the target changed.
@@ -491,14 +493,14 @@ func (w Worker[T]) archive(ctx context.Context, t T, tell Tell[T]) error {
 }
 
 // Settle sets the session of a changed run aside (the sidebar's Done shelf) and marks it seen, unless the owner took
-// it over (Keeps). Seen comes after the settle: the status mirror brings a set-aside session with an unseen turn end
+// it over (Keeps) or the area keeps it in the main list (Area.Stays). Seen comes after the settle: the status mirror brings a set-aside session with an unseen turn end
 // back into the main list. The note is what tells the owner of the run; the session itself need not stay in the main
 // list. Timers not read yet (Flow started again) are no reason to keep it: a timer that wakes the session brings it
 // back. A kept, gone or archived session is no failure of the run's, and neither is a shutdown. It is tried once: a
 // settle that fails leaves the session unseen in the main list, where the owner sees it; there is no retry.
 func (w Worker[T]) Settle(ctx context.Context, t T) {
 	sh := w.Area.Shared(t)
-	if sh.SessionID == nil {
+	if sh.SessionID == nil || w.Area.Stays(t) {
 		return
 	}
 	id := *sh.SessionID

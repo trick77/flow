@@ -87,6 +87,9 @@ func targetAPI(t TargetView) apitypes.ScheduleRunTarget {
 	if t.SessionID != nil {
 		out.SessionID = *t.SessionID
 	}
+	if t.SpecSessionID != nil {
+		out.SpecSessionID = *t.SpecSessionID
+	}
 	if t.DurationMs != nil {
 		out.DurationMs = *t.DurationMs
 	}

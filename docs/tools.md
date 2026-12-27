@@ -320,7 +320,10 @@ write the address there.
   hard boundary is the sandbox.
 - **Handoff.** `create_session` with `kind` (`spec` or `build`) starts the owner's own session of that kind: no parent,
   no report, no child limit, its own sidebar row and worktrees, not capped by the caller's mode; only in a turn the
-  owner's own message started (a handed-over session's first turn is not one). Flow picks what the New session form
+  owner's own message started (a handed-over session's first turn is not one). One exception: the agent of a
+  schedule's open run may start a `spec` in any of its turns, within the schedules' limits (lifecycles.md, *Spec*;
+  `ReserveScheduleSpec`), its brief headed by a Flow note that the owner has not seen it and that it may repeat outside
+  text; never a `build`, and never a signal's session. Flow picks what the New session form
   would: the caller's repositories when none are named; provider, Claude credential and mode from the agent catalog's
   availability and stored keys. A spec runs in plan with its cap on Fable, or Opus from 90 % of Fable's week
   (`seven_day_overage_included`: rejected or at least 0.9 used; no report or an unreadable one is Fable); when

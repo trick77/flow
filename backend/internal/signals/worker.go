@@ -256,6 +256,8 @@ func (a area) LeftWork(ctx context.Context, t Target, tell runs.Tell[Target], lo
 	return nil
 }
 
+func (a area) Stays(Target) bool { return false }
+
 func (a area) SetAside(context.Context, Target) {}
 
 func (a area) Publish(t Target) { a.s.publish(t.ID) }
