@@ -68,6 +68,9 @@ versions() {
 	want containerd "${CONTAINERD_APT_VERSION%%-*}" containerd --version
 	want compose "${COMPOSE_APT_VERSION%%-*}" docker compose version
 	want buildx "${BUILDX_APT_VERSION%%-*}" docker buildx version
+	for s in diagram-design frontend-design; do
+		is skill "$s" "$s has no readable SKILL.md" [ -r "/etc/claude-code/.claude/skills/$s/SKILL.md" ]
+	done
 	browsers="${PLAYWRIGHT_BROWSERS_PATH:-/opt/ms-playwright}"
 	for b in chromium chromium_headless_shell webkit; do
 		is "browser" "$b" "no $b build in $browsers" sh -c "ls -d '$browsers/$b'-* >/dev/null 2>&1"
@@ -146,6 +149,7 @@ is npm-cache "$have" "$have" [ "$have" = /srv/flow-home/cache/npm ]
 # Every home-volume directory layout names (CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME, XDG_DATA_HOME, the config
 # checkout, the caches), the browsers and the home.
 for d in /srv/flow-home/claude /srv/flow-home/config /srv/flow-home/data /srv/flow-home/agent-config \
+	/srv/flow-home/diagram-design \
 	/srv/flow-home/cache /srv/flow-home/cache/go-mod /srv/flow-home/cache/npm /srv/flow-home/cache/go-build \
 	/srv/flow-home/cache/golangci-lint /opt/ms-playwright "$HOME"; do
 	is writable "$d" "$d is missing or not writable for $(id -un)" writable_dir "$d"

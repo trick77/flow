@@ -534,8 +534,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   a hook runs in every mode. `canUseTool` carries the
   same rule (one function both call), so a call that does reach it never asks the owner. A chat's settings are the
   `user` source alone: its directory is its own to write, and a `.claude` its Write could reach there would be its
-  own hooks at the next start; the skills the role names live in the user source (the config sync's
-  `layout.ClaudeSkills`).
+  own hooks at the next start; the skill the role names is the image's (`layout.ImageSkills`), read
+  whatever the setting sources.
 - The `flow` tools answer what the chat is about: Flow itself. A call goes over `flowd.sock` with the token of the
   chat's env file, rides the control stream as one `chat.tool` and is decided in `internal/chattools` on the areas'
   read methods, each tool under its own 15 s. Two guards keep the set the chat's own: only a chat's start spec

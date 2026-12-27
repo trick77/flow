@@ -79,7 +79,8 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   "autoupdate": false}` plus the load admission's plugin (`/etc/flow/opencode-admit`, written beside it), merged over
   the owner's global config. `skills` names `/srv/flow-home/claude/skills`, the same place as Claude Code's user
   skills (the config sync's link or the owner's own directory there), so an unlink removes them from both agents; a
-  running `opencode serve` picks up a link written or removed later without a restart (measured, 2.5.1). A public
+  running `opencode serve` picks up a link written or removed later without a restart (measured, 2.5.1); after it the
+  image's own skills, `/etc/claude-code/.claude/skills`. A public
   share link would publish the session's code
   on OpenCode's service, outside Flow and the owner's view; the CLI is the image's, never updated in place. It also
   prices the Xiaomi token plan's models, every region, at the pay-as-you-go API price (models.dev lists them at 0):

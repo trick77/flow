@@ -912,8 +912,8 @@ const CHAT_DISALLOWED = [
 ];
 
 export function buildOptions(spec: StartSpec, st: QueryState): Options {
-  // A chat loads the user settings only: the config sync keeps its skills
-  // there (layout.ClaudeSkills), and its directory is its own to write — a
+  // A chat loads the user settings only: the config sync's skills are
+  // there (layout.ClaudeSkills; the image's load anyway), and its directory is its own to write — a
   // project or local .claude in it would be its own hooks at the next start.
   const settingSources: Options["settingSources"] =
     spec.chat === true ? ["user"] : ["user", "project", "local"];

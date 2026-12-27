@@ -40,6 +40,8 @@ OPENCODE_SHA256_arm64=0dfa90d9c80b232d017b6d14432306e47ed491eb9e99efdf2a8c2b4e26
 # against GitHub's asset digest, their versions in the inventory. Standalone tools nothing in Flow depends on: a
 # bump commit each would buy nothing. The digest comes from the same place as the file, so it catches a broken
 # download, not a compromised release.
+# No pin either: the skills (provision.sh skill), from their repositories' default branches, so they stay current
+# without anyone bumping them, as on a workstation. Nobody reviews them: whoever can push there instructs the agents.
 # ShellCheck at least SHELLCHECK_MIN: Debian 13's 0.10.0 fails riptide's scripts (SC2317) where 0.11.0 passes
 # (spike 10).
 SHELLCHECK_MIN=0.11.0

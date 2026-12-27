@@ -172,7 +172,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
   a committed `skills` symlink in the repository is not followed. OpenCode reads the same place (its config's `skills`
   entry names `/srv/flow-home/claude/skills`), so an unlink removes the skills from both agents, and a running
   `opencode serve` picks up changes without a restart (measured, 2.5.1); the sync does not run before an OpenCode
-  session, so it sees the state of the last sync. Memory and skills are linked; settings are not synced. Trap: since
+  session, so it sees the state of the last sync. The image brings skills of its own
+  (`layout.ImageSkills`, latest at every build), which win over one of the same name here. Memory and skills are linked; settings are not synced. Trap: since
   `claude/skills` IS the checkout's `skills/`, anything written below Claude's user skills directory lands in the
   checkout: a skill rewriting its own files, and equally a new user skill an agent or the owner creates there in a
   session (an untracked file). Either makes the sync refuse every fast-forward (`conflict`), for `common.md` too,

@@ -209,12 +209,13 @@ func TestPrepare_openCodeRestartOnChange(t *testing.T) {
 	}
 }
 
-// The OpenCode config keeps share links and self-update off, loads the admission plugin, names the same skills
-// directory the config sync keeps for Claude Code, and prices the Xiaomi token plan at the API price in every
+// The OpenCode config keeps share links and self-update off, loads the admission plugin, names the skills
+// directories Claude Code reads (the config sync's and the image's, which wins), and prices the Xiaomi token plan at the API price in every
 // region: a flat-fee plan still shows what the turn would cost on the API.
 func TestOpenCodeConfig(t *testing.T) {
 	want := `{"share":"disabled","autoupdate":false,"plugins":[{"package":"/etc/flow/opencode-admit",` +
-		`"options":{"socket":"/run/flow/flowd.sock"}}],"skills":["/srv/flow-home/claude/skills"],"providers":{`
+		`"options":{"socket":"/run/flow/flowd.sock"}}],"skills":["/srv/flow-home/claude/skills",` +
+		`"/etc/claude-code/.claude/skills"],"providers":{`
 	if !strings.HasPrefix(OpenCodeConfig, want) {
 		t.Fatalf("OpenCodeConfig %s, want prefix %s", OpenCodeConfig, want)
 	}
