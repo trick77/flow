@@ -1592,6 +1592,40 @@ export interface CoursePull {
   repo?: string;
 }
 
+export type CourseRiskLevel = "none" | "look" | "serious";
+export const COURSE_RISK_LEVEL_VALUES: readonly CourseRiskLevel[] = ["none", "look", "serious"];
+
+export type CourseRiskKind = "floor_lowered" | "step_removed" | "check_off" | "waiver_added" | "gate_removed" | "patch_skipped" | "checks_changed" | "tests_removed" | "dependency_added";
+export const COURSE_RISK_KIND_VALUES: readonly CourseRiskKind[] = ["floor_lowered", "step_removed", "check_off", "waiver_added", "gate_removed", "patch_skipped", "checks_changed", "tests_removed", "dependency_added"];
+
+/**
+ * One thing the host read from the diff, as course.updated logs it (contract/events.schema.json,
+ * CourseRiskItem).
+ */
+export interface CourseRiskItem {
+  kind: CourseRiskKind;
+  where: string;
+  name?: string;
+  from?: string;
+  to?: string;
+  removed?: number;
+  added?: number;
+  files?: string[];
+  more?: number;
+}
+
+/**
+ * What the host read from a worktree's diff, as course.updated logs it (contract/events.schema.json,
+ * CourseRisk).
+ */
+export interface CourseRisk {
+  level: CourseRiskLevel;
+  files: number;
+  added: number;
+  removed: number;
+  items: CourseRiskItem[];
+}
+
 /** A worktree as course.updated logs it (contract/events.schema.json, CourseWork). */
 export interface CourseWork {
   repo: string;
@@ -1599,6 +1633,7 @@ export interface CourseWork {
   pushed: boolean;
   gateFailed?: boolean;
   gateStep?: string;
+  risk?: CourseRisk;
 }
 
 export type CourseDeployState = "running" | "done" | "failed";

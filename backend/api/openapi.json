@@ -2207,6 +2207,34 @@
           "repo": { "type": "string" }
         }
       },
+      "CourseRiskLevel": { "type": "string", "enum": ["none", "look", "serious"] },
+      "CourseRiskKind": { "type": "string", "enum": ["floor_lowered", "step_removed", "check_off", "waiver_added", "gate_removed", "patch_skipped", "checks_changed", "tests_removed", "dependency_added"] },
+      "CourseRiskItem": {
+        "type": "object", "required": ["kind", "where"],
+        "description": "One thing the host read from the diff, as course.updated logs it (contract/events.schema.json, CourseRiskItem).",
+        "properties": {
+          "kind": { "$ref": "#/components/schemas/CourseRiskKind" },
+          "where": { "type": "string" },
+          "name": { "type": "string" },
+          "from": { "type": "string" },
+          "to": { "type": "string" },
+          "removed": { "type": "integer" },
+          "added": { "type": "integer" },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "more": { "type": "integer" }
+        }
+      },
+      "CourseRisk": {
+        "type": "object", "required": ["level", "files", "added", "removed", "items"],
+        "description": "What the host read from a worktree's diff, as course.updated logs it (contract/events.schema.json, CourseRisk).",
+        "properties": {
+          "level": { "$ref": "#/components/schemas/CourseRiskLevel" },
+          "files": { "type": "integer" },
+          "added": { "type": "integer" },
+          "removed": { "type": "integer" },
+          "items": { "type": "array", "items": { "$ref": "#/components/schemas/CourseRiskItem" } }
+        }
+      },
       "CourseWork": {
         "type": "object", "required": ["repo", "ahead", "pushed"],
         "description": "A worktree as course.updated logs it (contract/events.schema.json, CourseWork).",
@@ -2215,7 +2243,8 @@
           "ahead": { "type": "integer" },
           "pushed": { "type": "boolean" },
           "gateFailed": { "type": "boolean" },
-          "gateStep": { "type": "string" }
+          "gateStep": { "type": "string" },
+          "risk": { "$ref": "#/components/schemas/CourseRisk" }
         }
       },
       "CourseDeployState": { "type": "string", "enum": ["running", "done", "failed"] },

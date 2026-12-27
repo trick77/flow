@@ -1571,6 +1571,60 @@ export interface CourseEarlier {
   spans?: CourseSpan[];
 }
 
+/**
+ * The highest level among a risk's items. none: no item. look: worth a look before the merge. serious:
+ * the branch weakened its own checks.
+ */
+export type CourseRiskLevel = "none" | "look" | "serious";
+export const COURSE_RISK_LEVEL_VALUES: readonly CourseRiskLevel[] = ["none", "look", "serious"];
+
+/**
+ * What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower), step_removed
+ * (a step is gone from it), check_off (go.race or ui.lint switched off), waiver_added (a new allow
+ * entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip
+ * patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed (more tests
+ * removed than added), dependency_added (a dependency the base does not have).
+ */
+export type CourseRiskKind = "floor_lowered" | "step_removed" | "check_off" | "waiver_added" | "gate_removed" | "patch_skipped" | "checks_changed" | "tests_removed" | "dependency_added";
+export const COURSE_RISK_KIND_VALUES: readonly CourseRiskKind[] = ["floor_lowered", "step_removed", "check_off", "waiver_added", "gate_removed", "patch_skipped", "checks_changed", "tests_removed", "dependency_added"];
+
+/** One thing the host read from the diff. */
+export interface CourseRiskItem {
+  kind: CourseRiskKind;
+  /** The file's path, or a commit's short sha. */
+  where: string;
+  /** The step, key, rule, dependency or commit subject; absent when the kind has none. */
+  name?: string;
+  /** A floor's old value. */
+  from?: string;
+  /** A floor's new value, or a new dependency's version. */
+  to?: string;
+  /** Test heads removed. */
+  removed?: number;
+  /** Test heads added. */
+  added?: number;
+  /** The files' paths, at most 4. */
+  files?: string[];
+  /** Further files not listed in files. */
+  more?: number;
+}
+
+/**
+ * What the host read from the diff of HEAD against its fork point from the base. Read by fixed rules,
+ * no model judges.
+ */
+export interface CourseRisk {
+  level: CourseRiskLevel;
+  /** Files the range changes. */
+  files: number;
+  /** Lines it adds. */
+  added: number;
+  /** Lines it removes. */
+  removed: number;
+  /** In the order of CourseRiskKind, serious kinds first; may be empty. */
+  items: CourseRiskItem[];
+}
+
 /** One worktree or clone of the session as the last git read found it. */
 export interface CourseWork {
   /** owner/name. */
@@ -1583,6 +1637,12 @@ export interface CourseWork {
   gateFailed?: boolean;
   /** The step that run failed in; absent when not known. */
   gateStep?: string;
+  /**
+   * What the host read from the diff of HEAD against its fork point from the base; absent when nothing
+   * was read (HEAD not ahead, a failed read, a replay), which is not none. Informational: no step, stamp
+   * or guard reads it.
+   */
+  risk?: CourseRisk;
 }
 
 export type CourseDeployState = "running" | "done" | "failed";
