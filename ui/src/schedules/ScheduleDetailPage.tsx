@@ -367,7 +367,7 @@ function RunGroup({
     </span>
   );
   // Where a target's session is: open in the list, archived, or never made.
-  const where = (tg: ScheduleRunTarget, project: string) => {
+  const sessionLink = (tg: ScheduleRunTarget, project: string) => {
     const session = tg.sessionId ? live(tg.sessionId) : undefined;
     if (session) {
       return (
@@ -400,6 +400,27 @@ function RunGroup({
           tg.sessionId || tg.sessionArchived ? "sessionArchived" : "noSession",
         )}
       </span>
+    );
+  };
+  // Below it the spec session the run started for what it left open.
+  const where = (tg: ScheduleRunTarget, project: string) => {
+    const spec = tg.specSessionId;
+    return (
+      <>
+        {sessionLink(tg, project)}
+        {spec !== undefined && (
+          <button
+            type="button"
+            className="sch-open spec"
+            aria-label={t("openSpecOf", { project })}
+            onClick={() =>
+              live(spec) ? onOpenSession(spec) : onOpenArchived(spec)
+            }
+          >
+            {t("openSpec")}
+          </button>
+        )}
+      </>
     );
   };
   // How long a target took. Whether it ended is the end's to say, not the
@@ -491,7 +512,7 @@ function RunGroup({
     counts: counts.join(t("listSeparator")),
   });
   const isQuiet = (tg: ScheduleRunTarget) =>
-    targetState(tg, live) === "nothing";
+    targetState(tg, live) === "nothing" && tg.specSessionId === undefined;
   const quiet = run.targets.filter(isQuiet);
   const loud = run.targets.filter((tg) => !isQuiet(tg));
   const quietNames = quiet.map(nameOf).join(t("listSeparator"));

@@ -157,6 +157,39 @@ describe("ScheduleDetailPage", () => {
     expect(within(one).queryByText(en.statusNothing)).toBeNull();
   });
 
+  it("links the spec a run started, also of a project with nothing to do", async () => {
+    const quiet = { status: "nothing", sessionArchived: true } as const;
+    routeFetch({
+      [RUNS]: runsOf([
+        run("r1", [
+          target({ id: "ta", sessionId: "sa", specSessionId: "spec-a" }),
+          target({
+            ...quiet,
+            id: "tb",
+            projectId: "pb",
+            sessionId: "sb",
+            specSessionId: "spec-b",
+          }),
+          target({ ...quiet, id: "tc", projectId: "pc", sessionId: "sc" }),
+        ]),
+      ]),
+    });
+    const { onOpenSession, onOpenArchived } = renderPage(
+      [schedule({ projectIds: ["pa", "pb", "pc"] })],
+      [session({ id: "spec-a" })],
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Open the spec started in alpha",
+      }),
+    );
+    expect(onOpenSession).toHaveBeenCalledWith("spec-a");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Open the spec started in beta" }),
+    );
+    expect(onOpenArchived).toHaveBeenCalledWith("spec-b");
+  });
+
   it("offers the deploy a run's open session left, and asks no server without one", async () => {
     const calls = routeFetch({
       [RUNS]: runsOf([

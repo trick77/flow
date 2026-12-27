@@ -350,6 +350,11 @@ svg.i.sch-chev {
   color: var(--color-ink);
   text-decoration: underline;
 }
+/* The spec a run started, under the link to its session. */
+.sch-open.spec {
+  display: block;
+  margin-left: auto;
+}
 /* The deploy a run's session left to the owner, under its line. */
 .sch-deploy {
   display: grid;
