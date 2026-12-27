@@ -6,14 +6,13 @@
 //   node readme/record.mjs [dir for the stills]
 //
 // Playwright stays out of package.json: nothing else in ui/ needs it.
-/* global console, document, Event, EventTarget, localStorage, MessageEvent, process, queueMicrotask, URL, window */
+/* global console, document, process */
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { chromium } from "playwright";
-import { createServer } from "vite";
 
+import { start } from "../drive/harness.mjs";
 import { recordings } from "./scenes.ts";
 
 const root = resolve(import.meta.dirname, "..");
@@ -29,77 +28,23 @@ const WIDTH = 1040;
 // Pages open at the same time.
 const WORKERS = 4;
 
-const server = await createServer({
-  root,
-  logLevel: "error",
-  server: { host: "127.0.0.1", port: 5199, proxy: {} },
-});
-await server.listen();
-const base = server.resolvedUrls.local[0].replace(/\/$/, "");
-const host = new URL(base).host;
-
-const browser = await chromium.launch();
-const options = {
-  deviceScaleFactor: 1.6,
-  colorScheme: "dark",
-  reducedMotion: "reduce",
-  locale: "en-CH",
-  timezoneId: "Europe/Zurich",
-};
+const ui = await start();
 
 async function still({ scene, height, file }) {
-  // A context each: the clock is the context's, not the page's.
-  const context = await browser.newContext({
-    ...options,
-    viewport: { width: WIDTH + RAIL, height },
+  const { page, log, close } = await ui.open(`/session/${scene.session}`, {
+    api: scene.api,
+    bare: true,
+    now: scene.now,
+    events: { [scene.session]: scene.events },
+    stored: { "flow.sidebar.rail": "1" },
+    width: WIDTH + RAIL,
+    height,
+    scale: 1.6,
   });
-  const page = await context.newPage();
-  const errors = [];
-  page.on("pageerror", (e) => errors.push(e.message));
-  await page.clock.setFixedTime(scene.now);
-  await page.route(
-    (url) => url.host === host && url.pathname.startsWith("/api/"),
-    (route) => {
-      const body = scene.api[new URL(route.request().url()).pathname];
-      return body === undefined
-        ? route.fulfill({ status: 404, json: { code: "not_found" } })
-        : route.fulfill({ json: body });
-    },
-  );
-  await page.addInitScript(
-    ({ session, events }) => {
-      localStorage.setItem("flow.sidebar.rail", "1");
-      // The log, read back at once; every other stream opens and stays quiet.
-      window.EventSource = class extends EventTarget {
-        readyState = 1;
-        constructor(url) {
-          super();
-          queueMicrotask(() => {
-            this.dispatchEvent(new Event("open"));
-            if (!String(url).includes(`/api/sessions/${session}/events`))
-              return;
-            const frames = [
-              ...events,
-              { v: 1, ts: "", session, kind: "stream.caught_up", data: {} },
-            ];
-            for (const e of frames)
-              this.dispatchEvent(
-                new MessageEvent("flow", { data: JSON.stringify(e) }),
-              );
-          });
-        }
-        close() {}
-      };
-    },
-    { session: scene.session, events: scene.events },
-  );
-  await page.goto(`${base}/session/${scene.session}`);
   await page.locator(".page-title").waitFor();
   await page.addStyleTag({
     content: ".factory-dock { display: none !important }",
   });
-  await page.evaluate(() => document.fonts.ready);
-  await page.waitForLoadState("networkidle");
   // The page brings the latest word into view; the stills all start at its top.
   await page.evaluate(() => {
     for (const el of document.querySelectorAll(".page")) el.scrollTop = 0;
@@ -128,8 +73,9 @@ async function still({ scene, height, file }) {
     clip: { x: RAIL, y: 0, width: WIDTH, height },
     animations: "disabled",
   });
-  await context.close();
-  if (errors.length > 0) throw new Error(`${scene.name}: ${errors.join("; ")}`);
+  await close();
+  if (log.errors.length > 0)
+    throw new Error(`${scene.name}: ${log.errors.join("; ")}`);
 }
 
 const stillsOf = recordings.map(({ name, height, scenes }) => ({
@@ -151,8 +97,7 @@ try {
   };
   await Promise.all(Array.from({ length: WORKERS }, work));
 } finally {
-  await browser.close();
-  await server.close();
+  await ui.stop();
 }
 
 for (const { name, list } of stillsOf) {

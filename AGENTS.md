@@ -35,6 +35,8 @@ Self-hosted: runs Claude Code and OpenCode sessions in sandboxes on a Linux serv
   after a purge (Dec 2026).
 - Merge from a Flow sandbox: `flowd land <pr>` (docs/course.md, "Landing"), so sessions on the same files take turns.
 - Env vars: `BACKEND_*`, never the project name (a rename then touches no config). Host-only names Flow never reads (`PROXY_NETWORK`, `DOCKER_NETWORK`, `INCUS_CERT_DIR`, `CONTAINER_ADDRESS`, host-setup's) stay unprefixed. `PUBLIC_FQDN` too, the family's name for the Traefik host in every repo: compose hands it to Flow as `BACKEND_PUBLIC_FQDN`. llmwire's `LLMWIRE_*` (helper model's key) too: llmwire reads them, same names in every app on it.
+- Driving the UI (no backend, stubbed API): `ui/drive/example.mjs` shows how; a check's own scripts and shots go to
+  `.scratch/` in the worktree's parent directory. A new page's API paths go into `ui/drive/data.ts`.
 - UI strings only through i18next, one namespace per UI area (`ui/src/i18n/locales/en/<area>.ts`), English only.
   Locale `en-CH`: numbers, dates, times via `ui/src/i18n/format.ts` (1'234.5, 26.11.2026, 14:05).
 - `course` is a code name only. To the owner never "course" or "Kurs" (user: "ich weiss einfach nicht was kurs

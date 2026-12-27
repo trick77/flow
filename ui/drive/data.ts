@@ -1,0 +1,646 @@
+// What the stubbed API answers (harness.mjs): one answer per path, and other
+// states of them to pass as open()'s api. Invented, typed against the API: a
+// contract change breaks the type check here.
+import type {
+  AgentCatalog,
+  ApiToken,
+  Connections,
+  DeployServers,
+  EgressOverview,
+  EgressUnapproved,
+  FlakyTest,
+  GitHubInstallations,
+  Harness,
+  Idea,
+  LogPage,
+  McpServers,
+  Profile,
+  Project,
+  Sandbox,
+  SessionSummary,
+  SignalSettings,
+  SystemHistory,
+  SystemOperations,
+  SystemStatus,
+  TokenUsage,
+  UsageLimits,
+  UsageReport,
+} from "../src/api/types.gen";
+
+// The clock every page sees.
+export const NOW = Date.parse("2026-12-26T14:00:00+01:00");
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+
+const FABLE = "claude-fable-5-2";
+const OPUS = "claude-opus-5-6";
+const DEEPSEEK = "deepseek/deepseek-flash";
+
+export const catalog: AgentCatalog = {
+  modes: ["plan", "auto"],
+  providers: [
+    {
+      provider: "claude",
+      available: true,
+      capabilities: {
+        taskStop: true,
+        taskStopInTurn: true,
+        autoAsks: true,
+        planApproval: true,
+        steer: true,
+      },
+      models: [
+        {
+          id: FABLE,
+          label: "Fable",
+          spec: true,
+          specReviewers: ["DeepSeek"],
+        },
+        { id: OPUS, label: "Opus" },
+      ],
+      defaultModel: OPUS,
+      compositions: [
+        {
+          id: "orchestrated-opencode",
+          available: true,
+          orchestrator: { name: "orchestrator", model: FABLE },
+          subagents: [
+            {
+              name: "implementer",
+              provider: "opencode",
+              model: DEEPSEEK,
+              session: true,
+            },
+            { name: "code-reviewer", model: OPUS },
+            { name: "acceptance-reviewer", model: OPUS },
+          ],
+        },
+      ],
+    },
+    {
+      provider: "opencode",
+      available: true,
+      capabilities: {
+        taskStop: false,
+        taskStopInTurn: false,
+        autoAsks: false,
+        planApproval: false,
+        steer: false,
+      },
+      models: [{ id: DEEPSEEK, label: "DeepSeek", via: "deepseek" }],
+    },
+  ],
+};
+
+const project: Project = {
+  id: "p1",
+  name: "todo-api",
+  repos: [{ id: "r1", fullName: "example/todo-api", defaultBranch: "main" }],
+  setup: {
+    state: "done",
+    repos: [{ repo: "example/todo-api", state: "done" }],
+  },
+  createdAt: "2026-11-02T09:00:00Z",
+  defaultModel: "",
+  color: "rose",
+  kind: "standard",
+  mcpServerIds: [],
+};
+
+// No model may write a spec.
+export const noSpecCatalog: AgentCatalog = {
+  ...catalog,
+  providers: catalog.providers.map((p) => ({
+    ...p,
+    models: p.models.map((m) => ({
+      ...m,
+      spec: undefined,
+      specReviewers: undefined,
+    })),
+  })),
+};
+// No agent can run at all.
+export const deadCatalog: AgentCatalog = {
+  ...catalog,
+  providers: catalog.providers.map((p) => ({ ...p, available: false })),
+};
+
+const other = (id: string, name: string, color: Project["color"]): Project => ({
+  ...project,
+  id,
+  name,
+  color,
+  repos: [
+    { id: `r-${id}`, fullName: `example/${name}`, defaultBranch: "main" },
+  ],
+  setup: {
+    state: "done",
+    repos: [{ repo: `example/${name}`, state: "done" }],
+  },
+});
+export const projects: Project[] = [
+  project,
+  other("p2", "shop-web", "blue"),
+  other("p3", "notes", "purple"),
+];
+
+// session is an idle one of the first project, but for what over says.
+export const session = (over: Partial<SessionSummary>): SessionSummary => ({
+  id: "s1",
+  projectId: "p1",
+  title: "A session",
+  titlePending: false,
+  provider: "claude",
+  model: "claude-opus-5-6",
+  mode: "auto",
+  status: "idle",
+  unseen: false,
+  repos: ["example/todo-api"],
+  branch: "flow/a-session",
+  backgroundTasks: 0,
+  lastActivityAt: ago(30),
+  createdAt: ago(300),
+  ...over,
+});
+
+const working = (over: Partial<SessionSummary>) =>
+  session({
+    status: "working",
+    turnStartedAt: ago(4),
+    lastActivityAt: ago(1),
+    ...over,
+  });
+
+// One in every state the sidebar tells apart.
+export const sessions: SessionSummary[] = [
+  session({
+    id: "ask",
+    title: "Rename the export endpoint",
+    status: "approval",
+  }),
+  working({ id: "w1", title: "Add paging to the list" }),
+  working({ id: "w2", title: "Show the tax at checkout", projectId: "p2" }),
+  working({
+    id: "kid",
+    title: "U1: Tax per line",
+    projectId: "p2",
+    parentId: "w2",
+  }),
+  working({ id: "w3", title: "Index the notes", projectId: "p3" }),
+  working({ id: "pin", title: "Long migration run", pinned: true }),
+  session({
+    id: "done",
+    title: "Fix the cart badge",
+    projectId: "p2",
+    status: "done",
+    unseen: true,
+  }),
+  session({
+    id: "idle",
+    title: "Why is the build slow?",
+    lastActivityAt: ago(200),
+  }),
+];
+
+const spec = (id: string, title: string, over: Partial<SessionSummary>) =>
+  session({
+    id,
+    title,
+    kind: "spec",
+    mode: "plan",
+    status: "done",
+    specApprovedAt: ago(90),
+    course: {
+      steps: [{ id: "plan", state: "done", round: 1, at: ago(90), version: 2 }],
+    },
+    ...over,
+  });
+// Approved and not built yet; the second title is too long for its line.
+export const readySpecs: SessionSummary[] = [
+  spec("sp1", "Filter todos by done", {}),
+  spec(
+    "sp2",
+    "Export the whole list as CSV, with the columns the owner picked and a header line",
+    {
+      specApprovedAt: ago(1500),
+    },
+  ),
+];
+// Built: a revision starts from it. List a session bld beside it.
+export const builtSpec = spec("sp3", "Sort todos by due date", {
+  builtBy: "bld",
+});
+
+// Short, over two lines, with a line break of its own, and done.
+export const ideas: Idea[] = [
+  {
+    id: "i1",
+    projectId: "p1",
+    text: "Dark mode for the login page",
+    createdAt: ago(60),
+  },
+  {
+    id: "i2",
+    projectId: "p1",
+    text: "The list should remember its filter per user, so that whoever opens the page again after lunch finds exactly what they left, also on the phone and after signing out and in again",
+    createdAt: ago(1600),
+  },
+  {
+    id: "i3",
+    projectId: "p1",
+    text: "Two lines typed by hand:\n- the second one is short",
+    createdAt: ago(4000),
+  },
+  {
+    id: "i5",
+    projectId: "p1",
+    text: "A line that runs right up to the button so the icons have letters below them",
+    createdAt: ago(5000),
+  },
+  {
+    id: "i4",
+    projectId: "p1",
+    text: "Swap the favicon",
+    createdAt: ago(9000),
+    doneAt: ago(100),
+  },
+  {
+    id: "i6",
+    projectId: "p1",
+    text: "Send a mail when a todo is overdue",
+    createdAt: ago(12000),
+    doneAt: ago(400),
+  },
+];
+
+export const profile: Profile = {
+  gitName: "Demo Owner",
+  gitEmail: "owner@example.com",
+  timeZone: "Europe/Zurich",
+  sidebarGrouping: "status",
+  configRepo: "example/agent-config",
+  configSync: {
+    state: "synced",
+    syncedAt: ago(50),
+    commit: "4f9c2e1d7a30",
+    files: 12,
+  },
+  claudeAttribution: false,
+  agentLanguage: "en",
+  agentInstructions: "Answer briefly.",
+  defaultModel: "",
+  notifyNeedsYou: true,
+  notifyTurnDone: false,
+  notifyTurnFailed: true,
+  notifySystem: true,
+  sandboxAutoUpdate: true,
+};
+
+const connections: Connections = {
+  github: {
+    state: "connected",
+    available: true,
+    login: "example",
+    connectedAt: ago(9000),
+  },
+  apiKeys: [
+    { id: "k1", kind: "claude_token", label: "", createdAt: ago(9000) },
+    {
+      id: "k2",
+      kind: "opencode_provider",
+      provider: "deepseek",
+      label: "",
+      createdAt: ago(8000),
+    },
+  ],
+};
+const tokens: ApiToken[] = [
+  {
+    id: "t1",
+    name: "Status board",
+    prefix: "flow_ab12",
+    createdAt: ago(9000),
+    lastUsedAt: ago(20),
+  },
+];
+const harnesses: Harness[] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    pinned: "3.2.1",
+    latest: "3.2.4",
+    checkedAt: ago(40),
+    updateAvailable: true,
+    outdated: false,
+    sdkVersion: "1.4.0",
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    pinned: "2.8.0",
+    latest: "2.8.0",
+    checkedAt: ago(40),
+    updateAvailable: false,
+    outdated: false,
+  },
+];
+const mcp: McpServers = {
+  servers: [
+    {
+      id: "m1",
+      name: "tickets",
+      url: "https://mcp.example.com/tickets",
+      headers: [
+        { name: "Authorization", sensitive: true, valueRedacted: true },
+      ],
+      projectIds: ["p1"],
+      createdAt: ago(9000),
+      updatedAt: ago(9000),
+      lastSeen: { status: "connected", sessionId: "idle", at: ago(200) },
+    },
+  ],
+};
+const signalSettings: SignalSettings = {
+  enabled: false,
+  hasToken: false,
+  tokenPrefix: "",
+  model: "",
+  projects: [],
+};
+const deploy: DeployServers = {
+  servers: [
+    {
+      server: {
+        id: "d1",
+        name: "home",
+        url: "https://deploy.example.com",
+        createdAt: ago(9000),
+      },
+      agentVersion: "0.9.0",
+      host: "home",
+      targets: [],
+    },
+  ],
+};
+const egress: EgressOverview = {
+  enabled: true,
+  mode: "ask",
+  state: "locked",
+  checkedAt: ago(5),
+  today: { connections: 312, blocked: 4, waiting: 0 },
+  allowed: 9,
+  blocked: 2,
+  builtin: [{ pattern: "api.anthropic.com", why: "claude" }],
+  own: [],
+  merge: [],
+};
+const unapproved: EgressUnapproved = {
+  entries: [],
+  total: 0,
+  unseen: 0,
+  through: ago(5),
+};
+const limits: UsageLimits = { limits: [], history: [] };
+
+export const warm: Sandbox = {
+  state: "warm",
+  lastUsedAt: ago(1),
+  flowdVersion: "0.5.0",
+  harnesses: [
+    { id: "claude", version: "3.2.1" },
+    { id: "opencode", version: "2.8.0" },
+  ],
+};
+
+export const stopped: Sandbox = { state: "stopped" };
+export const failed: Sandbox = {
+  state: "failed",
+  errorCode: "sandbox_setup_failed",
+};
+export const settingUp: Sandbox = {
+  state: "setup",
+  busy: true,
+  step: "create",
+};
+export const outdated: Sandbox = { ...warm, outdated: true };
+
+const installations: GitHubInstallations = { installations: [] };
+
+const hour = (n: number) => ago(n * 60);
+const day = (n: number) => ago(n * 24 * 60).slice(0, 10);
+const tokensOf = (n: number): TokenUsage => ({
+  inputTokens: n,
+  outputTokens: n / 10,
+  cacheReadTokens: n * 20,
+  cacheWriteTokens: n * 2,
+});
+
+const usage: UsageReport = {
+  from: day(29),
+  to: day(0),
+  days: 30,
+  timeZone: "Europe/Zurich",
+  totals: { turns: 64, sessions: 9, usage: tokensOf(900_000), costUsd: 41.2 },
+  models: [
+    {
+      provider: "claude",
+      model: OPUS,
+      label: "Opus",
+      turns: 50,
+      usage: tokensOf(700_000),
+      costUsd: 39.9,
+    },
+    {
+      provider: "opencode",
+      model: DEEPSEEK,
+      label: "DeepSeek",
+      turns: 14,
+      usage: tokensOf(200_000),
+      costUsd: 1.3,
+    },
+  ],
+  daily: [6, 5, 3, 1, 0].map((n) => ({
+    day: day(n),
+    models: [
+      {
+        provider: "claude",
+        model: OPUS,
+        usage: tokensOf(140_000),
+        costUsd: 4 + n,
+      },
+    ],
+  })),
+  projects: [
+    {
+      projectId: "p1",
+      name: "todo-api",
+      usage: tokensOf(900_000),
+      costUsd: 41.2,
+    },
+  ],
+  roles: [
+    { role: "orchestrator", usage: tokensOf(700_000), costUsd: 39.9 },
+    { role: "implementer", usage: tokensOf(200_000), costUsd: 1.3 },
+  ],
+  helpers: { calls: 31, inputTokens: 42_000, outputTokens: 1_900 },
+  sessions: [
+    {
+      sessionId: "s1",
+      projectId: "p1",
+      projectName: "todo-api",
+      provider: "claude",
+      title: "A session",
+      model: OPUS,
+      turns: 12,
+      usage: tokensOf(300_000),
+      archived: false,
+      deleted: false,
+      costUsd: 14.6,
+    },
+  ],
+  time: {
+    agentMs: 9 * 3_600_000,
+    waitingMs: 3 * 3_600_000,
+    sessions: 9,
+    daily: [],
+    mergedSessions: 4,
+    medianSessionAgentMs: 40 * 60_000,
+    medianSessionMs: 95 * 60_000,
+    turns: 64,
+    medianTurnMs: 4 * 60_000,
+    medianWaitMs: 6 * 60_000,
+    longest: [],
+  },
+};
+
+const GB = 1024 ** 3;
+const system: SystemStatus = {
+  version: "0.20.0",
+  startedAt: hour(50),
+  databaseBytes: 0.4 * GB,
+  hostMemoryBytes: 64 * GB,
+  live: {
+    cpuSomeAvg10: 3.2,
+    memCurrent: 9 * GB,
+    memMax: 32 * GB,
+    processes: 214,
+    processLimit: 8192,
+    disks: [{ mount: "/work", total: 500 * GB, used: 120 * GB }],
+    sizes: [],
+  },
+};
+
+const systemHistory: SystemHistory = {
+  from: hour(24),
+  to: hour(0),
+  stepSeconds: 3600,
+  points: Array.from({ length: 24 }, (_, i) => ({
+    at: hour(24 - i),
+    cpuAvg: 10 + (i % 5) * 6,
+    cpuMax: 60 + (i % 4) * 9,
+    memAvg: (6 + (i % 6)) * GB,
+    memMax: (8 + (i % 6)) * GB,
+    memLimit: 32 * GB,
+    processesAvg: 150 + i,
+    processesMax: 260 + i,
+    processLimit: 8192,
+  })),
+};
+
+const systemOperations: SystemOperations = {
+  from: hour(24),
+  to: hour(0),
+  sessionsRunning: 3,
+  sessionsWaiting: 1,
+  sessionsIdle: 4,
+  turns: 21,
+  turnErrors: 1,
+  counters: [
+    { counter: "turn_error", count: 1 },
+    { counter: "turn_lost", count: 0 },
+    { counter: "provider_error", count: 2 },
+    { counter: "flow_restart", count: 0 },
+  ],
+  waits: [
+    { reason: "owner_approval", totalMs: 1_800_000, count: 4 },
+    { reason: "owner_question", totalMs: 600_000, count: 2 },
+    { reason: "owner_plan", totalMs: 0, count: 0 },
+    { reason: "check_queue", totalMs: 0, count: 0 },
+  ],
+};
+
+const logs: LogPage = {
+  records: [
+    {
+      id: 2,
+      at: ago(3),
+      level: "WARN",
+      area: "sandbox",
+      msg: "slow start",
+      attrs: { took: "41s" },
+    },
+    {
+      id: 1,
+      at: ago(50),
+      level: "INFO",
+      area: "server",
+      msg: "started",
+      attrs: { version: "0.20.0" },
+    },
+  ],
+  more: false,
+};
+
+const flaky: FlakyTest[] = [
+  {
+    repo: "example/todo-api",
+    step: "go test",
+    scope: "internal/list",
+    name: "TestPaging",
+    red: 2,
+    runs: 31,
+    lastRedAt: hour(30),
+    greenSinceLastRed: 6,
+  },
+];
+
+// base is what every page finds, by path; with a query where the answer hangs
+// on it. A new page's paths go in here (example.mjs names the ones missing).
+export const base = (): Record<string, unknown> => ({
+  "/api/auth/session": { signedIn: true, mode: "dev", name: "dev" },
+  "/api/projects": { items: projects },
+  "/api/sessions": { items: [...sessions, ...readySpecs] },
+  "/api/sessions?archived=true&course=false": { items: [] },
+  "/api/agents": catalog,
+  "/api/sandbox": warm,
+  "/api/profile": profile,
+  "/api/connections": connections,
+  "/api/github/installations": installations,
+  "/api/tokens": tokens,
+  "/api/harnesses": harnesses,
+  "/api/mcp/servers": mcp,
+  "/api/signals": { items: [] },
+  "/api/signals/settings": signalSettings,
+  "/api/deploy/servers": deploy,
+  "/api/deploy/targets": { targets: [], failed: [] },
+  "/api/egress": egress,
+  "/api/egress/asks": [],
+  "/api/egress/rules": [],
+  "/api/egress/log": [],
+  "/api/egress/unapproved": unapproved,
+  "/api/egress/unseen": { count: 0 },
+  "/api/push": { available: false, publicKey: "" },
+  "/api/schedules": { items: [] },
+  "/api/chats": [],
+  "/api/usage": usage,
+  "/api/usage/limits": limits,
+  "/api/system": system,
+  "/api/system/history": systemHistory,
+  "/api/system/operations": systemOperations,
+  "/api/logs": logs,
+  "/api/projects/p1/flaky-tests": flaky,
+  "/api/projects/p2/flaky-tests": [],
+  "/api/projects/p3/flaky-tests": [],
+  "/api/projects/p1/ideas": ideas,
+  "/api/projects/p2/ideas": [],
+  "/api/projects/p3/ideas": [],
+});
