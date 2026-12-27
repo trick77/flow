@@ -594,6 +594,38 @@ func TestAutoUpdatePass_replacementMadeAgain(t *testing.T) {
 	}
 }
 
+// lateCreate is a runtime whose create of the replacement reports an error and ends well all the same.
+type lateCreate struct{ sandbox.Runtime }
+
+func (l lateCreate) Create(ctx context.Context, s sandbox.Spec) error {
+	err := l.Runtime.Create(ctx, s)
+	if s.Name == NextInstanceName {
+		return errors.New("fake: connection lost")
+	}
+	return err
+}
+
+// A replacement whose create ended after it was given up is deleted by a later pass, also when an earlier update
+// left none.
+func TestAutoUpdatePass_replacementGivenUp(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	autoWarm(t, r)
+	r.m.setNext(nextNone)
+	r.m.Runtime = lateCreate{r.rt}
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	r.m.AutoUpdatePass(ctx)
+	waitIdle(t, r.m)
+	if _, ok := r.rt.Instance(NextInstanceName); !ok {
+		t.Fatal("no replacement left over to test with")
+	}
+	r.m.AutoUpdatePass(ctx)
+	if _, ok := r.rt.Instance(NextInstanceName); ok {
+		t.Error("the given-up replacement stays")
+	}
+}
+
 // A rebuild by hand takes no replacement whose image moved on, and a pass that finds the sandbox current deletes it.
 func TestAutoUpdatePass_replacementLeftOver(t *testing.T) {
 	r := newRig(t)
