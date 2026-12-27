@@ -321,9 +321,9 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 	// Asked again by the archive, with the session's lock held: the lock may be waited for as long as a host's start
 	// for the owner's message takes, and the read above is old by then. The read still comes first: a session that is
 	// kept anyway waits for no lock.
-	unknown := false
+	unknown, unseen := false, false
 	err = s.Sessions.ArchiveUnlessLossIf(ctx, *t.SessionID, func(st sessions.RunState) bool {
-		unknown = !st.ScheduledKnown
+		unknown, unseen = !st.ScheduledKnown, st.Unseen
 		return !runs.Keeps(st)
 	})
 	var ae *apitypes.Error
@@ -334,6 +334,10 @@ func (s *Service) replace(ctx context.Context, t Target) error {
 		return nil // as above: a later pass decides
 	case errors.Is(err, sessions.ErrKept):
 	case err == nil:
+		// It was unseen in the main list for what its run left open (Stays): from here on only the count tells.
+		if unseen && t.Status == StatusChanged && (area{s}).Stays(t) {
+			area{s}.SetAside(ctx, t)
+		}
 		if err := s.Sessions.MarkAllSeen(ctx, *t.SessionID); err != nil && ctx.Err() == nil {
 			s.log().Warn("marking a replaced session seen", "session", *t.SessionID, logging.Err(err))
 		}

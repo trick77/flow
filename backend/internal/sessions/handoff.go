@@ -139,7 +139,11 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 	ctx = control.Undropped(ctx)
 	created, err := s.createFor(ctx, create, nil, runTarget{handoff: caller.ID})
 	if err != nil {
-		release()
+		// A create can fail with its session there (the last read, a row undo could not delete): that one keeps its
+		// place, or it would count for no limit and no run would know of it.
+		if _, gerr := s.Store.ByClientID(context.WithoutCancel(ctx), reqID); errors.Is(gerr, ErrNotFound) {
+			release()
+		}
 		return flowdproto.ChildInfo{}, err
 	}
 	se, err := s.Store.Get(ctx, created.Summary.ID)

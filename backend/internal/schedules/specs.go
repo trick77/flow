@@ -32,7 +32,7 @@ const (
 	SpecOpen = "open"
 	// SpecBuilt: the owner started a build from it.
 	SpecBuilt = "built"
-	// SpecDismissed: the owner archived or deleted it unbuilt.
+	// SpecDismissed: archived, deleted or on the Done shelf (specPutAway), unbuilt.
 	SpecDismissed = "dismissed"
 )
 
@@ -43,24 +43,19 @@ const (
 	releaseTimeout = 10 * time.Second
 )
 
-// Spec is a spec session a run of a schedule started.
-type Spec struct {
-	Title string
-	// At is when its run started.
-	At time.Time
-	// State is one of the Spec* constants.
-	State string
-}
-
 // specBuilt is whether a build was started from the sessions row se, by the rule of sessions' BuiltBy: an archived
 // build counts only once the spec is archived too.
 const specBuilt = `EXISTS (SELECT 1 FROM sessions b WHERE b.spec_id = se.id
 	AND (b.archived_at IS NULL OR se.archived_at IS NOT NULL))`
 
+// specPutAway is whether the sessions row se, unbuilt, is off the owner's list: archived, or on the Done shelf, by the
+// owner or by the idle rule, which takes only what the owner has seen. An approved plan waits to be built wherever it is.
+const specPutAway = `(se.archived_at IS NOT NULL OR (se.settled_at IS NOT NULL AND se.spec_approved_at IS NULL))`
+
 // openSpec selects the targets o of target t's schedule and project whose spec session is still open.
 const openSpec = `SELECT 1 FROM schedule_run_targets o JOIN sessions se ON se.client_id = o.spec_request
 	WHERE o.spec_request != '' AND o.schedule_id = t.schedule_id AND o.project_id = t.project_id
-		AND se.archived_at IS NULL AND NOT ` + specBuilt
+		AND NOT ` + specPutAway + ` AND NOT ` + specBuilt
 
 // ReserveSpec lets the open target start one spec session, by the request reqID: one per target, limit per run, and
 // none while an earlier one of the schedule in the project is open. One statement, so of two targets that ask for a
@@ -105,7 +100,7 @@ func (s SQL) ReleaseSpec(ctx context.Context, id, reqID string) error {
 func (s SQL) Specs(ctx context.Context, scheduleID, projectID string, limit int) ([]Spec, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT t.spec_title, r.started_at,
 			CASE WHEN se.id IS NULL THEN 'dismissed' WHEN `+specBuilt+` THEN 'built'
-				WHEN se.archived_at IS NOT NULL THEN 'dismissed' ELSE 'open' END
+				WHEN `+specPutAway+` THEN 'dismissed' ELSE 'open' END
 		FROM schedule_run_targets t JOIN schedule_runs r ON r.id = t.run_id
 		LEFT JOIN sessions se ON se.client_id = t.spec_request
 		WHERE t.spec_request != '' AND t.schedule_id = ? AND t.project_id = ?

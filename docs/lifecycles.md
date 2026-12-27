@@ -465,14 +465,15 @@ schedules and signals each supply what differs. In order:
   instead: the agent that calls a blocked bump `nothing` would have to judge itself, and tool text is budgeted.
   A `changed` session that left something open stays unseen in the main list, unless its run started a spec session
   for it: on 27.12.2026 a major update blocked by another package went to Done with the note alone, and the owner found
-  it by chance.
+  it by chance. When a later run replaces that session still unseen, its target counts (`unacknowledged`) from then on.
 - *Spec.* What stays open and needs a code change with a plan gets a spec session: the first message asks the run's
-  agent for one (`create_session`, `kind` `spec`; tools.md, "Handoff"), which plans, waits under "Needs you" and builds
+  agent for one (`create_session`, `kind` `spec`; tools.md, **Handoff**), which plans, waits under "Needs you" and builds
   nothing. The agent starts it, not Flow on *Left open*: it knows the cause and writes the brief, and a deploy blocked
   by a permission or a rebase that takes long is left open too, with nothing to plan. Three limits, checked and taken
   in one statement (`ReserveSpec`): one per target, `BACKEND_SCHEDULE_SPECS` per run over all its projects (default 2,
   0 to 10, 0 = off and the agent is told nothing), and none while an earlier spec session of the schedule in that
-  project is neither archived nor built, so an owner who is away finds one per project, not one per day. Refused, the
+  project is neither built nor put away (archived, or on the Done shelf without an approved plan), so an owner who is
+  away finds one per project, not one per day. Refused, the
   agent names the matter in its report and the next run may take it up. The matter is still open the day after: the
   first message names the last 10 spec sessions of the schedule in the project with their state (open, built,
   dismissed), and asks for none on a matter among them. That comparison is the agent's judgement, the limits are not.

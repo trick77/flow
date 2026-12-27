@@ -285,6 +285,16 @@ func TestHandoffScheduledRun(t *testing.T) {
 	}
 	refusal = apitypes.Fail(apitypes.ErrorCodeConflict, "as many as it may")
 	refused(t, ask(t, r, "req-2", id, flowdproto.ControlChildCreate, spec), apitypes.ErrorCodeConflict)
+	// A create that failed and left its row keeps the reservation: the session is there.
+	refusal = nil
+	breakAPI(r, nil, "EnsureSession")
+	breakStore(r, "Delete")
+	if rep := ask(t, r, "req-row", id, flowdproto.ControlChildCreate, spec); rep.Error == "" {
+		t.Error("a create whose host does not start succeeded")
+	}
+	if _, err := r.svc.Store.ByClientID(t.Context(), "req-row"); err != nil || len(released) != 1 {
+		t.Errorf("row %v, released %q", err, released)
+	}
 }
 
 // The same request id after the owner turn ended answers the same session, with one session of that client id and

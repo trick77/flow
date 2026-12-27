@@ -1072,6 +1072,7 @@ Indexes:
 
 Go types:
 
+- `schedules.Spec` (internal/schedules): Spec is a spec session a run of a schedule started.
 - `schedules.Target` (internal/schedules): Target is one project of a run, and the session started for it.
 
 | Column | Type | Null | Default | PK |

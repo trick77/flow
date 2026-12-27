@@ -144,6 +144,33 @@ func TestLeftOpen_changedIsToldOnce(t *testing.T) {
 	}
 }
 
+// The next run puts the session away that stayed in the main list for what it left open: still unseen, the target counts
+// from then on; one the owner has looked at is done with.
+func TestLeftOpen_replacedUnseenCounts(t *testing.T) {
+	for _, unseen := range []bool{true, false} {
+		r := newLeftRig(t)
+		r.read(OutcomeChanged, "The deploy was blocked.", readAnswer{open: true})
+		r.endQuiet(r.tg, "done")
+		r.pass()
+		one := *r.tg.SessionID
+		r.fs.set(one, func(st *sessions.RunState) { st.Unseen = unseen })
+		r.tg = r.of(r.again("sc1"), "p1")
+		r.read(OutcomeChanged, "All merged.", readAnswer{})
+		r.endQuiet(r.tg, "done")
+		r.pass()
+		if got := r.archivedSessions(); len(got) != 1 || got[0] != one {
+			t.Fatalf("archived %v, want %s", got, one)
+		}
+		want := 1 // the second run's own, set aside
+		if unseen {
+			want = 2
+		}
+		if got := r.unacknowledged(); got != want {
+			t.Errorf("unseen %t: unacknowledged %d, want %d", unseen, got, want)
+		}
+	}
+}
+
 // A nothing that left something undone and whose session holds work after all becomes changed without a second note.
 func TestLeftOpen_leftWorkIsToldOnce(t *testing.T) {
 	r := newLeftRig(t)
