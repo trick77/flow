@@ -14,6 +14,7 @@ import {
   createIdea,
   errorCode,
   interruptTurn,
+  removeQueued,
   replyQuestion,
   sendMessage,
 } from "../api";
@@ -68,6 +69,13 @@ import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
 const noTasks: readonly BackgroundTask[] = [];
 
+// ANSWER_FOLLOWS is the reply to a question answered with attachments, which a
+// reply cannot carry: the answer is the message queued before it. Without the
+// owner's text, whose limit is lower in a reply than in a message. Messages
+// queued earlier run first, so it does not promise the next one.
+const ANSWER_FOLLOWS =
+  "[Flow: the owner answers with attachments, in a message of its own. End your turn now without further work; the message then reaches you, behind any queued before it.]";
+
 // SendOutcome is how a message's POST ended: returned, its text is back in
 // the box of the composer that sent it.
 export type SendOutcome =
@@ -100,7 +108,8 @@ export interface FailedSend {
 // session's project instead: nothing goes to the agent, whatever the turn
 // does, and the images in the box stay for the next message.
 // Images dropped, pasted or picked go with the next message (not with a
-// shell command or an answer): uploaded on send, then referenced by it.
+// shell command): uploaded on send, then referenced by it. With an answer
+// they go as a message of their own, sent just before it.
 // initialDraft is the first message of a session just started with images
 // that the app could not send: it shows in the box, its error in a notice.
 export function Composer({
@@ -284,8 +293,8 @@ export function Composer({
       alive.current = false;
     };
   }, []);
-  // Images go only with a message: a shell command or an answer carries
-  // none. Images attached before a switch stay, but block the send.
+  // Images go only with a message: a shell command carries none. Images
+  // attached before a switch stay, but block the send.
   const attach = useAttachments();
   // A failed send taken into the box; the parent hears of it once. A first
   // message still being sent, or failed and not loaded yet, goes first: it
@@ -366,7 +375,7 @@ export function Composer({
   }, [attachError, attachSlot, dismissAttachError, t]);
   // The session's failures go with its composer (another session, or none).
   useOwnedSlots(sendSlot, stopSlot, settingsSlot, attachSlot);
-  const attachOn = !bash && !questionId;
+  const attachOn = !bash;
   const stranded = attach.items.length > 0 && !attachOn;
   // busy: a send runs, or the first message is still being sent.
   const busy = sending || firstPending;
@@ -486,11 +495,14 @@ export function Composer({
       void outcome.finally(() => setSending(false));
       return;
     }
-    // An answer to the waiting question goes to it, never as a message too.
-    // On a refusal (already answered, expired) the draft stays for sending.
+    // An answer to the waiting question goes to it, never as a message too,
+    // unless it has images. On a refusal (already answered, expired) the
+    // draft stays for sending.
     let call: Promise<unknown>;
     let messageId: string | undefined;
-    if (questionId) {
+    // The message got through, the reply to the question did not.
+    let answerFailed = false;
+    if (questionId && items.length === 0) {
       call = replyQuestion(sessionId, questionId, { text: body });
     } else {
       const clientId = (draftId.current ??= crypto.randomUUID());
@@ -506,6 +518,30 @@ export function Composer({
       // a retry, which stores them again under the same ids.
       call =
         items.length === 0 ? post() : uploadAll(sessionId, items).then(post);
+      // The message first: a failed upload then leaves the question open, and
+      // the turn cannot end with nothing queued behind it.
+      if (questionId)
+        call = call.then(() =>
+          replyQuestion(sessionId, questionId, { text: ANSWER_FOLLOWS }).catch(
+            async (err: unknown) => {
+              // With no turn open the message expired the question and runs.
+              if (errorCode(err) === "request_not_pending") return;
+              answerFailed = true;
+              // The draft is back in the box: its message must not stay
+              // queued beside what the owner makes of it.
+              try {
+                await removeQueued(sessionId, clientId);
+              } catch (gone: unknown) {
+                // Out of the queue already: the reply had arrived after all.
+                if (errorCode(gone) === "not_found") return;
+                // Still queued: a retry under the same id is a duplicate.
+                throw err;
+              }
+              renewDraft();
+              throw err;
+            },
+          ),
+        );
     }
     call
       .then(() => {
@@ -523,9 +559,12 @@ export function Composer({
           showFailure(sendSlot, { code: error });
           return;
         }
-        // The box that held it is gone (another session shows).
+        // The box that held it is gone (another session shows). A failed
+        // answer's message is in the log: under its id the parent would
+        // take the draft for sent and drop it.
         onSendLost?.({
-          messageId: messageId ?? crypto.randomUUID(),
+          messageId:
+            answerFailed || !messageId ? crypto.randomUUID() : messageId,
           text: body,
           error,
           ...(shell ? { shell } : {}),
@@ -533,7 +572,7 @@ export function Composer({
           ...(items.length > 0
             ? {
                 items: items.map(({ id, name, mediaType, blob }) => ({
-                  id,
+                  id: answerFailed ? crypto.randomUUID() : id,
                   name,
                   mediaType,
                   blob,

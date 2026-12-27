@@ -56,7 +56,7 @@ export const composer = {
   attachDrop: "Drop images or PDFs to attach",
   attachRemove: "Remove {{name}}",
   attachStranded:
-    "Attachments can't be sent with a shell command or an answer. Remove them first.",
+    "Attachments can't be sent with a shell command. Remove them first.",
   attachTooMany: "At most 10 attachments per message.",
   attachNotImage:
     "That file is neither an image this browser can read nor a PDF.",

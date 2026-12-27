@@ -939,6 +939,114 @@ describe("Composer attachments", () => {
     expect(thumbs()).toEqual([]);
   });
 
+  describe("with a question waiting", () => {
+    const id = "0193a8f2-0000-7000-8000-000000000001";
+    const stored = { id, name: "a.png", mediaType: "image/png", size: 3 };
+    const urls = [
+      `/api/sessions/s1/attachments/${id}?name=a.png`,
+      "/api/sessions/s1/messages",
+      "/api/sessions/s1/questions/q1",
+    ];
+    const answers = (replied: Response) => {
+      fetchMock.mockResolvedValueOnce(reply(200, stored));
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: true }),
+      );
+      fetchMock.mockResolvedValueOnce(replied);
+    };
+    // answer drops an image, answers with it, and gives the box.
+    const answer = async (replied: Response) => {
+      render(<Composer sessionId="s1" running questionId="q1" />);
+      dropOnWindow([png("a.png")]);
+      await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+      answers(replied);
+      const box = screen.getByLabelText(c.answerPlaceholder);
+      fireEvent.change(box, { target: { value: "Use this" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      return box;
+    };
+    const sent = () => fetchMock.mock.calls.map(([url]) => url);
+    const body = (i: number) =>
+      JSON.parse(String(fetchMock.mock.calls[i][1]?.body));
+
+    it.each<[string, () => Response]>([
+      ["taken", () => reply(204)],
+      [
+        "the message expired the question",
+        () => reply(409, { code: "request_not_pending" }),
+      ],
+    ])(
+      "sends the images as a message, then answers: %s",
+      async (_, replied) => {
+        const box = await answer(replied());
+        await waitFor(() => expect(box).toHaveValue(""));
+        expect(sent()).toEqual(urls);
+        expect(body(1)).toMatchObject({
+          text: "Use this",
+          attachments: [stored],
+        });
+        expect(body(2).text).toMatch(/^\[Flow: .*End your turn now/);
+        expect(thumbs()).toEqual([]);
+        expect(screen.queryByRole("alert")).toBeNull();
+      },
+    );
+
+    // Withdrawn, the draft is a new message; still queued, a duplicate.
+    it.each<[string, () => Response, boolean]>([
+      ["withdrawn", () => reply(204), false],
+      ["still queued", () => reply(502), true],
+    ])("retries a failed answer, its message %s", async (_, removed, same) => {
+      fetchMock.mockResolvedValue(removed());
+      const box = await answer(reply(502));
+      await screen.findByRole("alert");
+      expect(box).toHaveValue("Use this");
+      expect(thumbs()).toEqual(["a.png"]);
+      const { clientId } = body(1);
+      expect(sent()[3]).toBe(`/api/sessions/s1/queue/${clientId}`);
+      await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+      answers(reply(204));
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(sent()).toHaveLength(7);
+      expect(body(5).clientId === clientId).toBe(same);
+      expect(sent()[4] === urls[0]).toBe(same);
+    });
+
+    it("takes a failed answer whose message already runs as sent", async () => {
+      fetchMock.mockResolvedValue(reply(404, { code: "not_found" }));
+      const box = await answer(reply(502));
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("hands a failed answer on under a new id", async () => {
+      const lost = vi.fn<(l: FailedSend) => void>();
+      let failReply: (r: Response) => void = () => {};
+      const view = render(
+        <Composer sessionId="s1" running questionId="q1" onSendLost={lost} />,
+      );
+      dropOnWindow([png("a.png")]);
+      await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+      fetchMock.mockResolvedValueOnce(reply(200, stored));
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: true }),
+      );
+      fetchMock.mockReturnValueOnce(new Promise((r) => (failReply = r)));
+      fetchMock.mockResolvedValueOnce(reply(204));
+      const box = screen.getByLabelText(c.answerPlaceholder);
+      fireEvent.change(box, { target: { value: "Use this" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(sent()).toEqual(urls));
+      view.unmount();
+      await act(async () => failReply(reply(502)));
+      await waitFor(() => expect(lost).toHaveBeenCalledTimes(1));
+      const l = lost.mock.calls[0][0];
+      expect(l).toMatchObject({ text: "Use this", questionId: "q1" });
+      expect(l.messageId).not.toBe(body(1).clientId);
+      expect(l.items?.[0].id).not.toBe(id);
+    });
+  });
+
   const failed = (): FailedDraft => ({
     clientId: "0193a8f2-0000-7000-8000-0000000000c1",
     text: "What is this?",
