@@ -1,5 +1,5 @@
 import type { TFunction } from "i18next";
-import { useEffect, useId, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -35,9 +35,21 @@ const KEYS = [
   "patch",
   "allow",
   "visibility",
+  "lint",
+  "shell",
+  "base",
+  "tag_prefix",
+  "dependabot",
 ];
 const isSetting = (name: string) =>
   KEYS.includes(name) || (name.includes(".") && !name.includes(" "));
+
+// The kinds the host cuts at a number of items: more on the last one counts
+// further items, on any other kind further files.
+const CAPPED: readonly CourseRiskKind[] = [
+  "checks_changed",
+  "dependency_added",
+];
 
 // verdict is the change in one sentence.
 function verdict(t: T, risk: CourseRisk): string {
@@ -114,14 +126,21 @@ export function RiskLine({ risk }: { risk?: CourseRisk }) {
       <ul className="rk">
         {risk.items.map((item, n) => {
           const key = `${item.kind}:${item.where}:${item.name ?? ""}:${n}`;
+          const cut = CAPPED.includes(item.kind) ? (item.more ?? 0) : 0;
           return (
-            <Row
-              key={key}
-              id={`${id}${n}`}
-              item={item}
-              open={open === key}
-              onToggle={() => setOpen(open === key ? undefined : key)}
-            />
+            <Fragment key={key}>
+              <Row
+                id={`${id}${n}`}
+                item={item}
+                open={open === key}
+                onToggle={() => setOpen(open === key ? undefined : key)}
+              />
+              {cut > 0 && (
+                <li className="rk-total">
+                  {t("risk.more", { n: formatNumber(cut) })}
+                </li>
+              )}
+            </Fragment>
           );
         })}
         <li className="rk-total">{size}</li>
@@ -149,7 +168,7 @@ function Row({
     if (open) li.current?.scrollIntoView?.({ block: "nearest" });
   }, [open]);
   const serious = SERIOUS.includes(item.kind);
-  const more = item.more ?? 0;
+  const more = CAPPED.includes(item.kind) ? 0 : (item.more ?? 0);
   const count = (item.files?.length ?? 0) + more;
   const where =
     count > 1 ? t("risk.files", { count, n: formatNumber(count) }) : item.where;

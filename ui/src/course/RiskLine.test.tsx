@@ -81,6 +81,8 @@ it("the sidebar gives a pull request only its own repository's risk", () => {
     ],
     work: [
       { repo: "o/b", ahead: 1, pushed: true, risk: risk("none") },
+      // o/a's other worktree, read first: it does not hide the serious one.
+      { repo: "o/a", ahead: 1, pushed: true, risk: risk("none") },
       {
         repo: "o/a",
         ahead: 1,

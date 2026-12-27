@@ -100,12 +100,17 @@ func Risk(ctx context.Context, dir, base string) (*event.CourseRisk, error) {
 		}
 	}
 	seen := map[event.CourseRiskKind]int{}
-	items = slices.DeleteFunc(items, func(it event.CourseRiskItem) bool {
+	kept := []event.CourseRiskItem{}
+	for _, it := range items {
 		seen[it.Kind]++
 		capped := it.Kind == event.CourseRiskKindChecksChanged || it.Kind == event.CourseRiskKindDependencyAdded
-		return capped && seen[it.Kind] > riskItems
-	})
-	return &event.CourseRisk{Level: level, Files: files, Added: int(added), Removed: int(removed), Items: items}, nil
+		if capped && seen[it.Kind] > riskItems {
+			kept[len(kept)-1].More++ // sorted by kind: the last kept is of this one
+			continue
+		}
+		kept = append(kept, it)
+	}
+	return &event.CourseRisk{Level: level, Files: files, Added: int(added), Removed: int(removed), Items: kept}, nil
 }
 
 func kindRank(k event.CourseRiskKind) int { return slices.Index(event.CourseRiskKindValues, k) }
@@ -430,8 +435,8 @@ func patchPath(s, prefix string) string {
 }
 
 // addedDependencies compares the direct dependencies of every changed go.mod and package.json: only a new name
-// counts, one no manifest of its kind had at the fork point, never a new version. A manifest that does not parse at an
-// end is skipped.
+// counts, one no manifest of its kind had at the fork point, never a new version, and an npm package's value that names
+// a source none of them had for it. A manifest that does not parse at an end is skipped.
 func addedDependencies(ctx context.Context, dir, fork, head string) ([]event.CourseRiskItem, error) {
 	list, err := runGit(ctx, gitCall{dir: dir, limit: riskFile, args: []string{"diff", "--name-only", "-z", "--no-renames",
 		"--diff-filter=AM", fork, head, "--", ":(glob)**/go.mod", ":(glob)**/package.json"}})
@@ -457,7 +462,9 @@ func addedDependencies(ctx context.Context, dir, fork, head string) ([]event.Cou
 			continue
 		}
 		for name, version := range direct {
-			if !known[dependencyKey(p, name)] {
+			had := known[dependencyKey(p, name)]
+			swapped := path.Base(p) == "package.json" && npmSource.MatchString(version) && !slices.Contains(had, version)
+			if len(had) == 0 || swapped {
 				out = append(out, event.CourseRiskItem{Kind: event.CourseRiskKindDependencyAdded, Where: p, Name: name, To: version})
 			}
 		}
@@ -495,10 +502,14 @@ func dependencyKey(manifest, name string) string {
 var (
 	goMajor    = regexp.MustCompile(`/v\d+$`)
 	gopkgMajor = regexp.MustCompile(`\.v\d+$`)
+	// npmSource matches a package.json value that is no version of the registry's package: an alias, a git host or URL,
+	// a tarball, a path; "owner/repo" is GitHub's.
+	npmSource = regexp.MustCompile(`(?i)^(npm|file|https?|ssh|git(\+\w+)?|github|gitlab|bitbucket|gist):|^git@|^[\w.~-]*/`)
 )
 
-// knownDependencies is what the manifests of commit rev name, by dependencyKey, and the manifests that do not parse.
-func knownDependencies(ctx context.Context, dir, rev string) (known, broken map[string]bool, err error) {
+// knownDependencies is what the manifests of commit rev name, by dependencyKey, each with the versions they give it,
+// and the manifests that do not parse.
+func knownDependencies(ctx context.Context, dir, rev string) (known map[string][]string, broken map[string]bool, err error) {
 	tree, err := runGit(ctx, gitCall{dir: dir, limit: riskPatch, args: []string{"ls-tree", "-r", "-z", "--full-tree", rev}})
 	if err != nil {
 		return nil, nil, err
@@ -515,7 +526,7 @@ func knownDependencies(ctx context.Context, dir, rev string) (known, broken map[
 			ids.WriteString(f[2] + "\n")
 		}
 	}
-	known, broken = map[string]bool{}, map[string]bool{}
+	known, broken = map[string][]string{}, map[string]bool{}
 	if len(paths) == 0 {
 		return known, broken, nil
 	}
@@ -538,8 +549,9 @@ func knownDependencies(ctx context.Context, dir, rev string) (known, broken map[
 		if !ok {
 			broken[p] = true
 		}
-		for name := range all {
-			known[dependencyKey(p, name)] = true
+		for name, version := range all {
+			key := dependencyKey(p, name)
+			known[key] = append(known[key], version)
 		}
 	}
 	return known, broken, nil
