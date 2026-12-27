@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 
 import type {
+  EgressAllowance,
   EgressAsk,
   EgressLogEntry,
   EgressOverview,
@@ -25,7 +26,6 @@ import {
 } from "../test/routeFetch";
 import { AskBanner } from "./AskBanner";
 import { NetworkPage } from "./NetworkPage";
-import { NetworkSection } from "./NetworkSection";
 import { useEgressAsks } from "./useEgressAsks";
 import { useEgressUnseen } from "./useEgressUnseen";
 
@@ -338,85 +338,14 @@ describe("AskBanner", () => {
   });
 });
 
-describe("NetworkSection", () => {
-  it("sets the mode and says when that fails", async () => {
-    const calls = routeFetch({
-      "GET /api/egress": json(200, overview()),
-      "PUT /api/egress/mode": [
-        json(200, overview({ mode: "strict" })),
-        json(500, { code: "internal" }),
-      ],
-    });
-    render(<NetworkSection waiting={1} onManage={() => {}} />);
-    await screen.findByText(/Today: 1'284 connections/);
-    expect(screen.getByRole("radio", { name: /Ask/ })).toBeChecked();
-    fireEvent.click(screen.getByRole("radio", { name: /Strict/ }));
-    await waitFor(() =>
-      expect(screen.getByRole("radio", { name: /Strict/ })).toBeChecked(),
-    );
-    fireEvent.click(screen.getByRole("radio", { name: /Off/ }));
-    await screen.findByText(en.modeFailed);
-    expect(calls.filter((c) => c.method === "PUT").map((c) => c.body)).toEqual([
-      { mode: "strict" },
-      { mode: "off" },
-    ]);
-  });
-
-  it("never lets an older read overwrite a newer one or the mode just set", async () => {
-    const held: ((r: Response) => void)[] = [];
-    const hold = () =>
-      new Promise<Response>((r) => {
-        held.push(r);
-      }) as unknown as Response;
-    routeFetch({
-      "GET /api/egress": [hold, hold, hold],
-      "PUT /api/egress/mode": json(200, overview({ mode: "strict" })),
-    });
-    const view = (waiting: number) => (
-      <NetworkSection waiting={waiting} onManage={() => {}} />
-    );
-    const { rerender } = render(view(0));
-    await waitFor(() => expect(held).toHaveLength(1));
-    rerender(view(1));
-    await waitFor(() => expect(held).toHaveLength(2));
-    const today = (connections: number) =>
-      json(200, overview({ today: { connections, blocked: 0, waiting: 0 } }));
-    act(() => {
-      held[1](today(22));
-      held[0](today(11));
-    });
-    await screen.findByText(/Today: 22 connections/);
-    expect(screen.queryByText(/Today: 11 connections/)).toBeNull();
-
-    // A read under way when the owner picks another mode.
-    rerender(view(2));
-    await waitFor(() => expect(held).toHaveLength(3));
-    fireEvent.click(screen.getByRole("radio", { name: /Strict/ }));
-    await screen.findByText(/Today: 1'284 connections/);
-    await act(async () => held[2](today(33)));
-    expect(screen.queryByText(/Today: 33 connections/)).toBeNull();
-    expect(screen.getByRole("radio", { name: /Strict/ })).toBeChecked();
-  });
-
-  it("marks unseen unapproved hosts by the way to the lists", async () => {
-    routeFetch({ "GET /api/egress": json(200, overview()) });
-    const { rerender } = render(
-      <NetworkSection waiting={0} unseen={3} onManage={() => {}} />,
-    );
-    const manage = (await screen.findByText(en.manage)).closest("button")!;
-    expect(manage).toHaveTextContent("3 new unapproved hosts");
-    expect(manage.querySelectorAll(".log-dot")).toHaveLength(1);
-    rerender(<NetworkSection waiting={0} unseen={0} onManage={() => {}} />);
-    expect(manage).not.toHaveTextContent("unapproved");
-    expect(manage.querySelector(".log-dot")).toBeNull();
-  });
-});
-
 describe("NetworkPage", () => {
+  beforeEach(() => window.localStorage.clear());
+
   const routes = (more: Record<string, Answer | Answer[]> = {}) =>
     routeFetch({
       "GET /api/egress": json(200, overview()),
       "GET /api/egress/rules": json(200, rules),
+      "GET /api/egress/allowances": json(200, []),
       "GET /api/egress/log": json(200, log),
       "GET /api/egress/unapproved": json(200, unapproved()),
       "POST /api/egress/seen": json(204),
@@ -428,16 +357,415 @@ describe("NetworkPage", () => {
       ...more,
     });
 
-  // The page opens on Unapproved; the rule tests start on Allowed. Shown,
-  // Unapproved posts its seen mark: the tests count only rule posts.
+  // The page opens on To decide; the rule tests start on Allowed. Shown,
+  // To decide posts its seen mark: the tests count only rule posts.
   const openAllowed = async () =>
     fireEvent.click(await screen.findByRole("tab", { name: /Allowed/ }));
   const isRulePost = (c: FetchCall) =>
     c.method === "POST" && c.url === "/api/egress/rules";
+  const tab = (name: RegExp) => screen.getByRole("tab", { name });
+  const hostsShown = () =>
+    [...document.querySelectorAll("tbody .eg-host")].map(
+      (h) => h.textContent ?? "",
+    );
+  const rowOf = (host: string) => screen.getByText(host).closest("tr")!;
+  const buttonsOf = (host: string) =>
+    within(rowOf(host))
+      .queryAllByRole("button")
+      .map((b) => b.textContent);
+
+  it("sets the mode and says when that fails", async () => {
+    const calls = routes({
+      "GET /api/egress": [
+        json(200, overview()),
+        json(200, overview({ mode: "strict" })),
+      ],
+      "PUT /api/egress/mode": [
+        json(200, overview({ mode: "strict" })),
+        json(500, { code: "internal" }),
+      ],
+    });
+    render(<NetworkPage projects={projects} />);
+    await screen.findByText(/Today: 1'284 connections/);
+    const mode = (name: string) => screen.getByRole("radio", { name });
+    expect(mode(en.modeAsk)).toBeChecked();
+    expect(screen.getByText(en.modeAskHint)).toBeInTheDocument();
+    fireEvent.click(mode(en.modeStrict));
+    await screen.findByText(en.modeStrictHint);
+    fireEvent.click(mode(en.modeOff));
+    await screen.findByText(en.modeFailed);
+    expect(mode(en.modeStrict)).toBeChecked();
+    expect(calls.filter((c) => c.method === "PUT").map((c) => c.body)).toEqual([
+      { mode: "strict" },
+      { mode: "off" },
+    ]);
+  });
+
+  it("never lets a read under way undo the mode just set", async () => {
+    const held: ((r: Response) => void)[] = [];
+    const hold = () =>
+      new Promise<Response>((r) => {
+        held.push(r);
+      }) as unknown as Response;
+    routes({
+      "GET /api/egress": [
+        json(200, overview()),
+        hold,
+        json(200, overview({ mode: "strict" })),
+      ],
+      "PUT /api/egress/mode": json(200, overview({ mode: "strict" })),
+      "GET /api/egress/rules": [json(200, []), json(200, []), json(200, rules)],
+    });
+    const { rerender } = render(<NetworkPage projects={projects} rev="0" />);
+    await screen.findByRole("tab", { name: /Blocked 0/ });
+    rerender(<NetworkPage projects={projects} rev="1" />);
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole("radio", { name: en.modeStrict }));
+    await screen.findByRole("tab", { name: /Blocked 2/ });
+    await act(async () => {
+      held[0](json(200, overview()));
+      for (let n = 0; n < 20; n++) await Promise.resolve();
+    });
+    expect(screen.getByRole("radio", { name: en.modeStrict })).toBeChecked();
+  });
+
+  it("dots a tab for a newer rule until it is opened, none on the first visit", async () => {
+    const at = (createdAt: string, o: Partial<EgressRule>) => ({
+      ...rules[0],
+      createdAt,
+      ...o,
+    });
+    const later = at("2026-12-11T10:00:00Z", { id: "9", pattern: "n.example" });
+    const deny = at("2026-12-11T11:00:00Z", {
+      id: "10",
+      pattern: "d.example",
+      verdict: "deny",
+    });
+    routes({
+      "GET /api/egress/rules": [
+        json(200, rules),
+        json(200, [...rules, later]),
+        json(200, [...rules, later, deny]),
+      ],
+    });
+    const dotted = (name: RegExp) =>
+      within(screen.getByRole("tab", { name })).queryByText(en.tabChanged) !==
+      null;
+    const first = render(<NetworkPage projects={projects} />);
+    await screen.findByRole("tab", { name: /Allowed 1/ });
+    expect(dotted(/^Allowed/)).toBe(false);
+    expect(dotted(/^Blocked/)).toBe(false);
+    first.unmount();
+
+    // The next visit: a rule came since, on Allowed only.
+    const { rerender } = render(<NetworkPage projects={projects} rev="0" />);
+    await screen.findByRole("tab", { name: /Allowed 2/ });
+    expect(dotted(/^Allowed/)).toBe(true);
+    expect(dotted(/^Blocked/)).toBe(false);
+    await openAllowed();
+    expect(dotted(/^Allowed/)).toBe(false);
+    expect(within(rowOf("n.example")).getByText(en.new)).toBeInTheDocument();
+    expect(within(rowOf("api.stripe.com")).queryByText(en.new)).toBeNull();
+
+    // While Allowed is open, one comes on Blocked; what was shown stays shown.
+    rerender(<NetworkPage projects={projects} rev="1" />);
+    await screen.findByRole("tab", { name: /Blocked 3/ });
+    expect(dotted(/^Blocked/)).toBe(true);
+    fireEvent.click(screen.getByRole("tab", { name: /To decide/ }));
+    expect(dotted(/^Allowed/)).toBe(false);
+  });
+
+  it("works without a localStorage", async () => {
+    vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+      throw new Error("blocked");
+    });
+    routes();
+    render(<NetworkPage projects={projects} />);
+    await openAllowed();
+    expect(screen.getByText("api.stripe.com")).toBeInTheDocument();
+  });
+
+  const headings = () =>
+    screen
+      .queryAllByRole("columnheader")
+      .concat(screen.queryAllByRole("rowheader"))
+      .map((h) => h.textContent);
+  const groups = () =>
+    [...document.querySelectorAll(".eg-group")].map((g) => g.textContent);
+  const SEP = `${String.fromCharCode(0x2002)}·${String.fromCharCode(0x2002)}`;
+  const NEW = (n: number) => `${en.groupNew}${SEP}${n}`;
+  const EARLIER = (n: number) => `${en.groupEarlier}${SEP}${n}`;
+
+  it("groups To decide, and keeps what came as new for the visit", async () => {
+    const e = (host: string, min: number, isNew = false) =>
+      entry(host, {
+        result: "unlisted",
+        lastSeen: `2026-12-11T10:${String(min).padStart(2, "0")}:00Z`,
+        new: isNew,
+      });
+    routes({
+      "GET /api/egress/unapproved": [
+        json(
+          200,
+          unapproved({
+            entries: [
+              entry("w.example"),
+              e("old.example", 10),
+              e("n1.example", 11, true),
+              e("older.example", 9),
+            ],
+            total: 4,
+          }),
+        ),
+        // The mark is past the first ones; another came.
+        json(
+          200,
+          unapproved({
+            entries: [
+              e("n2.example", 30, true),
+              e("n1.example", 11),
+              e("old.example", 10),
+              e("older.example", 9),
+            ],
+            total: 4,
+            through: "2026-12-11T10:31:00Z",
+          }),
+        ),
+      ],
+    });
+    const { rerender } = render(
+      <NetworkPage
+        projects={projects}
+        rev="0"
+        asks={[
+          ask("v", { askedAt: "2026-12-11T09:59:00Z" }),
+          ask("w", { askedAt: "2026-12-11T10:00:00Z", projectName: "loom" }),
+        ]}
+      />,
+    );
+    await screen.findByText("n1.example");
+    expect(headings()).toContain(en.decideResult);
+    expect(groups()).toEqual([en.groupWaiting, NEW(1), EARLIER(2)]);
+    expect(hostsShown()).toEqual([
+      "w.example",
+      "v.example",
+      "n1.example",
+      "old.example",
+      "older.example",
+    ]);
+    expect(within(tab(/To decide/)).getByText("1 new")).toBeInTheDocument();
+
+    rerender(<NetworkPage projects={projects} rev="1" />);
+    await screen.findByText("n2.example");
+    expect(groups()).toEqual([NEW(2), EARLIER(2)]);
+    expect(hostsShown().slice(0, 2)).toEqual(["n2.example", "n1.example"]);
+    expect(within(tab(/To decide/)).getByText("2 new")).toBeInTheDocument();
+  });
+
+  it("answers an open question from its row", async () => {
+    const calls = routes({ "POST /api/egress/asks/w": json(204) });
+    const answered = vi.fn();
+    render(
+      <NetworkPage
+        projects={projects}
+        asks={[ask("w", { pattern: "*.example" })]}
+        onAnswered={answered}
+      />,
+    );
+    await screen.findByText("w.example");
+    expect(buttonsOf("w.example")).toEqual([
+      "Always allow *.example",
+      en.onlyHost,
+      en.hour,
+      en.answerBlock,
+    ]);
+    fireEvent.click(
+      within(rowOf("w.example")).getByRole("button", { name: en.hour }),
+    );
+    await waitFor(() => expect(answered).toHaveBeenCalledWith("w"));
+    expect(calls.find((c) => c.url === "/api/egress/asks/w")?.body).toEqual({
+      answer: "hour",
+    });
+  });
+
+  const hour = (host: string, o: Partial<EgressAllowance> = {}) => ({
+    id: `${host}:0`,
+    host,
+    since: "2026-12-11T10:00:00Z",
+    until: "2026-12-11T11:00:00Z",
+    ...o,
+  });
+
+  it("allows for an hour and drops the row at its end by itself", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime("2026-12-11T10:00:00Z");
+      const calls = routes({
+        "GET /api/egress/unapproved": [
+          json(200, unapproved()),
+          json(200, unapproved({ entries: [], total: 0 })),
+        ],
+        "POST /api/egress/allowances": json(201, hour("w.example")),
+        // The last read still has it: the browser's clock ends it alone.
+        "GET /api/egress/allowances": [
+          json(200, []),
+          json(200, [hour("w.example")]),
+        ],
+      });
+      const pass = (ms: number) =>
+        act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+      const view = render(<NetworkPage projects={projects} />);
+      await pass(0);
+      fireEvent.click(
+        within(rowOf("w.example")).getByRole("button", { name: en.allowHour }),
+      );
+      await pass(0);
+      expect(
+        calls.find(
+          (c) => c.method === "POST" && c.url === "/api/egress/allowances",
+        )?.body,
+      ).toEqual({ host: "w.example", port: 443 });
+      expect(screen.getByText(en.emptyUnapproved)).toBeInTheDocument();
+      fireEvent.click(tab(/Allowed 2/));
+      expect(rowOf("w.example")).toHaveTextContent("until 12:00 · 60 min left");
+      await pass(17 * 60_000);
+      expect(rowOf("w.example")).toHaveTextContent("43 min left");
+
+      const reads = () =>
+        calls.filter((c) => c.url === "/api/egress/unapproved").length;
+      const before = reads();
+      await pass(43 * 60_000 - 1);
+      expect(screen.getByText("w.example")).toBeInTheDocument();
+      expect(reads()).toBe(before);
+      await pass(1);
+      expect(screen.queryByText("w.example")).toBeNull();
+      expect(tab(/Allowed 1/)).toBeInTheDocument();
+      expect(reads()).toBe(before + 1);
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // An allowance running whatever the clock says.
+  const running = hour("h.example", { until: "2999-01-01T00:00:00Z" });
+
+  it("makes a rule of an hour's allowance, then ends it, also one just over", async () => {
+    const calls = routes({
+      "GET /api/egress/allowances": [json(200, [running]), json(200, [])],
+      "GET /api/egress/log": json(200, [entry("h.example")]),
+      "DELETE /api/egress/allowances/h.example%3A0": json(404, {
+        code: "not_found",
+      }),
+    });
+    render(<NetworkPage projects={projects} />);
+    await openAllowed();
+    fireEvent.click(screen.getByRole("button", { name: en.allowAlways }));
+    await waitFor(() => expect(screen.queryByText("h.example")).toBeNull());
+    expect(
+      calls
+        .filter((c) => c.method !== "GET" && !c.url.endsWith("/seen"))
+        .map((c) => [c.method, c.body]),
+    ).toEqual([
+      ["POST", { pattern: "h.example", verdict: "allow", projectId: "p1" }],
+      ["DELETE", undefined],
+    ]);
+    expect(document.querySelector(".page-error")).toBeNull();
+  });
+
+  it("finds a host in every list, once, where it stands strongest", async () => {
+    const rule = (
+      id: string,
+      pattern: string,
+      o: Partial<EgressRule> = {},
+    ) => ({
+      ...rules[0],
+      id,
+      pattern,
+      ...o,
+    });
+    const logged = (host: string, result: EgressLogEntry["result"]) =>
+      entry(host, { result });
+    const calls = routes({
+      "GET /api/egress": json(
+        200,
+        overview({ builtin: [{ pattern: "b.find.example", why: "npm" }] }),
+      ),
+      "GET /api/egress/rules": json(200, [
+        rule("1", "allow.find.example"),
+        rule("2", "deny.find.example", { verdict: "deny" }),
+        // Beaten: a block and an allowance hold the same host.
+        rule("3", "deny.find.example"),
+        rule("4", "h.example", { port: 443 }),
+      ]),
+      "GET /api/egress/allowances": json(200, [
+        { ...running, description: "find me" },
+      ]),
+      "GET /api/egress/log": json(200, [
+        logged("allow.find.example", "allowed"),
+        logged("deny.find.example", "blocked"),
+        logged("h.example", "allowed"),
+        logged("wide.find.example", "allowed"),
+        logged("open.find.example", "unlisted"),
+        logged("seen.find.example", "unlisted"),
+        logged("other.example", "unlisted"),
+      ]),
+      "GET /api/egress/unapproved": json(
+        200,
+        unapproved({ entries: [logged("open.find.example", "unlisted")] }),
+      ),
+    });
+    render(<NetworkPage projects={projects} />);
+    await screen.findByText("open.find.example");
+    const search = screen.getByRole("searchbox", { name: en.find });
+    fireEvent.change(search, { target: { value: "FIND" } });
+    expect(screen.queryByRole("tab")).toBeNull();
+    const shown = () =>
+      hostsShown().map((h) => [
+        h,
+        rowOf(h).querySelector("td:nth-child(2) .label-pill")?.textContent,
+        buttonsOf(h),
+      ]);
+    expect(shown()).toEqual([
+      [
+        "open.find.example",
+        en.standsDecide,
+        [en.allow, en.allowHour, en.block],
+      ],
+      ["h.example", "Allowed until 01:00", [en.allowAlways, en.endNow]],
+      ["allow.find.example", en.standsAllowed, [en.remove]],
+      ["wide.find.example", en.standsAllowed, [en.block]],
+      ["deny.find.example", en.standsBlocked, [en.unblock]],
+      ["b.find.example", en.standsBuiltin, []],
+      ["seen.find.example", en.standsSeen, [en.allow, en.block]],
+    ]);
+
+    // Remove asks first here too.
+    fireEvent.click(
+      screen.getByRole("button", { name: "Remove allow.find.example" }),
+    );
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", {
+        name: en.remove,
+      }),
+    );
+    await waitFor(() =>
+      expect(calls.some((c) => c.method === "DELETE")).toBe(true),
+    );
+
+    // The project's name finds its hosts, too; an emptied field the tabs.
+    fireEvent.change(search, { target: { value: "loom" } });
+    expect(hostsShown()).toContain("other.example");
+    fireEvent.change(search, { target: { value: "nowhere" } });
+    expect(screen.getByText(en.nothing)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: en.clearFind }));
+    expect(tab(/To decide/)).toHaveAttribute("aria-selected", "true");
+  });
 
   it("removes behind a confirm and adds by hand", async () => {
     const calls = routes();
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await openAllowed();
     const row = (await screen.findByText("api.stripe.com")).closest("tr")!;
     fireEvent.click(
@@ -471,7 +799,7 @@ describe("NetworkPage", () => {
   });
 
   it("merges sibling rules into their pattern, on their verdict's tab only", async () => {
-    const calls = routeFetch({
+    const calls = routes({
       "GET /api/egress": json(
         200,
         overview({
@@ -480,12 +808,8 @@ describe("NetworkPage", () => {
           ],
         }),
       ),
-      "GET /api/egress/rules": json(200, rules),
-      "GET /api/egress/log": json(200, log),
-      "GET /api/egress/unapproved": json(200, unapproved()),
-      "POST /api/egress/rules": json(201, rules[0]),
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await openAllowed();
     await screen.findByText("api.stripe.com");
     const line = screen.getByText("sa*.blob.example.net").closest("div")!;
@@ -502,7 +826,7 @@ describe("NetworkPage", () => {
 
   it("refuses an IPv6 net and a bad port before sending a block", async () => {
     const calls = routes();
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await openAllowed();
     await screen.findByText("api.stripe.com");
     fireEvent.click(screen.getByRole("tab", { name: /Blocked 2/ }));
@@ -526,7 +850,7 @@ describe("NetworkPage", () => {
 
   it("shows the descriptions there are", async () => {
     const said = (s: string) => ({ description: s });
-    routeFetch({
+    routes({
       "GET /api/egress": json(
         200,
         overview({
@@ -544,9 +868,8 @@ describe("NetworkPage", () => {
         { ...log[0], ...said("Waiting host") },
         { ...log[0], host: "quiet.example" },
       ]),
-      "GET /api/egress/unapproved": json(200, unapproved()),
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     const what = (text: string) =>
       screen.getByText(text).closest("tr, li")!.querySelector(".eg-what");
 
@@ -555,7 +878,7 @@ describe("NetworkPage", () => {
     expect(stripe.querySelector(".eg-what")).toHaveTextContent("Payments API");
     expect(what("plain.example")).toBeNull();
 
-    fireEvent.click(screen.getByRole("tab", { name: /Recent 2/ }));
+    fireEvent.click(tab(/Activity/));
     expect(what("w.example")).toHaveTextContent("Waiting host");
     expect(what("quiet.example")).toBeNull();
 
@@ -571,17 +894,10 @@ describe("NetworkPage", () => {
       new Promise<Response>((r) => {
         held.push(r);
       }) as unknown as Response;
-    routeFetch({
-      "GET /api/egress": json(200, overview()),
-      "GET /api/egress/rules": [hold, hold],
-      "GET /api/egress/log": json(200, log),
-      "GET /api/egress/unapproved": json(200, unapproved()),
-    });
-    const { rerender } = render(
-      <NetworkPage projects={projects} rev="0" onSettings={() => {}} />,
-    );
+    routes({ "GET /api/egress/rules": [hold, hold] });
+    const { rerender } = render(<NetworkPage projects={projects} rev="0" />);
     await waitFor(() => expect(held).toHaveLength(1));
-    rerender(<NetworkPage projects={projects} rev="1" onSettings={() => {}} />);
+    rerender(<NetworkPage projects={projects} rev="1" />);
     await waitFor(() => expect(held).toHaveLength(2));
     // Both answers in one go, the older one last: through the same steps,
     // its result lands after the newer one's, before the page renders.
@@ -598,14 +914,7 @@ describe("NetworkPage", () => {
     calls
       .filter((c) => c.method === "POST" && c.url === "/api/egress/seen")
       .map((c) => c.body);
-  const tab = (name: RegExp) => screen.getByRole("tab", { name });
-  const hostsShown = () =>
-    screen
-      .getAllByRole("row")
-      .slice(1)
-      .map((r) => r.querySelector(".eg-host")?.textContent);
-
-  it("lists the unapproved hosts in the server's order, rules only for nameable ones", async () => {
+  it("lists the undecided hosts, the cut named, rules only for nameable ones", async () => {
     const calls = routes({
       "GET /api/egress/unapproved": json(
         200,
@@ -624,34 +933,22 @@ describe("NetworkPage", () => {
         }),
       ),
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await screen.findByText("w.example");
-    expect(tab(/Unapproved 600/)).toHaveAttribute("aria-selected", "true");
+    expect(tab(/To decide 600/)).toHaveAttribute("aria-selected", "true");
     expect(hostsShown()).toEqual([
       "w.example",
       "203.0.113.7",
       "buildhost",
       "a.example",
     ]);
-    const buttons = (host: string) =>
-      within(screen.getByText(host).closest("tr")!)
-        .queryAllByRole("button")
-        .map((b) => b.textContent);
-    expect(buttons("203.0.113.7")).toEqual([]);
-    expect(buttons("buildhost")).toEqual([]);
-    expect(buttons("a.example")).toEqual([en.allow, en.block]);
+    expect(buttonsOf("203.0.113.7")).toEqual([]);
+    expect(buttonsOf("buildhost")).toEqual([]);
+    expect(buttonsOf("a.example")).toEqual([en.allow, en.allowHour, en.block]);
     expect(screen.getByText(/Showing 4 of 600\./)).toBeInTheDocument();
     await waitFor(() =>
       expect(seen(calls)).toEqual([{ through: "2026-12-11T09:00:00Z" }]),
     );
-
-    const filter = screen.getByRole("searchbox", { name: en.filter });
-    fireEvent.change(filter, { target: { value: "build" } });
-    expect(hostsShown()).toEqual(["buildhost"]);
-    fireEvent.change(filter, { target: { value: "loom" } });
-    expect(hostsShown()).toEqual(["w.example", "buildhost", "a.example"]);
-    fireEvent.change(filter, { target: { value: "nowhere" } });
-    expect(screen.getByText(en.nothing)).toBeInTheDocument();
   });
 
   it("marks seen only in a visible window, each mark once", async () => {
@@ -688,10 +985,8 @@ describe("NetworkPage", () => {
         ),
       ],
     });
-    const { rerender } = render(
-      <NetworkPage projects={projects} rev="0" onSettings={() => {}} />,
-    );
-    // Opened on Unapproved in a hidden window: nothing is marked.
+    const { rerender } = render(<NetworkPage projects={projects} rev="0" />);
+    // Opened on To decide in a hidden window: nothing is marked.
     await screen.findByText("w.example");
     expect(seen(calls)).toEqual([]);
     show();
@@ -700,7 +995,7 @@ describe("NetworkPage", () => {
     );
 
     // The same mark again: not posted twice.
-    rerender(<NetworkPage projects={projects} rev="1" onSettings={() => {}} />);
+    rerender(<NetworkPage projects={projects} rev="1" />);
     await waitFor(() =>
       expect(screen.getByText("w.example").closest("tr")).toHaveTextContent(
         "5",
@@ -710,14 +1005,14 @@ describe("NetworkPage", () => {
 
     // A new host while hidden: shown, not marked until the window shows.
     visibility = "hidden";
-    rerender(<NetworkPage projects={projects} rev="2" onSettings={() => {}} />);
+    rerender(<NetworkPage projects={projects} rev="2" />);
     await screen.findByText("n.example");
     expect(seen(calls)).toHaveLength(1);
     show();
     await waitFor(() => expect(seen(calls)).toHaveLength(2));
     expect(seen(calls)[1]).toEqual({ through: later });
 
-    rerender(<NetworkPage projects={projects} rev="3" onSettings={() => {}} />);
+    rerender(<NetworkPage projects={projects} rev="3" />);
     await waitFor(() =>
       expect(screen.getByText("n.example").closest("tr")).toHaveTextContent(
         "9",
@@ -733,12 +1028,12 @@ describe("NetworkPage", () => {
         json(200, unapproved({ entries: [], total: 0 })),
       ],
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     const row = (await screen.findByText("w.example")).closest("tr")!;
     fireEvent.click(within(row).getByRole("button", { name: en.allow }));
     await screen.findByText(en.emptyUnapproved);
     expect(screen.queryByText("w.example")).toBeNull();
-    expect(tab(/Unapproved 0/)).toHaveAttribute("aria-selected", "true");
+    expect(tab(/To decide 0/)).toHaveAttribute("aria-selected", "true");
     expect(
       calls.find((c) => c.url === "/api/egress/rules" && c.method === "POST")
         ?.body,
@@ -780,9 +1075,9 @@ describe("NetworkPage", () => {
         json(200, unapproved({ entries: [entry("plain.example")], total: 1 })),
       ],
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await screen.findByText("plain.example");
-    // One group row where its first entry stood: the count, the union of the
+    // One group row where its newest entry stands: the count, the union of the
     // projects, the sum and the newest last. No Block on it.
     expect(hostsShown()).toEqual(["*.ipverse.net", "plain.example"]);
     const row = screen.getByText("3 hosts").closest("tr")!;
@@ -799,9 +1094,9 @@ describe("NetworkPage", () => {
     expect(toggle).toHaveAttribute("aria-expanded", "true");
     expect(hostsShown()).toEqual([
       "*.ipverse.net",
+      genHost(3),
       genHost(1),
       genHost(2),
-      genHost(3),
       "plain.example",
     ]);
     for (const host of [genHost(1), genHost(2), genHost(3)]) {
@@ -830,7 +1125,7 @@ describe("NetworkPage", () => {
     expect(screen.queryByText(genHost(1))).toBeNull();
   });
 
-  it("keeps a lone patterned entry a host row; the Recent tab does not group", async () => {
+  it("keeps a lone patterned entry a host row; Activity does not group", async () => {
     routes({
       "GET /api/egress/log": json(200, [gen(1), gen(2)]),
       "GET /api/egress/unapproved": json(
@@ -838,7 +1133,7 @@ describe("NetworkPage", () => {
         unapproved({ entries: [gen(1), entry("plain.example")], total: 2 }),
       ),
     });
-    render(<NetworkPage projects={projects} onSettings={() => {}} />);
+    render(<NetworkPage projects={projects} />);
     await screen.findByText("plain.example");
     const lone = screen.getByText(genHost(1)).closest("tr")!;
     expect(
@@ -852,8 +1147,8 @@ describe("NetworkPage", () => {
         name: en.groupShow.replace("{{pattern}}", "*.ipverse.net"),
       }),
     ).toBeNull();
-    // Recent shows the same names as hosts, one row each.
-    fireEvent.click(tab(/Recent 2/));
+    // Activity shows the same names as hosts, one row each.
+    fireEvent.click(tab(/Activity/));
     expect(hostsShown()).toEqual([genHost(1), genHost(2)]);
   });
 });

@@ -4,7 +4,6 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import type {
   AgentCatalog,
   ApiKey,
-  EgressOverview,
   McpServer,
   Profile,
 } from "../api/types.gen";
@@ -96,19 +95,6 @@ interface Call {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-// The Network section's overview: the switch off.
-const egress: EgressOverview = {
-  enabled: false,
-  mode: "off",
-  state: "off",
-  today: { connections: 0, blocked: 0, waiting: 0 },
-  allowed: 0,
-  blocked: 0,
-  builtin: [],
-  own: [],
-  merge: [],
-};
-
 // The central MCP servers and which of them the signal settings name, as the
 // server holds them now; afterEach empties both.
 let mcpServers: McpServer[] = [];
@@ -161,7 +147,6 @@ function serve(
       if (method === "GET" && url === "/api/push") {
         return json(200, { available: false, publicKey: "" });
       }
-      if (method === "GET" && url === "/api/egress") return json(200, egress);
       if (method === "GET" && url === "/api/github/installations") {
         return json(200, { installations: [] });
       }
@@ -752,7 +737,7 @@ describe("SettingsPage", () => {
       general: [en.profile, resources.en.notifications.title, en.tokens],
       agent: [en.agent, en.harnesses],
       connections: [en.connections, resources.en.mcp.section, en.deploy],
-      sandbox: [en.sandbox, resources.en.egress.section],
+      sandbox: [en.sandbox],
     };
     const bar = () => screen.getByRole("tablist", { name: en.tabs });
 

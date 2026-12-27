@@ -53,24 +53,35 @@ describe("UserMenu", () => {
     ).toBeInTheDocument();
   });
 
-  it("puts one dot for two reasons and names both", () => {
-    const hosts = "3 new unapproved hosts";
-    const both = `${en.settingsAlert}, ${hosts}`;
+  it("counts the new hosts on Network, each item with its own reason only", () => {
+    const hosts = "1'200 new hosts on Network";
+    const onOpenNetwork = vi.fn();
     render(
       <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
         <UserMenu
+          onOpenNetwork={onOpenNetwork}
+          networkUnseen={1200}
           onOpenSettings={vi.fn()}
-          settingsAlerts={[en.settingsAlert, hosts]}
+          settingsAlerts={[en.settingsAlert]}
         />
       </AccountContext.Provider>,
     );
     const account = screen.getByRole("button", { name: "Account: owner" });
     expect(account.querySelectorAll(".log-dot")).toHaveLength(1);
-    expect(account).toHaveAccessibleDescription(both);
+    expect(account).toHaveAccessibleDescription(
+      `${hosts}, ${en.settingsAlert}`,
+    );
     fireEvent.click(account);
     expect(
-      within(settingsItem()).getByRole("img", { name: both }),
+      within(settingsItem()).getByRole("img", { name: en.settingsAlert }),
     ).toBeInTheDocument();
+    const network = screen.getByRole("menuitem", { name: /^Network/ });
+    expect(within(network).getByRole("img", { name: hosts })).toHaveTextContent(
+      "1'200",
+    );
+    fireEvent.click(network);
+    expect(onOpenNetwork).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("has no dot and no description without reasons", () => {
@@ -87,21 +98,29 @@ describe("UserMenu", () => {
     expect(within(settingsItem()).queryByRole("img")).toBeNull();
   });
 
-  it("names the reasons in the rail avatar's tooltip", () => {
-    const hosts = "1 new unapproved host";
-    const both = `${en.settingsAlert}, ${hosts}`;
+  it("opens the menu from the rail's avatar, its tooltip with the reasons", () => {
+    const both = `1 new host on Network, ${en.settingsAlert}`;
+    const onOpenSettings = vi.fn();
     render(
       <AccountContext.Provider value={{ name: "owner", signOut: vi.fn() }}>
         <UserMenu
           compact
-          onOpenSettings={vi.fn()}
-          settingsAlerts={[en.settingsAlert, hosts]}
+          onOpenNetwork={vi.fn()}
+          networkUnseen={1}
+          onOpenSettings={onOpenSettings}
+          settingsAlerts={[en.settingsAlert]}
         />
       </AccountContext.Provider>,
     );
     const avatar = screen.getByRole("button", { name: "Account: owner" });
-    expect(avatar).toHaveAttribute("title", `Settings: ${both}`);
-    expect(avatar).toHaveAccessibleDescription(both);
+    expect(avatar).toHaveAttribute("title", both);
     expect(avatar.querySelectorAll(".log-dot")).toHaveLength(1);
+    fireEvent.click(avatar);
+    expect(onOpenSettings).not.toHaveBeenCalled();
+    expect(
+      screen.getByRole("menuitem", { name: /^Network/ }),
+    ).toBeInTheDocument();
+    fireEvent.click(settingsItem());
+    expect(onOpenSettings).toHaveBeenCalledTimes(1);
   });
 });

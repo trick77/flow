@@ -690,8 +690,20 @@
   padding: 8px 0 10px;
   border-top: 1px solid var(--color-border-side);
 }
-/* The rail's avatar: the dot for an outdated sandbox at its corner, as on the
-   full avatar. */
+/* The account menu opens beside the rail, over the page. */
+.user-wrap.rail-foot {
+  position: relative;
+}
+.user-wrap.rail-foot .pop.user-pop {
+  bottom: 8px;
+  left: calc(100% + 6px);
+  right: auto;
+  transform-origin: bottom left;
+}
+.sidebar:has(.rail-foot .user-pop) {
+  overflow: visible;
+}
+/* The rail's avatar: the dot at its corner, as on the full avatar. */
 .rail-foot .avatar {
   position: relative;
 }
@@ -702,7 +714,8 @@
   box-sizing: content-box;
   border: 2px solid var(--color-panel);
 }
-/* It opens Settings: a ring while Settings shows. */
+/* A ring while one of its menu's pages without a rail icon shows (Network,
+   Settings). */
 .rail-foot .avatar[aria-current="page"] {
   box-shadow:
     0 0 0 2px var(--color-panel),

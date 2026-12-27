@@ -32,7 +32,6 @@ import "./pages/pages.css";
 import "./usage/usage.css";
 import "./system/system.css";
 import "./schedules/schedules.css";
-import { formatNumber } from "./i18n/format";
 import {
   uploadAll,
   type Draft,
@@ -741,19 +740,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // The reasons for the dot on Settings and the avatar.
   const outdated = sandbox?.outdated === true;
-  const unseenHosts = egressUnseen.count;
-  const settingsAlerts = useMemo(() => {
-    const reasons: string[] = [];
-    if (outdated) reasons.push(t("settingsAlert"));
-    if (unseenHosts > 0)
-      reasons.push(
-        t("settingsAlertHosts", {
-          count: unseenHosts,
-          n: formatNumber(unseenHosts),
-        }),
-      );
-    return reasons;
-  }, [outdated, unseenHosts, t]);
+  const settingsAlerts = useMemo(
+    () => (outdated ? [t("settingsAlert")] : []),
+    [outdated, t],
+  );
   // A launcher pick or a project's "+" (projectId) switches New session to
   // that project, a spec session to build from or revise (spec) to that
   // spec; plain New session keeps what it shows.
@@ -1144,7 +1134,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             onOpenUsage={() => navigate("usage")}
             onOpenSystem={() => navigate("system")}
             projectsOpen={view === "projects"}
-            settingsOpen={view === "settings" || view === "network"}
+            onOpenNetwork={() => navigate("network")}
+            networkOpen={view === "network"}
+            networkUnseen={egressUnseen.count}
+            settingsOpen={view === "settings"}
             usageOpen={view === "usage"}
             systemOpen={view === "system"}
             logsOpen={view === "logs"}
@@ -1226,9 +1219,6 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
                   alerts={settingsAlerts}
                   connectionsRev={connectionsRev}
                   profileRev={profileRev}
-                  egressWaiting={egressAsks.asks.length}
-                  egressUnseen={unseenHosts}
-                  onOpenNetwork={() => navigate("network")}
                 />
               </ViewBoundary>
             )}
@@ -1236,8 +1226,9 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
               <ViewBoundary>
                 <NetworkPage
                   projects={projects}
-                  rev={`${egressAsks.asks.length}:${egressAsks.described}:${unseenHosts}`}
-                  onSettings={() => openSettings("sandbox")}
+                  asks={egressAsks.asks}
+                  onAnswered={egressAsks.drop}
+                  rev={`${egressAsks.asks.length}:${egressAsks.described}:${egressUnseen.count}`}
                   onBack={back}
                 />
               </ViewBoundary>

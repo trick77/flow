@@ -1632,6 +1632,7 @@ function SidebarBody({
   onCloseDrawer,
   onOpenSettings,
   onOpenProjects,
+  onOpenNetwork,
   onOpenArchived,
   schedules = noSchedules,
   onOpenSchedules,
@@ -1643,6 +1644,8 @@ function SidebarBody({
   onOpenUsage,
   onOpenSystem,
   projectsOpen = false,
+  networkOpen = false,
+  networkUnseen = 0,
   settingsOpen = false,
   usageOpen = false,
   systemOpen = false,
@@ -1673,11 +1676,15 @@ function SidebarBody({
   onNewSession?: (projectId?: string) => void;
   // Makes an empty project and opens New session in it.
   onNewScratch?: () => Promise<void>;
-  // Projects and Settings: items in the account menu (Projects an icon in
-  // the rail, Settings its avatar); projectsOpen and settingsOpen mark them
-  // as the view shown.
+  // Projects, Network and Settings: items in the account menu, which the
+  // rail's avatar opens too (Projects also an icon there); projectsOpen,
+  // networkOpen and settingsOpen mark them as the view shown.
+  // networkUnseen counts the hosts new on the network page.
   onOpenProjects?: () => void;
   projectsOpen?: boolean;
+  onOpenNetwork?: () => void;
+  networkOpen?: boolean;
+  networkUnseen?: number;
   settingsOpen?: boolean;
   // The archived sessions' page: the list's last entry (not in the rail).
   // From the search: the query as the page's filter, at the chosen session.
@@ -1931,12 +1938,38 @@ function SidebarBody({
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+  const openNetwork = onOpenNetwork
+    ? () => {
+        onOpenNetwork();
+        if (narrow) onCloseDrawer?.();
+      }
+    : undefined;
   const settings = onOpenSettings
     ? () => {
         onOpenSettings();
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
+
+  const userMenu = (
+    <UserMenu
+      compact={compact}
+      onOpenProjects={openProjects}
+      onOpenNetwork={openNetwork}
+      onOpenSettings={settings}
+      onOpenUsage={openUsage}
+      onOpenSystem={openSystem}
+      onOpenLogs={openLogs}
+      projectsOpen={projectsOpen}
+      networkOpen={networkOpen}
+      networkUnseen={networkUnseen}
+      settingsOpen={settingsOpen}
+      usageOpen={usageOpen}
+      systemOpen={systemOpen}
+      logsOpen={logsOpen}
+      settingsAlerts={settingsAlerts}
+    />
+  );
 
   const collapse = (
     <button
@@ -2597,12 +2630,7 @@ function SidebarBody({
               )}
             </div>
           )}
-          <UserMenu
-            compact
-            onOpenSettings={settings}
-            settingsOpen={settingsOpen}
-            settingsAlerts={settingsAlerts}
-          />
+          {userMenu}
         </>
       ) : (
         <>
@@ -2689,19 +2717,7 @@ function SidebarBody({
               </button>
             )}
           </nav>
-          <UserMenu
-            onOpenProjects={openProjects}
-            onOpenSettings={settings}
-            onOpenUsage={openUsage}
-            onOpenSystem={openSystem}
-            onOpenLogs={openLogs}
-            projectsOpen={projectsOpen}
-            settingsOpen={settingsOpen}
-            usageOpen={usageOpen}
-            systemOpen={systemOpen}
-            logsOpen={logsOpen}
-            settingsAlerts={settingsAlerts}
-          />
+          {userMenu}
         </>
       )}
       {searching &&
