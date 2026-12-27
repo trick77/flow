@@ -103,6 +103,8 @@ type RunState struct {
 	// ChildrenWaiting: one of those unfinished sessions waits for the owner, and this one for it.
 	ChildrenWaiting bool
 	Archived        bool
+	// Unseen: it holds something the owner has not looked at.
+	Unseen bool
 	// OwnerWrote: the owner sent it a message beyond the schedule's prompt (Session.OwnerWrote); Pinned: the owner
 	// pinned it. Either makes it the owner's to put away.
 	OwnerWrote, Pinned bool
@@ -122,7 +124,7 @@ func (s *Service) RunState(ctx context.Context, id string) (RunState, error) {
 	}
 	st := RunState{Status: se.Status, StatusAt: se.StatusAt, Waiting: waitsForOwner(se.Status),
 		TurnOpen: se.TurnStartedAt != nil, BackgroundTasks: se.BackgroundTasks, ScheduledKnown: true,
-		Archived: se.ArchivedAt != nil, OwnerWrote: se.OwnerWrote, Pinned: se.Pinned,
+		Archived: se.ArchivedAt != nil, Unseen: se.Unseen, OwnerWrote: se.OwnerWrote, Pinned: se.Pinned,
 		ScheduleTargetID: se.ScheduleTargetID, SignalTargetID: se.SignalTargetID}
 	if st.Archived {
 		return st, nil // its run is over whatever it started or scheduled

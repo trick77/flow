@@ -88,6 +88,13 @@ func TestReserveSpec_earlierSpec(t *testing.T) {
 		{"archived", SpecDismissed, func(t *testing.T, s SQL) {
 			exec(t, s, `UPDATE sessions SET archived_at = '2026-12-10T09:00:00.000Z' WHERE id = 'spec-r1'`)
 		}, nil},
+		{"done", SpecDismissed, func(t *testing.T, s SQL) {
+			exec(t, s, `UPDATE sessions SET settled_at = '2026-12-10T09:00:00.000Z' WHERE id = 'spec-r1'`)
+		}, nil},
+		{"done, plan approved", SpecOpen, func(t *testing.T, s SQL) {
+			exec(t, s, `UPDATE sessions SET settled_at = '2026-12-10T09:00:00.000Z',
+				spec_approved_at = '2026-12-10T08:00:00.000Z' WHERE id = 'spec-r1'`)
+		}, ErrSpecOpen},
 		{"deleted", SpecDismissed, func(t *testing.T, s SQL) { exec(t, s, `DELETE FROM sessions WHERE id = 'spec-r1'`) }, nil},
 		{"built", SpecBuilt, func(t *testing.T, s SQL) {
 			exec(t, s, `INSERT INTO sessions (id, project_id, name, provider, model, mode, branch, spec_id)

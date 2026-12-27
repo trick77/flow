@@ -96,3 +96,14 @@ type Target struct {
 	// nothing with LeftOpen).
 	AcknowledgedAt *time.Time
 }
+
+// Spec is a spec session a run of a schedule started.
+//
+// Table: schedule_run_targets
+type Spec struct {
+	Title string
+	// At is when its run started.
+	At time.Time
+	// State is one of the Spec* constants.
+	State string
+}
