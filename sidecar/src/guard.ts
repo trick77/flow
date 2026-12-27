@@ -496,39 +496,15 @@ const PLAN_UNREACHABLE =
 export const SPEC_SEND_REFUSED =
   "A change to the mock is a new mock-writer run: brief it with the directory and the files to change.";
 
-const MAX_UNRATED = 40; // refs named: as many as the host reads verdicts
-
-// planUnrated is what the agent hears while objections of the plan check have
-// no verdict yet, each named as a VERDICTS line names it.
-export function planUnrated(refs: string[]): string {
-  const more = refs.length - MAX_UNRATED;
-  const named =
-    refs.slice(0, MAX_UNRATED).join(", ") +
-    (more > 0 ? ` and ${more} more` : "");
-  return `Flow refused this ExitPlanMode: these plan check objections have no verdict yet: ${named}. Write in your own text \`VERDICTS: <n>\`, then per line \`<session id> <k> taken\`, \`<session id> <k> rejected → <why not>\` or \`<session id> <k> = <session id> <k>\` (the same point as another). Verdicts already given stand, only these are missing. Then ExitPlanMode again.`;
-}
-
 // planChecked asks the host whether a plan reviewer session call ended in
-// the course's current cycle and which objections have no verdict yet (op
-// plan_check); undefined on any failure. tool is the ExitPlanMode call: the
-// host answers once it has that call and so the text before it. A checked
-// answer without unrated is a failure: a host that does not know the field
-// must not switch the guard off.
+// the course's current cycle (op plan_check); undefined on any failure.
 export async function planChecked(
   socket: string,
-  tool: string | undefined,
   signal: AbortSignal,
-): Promise<{ checked: boolean; unrated: string[] } | undefined> {
-  const plan = tool === undefined ? undefined : { tool };
-  const line = JSON.stringify({ id: "plan", op: "plan_check", plan }) + "\n";
+): Promise<boolean | undefined> {
+  const line = JSON.stringify({ id: "plan", op: "plan_check" }) + "\n";
   const p = obj((await askHost(socket, line, signal))?.plan);
-  if (p?.checked === false) return { checked: false, unrated: [] };
-  if (p?.checked !== true || !Array.isArray(p.unrated)) return undefined;
-  const refs: unknown[] = p.unrated;
-  const unrated = refs.filter((r) => typeof r === "string");
-  return unrated.length === refs.length
-    ? { checked: true, unrated }
-    : undefined;
+  return typeof p?.checked === "boolean" ? p.checked : undefined;
 }
 
 // releasedHere asks the host whether the deploy with that input is of a
@@ -566,31 +542,20 @@ export function deny(reason: string): HookJSONOutput {
   };
 }
 
-// specPlanHook denies an ExitPlanMode the host reports no plan check for, or
-// objections without a verdict. Fail closed like the merge guard: no socket,
-// no answer or the deadline deny too. The host answers facts: a reviewer call
-// that ended, refused, failed or not yet answered, counts as a check (the
-// role text: one retry, then ask the owner; the course shows the check
-// missing), one still in flight does not.
-// A subagent's call is asked about without its id: the course never sees it
-// begin, the host would wait for it in vain. Nor is it held for a verdict,
-// which is the main thread's to give: canUseTool refuses it
-// (PLAN_FROM_SUBAGENT).
+// specPlanHook denies an ExitPlanMode the host reports no plan check for.
+// Fail closed like the merge guard: no socket, no answer or the deadline
+// deny too. The host answers a fact: a reviewer call that ended, refused,
+// failed or not yet answered, lets the plan through (the role text: one
+// retry, then ask the owner; the course shows the check missing), only a
+// cycle with no ended reviewer call is denied, one still in flight too.
 export function specPlanHook(socket: string | undefined): HookCallback {
-  return async (input, toolUseID, o): Promise<HookJSONOutput> => {
+  return async (input, _id, o): Promise<HookJSONOutput> => {
     if (input.hook_event_name !== "PreToolUse") return {};
     if (input.tool_name !== "ExitPlanMode") return {};
-    const main = input.agent_id === undefined;
-    const id = main ? (toolUseID ?? input.tool_use_id) : undefined;
-    const plan =
-      socket === undefined
-        ? undefined
-        : await planChecked(socket, id, o.signal);
-    if (plan === undefined) return deny(PLAN_UNREACHABLE);
-    if (!plan.checked) return deny(PLAN_UNCHECKED);
-    return main && plan.unrated.length > 0
-      ? deny(planUnrated(plan.unrated))
-      : {};
+    const checked =
+      socket === undefined ? undefined : await planChecked(socket, o.signal);
+    if (checked === true) return {};
+    return deny(checked === false ? PLAN_UNCHECKED : PLAN_UNREACHABLE);
   };
 }
 

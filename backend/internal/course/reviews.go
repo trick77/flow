@@ -212,8 +212,13 @@ func (f *Fold) objectionAt(reviewer string, n int) int {
 	if len(by) != 1 {
 		return -1
 	}
-	pass, ok := f.judgedPass(by[0])
-	if !ok {
+	pass := 0
+	for _, o := range f.rv.objections {
+		if o.by == by[0] {
+			pass = o.Pass // the oldest pass comes first
+		}
+	}
+	if slices.ContainsFunc(f.rv.answers, func(a event.CourseCheckAnswer) bool { return a.Session == by[0] && a.Pass > pass }) {
 		return -1
 	}
 	for i, o := range f.rv.objections {
@@ -225,19 +230,6 @@ func (f *Fold) objectionAt(reviewer string, n int) int {
 		}
 	}
 	return -1
-}
-
-// judgedPass is the pass whose objections of reviewer by a verdict judges: the newest one it objected in. false: none,
-// also when it answered a newer one without objections.
-func (f *Fold) judgedPass(by string) (pass int, ok bool) {
-	for _, o := range f.rv.objections {
-		if o.by == by {
-			pass, ok = o.Pass, true // the oldest pass comes first
-		}
-	}
-	return pass, ok && !slices.ContainsFunc(f.rv.answers, func(a event.CourseCheckAnswer) bool {
-		return a.Session == by && a.Pass > pass
-	})
 }
 
 // answerCounted keeps that a review session answered a pass with count objections. Only a session at status done: a

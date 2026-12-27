@@ -426,37 +426,8 @@ describe("specPlanHook", () => {
   it("lets ExitPlanMode through once the cycle had a plan check", async () => {
     const p = specPlanHook(f.path)(tool("ExitPlanMode"), "tu1", opts());
     const c = await f.next();
-    expect(c.req).toEqual({
-      id: "plan",
-      op: "plan_check",
-      plan: { tool: "tu1" },
-    });
-    c.answer({ id: "plan", plan: { checked: true, unrated: [] } });
-    expect(await p).toEqual({});
-  });
-
-  it("names the objections without a verdict", async () => {
-    const p = specPlanHook(f.path)(tool("ExitPlanMode"), "tu1", opts());
-    (await f.next()).answer({
-      id: "plan",
-      plan: { checked: true, unrated: ["s-rv1 2", "s-rv2 1"] },
-    });
-    expect(await p).toMatchObject({
-      hookSpecificOutput: {
-        permissionDecision: "deny",
-        permissionDecisionReason: expect.stringContaining(
-          "no verdict yet: s-rv1 2, s-rv2 1.",
-        ),
-      },
-    });
-  });
-
-  it("leaves a subagent's call to its later refusal, asked without its id", async () => {
-    const input = { ...tool("ExitPlanMode"), agent_id: "ag1" } as HookInput;
-    const p = specPlanHook(f.path)(input, "tu1", opts());
-    const c = await f.next();
     expect(c.req).toEqual({ id: "plan", op: "plan_check" });
-    c.answer({ id: "plan", plan: { checked: true, unrated: ["s 1"] } });
+    c.answer({ id: "plan", plan: { checked: true } });
     expect(await p).toEqual({});
   });
 
@@ -473,11 +444,10 @@ describe("specPlanHook", () => {
         await specPlanHook(s)(tool("ExitPlanMode"), "t", opts()),
       ).toMatchObject(unreachable);
     }
-    // The host stopping, an answer without the facts.
+    // The host stopping, an answer without the fact.
     for (const a of [
       { id: "plan", error: "shutting_down" },
       { id: "plan", plan: {} },
-      { id: "plan", plan: { checked: true } },
     ]) {
       const p = specPlanHook(f.path)(tool("ExitPlanMode"), "t", opts());
       (await f.next()).answer(a);
@@ -491,7 +461,7 @@ describe("specPlanHook", () => {
     ).toMatchObject(unreachable);
     expect(
       await pastDeadline(() =>
-        planChecked(f.path, "t", new AbortController().signal),
+        planChecked(f.path, new AbortController().signal),
       ),
     ).toBe(undefined);
   });
