@@ -692,56 +692,16 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 	return out
 }
 
-// planCheckWait bounds PlanCheck's wait for a call's tool.started: a hang guard, well under the hook's own deadline
-// (sidecar's GUARD_DEADLINE_MS).
-const planCheckWait = 10 * time.Second
-
-// PlanCheck answers the spec guard's ExitPlanMode hook (op plan_check): whether a plan reviewer session call ended in
-// the course's current cycle, whatever its outcome (course.Fold.PlanChecked), and the objections without a verdict
-// (course.Fold.Unrated). tool is the ExitPlanMode call: the hook may ask before the adapter's events of the same reply
-// are folded, so the answer waits for the call's tool.started; the text before it, its VERDICTS block among it, is
-// folded by then. "": answered at once. false ok: no course (a session without one, or the host stopping) or the call
-// never came; the hook then denies as it does when the host does not answer.
-func (h *Host) PlanCheck(ctx context.Context, tool string) (hostproto.PlanFact, bool) {
-	ctx, cancel := context.WithTimeout(ctx, planCheckWait)
-	defer cancel()
-	for {
-		fact, ok, moved := h.planFact(tool)
-		if moved == nil {
-			return fact, ok
-		}
-		select {
-		case <-moved:
-		case <-h.Stopped():
-			return hostproto.PlanFact{}, false
-		case <-ctx.Done():
-			return hostproto.PlanFact{}, false
-		}
-	}
-}
-
-// planFact is PlanCheck's answer now; while tool has not begun, moved is closed at the course's next event instead.
-func (h *Host) planFact(tool string) (fact hostproto.PlanFact, ok bool, moved <-chan struct{}) {
+// PlanCheck answers the spec guard's ExitPlanMode hook (op plan_check): whether a plan reviewer session call ended in the
+// course's current cycle, whatever its outcome (course.Fold.PlanChecked), every event logged so far folded. false ok: no course (a session without
+// one, or the host stopping); the hook then denies as it does when the host does not answer.
+func (h *Host) PlanCheck() (hostproto.PlanFact, bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.course == nil {
-		return hostproto.PlanFact{}, false, nil
+		return hostproto.PlanFact{}, false
 	}
-	if tool != "" && !h.course.Started(tool) {
-		if h.courseFolded == nil {
-			h.courseFolded = make(chan struct{})
-		}
-		return hostproto.PlanFact{}, false, h.courseFolded
-	}
-	return hostproto.PlanFact{Checked: h.course.PlanChecked(), Unrated: h.course.Unrated()}, true, nil
-}
-
-// courseWake wakes who waits for the course to move on; callers hold mu.
-func (h *Host) courseWake() {
-	if h.courseFolded != nil {
-		close(h.courseFolded)
-		h.courseFolded = nil
-	}
+	return hostproto.PlanFact{Checked: h.course.PlanChecked()}, true
 }
 
 // deployCheckWait bounds DeployCheck's reads of GitHub and origin, under the hook's own deadline (sidecar's
