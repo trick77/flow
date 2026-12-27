@@ -315,7 +315,7 @@ func EgressAskNote(host string, port int, project, session string) Note {
 		who = project
 	}
 	return Note{Kind: KindNeedsYou, Title: "Network access asked", Body: fmt.Sprintf("%s wants to reach %s:%d", who, host, port),
-		URL: "/settings/network", Tag: fmt.Sprintf("egress-%s-%d", host, port)}
+		URL: "/network", Tag: fmt.Sprintf("egress-%s-%d", host, port)}
 }
 
 // EgressAlarmNote is the note for the sandbox's way out turning broken: notLocked says the sandbox reaches the

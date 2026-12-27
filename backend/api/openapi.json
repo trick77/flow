@@ -943,6 +943,27 @@
         "responses": { "204": { "description": "Removed." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/egress/allowances": {
+      "get": {
+        "tags": ["egress"], "operationId": "listEgressAllowances", "x-flow-area": "egress",
+        "summary": "Hosts allowed for an hour", "description": "The running allowances, newest first; an ended one is not listed.",
+        "responses": { "200": { "description": "The allowances.", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/EgressAllowance" } } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      },
+      "post": {
+        "tags": ["egress"], "operationId": "createEgressAllowance", "x-flow-area": "egress",
+        "summary": "Allow a host for an hour", "description": "Allows a single host for the whole sandbox for one hour from now, with or without an open question; it survives a restart. One per host and port: a running one begins anew. Questions it decides are settled. invalid_request (field host) for a pattern, an address, a name no rule can hold or a host a deny rule covers, (field port) for a port outside 1-65535.",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAllowanceCreate" } } } },
+        "responses": { "201": { "description": "The allowance.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAllowance" } } } }, "400": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
+    "/api/egress/allowances/{allowanceId}": {
+      "parameters": [{ "$ref": "#/components/parameters/AllowanceID" }],
+      "delete": {
+        "tags": ["egress"], "operationId": "endEgressAllowance", "x-flow-area": "egress",
+        "summary": "End an allowance now", "description": "The host's next connection is decided by the rules and the mode again. not_found for an unknown or ended one.",
+        "responses": { "204": { "description": "Ended." }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/egress/log": {
       "get": {
         "tags": ["egress"], "operationId": "listEgressLog", "x-flow-area": "egress", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
@@ -961,7 +982,7 @@
       "parameters": [{ "$ref": "#/components/parameters/AskID" }],
       "post": {
         "tags": ["egress"], "operationId": "answerEgressAsk", "x-flow-area": "egress",
-        "summary": "Answer a question", "description": "always: a rule allows the host for the whole sandbox, the asking project noted as the first asker. pattern: a rule allows the question's pattern instead and replaces the allowing rules it matches (invalid_request, field answer, when the question has none). hour: allowed for one hour, kept in memory only (nothing saved, a restart forgets it). block: a rule refuses it. Connections waiting on it go ahead or are refused at once. not_found for a question no longer open, invalid_request (field answer) for another value.",
+        "summary": "Answer a question", "description": "always: a rule allows the host for the whole sandbox, the asking project noted as the first asker. pattern: a rule allows the question's pattern instead and replaces the allowing rules it matches (invalid_request, field answer, when the question has none). hour: allowed for one hour (createEgressAllowance). block: a rule refuses it. Connections waiting on it go ahead or are refused at once. not_found for a question no longer open, invalid_request (field answer) for another value.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressAnswer" } } } },
         "responses": { "204": { "description": "Answered." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -969,7 +990,7 @@
     "/api/egress/unapproved": {
       "get": {
         "tags": ["egress"], "operationId": "getEgressUnapproved", "x-flow-area": "egress",
-        "summary": "Unapproved targets", "description": "The hosts of the last 7 days (UTC) no rule and no built-in pattern decides (result unlisted, refused or waiting), one entry per host and port: hosts asked about right now first, then the most recent first, at most 500. A session's preview host, which the proxy lets through as Flow's own, is not one. unseen counts those first seen after the owner last marked them seen (POST /api/egress/seen).",
+        "summary": "Unapproved targets", "description": "The hosts of the last 7 days (UTC) no rule and no built-in pattern decides (result unlisted, refused or waiting), one entry per host and port: hosts asked about right now first, then the most recent first, at most 500. A session's preview host, which the proxy lets through as Flow's own, is not one, nor is a host whose hour's allowance ended and which was not tried since. unseen counts those first seen after the owner last marked them seen (POST /api/egress/seen).",
         "responses": { "200": { "description": "The entries.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/EgressUnapproved" } } } }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
@@ -1088,6 +1109,7 @@
       "DeployRunID": { "name": "runId", "in": "path", "required": true, "description": "The agent's run id.", "schema": { "type": "string" } },
       "McpServerID": { "name": "mcpServerId", "in": "path", "required": true, "description": "MCP server id.", "schema": { "type": "string" } },
       "Port": { "name": "port", "in": "path", "required": true, "description": "Port in the sandbox; 0 is the files of the session's directory.", "schema": { "type": "integer" } },
+      "AllowanceID": { "name": "allowanceId", "in": "path", "required": true, "description": "Egress allowance id.", "schema": { "type": "string" } },
       "RuleID": { "name": "ruleId", "in": "path", "required": true, "description": "Egress rule id.", "schema": { "type": "string" } },
       "AskID": { "name": "askId", "in": "path", "required": true, "description": "Egress question id.", "schema": { "type": "string" } },
       "ChatID": { "name": "chatId", "in": "path", "required": true, "description": "Chat id.", "schema": { "type": "string" } },
@@ -1629,6 +1651,24 @@
           "projectId": { "type": "string", "description": "Noted as the first asker (from the Recent list); absent: by hand." }
         }
       },
+      "EgressAllowance": {
+        "type": "object", "required": ["id", "host", "since", "until"],
+        "properties": {
+          "id": { "type": "string" },
+          "host": { "type": "string" },
+          "port": { "type": "integer", "description": "Absent: 443 and 80." },
+          "since": { "type": "string", "format": "date-time" },
+          "until": { "type": "string", "format": "date-time" },
+          "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
+        }
+      },
+      "EgressAllowanceCreate": {
+        "type": "object", "required": ["host"],
+        "properties": {
+          "host": { "type": "string", "description": "A single host, no pattern, no address." },
+          "port": { "type": "integer", "description": "443, 80 or absent: 443 and 80." }
+        }
+      },
       "EgressResult": { "type": "string", "description": "builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through), blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox may not reach), waiting (a question is open).", "enum": ["builtin", "allowed", "unlisted", "blocked", "refused", "waiting"] },
       "EgressLogEntry": {
         "type": "object", "required": ["host", "port", "result", "projectIds", "count", "firstSeen", "lastSeen", "ruleable"],
@@ -1640,7 +1680,8 @@
           "result": { "$ref": "#/components/schemas/EgressResult" },
           "projectIds": { "type": "array", "items": { "type": "string" }, "description": "Projects it was seen from, empty: origin unknown." },
           "count": { "type": "integer", "format": "int64", "description": "Connections in the 7 days." },
-          "firstSeen": { "type": "string", "format": "date-time", "description": "Where the host and port's current run of connections began, read over the kept log (30 days): a silence of more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and one back after a longer silence gets a new one. A connection held for a question counts from when it came in; the question's time for a host asked about with none logged yet." },
+          "firstSeen": { "type": "string", "format": "date-time", "description": "Where the host and port's current run of connections began, read over the kept log (30 days): a silence of more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and one back after a longer silence gets a new one. A connection held for a question counts from when it came in; the question's time for a host asked about with none logged yet. A host back after its hour's allowance ended: not before that end." },
+          "new": { "type": "boolean", "description": "Set in EgressUnapproved only: first seen after the owner last marked them seen, as the mark stood at this read; every entry before the first mark. unseen counts exactly these." },
           "lastSeen": { "type": "string", "format": "date-time" },
           "description": { "type": "string", "description": "What runs over the host, a few words written by the helper model; absent when the model does not know the host or was not asked yet." }
         }

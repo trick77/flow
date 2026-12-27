@@ -149,7 +149,7 @@ func TestSystemNoteURLs(t *testing.T) {
 		{EgressAlarmNote(true), "/settings/sandbox"},
 		{EgressAlarmNote(false), "/settings/sandbox"},
 		{GitHubLostNote(), "/settings/connections"},
-		{EgressAskNote("a.example", 443, "demo", "Fix the build"), "/settings/network"},
+		{EgressAskNote("a.example", 443, "demo", "Fix the build"), "/network"},
 	} {
 		if tc.n.URL != tc.want {
 			t.Errorf("%+v: URL = %q, want %q", tc.n, tc.n.URL, tc.want)

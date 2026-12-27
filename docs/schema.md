@@ -2,7 +2,7 @@
 
 # Database schema
 
-57 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+58 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -201,6 +201,19 @@ Go types:
 Indexes:
 
 - `sqlite_autoindex_deploy_servers_2` (`name`) unique
+
+## egress_allowances
+
+Go types:
+
+- `egress.Allowance` (internal/egress): Allowance is a host allowed for an hour (HourAllow), running until Until; one per host and port. An ended one is kept RecentDays: the host's connections up to its end are no unapproved ones.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `host` | TEXT | no |  | 1 |
+| `port` | INTEGER | no |  | 2 |
+| `since` | TEXT | no |  |  |
+| `until` | TEXT | no |  |  |
 
 ## egress_hosts
 
@@ -1689,6 +1702,12 @@ erDiagram
         BLOB token
         TEXT created_at
         TEXT updated_at
+    }
+    egress_allowances {
+        TEXT host PK
+        INTEGER port PK
+        TEXT since
+        TEXT until
     }
     egress_hosts {
         TEXT host PK

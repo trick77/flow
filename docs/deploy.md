@@ -350,8 +350,8 @@ stays as it was. Then set `BACKEND_EGRESS_LISTEN=<CONTAINER_ADDRESS>:3128` in `.
 dials from Flow's container (IPv4 only), which host-setup's `flow-sb-lan` does not cover: Flow refuses private,
 link-local and shared ranges itself (every default of `LAN_DESTINATIONS`) and its own public address (the A records
 of `PUBLIC_FQDN`, and of a preview name under `BACKEND_PREVIEW_DOMAIN` and its apex when it differs, read at
-start and every 10 min). A public network you added to `LAN_DESTINATIONS` must also go into Settings › Network ›
-Blocked (it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
+start and every 10 min). A public network you added to `LAN_DESTINATIONS` must also go into Network › Blocked
+(user menu; it takes IPv4 addresses and CIDR networks, checked after resolution in every mode, even for an allowed
 host), or the sandbox reaches it through the proxy.
 
 **The egress gate.** A restart of Flow closes every connection its proxy carries, an agent's model stream among them:
@@ -367,16 +367,16 @@ sessions started meanwhile), and once those have ended `docker compose --profile
 
 Order of switching on, each step only after the one before looks right:
 
-1. `BACKEND_EGRESS_PROXY=1`, restart Flow. The mode (Settings › Network) starts `off`: everything is allowed and
+1. `BACKEND_EGRESS_PROXY=1`, restart Flow. The mode (Network page) starts `off`: everything is allowed and
    logged.
-2. Watch Settings › Network › Recent for a few days: every host the sandbox reaches shows there. Allow the ones it
+2. Watch Network › Activity for a few days: every host the sandbox reaches shows there. Allow the ones it
    needs, block the rest, until nothing unexpected shows.
 3. The lock: `EGRESS_LOCK=1 sh deploy/host-setup.sh`. firewalld policy `flow-sb-egress` refuses everything the
    sandbox's address sends outside the sandbox subnet, DNS included, so Flow's proxy is its only way out (the
    image builder is not locked). The manifest records it: later runs without `EGRESS_LOCK` keep it.
 4. Mode `ask`: an unknown host waits for your answer in a banner (Always allow, Allow for 1 h, Block), or `strict`.
 
-The status line in Settings › Network: green "Egress lock active" (the sandbox cannot get past Flow), orange "Not
+The status line on the Network page: green "Egress lock active" (the sandbox cannot get past Flow), orange "Not
 locked" (it can: step 3 is missing or was undone), red "Proxy not running" (Flow's listener, the gate, or flowd's DNS and
 interception, with the reason), grey "Unknown" (sandbox stopped, or the check got no answer). Checked at each
 sandbox start and every 10 min; red and orange also send a push note.

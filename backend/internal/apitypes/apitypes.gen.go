@@ -842,6 +842,27 @@ type EgressRuleCreate struct {
 	ProjectID string `json:"projectId,omitempty"`
 }
 
+// EgressAllowance is part of the contract.
+type EgressAllowance struct {
+	ID   string `json:"id"`
+	Host string `json:"host"`
+	// Absent: 443 and 80.
+	Port  int       `json:"port,omitempty"`
+	Since time.Time `json:"since"`
+	Until time.Time `json:"until"`
+	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
+	// or was not asked yet.
+	Description string `json:"description,omitempty"`
+}
+
+// EgressAllowanceCreate is part of the contract.
+type EgressAllowanceCreate struct {
+	// A single host, no pattern, no address.
+	Host string `json:"host"`
+	// 443, 80 or absent: 443 and 80.
+	Port int `json:"port,omitempty"`
+}
+
 // EgressResult: builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through),
 // blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the sandbox
 // may not reach), waiting (a question is open).
@@ -878,9 +899,13 @@ type EgressLogEntry struct {
 	// Where the host and port's current run of connections began, read over the kept log (30 days): a silence of
 	// more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and one back after a
 	// longer silence gets a new one. A connection held for a question counts from when it came in; the question's
-	// time for a host asked about with none logged yet.
+	// time for a host asked about with none logged yet. A host back after its hour's allowance ended: not before
+	// that end.
 	FirstSeen time.Time `json:"firstSeen"`
-	LastSeen  time.Time `json:"lastSeen"`
+	// Set in EgressUnapproved only: first seen after the owner last marked them seen, as the mark stood at this
+	// read; every entry before the first mark. unseen counts exactly these.
+	New      bool      `json:"new,omitempty"`
+	LastSeen time.Time `json:"lastSeen"`
 	// What runs over the host, a few words written by the helper model; absent when the model does not know the host
 	// or was not asked yet.
 	Description string `json:"description,omitempty"`

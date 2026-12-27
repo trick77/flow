@@ -326,6 +326,51 @@ func (a *API) DeleteEgressRule(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ListEgressAllowances implements httpapi.Egress.
+func (a *API) ListEgressAllowances(w http.ResponseWriter, _ *http.Request) {
+	now := a.now()
+	out := []apitypes.EgressAllowance{}
+	hosts := a.Service.Hosts
+	var want []string
+	for _, al := range a.Service.Allowances() {
+		if al.Running(now) {
+			out = append(out, allowanceView(al, hosts.Description(al.Host)))
+			want = append(want, al.Host)
+		}
+	}
+	hosts.Want(want...)
+	httpapi.WriteJSON(w, http.StatusOK, out)
+}
+
+func allowanceView(a Allowance, description string) apitypes.EgressAllowance {
+	return apitypes.EgressAllowance{ID: a.ID(), Host: a.Host, Port: a.Port, Since: a.Since, Until: a.Until,
+		Description: description}
+}
+
+// CreateEgressAllowance implements httpapi.Egress.
+func (a *API) CreateEgressAllowance(w http.ResponseWriter, r *http.Request) {
+	var in apitypes.EgressAllowanceCreate
+	if err := httpapi.Decode(r, &in); err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	al, err := a.Service.AllowHour(r.Context(), in.Host, in.Port)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusCreated, allowanceView(al, a.Service.Hosts.Description(al.Host)))
+}
+
+// EndEgressAllowance implements httpapi.Egress.
+func (a *API) EndEgressAllowance(w http.ResponseWriter, r *http.Request) {
+	if err := a.Service.EndAllowance(r.Context(), r.PathValue("allowanceId")); err != nil {
+		fail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ListEgressLog implements httpapi.Egress.
 func (a *API) ListEgressLog(w http.ResponseWriter, r *http.Request) {
 	out, err := a.Recent(r.Context())
@@ -389,9 +434,26 @@ func runStart(spans []span) time.Time {
 	return earliest(time.Time{}, start)
 }
 
+// spansAfter cuts the spans to what lies after end, an allowance's: the connections it covered are decided. The spans
+// as they are when nothing lies after it, or with no end (zero).
+func spansAfter(spans []span, end time.Time) []span {
+	var out []span
+	for _, s := range spans {
+		if s.first.Before(end) && !s.last.After(end) {
+			continue
+		}
+		out = append(out, span{maxTime(s.first, end), s.last})
+	}
+	if end.IsZero() || len(out) == 0 {
+		return spans
+	}
+	return out
+}
+
 // entries is Recent uncut and undescribed: waiting first, then the most recent first. Which entries there are and their
 // count, last seen and result come from the RecentDays; firstSeen is the start of the latest run over the kept log
-// (runStart), so a host knocking every day keeps its firstSeen while the window moves on.
+// (runStart), so a host knocking every day keeps its firstSeen while the window moves on. A host back after its
+// allowance ended starts anew there (spansAfter).
 func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 	since := a.since()
 	rows, err := a.log(ctx, a.now().UTC().Add(-LogKeep).Format(time.DateOnly))
@@ -447,7 +509,8 @@ func (a *API) entries(ctx context.Context) ([]apitypes.EgressLogEntry, error) {
 		g.e.Result = result(k, g.last, waiting[k], p)
 		g.e.Ruleable = ValidPattern(k.host)
 		g.e.Pattern = Group(k.host)
-		if g.e.FirstSeen = runStart(spans[k]); g.e.FirstSeen.IsZero() {
+		seen := spansAfter(spans[k], a.Service.allowedUntil(k.host, k.port))
+		if g.e.FirstSeen = runStart(seen); g.e.FirstSeen.IsZero() {
 			g.e.FirstSeen = earliest(time.Time{}, g.e.LastSeen)
 		}
 		out = append(out, g.e)
@@ -531,14 +594,20 @@ func (a *API) AnswerEgressAsk(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// unapproved is what no rule, the built-in list nor the proxy's own preview hosts decide.
+// unapproved is what no rule, the built-in list nor the proxy's own preview hosts decide, and no allowance decided
+// until its end: a host not tried since then waits for nothing.
 func (a *API) unapproved(e apitypes.EgressLogEntry) bool {
 	if OwnPreview(a.Preview, e.Host, e.Port) {
 		return false
 	}
 	switch e.Result {
-	case apitypes.EgressResultUnlisted, apitypes.EgressResultRefused, apitypes.EgressResultWaiting:
+	case apitypes.EgressResultWaiting:
+		// Asked since the end (an allowance settles its questions), though lastSeen is the log's, from before it.
 		return true
+	case apitypes.EgressResultUnlisted, apitypes.EgressResultRefused:
+		// Milliseconds, as the end is stored: a connection just before it is not after it.
+		return e.LastSeen.IsZero() ||
+			e.LastSeen.Truncate(time.Millisecond).After(a.Service.allowedUntil(e.Host, e.Port))
 	}
 	return false
 }
@@ -564,14 +633,17 @@ func (a *API) snapshot(ctx context.Context) (snapshot, error) {
 		return snapshot{}, err
 	}
 	s.entries = slices.DeleteFunc(all, func(e apitypes.EgressLogEntry) bool { return !a.unapproved(e) })
+	for i, e := range s.entries {
+		s.entries[i].New = !s.marked || e.FirstSeen.After(s.seen)
+	}
 	return s, nil
 }
 
-// unseen counts the entries first seen after the mark; every one without a mark.
+// unseen counts the new entries: first seen after the mark, every one without a mark.
 func (s snapshot) unseen() int {
 	n := 0
 	for _, e := range s.entries {
-		if !s.marked || e.FirstSeen.After(s.seen) {
+		if e.New {
 			n++
 		}
 	}
@@ -648,7 +720,8 @@ func (a *API) Changed() {
 // no event.
 const unseenEvery = time.Minute
 
-// Run counts the unseen entries again after each Changed and every unseenEvery until ctx ends.
+// Run counts the unseen entries again after each Changed and every unseenEvery, the long ended allowances pruned
+// then, until ctx ends.
 func (a *API) Run(ctx context.Context) {
 	nudge := a.nudges()
 	t := time.NewTicker(unseenEvery)
@@ -659,6 +732,9 @@ func (a *API) Run(ctx context.Context) {
 			return
 		case <-nudge:
 		case <-t.C:
+			if err := a.Service.pruneAllowances(ctx); err != nil && ctx.Err() == nil {
+				a.Service.log().Warn("ended allowances not pruned", logging.Err(err))
+			}
 		}
 		if err := a.refreshUnseen(ctx); err != nil && ctx.Err() == nil {
 			a.Service.log().Warn("unseen targets not counted", logging.Err(err))

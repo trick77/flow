@@ -37,6 +37,22 @@ type RuleRow struct {
 	CreatedAt time.Time
 }
 
+// Allowance is a host allowed for an hour (HourAllow), running until Until; one per host and port. An ended one is
+// kept RecentDays: the host's connections up to its end are no unapproved ones.
+//
+// Table: egress_allowances
+type Allowance struct {
+	Host         string
+	Port         int // 0: 443 and 80
+	Since, Until time.Time
+}
+
+// ID names the allowance by its host and port: the same across a restart and when it begins anew.
+func (a Allowance) ID() string { return ruleName(a.Host, a.Port) }
+
+// Running reports whether it still allows its host at now.
+func (a Allowance) Running(now time.Time) bool { return now.Before(a.Until) }
+
 // HostRow is what the helper model said runs over one host or pattern. An empty Description: asked, the model does
 // not know it; never asked again.
 //
