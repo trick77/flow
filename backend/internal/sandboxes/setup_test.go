@@ -336,6 +336,7 @@ func (r *rig) oneRepoProjects(t *testing.T, n int) []string {
 	t.Helper()
 	r.d.fake.SetupScripts = map[string]bool{}
 	r.d.fake.HoldJobs = true
+	r.m.SetupLimits = func() flowdproto.Limits { return flowdproto.Limits{MemoryMaxBytes: 30 << 30} }
 	r.d.fake.JobScript = func(j flowdproto.JobSpec) ([]string, int) { return []string{"ran " + j.Repo}, 0 }
 	ids := make([]string, n)
 	for i := range n {
@@ -377,6 +378,18 @@ func TestSetup_projectsAtOnce(t *testing.T) {
 	}
 	if headers != 1 {
 		t.Errorf("%d parts while the first script runs: %+v", headers, log.Lines)
+	}
+	for _, j := range r.d.fake.JobSpecs() {
+		if j.Limits.MemoryMaxBytes != 5<<30 {
+			t.Errorf("%s: %d bytes, want its share", j.Repo, j.Limits.MemoryMaxBytes)
+		}
+	}
+	// One that ends out of order is read at once, under another run's name.
+	r.d.fake.FinishJob(ids[1])
+	ended, err := r.m.SetupLog(ctx, 0)
+	if err != nil || ended.Run == log.Run || len(ended.Lines) < 3 ||
+		!strings.Contains(ended.Lines[0].Text, "dev/p1") || !strings.Contains(ended.Lines[2].Text, "dev/p0") {
+		t.Errorf("log after the second ended: %+v, %v", ended, err)
 	}
 	for _, id := range ids {
 		finishWhenStarted(t, r, id)
@@ -427,6 +440,50 @@ func TestSetup_flowdGoneEndsTheOtherWaits(t *testing.T) {
 	}
 	if row := repoRow(t, r, "p0", "dev/p0"); row.SetupStatus != projects.SetupRunning {
 		t.Errorf("cut short: %+v", row)
+	}
+}
+
+// A bring-in cut short leaves the row of a job it never saw running: a failed one must not be told again.
+func TestSyncRepo_cutShortKeepsAFailedRow(t *testing.T) {
+	r := newRig(t)
+	r.oneRepoProjects(t, 1)
+	blob := flowdfake.FakeBlob("dev/p0")
+	if err := r.ps.SetRepoSetup(t.Context(), "pr0", blob, 0, projects.SetupFailed); err != nil {
+		t.Fatal(err)
+	}
+	p, err := r.ps.Get(t.Context(), "p0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := repoRow(t, r, "p0", "dev/p0")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := r.m.syncRepo(ctx, gone{r.d.fake}, p, &row, blob, true, nil); err == nil {
+		t.Fatal("settled without flowd")
+	}
+	if got := repoRow(t, r, "p0", "dev/p0"); got.SetupStatus != projects.SetupFailed {
+		t.Errorf("row %+v", got)
+	}
+}
+
+// gone is flowd that starts no job.
+type gone struct{ flowdproto.API }
+
+func (gone) StartJob(context.Context, flowdproto.JobSpec) (flowdproto.JobState, error) {
+	return flowdproto.JobState{}, flowdproto.ErrUnavailable
+}
+
+// One script's memory is shared out, never below setupShare; with none to share scripts run one at a time.
+func TestBringUpLimits(t *testing.T) {
+	for _, c := range []struct {
+		memory int64
+		atOnce int
+		each   int64
+	}{{0, 1, 0}, {3 << 30, 1, 3 << 30}, {9 << 30, 2, 9 << 29}, {60 << 30, 6, 10 << 30}} {
+		m := &Manager{SetupLimits: func() flowdproto.Limits { return flowdproto.Limits{MemoryMaxBytes: c.memory} }}
+		if n, l := m.bringUpLimits(); n != c.atOnce || l.MemoryMaxBytes != c.each {
+			t.Errorf("%d bytes: %d at once with %d, want %d with %d", c.memory, n, l.MemoryMaxBytes, c.atOnce, c.each)
+		}
 	}
 }
 

@@ -240,12 +240,26 @@ const (
 	namesAll
 )
 
-// setupParallel is how many projects a bring-up takes in at once. After a rebuild their scripts are near no-ops and
-// the time goes into waiting for GitHub, git and systemd (about 0.9 s a repository, measured with 16); the bound is
-// for scripts that really build.
-const setupParallel = 6
+// setupParallel is how many projects a bring-up takes in at once at most. After a rebuild their scripts are near
+// no-ops and the time goes into waiting for GitHub, git and systemd (about 0.9 s a repository, measured with 16); the
+// bound is for scripts that really build. setupShare is the memory each one gets at least: less memory, fewer at once.
+const (
+	setupParallel = 6
+	setupShare    = 4 << 30
+)
 
-// bringInAll takes every project in at a bring-up, setupParallel at a time, each under its own lock. Every job is
+// bringUpLimits are how many projects a bring-up takes in at once and each script's limits: one script's memory
+// divided among them, as that is near the whole sandbox by default and several full ones would have the kernel kill
+// scripts, their projects blocked. No memory bound to divide: one at a time. A script that needs more than its share
+// gets the full limit on a retry.
+func (m *Manager) bringUpLimits() (int, flowdproto.Limits) {
+	l := m.setupLimits()
+	n := int(min(max(l.MemoryMaxBytes/setupShare, 1), setupParallel))
+	l.MemoryMaxBytes /= int64(n)
+	return n, l
+}
+
+// bringInAll takes every project in at a bring-up, several at a time (bringUpLimits), each under its own lock. Every job is
 // asked for again: a new instance holds no results and runs them; a kept one only answers. A project that fails is
 // logged and blocked on its own. flowd gone is the sandbox's trouble: it ends the other projects' waits and is the
 // answer (jobs already started run on, the next bring-up finds them).
@@ -255,7 +269,8 @@ func (m *Manager) bringInAll(ctx context.Context, api flowdproto.API, instance s
 		return fmt.Errorf("projects: %w", err)
 	}
 	g, gctx := errgroup.WithContext(ctx)
-	g.SetLimit(setupParallel)
+	atOnce, _ := m.bringUpLimits()
+	g.SetLimit(atOnce)
 	for _, p := range ps {
 		g.Go(func() error {
 			// cutShort: another project found flowd gone; its error is the answer.
@@ -370,6 +385,10 @@ func (m *Manager) syncProject(ctx context.Context, api flowdproto.API, p project
 		if broken[i] {
 			continue
 		}
+		if ctx.Err() != nil { // the rest was never asked for: its rows stay as they are
+			unsettled = append(unsettled, ctx.Err())
+			break
+		}
 		if err := m.syncRepo(ctx, api, p, r, states[i].SetupBlob, recheck, steps); errors.Is(err, ErrSetupFailed) {
 			failed = append(failed, err)
 		} else if err != nil {
@@ -428,16 +447,22 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	if !same || prev == projects.SetupNone {
 		m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
 	}
+	limits := m.setupLimits()
+	if recheck {
+		_, limits = m.bringUpLimits()
+	}
 	spec := flowdproto.JobSpec{ID: layout.SetupJobID(p.Dir, dir, blob[:12], r.SetupAttempt), Kind: flowdproto.JobSetup,
 		Repo: r.FullName, ProjectDir: p.Dir, DefaultBranch: r.DefaultBranch,
-		Limits: m.setupLimits(), TimeoutSeconds: int(m.setupTimeout() / time.Second)}
+		Limits: limits, TimeoutSeconds: int(m.setupTimeout() / time.Second)}
 	t0 := time.Now()
 	jctx, cancel := context.WithTimeout(ctx, m.setupTimeout()+setupGrace)
 	// A no-start reconnect (steps nil) holds the sandbox's lock for a script that really runs, up to its time limit:
 	// counted busy and bringing for that stretch only, so the card says why Delete and Rebuild answer sandbox_busy and
 	// Warm does not wait behind it. A kept result's answer stays uncounted (no flash at every read).
 	var held *op
+	ran := false
 	st, err := m.waitJobRunning(jctx, api, spec, func() {
+		ran = true
 		if steps == nil {
 			m.setBringing(true)
 			held = m.beginOp()
@@ -451,8 +476,10 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	cancel()
 	steps.set("", "")
 	if err != nil {
-		// Not the script's result: the repository runs on (or again) at the next look. ctx may be what ended the wait.
-		if r.SetupStatus != projects.SetupRunning {
+		// Not the script's result: the repository runs on (or again) at the next look. ctx may be what ended the wait
+		// (another project found flowd gone): a job not seen running then leaves the row, or a kept failed result
+		// would be told to the owner a second time.
+		if r.SetupStatus != projects.SetupRunning && (ran || ctx.Err() == nil) {
 			m.setRepo(context.WithoutCancel(ctx), p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
 		}
 		m.Log.Warn("setup job not settled", "project", p.ID, "repo", r.FullName, "job", spec.ID, logging.Err(err))
@@ -746,8 +773,9 @@ func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 // SetupLog is the setup log of every project's repositories in the sandbox after line after: each one's current job
 // (its row's hash and attempt) in project order, then repository order, after a header line, numbered across them; a
 // repository whose checkout failed shows its error as the header. Projects' jobs
-// run at once, so the log ends with the first job still running: numbers after a part that grows would shift under a
-// reader that asks for what came after its last line. A sandbox that is stopped, never made or being deleted has no
+// run at once: the ended ones come first, then the first one still running, the others not yet, as numbers after a
+// part that grows would shift under a reader that asks for what came after its last line. One that ends out of order
+// moves up and changes the run's name, so the reader reads the end again. A sandbox that is stopped, never made or being deleted has no
 // log to read (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
 func (m *Manager) SetupLog(ctx context.Context, after int) (apitypes.SetupLog, error) {
 	return m.setupLog(ctx, after, 0)
@@ -833,6 +861,16 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 			jobs = append(jobs, job{header: setupHeader(p.Name, r.FullName, layout.SetupScript), id: id, st: st})
 		}
 	}
+	running := func(j job) bool { return j.id != "" && j.st.Running() }
+	slices.SortStableFunc(jobs, func(a, b job) int {
+		switch ra, rb := running(a), running(b); {
+		case ra == rb:
+			return 0
+		case rb:
+			return -1
+		}
+		return 1
+	})
 	parts := make([]string, len(jobs))
 	for i, j := range jobs {
 		parts[i] = j.id
@@ -841,7 +879,7 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 		}
 	}
 	out.Run = setupRun(parts)
-	if i := slices.IndexFunc(jobs, func(j job) bool { return j.id != "" && j.st.Running() }); i >= 0 {
+	if i := slices.IndexFunc(jobs, running); i >= 0 {
 		jobs = jobs[:i+1]
 	}
 	if tail > 0 {

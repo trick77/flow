@@ -165,6 +165,7 @@ func (m *Manager) prepareNext(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, bringTimeout)
 	defer cancel()
 	t0 := time.Now()
+	m.setNext(nextUnknown) // a create that fails here may still end in Incus: dropNext must look
 	err := m.removeInstance(ctx, NextInstanceName)
 	if err == nil {
 		err = m.Runtime.Create(ctx, sandbox.Spec{Name: NextInstanceName, Image: m.Image, Nesting: true})
@@ -183,6 +184,8 @@ func (m *Manager) dropNext(ctx context.Context) {
 		return
 	}
 	m.setNext(nextUnknown)
+	ctx, cancel := context.WithTimeout(ctx, removeTimeout) // the lock is held: a stalled delete must not keep it
+	defer cancel()
 	if err := m.removeInstance(ctx, NextInstanceName); err != nil {
 		m.Log.Warn("sandbox replacement not deleted", "instance", NextInstanceName, logging.Err(err))
 		return

@@ -1150,8 +1150,8 @@ type SetupLog struct {
 	State SandboxState `json:"state"`
 	Lines []SetupLine  `json:"lines"`
 	// Names the setup runs the log is read from: changes when any repository's setup runs again (a retry, a changed
-	// script); re-read the end. Empty (with no lines) while flowd does not answer during setup: no run, keep the
-	// lines read.
+	// script) or scripts end in another order than listed; re-read the end. Empty (with no lines) while flowd does
+	// not answer during setup: no run, keep the lines read.
 	Run string `json:"run"`
 }
 
