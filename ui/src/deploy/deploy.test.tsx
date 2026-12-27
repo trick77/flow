@@ -419,6 +419,9 @@ describe("useDeploys' last targets", () => {
     expect(line()).toHaveTextContent(en.deployingAny);
     await answerWith(down());
     expect(line()).not.toHaveTextContent(en.deployingAny);
+    // The run may still go: no second deploy is offered.
+    expect(line()).toHaveTextContent(en.unasked);
+    expect(screen.queryByRole("button")).toBeNull();
     // Nor does the next view, before its own read.
     cleanup();
     render(<Page />);

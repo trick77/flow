@@ -5,6 +5,7 @@ import {
   deployKey,
   deployView,
   plainVersion,
+  UNASKED,
   type DeployRunState,
 } from "./model";
 import type { Deploys } from "./useDeploys";
@@ -89,7 +90,9 @@ export function DeployLine({
     t.target.deployable;
   const refused =
     view.kind === "behind" && !t.target.deployable
-      ? tr("notDeployable", { reason: t.target.reason ?? "?" })
+      ? t.target.reason === UNASKED
+        ? tr("unasked")
+        : tr("notDeployable", { reason: t.target.reason ?? "?" })
       : "";
   return (
     <div
