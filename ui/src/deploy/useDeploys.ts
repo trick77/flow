@@ -23,14 +23,20 @@ export const GIVE_UP_MS = 10 * 60_000;
 export const START_TRIES = 5;
 
 // merged is a new answer with what was last known of the servers it could not
-// ask: a service does not vanish because its server was slow once.
+// ask: a service does not vanish because its server was slow once. A run that
+// was going is not kept: it ends unseen, and would show as going for as long
+// as the server stays away.
 function merged(
   was: DeployTargets | null | undefined,
   list: DeployTargets,
 ): DeployTargets {
   if (!was || list.failed.length === 0) return list;
   const down = new Set(list.failed.map((f) => f.server.id));
-  const kept = was.targets.filter((t) => down.has(t.server.id));
+  const kept = was.targets
+    .filter((t) => down.has(t.server.id))
+    .map((t) =>
+      runOpen(t) ? { ...t, target: { ...t.target, lastDeploy: undefined } } : t,
+    );
   return { ...list, targets: [...list.targets, ...kept] };
 }
 
@@ -68,18 +74,20 @@ function openRuns(list: DeployTargets | null): Record<string, DeployRunState> {
 
 // afterRead is the runs once their targets were read: an ended one is seen, a
 // failed one whose service runs the release after all is over, so is one going
-// that nobody follows (openRuns).
+// that nobody follows (openRuns), also where the server could not be asked:
+// nothing would ever end it.
 function afterRead(
   runs: Record<string, DeployRunState>,
   list: DeployTargets,
   followed: ReadonlySet<string>,
 ): Record<string, DeployRunState> {
   const next = { ...runs };
+  for (const [key, run] of Object.entries(runs))
+    if (run.phase === "running" && !followed.has(key)) delete next[key];
   for (const t of list.targets) {
     const key = deployKey(t);
     const run = next[key];
-    if (run?.phase === "running" && !followed.has(key)) delete next[key];
-    else if (
+    if (
       (run?.phase === "done" && !run.seen) ||
       (run?.phase === "failed" && !t.behind && runsWell(t))
     )
@@ -106,6 +114,8 @@ export interface Deploys {
 // Remembered targets may be older than a deploy made elsewhere: a click on one
 // shows as going at once, but starts it only once this view's own read still
 // says the same.
+// Not enabled it tells nothing, not even what is remembered: another session
+// of the project may have read that, and no read here would ever correct it.
 export function useDeploys(projectId?: string, enabled = true): Deploys {
   const listKey = projectId ?? "";
   const [listed, setListed] = useState<DeployTargets | null>(
@@ -313,7 +323,10 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
   }, [projectId, listKey, enabled, rev, anyFailed, follow, put, send]);
 
   return useMemo(
-    () => ({ listed, failed, runs, start }),
-    [listed, failed, runs, start],
+    () =>
+      enabled
+        ? { listed, failed, runs, start }
+        : { listed: null, failed: false, runs: {}, start },
+    [enabled, listed, failed, runs, start],
   );
 }
