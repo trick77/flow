@@ -701,6 +701,27 @@ export interface EgressRuleCreate {
   projectId?: string;
 }
 
+export interface EgressAllowance {
+  id: string;
+  host: string;
+  /** Absent: 443 and 80. */
+  port?: number;
+  since: string;
+  until: string;
+  /**
+   * What runs over the host, a few words written by the helper model; absent when the model does not
+   * know the host or was not asked yet.
+   */
+  description?: string;
+}
+
+export interface EgressAllowanceCreate {
+  /** A single host, no pattern, no address. */
+  host: string;
+  /** 443, 80 or absent: 443 and 80. */
+  port?: number;
+}
+
 /**
  * builtin, allowed (a rule or an hour's allowance), unlisted (no rule, mode off let it through),
  * blocked (a rule refuses it), refused (refused without a rule: unanswered, strict, or an address the
@@ -729,9 +750,15 @@ export interface EgressLogEntry {
    * Where the host and port's current run of connections began, read over the kept log (30 days): a
    * silence of more than 7 days starts a new run, so a host knocking every day keeps its firstSeen and
    * one back after a longer silence gets a new one. A connection held for a question counts from when it
-   * came in; the question's time for a host asked about with none logged yet.
+   * came in; the question's time for a host asked about with none logged yet. A host back after its
+   * hour's allowance ended: not before that end.
    */
   firstSeen: string;
+  /**
+   * Set in EgressUnapproved only: first seen after the owner last marked them seen, as the mark stood at
+   * this read; every entry before the first mark. unseen counts exactly these.
+   */
+  new?: boolean;
   lastSeen: string;
   /**
    * What runs over the host, a few words written by the helper model; absent when the model does not

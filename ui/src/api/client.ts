@@ -23,6 +23,8 @@ import {
   DeployTargets,
   type DeviceFlow,
   type Diff,
+  type EgressAllowance,
+  type EgressAllowanceCreate,
   type EgressAnswer,
   type EgressAnswerKind,
   type EgressAsk,
@@ -871,6 +873,23 @@ export function createEgressRule(rule: EgressRuleCreate): Promise<EgressRule> {
 
 export function deleteEgressRule(ruleId: string): Promise<void> {
   return request<void>("DELETE", `/api/egress/rules/${seg(ruleId)}`);
+}
+
+// listEgressAllowances is the hosts allowed for an hour, the running ones only.
+export function listEgressAllowances(): Promise<EgressAllowance[]> {
+  return request<EgressAllowance[]>("GET", "/api/egress/allowances");
+}
+
+// createEgressAllowance allows a single host for an hour from now; one already
+// running begins anew.
+export function createEgressAllowance(
+  allowance: EgressAllowanceCreate,
+): Promise<EgressAllowance> {
+  return request<EgressAllowance>("POST", "/api/egress/allowances", allowance);
+}
+
+export function endEgressAllowance(allowanceId: string): Promise<void> {
+  return request<void>("DELETE", `/api/egress/allowances/${seg(allowanceId)}`);
 }
 
 // listEgressLog is the hosts of the last 7 days, open questions first.

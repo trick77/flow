@@ -17,7 +17,7 @@ var ErrNotFound = errors.New("egress: not found")
 // ErrNoProject is returned when a rule names a project Flow does not know.
 var ErrNoProject = errors.New("egress: no such project")
 
-// RuleStore keeps the sandbox's rules and mode.
+// RuleStore keeps the sandbox's rules, hour allowances and mode.
 type RuleStore interface {
 	Rules(ctx context.Context) ([]RuleRow, error)
 	// PutRule stores r, replacing the verdict of a rule with the same pattern and port; the replaced rule keeps its
@@ -39,6 +39,14 @@ type RuleStore interface {
 	GroupedAt(ctx context.Context) (t time.Time, ok bool, err error)
 	// SetGroupedAt marks that grouping as attempted, before the attempt (plain set).
 	SetGroupedAt(ctx context.Context, t time.Time) error
+	// Allowances reads every stored allowance, running and ended.
+	Allowances(ctx context.Context) ([]Allowance, error)
+	// PutAllowance stores a, replacing the times of the one for its host and port.
+	PutAllowance(ctx context.Context, a Allowance) error
+	// EndAllowance sets the end of the allowance for host and port to t; ErrNotFound when there is none.
+	EndAllowance(ctx context.Context, host string, port int, t time.Time) error
+	// PruneAllowances removes the allowances that ended before before.
+	PruneAllowances(ctx context.Context, before time.Time) error
 	// LogSince reads the target log from day (YYYY-MM-DD) on.
 	LogSince(ctx context.Context, day string) ([]LogRow, error)
 }
@@ -181,6 +189,53 @@ func (s SQL) GroupedAt(ctx context.Context) (time.Time, bool, error) {
 // SetGroupedAt implements RuleStore: plain set, the one attempt counts even when it fails.
 func (s SQL) SetGroupedAt(ctx context.Context, t time.Time) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE owner_profile SET egress_grouped_at = ?`, store.Format(t))
+	return err
+}
+
+// Allowances implements RuleStore.
+func (s SQL) Allowances(ctx context.Context) ([]Allowance, error) {
+	q, err := s.DB.QueryContext(ctx, `SELECT host, port, since, until FROM egress_allowances`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = q.Close() }()
+	var out []Allowance
+	for q.Next() {
+		var a Allowance
+		var since, until string
+		if err := q.Scan(&a.Host, &a.Port, &since, &until); err != nil {
+			return nil, err
+		}
+		a.Since, a.Until = store.Parse(since), store.Parse(until)
+		out = append(out, a)
+	}
+	return out, q.Err()
+}
+
+// PutAllowance implements RuleStore.
+func (s SQL) PutAllowance(ctx context.Context, a Allowance) error {
+	_, err := s.DB.ExecContext(ctx, `INSERT INTO egress_allowances (host, port, since, until) VALUES (?, ?, ?, ?)
+		ON CONFLICT (host, port) DO UPDATE SET since = excluded.since, until = excluded.until`,
+		a.Host, a.Port, store.Format(a.Since), store.Format(a.Until))
+	return err
+}
+
+// EndAllowance implements RuleStore.
+func (s SQL) EndAllowance(ctx context.Context, host string, port int, t time.Time) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE egress_allowances SET until = ? WHERE host = ? AND port = ?`,
+		store.Format(t), host, port)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("%w: allowance %s", ErrNotFound, ruleName(host, port))
+	}
+	return nil
+}
+
+// PruneAllowances implements RuleStore. The stored format sorts as text.
+func (s SQL) PruneAllowances(ctx context.Context, before time.Time) error {
+	_, err := s.DB.ExecContext(ctx, `DELETE FROM egress_allowances WHERE until < ?`, store.Format(before))
 	return err
 }
 

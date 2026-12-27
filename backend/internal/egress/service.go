@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -32,7 +33,7 @@ const (
 // Answer is the owner's answer to a question.
 type Answer string
 
-// Answers: a rule that allows, an allowance for an hour kept in memory only, a rule that denies, a rule that allows
+// Answers: a rule that allows, an allowance for an hour (AllowHour), a rule that denies, a rule that allows
 // the question's suggested pattern (a *.domain pattern or a label glob).
 const (
 	AnswerAlways  Answer = "always"
@@ -161,8 +162,9 @@ type Service struct {
 	mu       sync.Mutex
 	rules    []RuleRow
 	mode     Mode
-	temp     map[hostPort]time.Time
-	asks     map[hostPort]*ask
+	// temp is the stored allowances by host and rule port (RulePort), the ended ones included until pruned.
+	temp map[hostPort]Allowance
+	asks map[hostPort]*ask
 }
 
 func (s *Service) now() time.Time {
@@ -179,7 +181,8 @@ func (s *Service) log() *slog.Logger {
 	return slog.Default()
 }
 
-// Load reads the rules and the mode; before it, the policy is no rules and mode off.
+// Load reads the rules, the hour allowances (the long ended ones pruned) and the mode; before it, the policy is no
+// rules and mode off.
 func (s *Service) Load(ctx context.Context) error {
 	rules, err := s.Store.Rules(ctx)
 	if err != nil {
@@ -189,9 +192,20 @@ func (s *Service) Load(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := s.Store.PruneAllowances(ctx, s.allowanceCut()); err != nil {
+		return err
+	}
+	allowances, err := s.Store.Allowances(ctx)
+	if err != nil {
+		return err
+	}
+	temp := make(map[hostPort]Allowance, len(allowances))
+	for _, a := range allowances {
+		temp[hostPort{a.Host, a.Port}] = a
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.rules, s.mode = rules, mode
+	s.rules, s.mode, s.temp = rules, mode, temp
 	s.resettleLocked()
 	return nil
 }
@@ -249,14 +263,121 @@ func (s *Service) policyLocked() Policy {
 		}
 	}
 	now := s.now()
-	for k, until := range s.temp {
-		if !now.Before(until) {
-			delete(s.temp, k)
-			continue
+	for _, a := range s.temp {
+		if a.Running(now) {
+			p.Temporary = append(p.Temporary, Rule{Pattern: a.Host, Port: a.Port, Allow: true})
 		}
-		p.Temporary = append(p.Temporary, Rule{Pattern: k.host, Port: k.port, Allow: true})
 	}
 	return p
+}
+
+// Allowances is every kept allowance, running and ended, newest first.
+func (s *Service) Allowances() []Allowance {
+	s.mu.Lock()
+	out := slices.Collect(maps.Values(s.temp))
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b Allowance) int {
+		return cmp.Or(b.Since.Compare(a.Since), cmp.Compare(a.Host, b.Host), cmp.Compare(a.Port, b.Port))
+	})
+	return out
+}
+
+// allowedUntil is the end of host:port's kept allowance, past or to come; zero for none.
+func (s *Service) allowedUntil(host string, port int) time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.temp[hostPort{host, RulePort(port)}].Until
+}
+
+// AllowHour allows a single host on port (0: 443 and 80) for HourAllow from now, one already running begins anew, and
+// settles its open questions. ErrInvalid for a pattern, an address or a bad host or port, and for a host a deny rule
+// covers: every deny wins (Decide), the allowance would never hold.
+func (s *Service) AllowHour(ctx context.Context, host string, port int) (Allowance, error) {
+	host = NormalizeHost(strings.TrimSpace(host))
+	switch {
+	case strings.Contains(host, "*") || !ValidPattern(host):
+		return Allowance{}, ErrInvalid{Field: "host"}
+	case port < 0 || port > 65535:
+		return Allowance{}, ErrInvalid{Field: "port"}
+	}
+	port = RulePort(port)
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if c, ok := denying(s.RuleList(), host, port); ok {
+		return Allowance{}, ErrInvalid{Field: "host",
+			Why: fmt.Sprintf("the deny rule %s blocks this host", ruleName(c.Pattern, c.Port))}
+	}
+	a, err := s.allowHour(ctx, host, port)
+	if err == nil {
+		s.Hosts.Want(host)
+	}
+	return a, err
+}
+
+// allowHour stores the allowance and settles the questions it decides; writeMu held. Milliseconds, as stored: a
+// restart must not move the end.
+func (s *Service) allowHour(ctx context.Context, host string, port int) (Allowance, error) {
+	now := s.now().UTC().Truncate(time.Millisecond)
+	a := Allowance{Host: host, Port: port, Since: now, Until: now.Add(HourAllow)}
+	if err := s.Store.PutAllowance(ctx, a); err != nil {
+		return Allowance{}, err
+	}
+	s.log().Info("egress allowed for an hour", "host", host, "port", port)
+	s.mu.Lock()
+	if s.temp == nil {
+		s.temp = map[hostPort]Allowance{}
+	}
+	s.temp[hostPort{host, port}] = a
+	s.resettleLocked()
+	s.mu.Unlock()
+	s.changed()
+	return a, nil
+}
+
+// EndAllowance ends the running allowance id (Allowance.ID) now; ErrNotFound for an unknown or ended one.
+func (s *Service) EndAllowance(ctx context.Context, id string) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	now := s.now()
+	all := s.Allowances()
+	i := slices.IndexFunc(all, func(a Allowance) bool { return a.ID() == id && a.Running(now) })
+	if i < 0 {
+		return ErrNotFound
+	}
+	a := all[i]
+	a.Until = now.UTC().Truncate(time.Millisecond)
+	if err := s.Store.EndAllowance(ctx, a.Host, a.Port, a.Until); err != nil {
+		return err
+	}
+	s.log().Info("egress allowance ended", "host", a.Host, "port", a.Port)
+	s.mu.Lock()
+	s.temp[hostPort{a.Host, a.Port}] = a
+	s.mu.Unlock()
+	s.changed()
+	return nil
+}
+
+// allowanceCut is the end before which an allowance is pruned: every connection it covered has left the Recent list.
+func (s *Service) allowanceCut() time.Time {
+	return s.now().Add(-RecentDays * 24 * time.Hour)
+}
+
+// pruneAllowances removes the allowances ended before allowanceCut; without one the store is not asked.
+func (s *Service) pruneAllowances(ctx context.Context) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	cut := s.allowanceCut()
+	old := func(a Allowance) bool { return a.Until.Before(cut) }
+	if !slices.ContainsFunc(s.Allowances(), old) {
+		return nil
+	}
+	if err := s.Store.PruneAllowances(ctx, cut); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.temp, func(_ hostPort, a Allowance) bool { return old(a) })
+	return nil
 }
 
 // Mode is the mode in memory.
@@ -530,7 +651,7 @@ func (s *Service) resettleLocked() {
 // unknown answer, or pattern for a question with no suggestion. always and block store a rule for the host and
 // port, pattern an allowing rule for the suggested pattern, a *.domain pattern or a label glob (it replaces the
 // rules it covers), the question's project its first asker (none when that project was deleted meanwhile); hour
-// allows it for HourAllow in memory.
+// allows it for HourAllow (Allowance).
 func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 	if ans != AnswerAlways && ans != AnswerHour && ans != AnswerBlock && ans != AnswerPattern {
 		return ErrInvalid{Field: "answer"}
@@ -557,15 +678,10 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 		return ErrInvalid{Field: "answer", Why: "the question has no pattern to allow"}
 	}
 	if ans == AnswerHour {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.temp == nil {
-			s.temp = map[hostPort]time.Time{}
-		}
-		s.temp[hostPort{a.Host, RulePort(a.Port)}] = s.now().Add(HourAllow)
-		s.log().Info("egress allowed for an hour", "host", a.Host, "port", a.Port)
-		s.resettleLocked()
-		return nil
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+		_, err := s.allowHour(ctx, a.Host, RulePort(a.Port))
+		return err
 	}
 	r := RuleRow{Pattern: a.Host, Port: a.Port, Verdict: Allow, ProjectID: a.ProjectID, SessionID: a.SessionID,
 		Asked: true}
@@ -675,18 +791,25 @@ func (s *Service) AllowGlobal(ctx context.Context, host string, port int) (RuleR
 }
 
 // coveringDeny is a stored host deny other than r's own pattern and port (which r replaces) that matches r's host on
-// a port r allows, as Decide matches it; port 0 allows 443 and 80, so a deny of either counts.
+// a port r allows, as Decide matches it.
 func coveringDeny(rules []RuleRow, r RuleRow) (RuleRow, bool) {
-	ports := []int{r.Port}
-	if r.Port == 0 {
+	return denying(slices.DeleteFunc(slices.Clone(rules), func(c RuleRow) bool {
+		return c.Pattern == r.Pattern && c.Port == r.Port
+	}), r.Pattern, r.Port)
+}
+
+// denying is a stored host deny that matches host on port, a rule's port: 0 is 443 and 80, a deny of either counts.
+func denying(rules []RuleRow, host string, port int) (RuleRow, bool) {
+	ports := []int{port}
+	if port == 0 {
 		ports = []int{443, 80}
 	}
 	for _, c := range rules {
-		if c.Kind != KindHost || c.Verdict != Deny || (c.Pattern == r.Pattern && c.Port == r.Port) {
+		if c.Kind != KindHost || c.Verdict != Deny {
 			continue
 		}
 		for _, p := range ports {
-			if c.Rule().matches(r.Pattern, p) {
+			if c.Rule().matches(host, p) {
 				return c, true
 			}
 		}

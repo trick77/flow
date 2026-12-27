@@ -140,6 +140,63 @@ func TestAPI_rules(t *testing.T) {
 	}
 }
 
+// An allowance settles the open question, is listed while it runs, and is refused where it could never hold: a host a
+// deny rule covers (a pattern too), one no rule can name.
+func TestAPI_allowances(t *testing.T) {
+	a, r := newAPI(t)
+	for _, d := range []RuleRow{{Pattern: "deny.example", Verdict: Deny}, {Pattern: "*.corp.example", Verdict: Deny},
+		{Pattern: "port.example", Port: 8443, Verdict: Deny}} {
+		if _, err := r.svc.Put(t.Context(), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for body, field := range map[string]string{
+		`{"host":"deny.example","port":443}`:  "host",
+		`{"host":"a.corp.example"}`:           "host",
+		`{"host":"port.example","port":8443}`: "host",
+		`{"host":"*.free.example"}`:           "host",
+		`{"host":"build*.free.example"}`:      "host",
+		`{"host":"203.0.113.5"}`:              "host",
+		`{"host":"intranet"}`:                 "host",
+		`{"host":"a.example","port":70000}`:   "port",
+	} {
+		rec := call(t, a.CreateEgressAllowance, "POST", "/", body, nil)
+		if e := decodeBody[apitypes.Error](t, rec); rec.Code != 400 || e.Field != field {
+			t.Errorf("%s: %d %+v, want field %s", body, rec.Code, e, field)
+		}
+	}
+	list := func() []apitypes.EgressAllowance {
+		t.Helper()
+		return decodeBody[[]apitypes.EgressAllowance](t, call(t, a.ListEgressAllowances, "GET", "/", "", nil))
+	}
+	if got := list(); got == nil || len(got) != 0 {
+		t.Fatalf("refused, yet listed: %+v", got)
+	}
+	held := r.hold(t.Context(), "new.example", 443, Origin{}, time.Hour)
+	r.nextEvent(t, apitypes.AppEventKindEgressAsked)
+	rec := call(t, a.CreateEgressAllowance, "POST", "/", `{"host":"New.Example","port":443}`, nil)
+	al := decodeBody[apitypes.EgressAllowance](t, rec)
+	if rec.Code != 201 || al.Host != "new.example" || al.Port != 0 || !al.Since.Equal(r.clock()) ||
+		!al.Until.Equal(r.clock().Add(HourAllow)) {
+		t.Fatalf("create %d %+v", rec.Code, al)
+	}
+	if v := waittest.Recv(t, "verdict", held); v != Allow {
+		t.Errorf("verdict %s", v)
+	}
+	if got := list(); len(got) != 1 || got[0] != al {
+		t.Errorf("list %+v, want %+v", got, al)
+	}
+	for _, want := range []int{204, 404} {
+		rec := call(t, a.EndEgressAllowance, "DELETE", "/", "", map[string]string{"allowanceId": al.ID})
+		if rec.Code != want {
+			t.Errorf("end %d, want %d", rec.Code, want)
+		}
+	}
+	if got := list(); len(got) != 0 {
+		t.Errorf("ended, yet listed: %+v", got)
+	}
+}
+
 func TestAPI_recentAndQuestions(t *testing.T) {
 	a, r := newAPI(t)
 	held := r.hold(t.Context(), "new.example", 443, Origin{ProjectID: "p2", SessionID: "s"}, time.Hour)

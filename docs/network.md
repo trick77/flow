@@ -145,8 +145,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   after 10 s, measured), told apart by flowd's `Flow-Intercepted` header on its CONNECT (a client faking it only
   waits shorter); then refused. The question stays open 10 min, one per host and port however many connections ask
   (`egress.asked` / `egress.settled` on `/api/events`, a needs-you push note); the answer counts for the next try.
-  Always and Block store a rule, Allow for 1 h is an allowance in memory only (a restart forgets it, nothing
-  saved). Label glob (`build*.example.com`, `*` any text inside the first label, at least 3 other characters
+  Always and Block store a rule, Allow for 1 h an allowance (`egress_allowances`, one per host and port, a restart
+  keeps it). It is given without a question too (`POST /api/egress/allowances`, a single host no deny rule covers; a
+  running one begins anew), listed while it runs (`GET`) and ended early (`DELETE …/{allowanceId}`). Label glob (`build*.example.com`, `*` any text inside the first label, at least 3 other characters
   there): numbered sibling hosts (Azure's `productionresultssaN.blob.core.windows.net`) would otherwise take a rule
   and a question each. Flow suggests one (the first label's single digit run as `*`) on a question while an allowing
   rule for the port or another open question shares it (answer `pattern`), and in the overview's `merge` for two
@@ -179,7 +180,10 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   on every device), counted again at each change and once a minute (entries age out of the 7 days, an hour's allowance
   ends), sent when it changes; a client re-reads `GET /api/egress/unseen` on stream reopen. First seen is the start of
   the host:port's current run over the 30-day log (a silence of over 7 days starts a new one), so a host knocking daily
-  stays seen while the window moves; the tab posts back the time of its read, and a row is stamped when handed to the
+  stays seen while the window moves. After its allowance ended a host is no unapproved one until the sandbox tries it
+  again (the recent log keeps it); back, it is first seen no earlier than that end, so new unless the tab was opened
+  since. The ended row carries this and stays 7 days. Each unapproved entry says whether it is new (`new`), the count
+  is exactly those. The tab posts back the time of its read, and a row is stamped when handed to the
   recorder (after the lookup; a held connection from its arrival), so nothing recorded after the read is marked seen.
   Hostnames go
   to the helper's provider; without `BACKEND_HELPER_MODEL` nothing is asked, stored texts are still served. Whatever the decision, the target check holds: Flow resolves the name itself (IPv4 only) and

@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -348,9 +349,130 @@ func TestAPI_previewHostNotUnapproved(t *testing.T) {
 	}
 }
 
-// Run counts again every unseenEvery with no event: an entry gone out of the 7 days drops the count.
+// A host whose allowance ended is not unapproved, on either port it covered, though Recent lists it; tried again it is
+// back and new, first seen no earlier than the end, though the log's row of that day began before it.
+func TestAPI_unapprovedAfterTheAllowance(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		end  func(t *testing.T, u *unRig, id string)
+	}{
+		{"ran out", func(_ *testing.T, u *unRig, _ string) { u.advance(HourAllow) }},
+		{"ended", func(t *testing.T, u *unRig, id string) {
+			u.advance(10 * time.Minute)
+			if err := u.svc.EndAllowance(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if err := u.svc.EndAllowance(t.Context(), id); !errors.Is(err, ErrNotFound) {
+				t.Errorf("ended again: %v", err)
+			}
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			u := newUnRig(t, ModeAsk)
+			u.record("h.example", 443, Deny, -time.Minute)
+			u.seen(t, u.unapproved(t).Through)
+			al, err := u.svc.AllowHour(t.Context(), "h.example", 443)
+			if err != nil {
+				t.Fatal(err)
+			}
+			u.record("h.example", 443, Allow, time.Minute)
+			u.record("h.example", 80, Allow, time.Minute)
+			u.flush(t)
+			c.end(t, u, al.ID())
+			end := u.clock()
+			if got := u.unapproved(t); got.Total != 0 || got.Unseen != 0 || u.count(t) != 0 {
+				t.Errorf("after the end %+v", got)
+			}
+			if got := decodeBody[[]apitypes.EgressLogEntry](t, call(t, u.a.ListEgressLog, "GET", "/", "", nil)); len(got) != 2 {
+				t.Errorf("recent %+v", got)
+			}
+			back := func(result apitypes.EgressResult, isNew bool) {
+				t.Helper()
+				got := u.unapproved(t)
+				if len(got.Entries) != 1 {
+					t.Fatalf("back: %+v", got)
+				}
+				e := got.Entries[0]
+				if key(e) != "h.example:443" || e.Result != result || e.New != isNew || (got.Unseen == 1) != isNew ||
+					e.FirstSeen.Before(end) {
+					t.Errorf("back: unseen %d %+v, want %s new %v from %s on", got.Unseen, e, result, isNew, end)
+				}
+			}
+			// Asked, no row of it logged yet.
+			u.advance(5 * time.Minute)
+			held := u.hold(t.Context(), "h.example", 443, Origin{}, time.Hour)
+			u.nextEvent(t, apitypes.AppEventKindEgressAsked)
+			back(apitypes.EgressResultWaiting, true)
+			u.svc.Close()
+			waittest.Recv(t, "verdict", held)
+			u.record("h.example", 443, Deny, 0)
+			u.flush(t)
+			back(apitypes.EgressResultRefused, true)
+			u.advance(time.Second)
+			u.seen(t, u.clock())
+			back(apitypes.EgressResultRefused, false)
+		})
+	}
+}
+
+// A restart keeps a running allowance and an ended one's effect; one row per host, gone RecentDays after its end.
+func TestAPI_allowancesSurviveARestart(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	restart := func() {
+		t.Helper()
+		s := &Service{Store: SQL{DB: u.db}, Log: slog.New(slog.DiscardHandler), Now: u.clock}
+		if err := s.Load(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		u.svc, u.a.Service = s, s
+	}
+	allow := func(host string) Allowance {
+		t.Helper()
+		al, err := u.svc.AllowHour(t.Context(), host, 8443)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return al
+	}
+	ended := allow("ended.example")
+	u.advance(time.Minute)
+	allow("running.example")
+	u.record("ended.example", 8443, Allow, 0)
+	u.flush(t)
+	u.advance(time.Minute)
+	if err := u.svc.EndAllowance(t.Context(), ended.ID()); err != nil {
+		t.Fatal(err)
+	}
+	restart()
+	for host, want := range map[string]Verdict{"running.example": Allow, "ended.example": Unlisted} {
+		if v := Decide(host, 8443, u.svc.Policy()); v != want {
+			t.Errorf("%s decides %s, want %s", host, v, want)
+		}
+	}
+	if got := u.unapproved(t); got.Total != 0 {
+		t.Errorf("unapproved %+v", got)
+	}
+	// Allowed anew, the ended one runs from now.
+	allow("ended.example")
+	restart()
+	if got := u.svc.Allowances(); len(got) != 2 || got[0].Host != "ended.example" || !got[0].Since.Equal(u.clock()) ||
+		!got[0].Until.Equal(u.clock().Add(HourAllow)) {
+		t.Errorf("allowances %+v", got)
+	}
+	u.advance(HourAllow + RecentDays*24*time.Hour)
+	restart()
+	if got := u.svc.Allowances(); len(got) != 1 || got[0].Host != "ended.example" {
+		t.Errorf("after %d days %+v", RecentDays, got)
+	}
+}
+
+// Run counts again every unseenEvery with no event: an entry gone out of the 7 days drops the count, an allowance
+// ended longer ago than that goes from the database.
 func TestAPI_unseenTicker(t *testing.T) {
 	u := newUnRig(t, ModeOff)
+	if _, err := u.svc.AllowHour(t.Context(), "hour.example", 443); err != nil {
+		t.Fatal(err)
+	}
 	u.record("a.example", 443, Unlisted, -time.Hour)
 	u.flush(t)
 	synctest.Test(t, func(t *testing.T) {
@@ -371,6 +493,23 @@ func TestAPI_unseenTicker(t *testing.T) {
 		tick(1)
 		u.advance(RecentDays * 24 * time.Hour)
 		tick(0)
+		stored := func() int {
+			t.Helper()
+			all, err := u.svc.Store.Allowances(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(all)
+		}
+		if n := stored(); n != 1 {
+			t.Errorf("%d allowances before the 7 days after the end", n)
+		}
+		u.advance(HourAllow + time.Minute)
+		time.Sleep(unseenEvery)
+		synctest.Wait()
+		if n := stored(); n != 0 || len(u.svc.Allowances()) != 0 {
+			t.Errorf("%d allowances left", n)
+		}
 	})
 }
 
@@ -423,6 +562,21 @@ func TestAPI_unseenEvents(t *testing.T) {
 	if rec := call(t, u.a.DeleteEgressRule, "DELETE", "/", "", map[string]string{"ruleId": rule.ID}); rec.Code != 204 {
 		t.Fatalf("delete %d", rec.Code)
 	}
+	next(1)
+	same()
+	// An allowance with no question, then the host tried after its end.
+	al, err := u.svc.AllowHour(t.Context(), "x.example", 443)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next(0)
+	same()
+	if err := u.svc.EndAllowance(t.Context(), al.ID()); err != nil {
+		t.Fatal(err)
+	}
+	same()
+	u.advance(time.Minute)
+	u.record("x.example", 443, Unlisted, 0)
 	next(1)
 	same()
 	// The mark.

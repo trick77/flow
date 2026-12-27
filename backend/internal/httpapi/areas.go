@@ -217,6 +217,9 @@ type Egress interface {
 	ListEgressRules(w http.ResponseWriter, r *http.Request)
 	CreateEgressRule(w http.ResponseWriter, r *http.Request)
 	DeleteEgressRule(w http.ResponseWriter, r *http.Request)
+	ListEgressAllowances(w http.ResponseWriter, r *http.Request)
+	CreateEgressAllowance(w http.ResponseWriter, r *http.Request)
+	EndEgressAllowance(w http.ResponseWriter, r *http.Request)
 	ListEgressLog(w http.ResponseWriter, r *http.Request)
 	ListEgressAsks(w http.ResponseWriter, r *http.Request)
 	AnswerEgressAsk(w http.ResponseWriter, r *http.Request)
@@ -634,6 +637,15 @@ func (n NotImplemented) CreateEgressRule(w http.ResponseWriter, _ *http.Request)
 
 // DeleteEgressRule answers not_implemented.
 func (n NotImplemented) DeleteEgressRule(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// ListEgressAllowances answers not_implemented.
+func (n NotImplemented) ListEgressAllowances(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// CreateEgressAllowance answers not_implemented.
+func (n NotImplemented) CreateEgressAllowance(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// EndEgressAllowance answers not_implemented.
+func (n NotImplemented) EndEgressAllowance(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // ListEgressLog answers not_implemented.
 func (n NotImplemented) ListEgressLog(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
