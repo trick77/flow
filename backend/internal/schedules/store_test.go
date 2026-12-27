@@ -268,8 +268,15 @@ func TestPrune(t *testing.T) {
 		}
 	}
 	add("a", KeepFor+2*time.Hour, false)
-	if n, err := s.Prune(t.Context(), now); err != nil || n != 6 {
-		t.Fatalf("Prune = %d, %v; want 6 (one too old, five beyond the newest %d)", n, err, KeepRuns)
+	// The oldest of b's runs beyond the newest started a spec session: kept. So did a's run that is too old: not kept.
+	for _, id := range []string{"a", "b"} {
+		if _, err := s.DB.ExecContext(t.Context(), `UPDATE schedule_run_targets SET spec_request = 'r-' || schedule_id
+			WHERE run_id = (SELECT id FROM schedule_runs WHERE schedule_id = ? ORDER BY rowid LIMIT 1)`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := s.Prune(t.Context(), now); err != nil || n != 5 {
+		t.Fatalf("Prune = %d, %v; want 5 (one too old, four of five beyond the newest %d)", n, err, KeepRuns)
 	}
 	var n int
 	if err := s.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM schedule_run_targets

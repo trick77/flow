@@ -2154,6 +2154,9 @@ type ScheduleRunTarget struct {
 	// Something the run was to do stayed undone, as the decision model read it in summary. Never true without the
 	// decision model's key.
 	LeftOpen bool `json:"leftOpen"`
+	// The spec session the run's agent started for what it left open. Absent: it started none, or that session is
+	// deleted.
+	SpecSessionID string `json:"specSessionId,omitempty"`
 	// Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or
 	// session_failed. On an unreported target session_removed: the owner archived or deleted its session before the
 	// run was over. Empty otherwise.

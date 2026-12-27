@@ -2386,6 +2386,7 @@
           "waiting": { "type": "boolean", "description": "The session of a running target waits for the owner (approval, secret, question or plan), or for a session it started that does." },
           "summary": { "type": "string", "description": "The sentence the agent reported; empty without a report." },
           "leftOpen": { "type": "boolean", "description": "Something the run was to do stayed undone, as the decision model read it in summary. Never true without the decision model's key." },
+          "specSessionId": { "type": "string", "description": "The spec session the run's agent started for what it left open. Absent: it started none, or that session is deleted." },
           "error": { "type": "string", "description": "Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too long) or session_failed. On an unreported target session_removed: the owner archived or deleted its session before the run was over. Empty otherwise." },
           "startedAt": { "type": "string", "format": "date-time", "description": "When its session started." },
           "finishedAt": { "type": "string", "format": "date-time" },

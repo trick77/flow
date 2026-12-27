@@ -139,6 +139,10 @@ type Service struct {
 	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open run. nil: no
 	// schedules, every report is refused.
 	ReportRun func(ctx context.Context, sessionID, outcome, summary string) error
+	// ReserveScheduleSpec asks whether the run of a schedule's target may start a spec session by the request reqID,
+	// a handoff in a turn the owner did not start. release takes the yes back when the session could not be made. A
+	// refusal is an API error with a sentence for the agent. nil: no run may.
+	ReserveScheduleSpec func(ctx context.Context, targetID, reqID, title string) (release func(), err error)
 	// SignalReport takes what the agent of a session a signal started reports of its run (run.report): outcome is
 	// flowdproto.RunOutcomeChanged or RunOutcomeNothing. ErrNoScheduleRun when the session has no open signal run.
 	// nil: no signals, every report of such a session is refused.

@@ -88,6 +88,10 @@ type Target struct {
 	SetAside bool
 	// LeftOpen: the decision model read in Summary that something of the run stayed undone.
 	LeftOpen bool
+	// SpecRequest is the request the run's agent started a spec session with for what it left open, "" for none.
+	// SpecSessionID is that session, found by the request; nil also once it is deleted.
+	SpecRequest   string
+	SpecSessionID *string
 	// AcknowledgedAt is when the owner saw a target that needs it (failed before it had a session, set aside, or
 	// nothing with LeftOpen).
 	AcknowledgedAt *time.Time

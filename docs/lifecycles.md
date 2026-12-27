@@ -241,7 +241,7 @@ those steps, seen, and nothing of it waits, runs or is still on offer (`shipped`
 took back (`reopened_at`) stays until it has worked again. Commits ahead of the base count against it only while not
 pushed: a rebase merge leaves pushed ones there. A schedule's run that ends
 `changed` sets its session aside at once and then marks it seen, and counts on Schedules until its page is opened,
-unless the owner took it over (`SettleIf`; see "Schedule worker"); a signal's run that ends `changed` sets its
+unless the owner took it over or it left something open (`SettleIf`; see "Schedule worker"); a signal's run that ends `changed` sets its
 session aside the same way, and while its project may not release and deploy the target counts on Signals until the
 owner acknowledges it ("Signals"). The owner's build, once created from a spec,
 sets the spec aside (`settleBuilt`, `SettleIf`) and then marks it seen, pinned or not: the settle clears the pin,
@@ -445,7 +445,8 @@ schedules and signals each supply what differs. In order:
   turns; the follower meters a turn before it mirrors its end) are stored with it. A `changed` target's session is
   set aside at once (the sidebar's Done shelf, as the idle rule does) and then marked seen, and the target counts
   (`unacknowledged`) until its page was opened: the note is what tells the owner of the run. A session the owner took
-  over (a message of the owner's, a pin) stays as it is, and `unreported` and `failed` stay in the main list. A settle
+  over (a message of the owner's, a pin) stays as it is, `unreported` and `failed` stay in the main list, and so does a
+  `changed` one that left something open without a spec session for it (*Left open*). A settle
   is tried once: one that fails leaves the session unseen in the main list, where the owner sees it; there is no retry.
 - *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`), then marked seen: it shows in the run
   history only. The report is believed only as far as it can be checked, which is the session's local work: an
@@ -462,6 +463,22 @@ schedules and signals each supply what differs. In order:
   nothing again. The reading runs beside the report and lands only while the target is open and the sentence is still
   the last one: the run's end never waits for the model, a late yes is dropped. Not a third outcome of `report_run`
   instead: the agent that calls a blocked bump `nothing` would have to judge itself, and tool text is budgeted.
+  A `changed` session that left something open stays unseen in the main list, unless its run started a spec session
+  for it: on 27.12.2026 a major update blocked by another package went to Done with the note alone, and the owner found
+  it by chance.
+- *Spec.* What stays open and needs a code change with a plan gets a spec session: the first message asks the run's
+  agent for one (`create_session`, `kind` `spec`; tools.md, "Handoff"), which plans, waits under "Needs you" and builds
+  nothing. The agent starts it, not Flow on *Left open*: it knows the cause and writes the brief, and a deploy blocked
+  by a permission or a rebase that takes long is left open too, with nothing to plan. Three limits, checked and taken
+  in one statement (`ReserveSpec`): one per target, `BACKEND_SCHEDULE_SPECS` per run over all its projects (default 2,
+  0 to 10, 0 = off and the agent is told nothing), and none while an earlier spec session of the schedule in that
+  project is neither archived nor built, so an owner who is away finds one per project, not one per day. Refused, the
+  agent names the matter in its report and the next run may take it up. The matter is still open the day after: the
+  first message names the last 10 spec sessions of the schedule in the project with their state (open, built,
+  dismissed), and asks for none on a matter among them. That comparison is the agent's judgement, the limits are not.
+  The target holds the create's request id (`spec_request`), which is the spec session's `client_id`, and its title,
+  which outlives the session. The spec session is the owner's: the run does not wait for it, and neither *Nothing* nor
+  *Replace* touches it.
 - *Replace.* A target that ends with a session the owner is shown (`changed`, `unreported`, `failed`; a `nothing`
   target that flips to `changed` too) replaces the sessions its schedule left in the same project before: a daily
   schedule keeps one session per project in the sidebar, not one per day. The end's own transaction marks them
@@ -503,7 +520,8 @@ schedules and signals each supply what differs. In order:
 - *No projects.* A deleted project takes its `schedule_projects` row along; a schedule left with none is disabled
   (`no_projects`).
 - *Prune.* Once a day (first with the first pass): finished runs older than 90 days or beyond a schedule's newest
-  100 go with their targets. A session whose target is gone reads as one no schedule started (`schedule_target_id`
+  100 go with their targets; one that started a spec session stays the 90 days, or an hourly schedule would forget
+  within days what the owner dismissed. A session whose target is gone reads as one no schedule started (`schedule_target_id`
   is no foreign key), as does one whose schedule was deleted: deleting a schedule drops its runs and leaves its
   sessions, a running one too.
 

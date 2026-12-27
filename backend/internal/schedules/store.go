@@ -127,17 +127,21 @@ func scanSchedule(sc interface{ Scan(...any) error }) (Schedule, error) {
 
 const targetCols = `t.id, t.run_id, t.schedule_id, t.project_id, t.project_name, t.session_id, t.status,
 	t.reported_outcome, t.summary, t.error, t.started_at, t.waited_at, t.finished_at, t.duration_ms, t.cost_usd,
-	t.archive_pending, t.archive_tries, t.replacement, t.set_aside, t.left_open, t.acknowledged_at`
+	t.archive_pending, t.archive_tries, t.replacement, t.set_aside, t.left_open, t.acknowledged_at,
+	t.spec_request, (SELECT se.id FROM sessions se WHERE se.client_id = t.spec_request AND t.spec_request != '')`
 
 func scanTarget(sc interface{ Scan(...any) error }) (Target, error) {
 	var t Target
-	var project, session, started, waited, finished, acked sql.NullString
+	var project, session, started, waited, finished, acked, spec sql.NullString
 	var duration sql.NullInt64
 	var cost sql.NullFloat64
 	err := sc.Scan(&t.ID, &t.RunID, &t.ScheduleID, &project, &t.ProjectName, &session, &t.Status, &t.ReportedOutcome,
 		&t.Summary, &t.Error, &started, &waited, &finished, &duration, &cost, &t.ArchivePending, &t.ArchiveTries,
-		&t.Replacement, &t.SetAside, &t.LeftOpen, &acked)
+		&t.Replacement, &t.SetAside, &t.LeftOpen, &acked, &t.SpecRequest, &spec)
 	t.WaitedAt = store.ParseNull(waited)
+	if spec.Valid {
+		t.SpecSessionID = &spec.String
+	}
 	if project.Valid {
 		t.ProjectID = &project.String
 	}
@@ -784,10 +788,14 @@ func (s SQL) LastRun(ctx context.Context, scheduleID string) (*Run, error) {
 // Prune deletes, with their targets, the finished runs that started more than KeepFor before now or are not among
 // their schedule's KeepRuns newest: the number deleted. A run without an end stays, and so does one with a target
 // whose session is still to be archived (archive_pending, replacement pending): the archive works from that row.
+// A run that started a spec session stays for KeepFor whatever its place: later runs are told of it (Specs), and an
+// hourly schedule would forget within days what the owner dismissed.
 func (s SQL) Prune(ctx context.Context, now time.Time) (int64, error) {
 	res, err := s.DB.ExecContext(ctx, `DELETE FROM schedule_runs WHERE finished_at IS NOT NULL AND (started_at < ?
 		OR id IN (SELECT id FROM (SELECT id, row_number() OVER (PARTITION BY schedule_id
-			ORDER BY started_at DESC, id DESC) AS n FROM schedule_runs) WHERE n > ?))
+			ORDER BY started_at DESC, id DESC) AS n FROM schedule_runs) WHERE n > ?)
+			AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t WHERE t.run_id = schedule_runs.id
+				AND t.spec_request != ''))
 		AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t WHERE t.run_id = schedule_runs.id
 			AND (t.archive_pending = 1 OR t.replacement = 'pending'))`,
 		store.Format(now.Add(-KeepFor)), KeepRuns)

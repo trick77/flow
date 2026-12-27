@@ -113,6 +113,9 @@ type Service struct {
 	// RunMax is how long a target may run, counted from when its session last waited for the owner, before it
 	// counts as failed (BACKEND_SCHEDULE_RUN_MAX; 0: DefaultRunMax).
 	RunMax time.Duration
+	// MaxSpecs is how many spec sessions the agents of one run may start for what they leave open, over all its
+	// projects (BACKEND_SCHEDULE_SPECS); 0: none, and no agent is told of them.
+	MaxSpecs int
 
 	// working holds RunSchedules started by GoSchedules and the background calls (WaitSchedules waits for them).
 	working sync.WaitGroup
@@ -420,7 +423,7 @@ func (s *Service) readReport(sessionID string, t Target) {
 func (s *Service) check(ctx context.Context, sch *Schedule) error {
 	sch.Prompt = strings.TrimSpace(sch.Prompt)
 	// The prompt is a session's first message with the run's suffix after it: it has to fit a log line too.
-	if n := len([]rune(sch.Prompt)); n < 1 || n > MaxPromptLength || !event.TextFits(sch.Prompt+runSuffix) {
+	if n := len([]rune(sch.Prompt)); n < 1 || n > MaxPromptLength || !event.TextFits(sch.Prompt+runSuffix+longestSpecsText(s.MaxSpecs)) {
 		return apitypes.Invalid("prompt")
 	}
 	if sch.Name = strings.TrimSpace(sch.Name); sch.Name == "" {

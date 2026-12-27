@@ -1862,6 +1862,11 @@ export interface ScheduleRunTarget {
    */
   leftOpen: boolean;
   /**
+   * The spec session the run's agent started for what it left open. Absent: it started none, or that
+   * session is deleted.
+   */
+  specSessionId?: string;
+  /**
    * Why a failed target failed: an error code of the API, the turn's error code, timeout (it ran too
    * long) or session_failed. On an unreported target session_removed: the owner archived or deleted its
    * session before the run was over. Empty otherwise.

@@ -20,7 +20,7 @@ below. A change to a contract or a shared file goes through the coordinator.
   hands the coordinator a `Run(ctx, args)` entry point in its own package)
 - `backend/internal/layout`, `flowdproto`, `hostproto`, `event`, `apitypes`, `sandbox` (interfaces), `contractgen`,
   `contractfixture` (test support), `config` (new `BACKEND_*` settings: `BACKEND_MAX_CHILD_SESSIONS` and `BACKEND_MAX_PEER_MESSAGES`, read by sessions;
-  `BACKEND_SCHEDULE_PARALLEL` and `BACKEND_SCHEDULE_RUN_MAX`, read by schedules; the sealing key, …)
+  `BACKEND_SCHEDULE_PARALLEL`, `BACKEND_SCHEDULE_RUN_MAX` and `BACKEND_SCHEDULE_SPECS`, read by schedules; the sealing key, …)
 - `docs/architecture.md` and its parts (`docs/processes.md`, `docs/transport.md`, `docs/credentials.md`, `docs/tools.md`,
   `docs/network.md`, `docs/lifecycles.md`, `docs/projects.md`, `docs/previews.md`, `docs/course.md`), `docs/events.md`,
   `docs/ownership.md`, `AGENTS.md`; `docs/schema.md` is generated

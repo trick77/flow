@@ -532,7 +532,8 @@ func scheduleService(base context.Context, cfg config.Config, db *sql.DB, svc *s
 	notes *notify.Service, publish func(apitypes.AppEvent)) (*schedules.Service, *schedules.API) {
 	sched := &schedules.Service{Base: base, Store: schedules.SQL{DB: db}, Sessions: svc, Projects: ps,
 		Zone: profileZone{store: profile.SQL{DB: db}}.TimeZone, Cost: usage.SQL{DB: db}.SessionCost,
-		Notify: notes.Notify, Log: areaLog("schedules"), Parallel: cfg.ScheduleParallel, RunMax: cfg.ScheduleRunMax}
+		Notify: notes.Notify, Log: areaLog("schedules"), Parallel: cfg.ScheduleParallel, RunMax: cfg.ScheduleRunMax,
+		MaxSpecs: cfg.ScheduleSpecs}
 	api := &schedules.API{Service: sched, Publish: publish}
 	sched.Publish, sched.Removed = api.PublishUpdated, api.PublishRemoved
 	return sched, api
@@ -709,6 +710,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 		return sched.SessionEnded(ctx, sessionID, failed, code) || sig.SessionEnded(ctx, sessionID, failed, code)
 	})
 	svc.ReportRun = reportRun(sched)
+	svc.ReserveScheduleSpec = sched.ReserveSpec
 	svc.SignalReport = signalReport(sig)
 	svc.SignalDeployed = sig.Deployed
 	svc.SignalMCPServer = sig.MCPServerID
