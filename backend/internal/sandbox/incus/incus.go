@@ -243,14 +243,23 @@ func (c *Client) Create(ctx context.Context, s sandbox.Spec) error {
 		config["security.nesting"] = "true"
 	}
 	c.limits(ctx, config, s.Limits)
+	devices := map[string]any{}
+	if s.NIC.Address.IsValid() { // Incus refuses a filtered NIC without an address on an unmanaged parent (measured)
+		devices["eth0"] = nicDevice(s.NIC)
+	}
 	body := map[string]any{"name": s.Name, "type": "container",
 		"source":  map[string]string{"type": "image", "alias": s.Image},
 		"config":  config,
-		"devices": map[string]any{"eth0": nicDevice(s.NIC)}}
+		"devices": devices}
 	if err := c.sync(ctx, http.MethodPost, "/1.0/instances", body); err != nil {
 		return err
 	}
 	return c.pushGuest(ctx, s.Name, s.NIC)
+}
+
+// Rename implements sandbox.Runtime.
+func (c *Client) Rename(ctx context.Context, from, to string) error {
+	return c.sync(ctx, http.MethodPost, inst(from), map[string]any{"name": to})
 }
 
 // nicDevice is the eth0 device: bridged on the host bridge (an unmanaged parent, so the project needs

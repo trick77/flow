@@ -241,7 +241,7 @@ func (m *Manager) Orphans(ctx context.Context) {
 		}
 		return
 	}
-	known := map[string]bool{}
+	known := map[string]bool{NextInstanceName: true}
 	switch sb, err := m.Store.Get(ctx); {
 	case errors.Is(err, ErrNotFound):
 	case err != nil:

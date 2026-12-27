@@ -53,11 +53,25 @@ func TestReal(t *testing.T) {
 		t.Errorf("BridgePorts of a missing bridge: %v", err)
 	}
 	t0 := time.Now()
-	if err := c.Create(ctx, sandbox.Spec{Name: name, Image: image, NIC: nic(addrs[0]), Nesting: true,
-		Limits: sandbox.Limits{MemoryBytes: 1 << 30}}); err != nil {
+	// Made ahead as an auto-update does: under another name, without a NIC, then renamed.
+	ahead := name + "-next"
+	_ = c.Delete(ctx, ahead)
+	defer func() { _ = c.Delete(context.Background(), ahead) }()
+	if err := c.Create(ctx, sandbox.Spec{Name: ahead, Image: image, Nesting: true}); err != nil {
 		t.Fatal(err)
 	}
 	t.Logf("create %s", time.Since(t0))
+	t0 = time.Now()
+	if err := c.Rename(ctx, ahead, name); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetLimits(ctx, name, sandbox.Limits{MemoryBytes: 1 << 30}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetNIC(ctx, name, nic(addrs[0])); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("rename, limits, NIC %s", time.Since(t0))
 	up := func(want string) sandbox.State {
 		t.Helper()
 		t0 := time.Now()

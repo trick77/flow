@@ -124,8 +124,12 @@ type State struct {
 
 // Runtime is everything Flow does with Incus.
 type Runtime interface {
-	// Create makes a stopped instance from the base image, its NIC and guest network configured.
+	// Create makes a stopped instance from the base image, its NIC and guest network configured. A NIC without an
+	// address is left out: the instance has none until SetNIC (two instances cannot hold one address, not even
+	// stopped).
 	Create(ctx context.Context, s Spec) error
+	// Rename gives a stopped instance another name; the guest gets its hostname at its first start.
+	Rename(ctx context.Context, from, to string) error
 	// SetNIC replaces a stopped instance's NIC and rewrites its guest network configuration (NIC.GuestFiles)
 	// through the file API: no exec, nothing running inside. Setting the same NIC again changes nothing.
 	SetNIC(ctx context.Context, name string, n NIC) error
