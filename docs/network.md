@@ -147,7 +147,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   (`egress.asked` / `egress.settled` on `/api/events`, a needs-you push note); the answer counts for the next try.
   Always and Block store a rule, Allow for 1 h an allowance (`egress_allowances`, one per host and port, a restart
   keeps it). It is given without a question too (`POST /api/egress/allowances`, a single host no deny rule covers; a
-  running one begins anew), listed while it runs (`GET`) and ended early (`DELETE …/{allowanceId}`). Label glob (`build*.example.com`, `*` any text inside the first label, at least 3 other characters
+  running one begins anew), listed while it runs (`GET`) and ended early (`DELETE …/{allowanceId}`). A deny
+  rule ends the running ones it covers in the same write: its removal revives none. Label glob (`build*.example.com`, `*` any text inside the first label, at least 3 other characters
   there): numbered sibling hosts (Azure's `productionresultssaN.blob.core.windows.net`) would otherwise take a rule
   and a question each. Flow suggests one (the first label's single digit run as `*`) on a question while an allowing
   rule for the port or another open question shares it (answer `pattern`), and in the overview's `merge` for two

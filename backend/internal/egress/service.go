@@ -680,6 +680,10 @@ func (s *Service) Answer(ctx context.Context, id string, ans Answer) error {
 	if ans == AnswerHour {
 		s.writeMu.Lock()
 		defer s.writeMu.Unlock()
+		if _, ok := denying(s.RuleList(), a.Host, a.Port); ok {
+			// Blocked since the look above: that settled the question.
+			return ErrNotFound
+		}
 		_, err := s.allowHour(ctx, a.Host, RulePort(a.Port))
 		return err
 	}
@@ -889,17 +893,20 @@ func (s *Service) storedRule(r RuleRow) *RuleRow {
 
 // store puts r — the global put when clearOwner, the rule it replaces in place must lose the project PutRule
 // keeps by coalesce — then removes the rules it replaces, then reloads once. A removal that fails is only logged:
-// r is stored and decides their hosts already, the rule left over is redundant, not wrong.
+// r is stored and decides their hosts already, the rule left over is redundant, not wrong. A deny ends the running
+// allowances it covers in the same write, or its removal within the hour would revive them; writeMu held for a host
+// rule.
 func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow, clearOwner bool) (RuleRow, error) {
 	if r.CreatedAt.IsZero() {
 		r.CreatedAt = s.now()
 	}
+	ended := s.endedBy(r)
 	var out RuleRow
 	var err error
 	if clearOwner {
-		out, err = s.Store.PutGlobalRule(ctx, r)
+		out, err = s.Store.PutGlobalRule(ctx, r, ended...)
 	} else {
-		out, err = s.Store.PutRule(ctx, r)
+		out, err = s.Store.PutRule(ctx, r, ended...)
 	}
 	if err != nil {
 		return RuleRow{}, err
@@ -915,7 +922,30 @@ func (s *Service) store(ctx context.Context, r RuleRow, replaces []RuleRow, clea
 		}
 		s.log().Info("egress rule replaced", "pattern", c.Pattern, "by", out.Pattern)
 	}
-	return out, s.Reload(ctx)
+	err = s.Reload(ctx)
+	// After the reload: ended before the deny is in memory, a connection in between would ask the owner.
+	s.mu.Lock()
+	for _, a := range ended {
+		s.temp[hostPort{a.Host, a.Port}] = a
+	}
+	s.mu.Unlock()
+	for _, a := range ended {
+		s.log().Info("egress allowance ended", "host", a.Host, "port", a.Port, "by", out.Pattern)
+	}
+	return out, err
+}
+
+// endedBy is the running allowances a host deny r covers, as they end now; none for any other rule.
+func (s *Service) endedBy(r RuleRow) []Allowance {
+	now := s.now()
+	var out []Allowance
+	for _, a := range s.Allowances() {
+		if _, ok := denying([]RuleRow{r}, a.Host, a.Port); ok && a.Running(now) {
+			a.Until = now.UTC().Truncate(time.Millisecond)
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // Remove deletes rule id; ErrNotFound when there is none.

@@ -138,7 +138,7 @@ type noteText struct {
 }
 
 // A note opens the page that fixes it: the sandbox notes their Settings tab, the GitHub note its connections tab, and
-// a network ask the network page.
+// a network ask and the egress alarms the network page.
 func TestSystemNoteURLs(t *testing.T) {
 	for _, tc := range []struct {
 		n    Note
@@ -146,8 +146,8 @@ func TestSystemNoteURLs(t *testing.T) {
 	}{
 		{SandboxFailedNote(), "/settings/sandbox"},
 		{SandboxStoppedNote(), "/settings/sandbox"},
-		{EgressAlarmNote(true), "/settings/sandbox"},
-		{EgressAlarmNote(false), "/settings/sandbox"},
+		{EgressAlarmNote(true), "/network"},
+		{EgressAlarmNote(false), "/network"},
 		{GitHubLostNote(), "/settings/connections"},
 		{EgressAskNote("a.example", 443, "demo", "Fix the build"), "/network"},
 	} {

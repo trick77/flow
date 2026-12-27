@@ -21,11 +21,11 @@ var ErrNoProject = errors.New("egress: no such project")
 type RuleStore interface {
 	Rules(ctx context.Context) ([]RuleRow, error)
 	// PutRule stores r, replacing the verdict of a rule with the same pattern and port; the replaced rule keeps its
-	// first asker. ErrNoProject for a project that is not there.
-	PutRule(ctx context.Context, r RuleRow) (RuleRow, error)
+	// first asker. The ends of ended are stored with it or not at all. ErrNoProject for a project that is not there.
+	PutRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error)
 	// PutGlobalRule stores r like PutRule, but the stored rule ends up with no project and no session, a replaced
 	// one's included: a project's delete must not take it (cascade).
-	PutGlobalRule(ctx context.Context, r RuleRow) (RuleRow, error)
+	PutGlobalRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error)
 	// DeleteRule removes the rule; ErrNotFound when there is none.
 	DeleteRule(ctx context.Context, id int64) error
 	Mode(ctx context.Context) (Mode, error)
@@ -84,19 +84,20 @@ func (s SQL) Rules(ctx context.Context) ([]RuleRow, error) {
 
 // PutRule implements RuleStore. The project's existence is checked in the statement's transaction: a project
 // deleted meanwhile fails it instead of the foreign key.
-func (s SQL) PutRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+func (s SQL) PutRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error) {
 	return s.putRule(ctx, r, `project_id = coalesce(egress_rules.project_id, excluded.project_id),
-		session_id = coalesce(egress_rules.session_id, excluded.session_id)`)
+		session_id = coalesce(egress_rules.session_id, excluded.session_id)`, ended)
 }
 
 // PutGlobalRule implements RuleStore.
-func (s SQL) PutGlobalRule(ctx context.Context, r RuleRow) (RuleRow, error) {
+func (s SQL) PutGlobalRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error) {
 	r.ProjectID, r.SessionID = "", ""
-	return s.putRule(ctx, r, `project_id = NULL, session_id = NULL`)
+	return s.putRule(ctx, r, `project_id = NULL, session_id = NULL`, ended)
 }
 
-// putRule inserts r; owner is the SET clause for project_id and session_id when the rule is there already.
-func (s SQL) putRule(ctx context.Context, r RuleRow, owner string) (RuleRow, error) {
+// putRule inserts r and stores the ends of ended; owner is the SET clause for project_id and session_id when the rule
+// is there already.
+func (s SQL) putRule(ctx context.Context, r RuleRow, owner string, ended []Allowance) (RuleRow, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return RuleRow{}, err
@@ -125,6 +126,12 @@ func (s SQL) putRule(ctx context.Context, r RuleRow, owner string) (RuleRow, err
 		store.Format(r.CreatedAt)))
 	if err != nil {
 		return RuleRow{}, err
+	}
+	for _, a := range ended {
+		if _, err := tx.ExecContext(ctx, `UPDATE egress_allowances SET until = ? WHERE host = ? AND port = ?`,
+			store.Format(a.Until), a.Host, a.Port); err != nil {
+			return RuleRow{}, err
+		}
 	}
 	return out, tx.Commit()
 }
