@@ -76,7 +76,7 @@ describe("CheckResult", () => {
     const race = "1A race at the cap.";
     const first = { session: "r1", pass: 1, count: 1 };
     const none = "No objections.";
-    const silent = "The review gave no answer.";
+    const silent = "The review gave no readable answer.";
     const unknown = "No objections recorded.";
     const clean = { ...first, pass: 2, count: 0 };
     expect(at("missing", 2, [first])).toEqual([race, silent]);
