@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -86,7 +88,7 @@ func (m *Manager) setupTimeout() time.Duration {
 }
 
 // setupBudget is the time a bring-up may spend in setup scripts on top of bringTimeout: each repository's limit and
-// grace, over every project, as they run one after another.
+// grace, over every project, as if all ran one after another (the worst case: one project holds them all).
 func (m *Manager) setupBudget(ctx context.Context) time.Duration {
 	ps, err := m.Projects.List(ctx)
 	if err != nil {
@@ -237,6 +239,43 @@ const (
 	// namesAll: each checkout and each script that really runs (a setup: a bring-up, a new project, a retry).
 	namesAll
 )
+
+// setupParallel is how many projects a bring-up takes in at once. After a rebuild their scripts are near no-ops and
+// the time goes into waiting for GitHub, git and systemd (about 0.9 s a repository, measured with 16); the bound is
+// for scripts that really build.
+const setupParallel = 6
+
+// bringInAll takes every project in at a bring-up, setupParallel at a time, each under its own lock. Every job is
+// asked for again: a new instance holds no results and runs them; a kept one only answers. A project that fails is
+// logged and blocked on its own. flowd gone is the sandbox's trouble: it ends the other projects' waits and is the
+// answer (jobs already started run on, the next bring-up finds them).
+func (m *Manager) bringInAll(ctx context.Context, api flowdproto.API, instance string, naming stepNaming) error {
+	ps, err := m.Projects.List(ctx)
+	if err != nil {
+		return fmt.Errorf("projects: %w", err)
+	}
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(setupParallel)
+	for _, p := range ps {
+		g.Go(func() error {
+			// cutShort: another project found flowd gone; its error is the answer.
+			cutShort := func() bool { return gctx.Err() != nil && ctx.Err() == nil }
+			if cutShort() {
+				return nil
+			}
+			err := m.bringInNaming(gctx, api, p, true, naming)
+			switch {
+			case err == nil, cutShort():
+				return nil
+			case errors.Is(err, flowdproto.ErrUnavailable):
+				return err
+			}
+			m.Log.Warn("project setup", "sandbox", instance, "project", p.ID, logging.Err(err))
+			return nil
+		})
+	}
+	return g.Wait()
+}
 
 // bringInNaming is bringIn naming the steps naming says.
 func (m *Manager) bringInNaming(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool,
@@ -412,9 +451,9 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	cancel()
 	steps.set("", "")
 	if err != nil {
-		// Not the script's result: the repository runs on (or again) at the next look.
+		// Not the script's result: the repository runs on (or again) at the next look. ctx may be what ended the wait.
 		if r.SetupStatus != projects.SetupRunning {
-			m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
+			m.setRepo(context.WithoutCancel(ctx), p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
 		}
 		m.Log.Warn("setup job not settled", "project", p.ID, "repo", r.FullName, "job", spec.ID, logging.Err(err))
 		return fmt.Errorf("setup script of %s: %w", r.FullName, err)
@@ -706,8 +745,9 @@ func (m *Manager) logAPI(ctx context.Context, sb Sandbox) flowdproto.API {
 
 // SetupLog is the setup log of every project's repositories in the sandbox after line after: each one's current job
 // (its row's hash and attempt) in project order, then repository order, after a header line, numbered across them; a
-// repository whose checkout failed shows its error as the header. Jobs of a project run in that order, one at a time,
-// so within a project only the last job's lines grow. A sandbox that is stopped, never made or being deleted has no
+// repository whose checkout failed shows its error as the header. Projects' jobs
+// run at once, so the log ends with the first job still running: numbers after a part that grows would shift under a
+// reader that asks for what came after its last line. A sandbox that is stopped, never made or being deleted has no
 // log to read (sandbox_unavailable); one in setup whose flowd does not answer yet has no lines yet.
 func (m *Manager) SetupLog(ctx context.Context, after int) (apitypes.SetupLog, error) {
 	return m.setupLog(ctx, after, 0)
@@ -801,6 +841,9 @@ func (m *Manager) setupLog(ctx context.Context, after, tail int) (apitypes.Setup
 		}
 	}
 	out.Run = setupRun(parts)
+	if i := slices.IndexFunc(jobs, func(j job) bool { return j.id != "" && j.st.Running() }); i >= 0 {
+		jobs = jobs[:i+1]
+	}
 	if tail > 0 {
 		end := 0
 		for _, j := range jobs {
