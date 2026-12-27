@@ -43,7 +43,7 @@ export const spec = {
   objections_one: "{{count}} objection",
   objections_other: "{{count}} objections",
   noObjections: "no objections",
-  noAnswer: "no answer",
+  noAnswer: "no readable answer",
   reading: "reading",
   why: "Why",
   change: "Change",

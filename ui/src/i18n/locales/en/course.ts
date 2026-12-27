@@ -53,7 +53,7 @@ export const course = {
     noObjections: "No objections.",
     // A pass nobody answered, one not every reviewer did, one Flow cannot
     // tell of.
-    noAnswer: "The review gave no answer.",
+    noAnswer: "The review gave no readable answer.",
     partAnswer: "No objections, but not every reviewer answered.",
     noneRecorded: "No objections recorded.",
     why: "why: {{text}}",
@@ -420,7 +420,7 @@ export const course = {
     mockReviewRunning: "awaiting your look",
     mockReviewDone: "accepted with the plan",
     checkDone: "reviewed {{at}}",
-    checkMissing: "the review gave no answer",
+    checkMissing: "a reviewer's answer is missing or unreadable",
     // In the build from that spec: approved all the same.
     checkNone: "v{{v}} was not checked",
     unitsRunning_one: "{{count}} unit started",
