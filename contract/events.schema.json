@@ -1277,7 +1277,7 @@
     },
     "CourseRiskKind": {
       "type": "string",
-      "description": "What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower), step_removed (a step is gone from it), check_off (go.race or ui.lint switched off), waiver_added (a new allow entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed (more tests removed than added), dependency_added (a dependency the base does not have).",
+      "description": "What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower), step_removed (a step is gone from it), check_off (go.race or ui.lint switched off, or all UI checks: name ui), waiver_added (a new allow entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip patch-coverage]). Look: checks_changed (ship.yaml changed in another way), tests_removed (more tests removed than added), dependency_added (a dependency the base does not have).",
       "enum": ["floor_lowered", "step_removed", "check_off", "waiver_added", "gate_removed", "patch_skipped", "checks_changed", "tests_removed", "dependency_added"]
     },
     "CourseRiskItem": {
@@ -1286,13 +1286,13 @@
       "required": ["kind", "where"],
       "properties": {
         "kind": { "$ref": "#/$defs/CourseRiskKind" },
-        "where": { "type": "string", "description": "The file's path, or a commit's short sha." },
+        "where": { "type": "string", "description": "The file's path (the first of files for tests_removed), or a commit's short sha." },
         "name": { "type": "string", "description": "The step, key, rule, dependency or commit subject; absent when the kind has none." },
         "from": { "type": "string", "description": "A floor's old value." },
         "to": { "type": "string", "description": "A floor's new value, or a new dependency's version." },
         "removed": { "type": "integer", "description": "Test heads removed." },
         "added": { "type": "integer", "description": "Test heads added." },
-        "files": { "type": "array", "items": { "type": "string" }, "description": "The files' paths, at most 4." },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "The files' paths, at most 4; a waiver's is the path it covers." },
         "more": { "type": "integer", "description": "Further files not listed in files." }
       }
     },

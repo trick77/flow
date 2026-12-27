@@ -646,10 +646,11 @@ func TestCourse_riskReadFails(t *testing.T) {
 		return b.String(), r.h.courseCheck("gh pr merge 12 --rebase")
 	}
 	want, verdict := run(newFakeRepos())
-	got, v := run(&riskRepos{RepoGit: newFakeRepos(), read: func(context.Context, string, string) (*event.CourseRisk, error) {
-		read <- struct{}{}
-		return nil, errors.New("git broke")
-	}})
+	got, v := run(&riskRepos{RepoGit: newFakeRepos(), wait: waittest.HangGuard,
+		read: func(context.Context, string, string) (*event.CourseRisk, error) {
+			read <- struct{}{}
+			return nil, errors.New("git broke")
+		}})
 	waittest.Recv(t, "the failing read", read)
 	if got != want || v != verdict {
 		t.Fatalf("with a failing reader %s, %+v\nwithout one %s, %+v", got, v, want, verdict)
@@ -665,11 +666,12 @@ func TestCourse_guardDoesNotWaitForTheRisk(t *testing.T) {
 	release := sync.OnceFunc(func() { close(block) })
 	t.Cleanup(release)
 	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(), Push: g.read,
-		Repos: &riskRepos{RepoGit: newFakeRepos(), read: func(context.Context, string, string) (*event.CourseRisk, error) {
-			entered <- struct{}{}
-			<-block
-			return &event.CourseRisk{Level: event.CourseRiskLevelLook, Items: []event.CourseRiskItem{}}, nil
-		}}})
+		Repos: &riskRepos{RepoGit: newFakeRepos(), wait: waittest.HangGuard,
+			read: func(context.Context, string, string) (*event.CourseRisk, error) {
+				entered <- struct{}{}
+				<-block
+				return &event.CourseRisk{Level: event.CourseRiskLevelLook, Items: []event.CourseRiskItem{}}, nil
+			}}})
 	waittest.Recv(t, "the risk read", entered)
 	check := func() {
 		t.Helper()

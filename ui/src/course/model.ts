@@ -688,10 +688,11 @@ export function mergeWait(c: Course): { repo?: string } | undefined {
 }
 
 // riskOf is what the host read from repo's diff; without a repo the course's
-// own, the first worktree's. Undefined: nothing was read, which is not none.
+// own, the first worktree's. A repository may have several worktrees: the
+// first with a risk. Undefined: nothing was read, which is not none.
 export function riskOf(c: Course, repo?: string): CourseRisk | undefined {
-  if (repo === undefined) return c.work?.[0]?.risk;
-  return c.work?.find((w) => w.repo === repo && w.risk)?.risk;
+  const own = repo ?? c.work?.[0]?.repo;
+  return c.work?.find((w) => w.repo === own && w.risk)?.risk;
 }
 
 // The newest mock round's files.

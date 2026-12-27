@@ -109,13 +109,13 @@ func reposFor(spec Spec) turnfacts.RepoGit {
 	if spec.Session.Replay {
 		return nil
 	}
-	return &riskRepos{RepoGit: turnfacts.Repos{}, read: turnfacts.Risk}
+	return &riskRepos{RepoGit: turnfacts.Repos{}, read: turnfacts.Risk, wait: courseRiskWait}
 }
 
 // RiskReader reads what the diff of a worktree's HEAD against its fork point from base holds (turnfacts.Risk).
 type RiskReader func(ctx context.Context, dir, base string) (*event.CourseRisk, error)
 
-// courseRiskWait bounds one directory's risk read.
+// courseRiskWait is riskRepos.wait outside of tests.
 const courseRiskWait = 5 * time.Second
 
 // riskRepos is a Config.Repos that also reads a worktree's risk, and remembers it per directory for the commits it was
@@ -123,6 +123,7 @@ const courseRiskWait = 5 * time.Second
 type riskRepos struct {
 	turnfacts.RepoGit
 	read RiskReader
+	wait time.Duration // bounds one directory's read
 
 	mu   sync.Mutex
 	seen map[string]riskSeen // by directory
@@ -137,7 +138,7 @@ type riskSeen struct {
 // risk is the risk of dir at head: the one remembered while neither HEAD nor the commit base names moved, else, with
 // fresh, a new read. nil without an error: none is known for head.
 func (r *riskRepos) risk(ctx context.Context, dir, base, head string, fresh bool) (*event.CourseRisk, error) {
-	ctx, cancel := context.WithTimeout(ctx, courseRiskWait)
+	ctx, cancel := context.WithTimeout(ctx, r.wait)
 	defer cancel()
 	tip, at, err := turnfacts.RiskKey(ctx, dir, base)
 	if err != nil || tip != head {
