@@ -5,9 +5,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -593,6 +596,101 @@ func TestCourse_orchestratorForkSharedWorktreePinAndTag(t *testing.T) {
 		}
 		return false
 	})
+}
+
+// aheadRepo is an orchestrator whose worktree is a real repository one commit ahead of its base, and its HEAD: the
+// risk is read for the commits git names.
+func aheadRepo(t *testing.T) (Spec, string) {
+	t.Helper()
+	dir := t.TempDir()
+	git := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-c", "user.name=flow test", "-c", "user.email=flow@test.invalid"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_SYSTEM="+os.DevNull)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git("init", "-q", "-b", "main", ".")
+	git("commit", "-q", "--allow-empty", "-m", "first")
+	git("branch", "base")
+	git("commit", "-q", "--allow-empty", "-m", "second")
+	s := orchestrator()
+	s.Worktrees[0].Path, s.Worktrees[0].BaseRef = dir, "base"
+	return s, git("rev-parse", "HEAD")
+}
+
+// A risk that cannot be read is left out, and the course and the guard say what they say without a reader.
+func TestCourse_riskReadFails(t *testing.T) {
+	s, head := aheadRepo(t)
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: head, Pushed: head, Hook: true, Ahead: 1})
+	read := make(chan struct{}, 100)
+	run := func(repos turnfacts.RepoGit) (string, hostproto.CourseVerdict) {
+		r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
+			Push: g.read, Repos: repos})
+		waittest.For(t, "git in the course", func() bool {
+			evs := r.events()
+			return slices.ContainsFunc(evs, func(e event.Event) bool { return e.Kind == event.KindCourseUpdated }) &&
+				len(lastCourse(t, evs).Work) == 1
+		})
+		c := lastCourse(t, r.events())
+		var b strings.Builder
+		fmt.Fprintf(&b, "%+v risk %v gate %q", c.Work[0], c.Work[0].Risk, c.GateLine)
+		for _, st := range c.Steps {
+			fmt.Fprintf(&b, " %s=%s", st.ID, st.State)
+		}
+		return b.String(), r.h.courseCheck("gh pr merge 12 --rebase")
+	}
+	want, verdict := run(newFakeRepos())
+	got, v := run(&riskRepos{RepoGit: newFakeRepos(), read: func(context.Context, string, string) (*event.CourseRisk, error) {
+		read <- struct{}{}
+		return nil, errors.New("git broke")
+	}})
+	waittest.Recv(t, "the failing read", read)
+	if got != want || v != verdict {
+		t.Fatalf("with a failing reader %s, %+v\nwithout one %s, %+v", got, v, want, verdict)
+	}
+}
+
+// The merge guard answers while a risk is being read, and hands on the one remembered for the same commits.
+func TestCourse_guardDoesNotWaitForTheRisk(t *testing.T) {
+	s, head := aheadRepo(t)
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: head, Hook: true, Ahead: 1})
+	entered, block := make(chan struct{}, 100), make(chan struct{})
+	release := sync.OnceFunc(func() { close(block) })
+	t.Cleanup(release)
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(), Push: g.read,
+		Repos: &riskRepos{RepoGit: newFakeRepos(), read: func(context.Context, string, string) (*event.CourseRisk, error) {
+			entered <- struct{}{}
+			<-block
+			return &event.CourseRisk{Level: event.CourseRiskLevelLook, Items: []event.CourseRiskItem{}}, nil
+		}}})
+	waittest.Recv(t, "the risk read", entered)
+	check := func() {
+		t.Helper()
+		answered := make(chan hostproto.CourseVerdict, 1)
+		go func() { answered <- r.h.courseCheck("gh pr merge 12 --rebase") }()
+		if v := waittest.Recv(t, "the guard's answer", answered); !v.Deny || !strings.Contains(v.Reason, "the gate has not passed") {
+			t.Fatalf("verdict %+v", v)
+		}
+	}
+	check()
+	release()
+	hasRisk := func() bool {
+		w := lastCourse(t, r.events()).Work
+		return len(w) == 1 && w[0].Risk != nil && w[0].Risk.Level == event.CourseRiskLevelLook
+	}
+	waittest.For(t, "the risk in the course", hasRisk)
+	// Newly pushed, so the course is logged again with what this very read brings.
+	g.set(turnfacts.PushState{Head: head, Pushed: head, Hook: true, Ahead: 1})
+	if r.h.courseCheck("gh pr merge 12 --rebase"); !lastCourse(t, r.events()).Work[0].Pushed || !hasRisk() {
+		t.Fatalf("after the guard's read: %+v", lastCourse(t, r.events()).Work)
+	}
 }
 
 // A build forked from its spec session logs no worktree.added: its ship course takes the spec's worktrees, so a push
