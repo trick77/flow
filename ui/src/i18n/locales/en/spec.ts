@@ -49,5 +49,5 @@ export const spec = {
   change: "Change",
   read: "Read version {{n}}",
   readStale: "Read version {{n}}, the plan has changed since",
-  unread: "The check gave no readable answer",
+  unread: "A reviewer gave no readable answer",
 };
