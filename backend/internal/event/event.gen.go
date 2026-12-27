@@ -1807,6 +1807,78 @@ type CourseEarlier struct {
 	Spans []CourseSpan `json:"spans,omitempty"`
 }
 
+// CourseRiskLevel: The highest level among a risk's items. none: no item. look: worth a look before the merge.
+// serious: the branch weakened its own checks.
+type CourseRiskLevel string
+
+// CourseRiskLevel values.
+const (
+	CourseRiskLevelNone    CourseRiskLevel = "none"
+	CourseRiskLevelLook    CourseRiskLevel = "look"
+	CourseRiskLevelSerious CourseRiskLevel = "serious"
+)
+
+// CourseRiskLevelValues lists every CourseRiskLevel.
+var CourseRiskLevelValues = []CourseRiskLevel{CourseRiskLevelNone, CourseRiskLevelLook, CourseRiskLevelSerious}
+
+// CourseRiskKind: What the diff shows. Serious: floor_lowered (a coverage floor in ship.yaml is lower),
+// step_removed (a step is gone from it), check_off (go.race or ui.lint switched off), waiver_added (a new allow
+// entry), gate_removed (ship.yaml deleted), patch_skipped (a commit message holds [skip patch-coverage]). Look:
+// checks_changed (ship.yaml changed in another way), tests_removed (more tests removed than added),
+// dependency_added (a dependency the base does not have).
+type CourseRiskKind string
+
+// CourseRiskKind values.
+const (
+	CourseRiskKindFloorLowered    CourseRiskKind = "floor_lowered"
+	CourseRiskKindStepRemoved     CourseRiskKind = "step_removed"
+	CourseRiskKindCheckOff        CourseRiskKind = "check_off"
+	CourseRiskKindWaiverAdded     CourseRiskKind = "waiver_added"
+	CourseRiskKindGateRemoved     CourseRiskKind = "gate_removed"
+	CourseRiskKindPatchSkipped    CourseRiskKind = "patch_skipped"
+	CourseRiskKindChecksChanged   CourseRiskKind = "checks_changed"
+	CourseRiskKindTestsRemoved    CourseRiskKind = "tests_removed"
+	CourseRiskKindDependencyAdded CourseRiskKind = "dependency_added"
+)
+
+// CourseRiskKindValues lists every CourseRiskKind.
+var CourseRiskKindValues = []CourseRiskKind{CourseRiskKindFloorLowered, CourseRiskKindStepRemoved, CourseRiskKindCheckOff, CourseRiskKindWaiverAdded, CourseRiskKindGateRemoved, CourseRiskKindPatchSkipped, CourseRiskKindChecksChanged, CourseRiskKindTestsRemoved, CourseRiskKindDependencyAdded}
+
+// CourseRiskItem: One thing the host read from the diff.
+type CourseRiskItem struct {
+	Kind CourseRiskKind `json:"kind"`
+	// The file's path, or a commit's short sha.
+	Where string `json:"where"`
+	// The step, key, rule, dependency or commit subject; absent when the kind has none.
+	Name string `json:"name,omitempty"`
+	// A floor's old value.
+	From string `json:"from,omitempty"`
+	// A floor's new value, or a new dependency's version.
+	To string `json:"to,omitempty"`
+	// Test heads removed.
+	Removed int `json:"removed,omitempty"`
+	// Test heads added.
+	Added int `json:"added,omitempty"`
+	// The files' paths, at most 4.
+	Files []string `json:"files,omitempty"`
+	// Further files not listed in files.
+	More int `json:"more,omitempty"`
+}
+
+// CourseRisk: What the host read from the diff of HEAD against its fork point from the base. Read by fixed
+// rules, no model judges.
+type CourseRisk struct {
+	Level CourseRiskLevel `json:"level"`
+	// Files the range changes.
+	Files int `json:"files"`
+	// Lines it adds.
+	Added int `json:"added"`
+	// Lines it removes.
+	Removed int `json:"removed"`
+	// In the order of CourseRiskKind, serious kinds first; may be empty.
+	Items []CourseRiskItem `json:"items"`
+}
+
 // CourseWork: One worktree or clone of the session as the last git read found it.
 type CourseWork struct {
 	// owner/name.
@@ -1819,6 +1891,9 @@ type CourseWork struct {
 	GateFailed bool `json:"gateFailed,omitempty"`
 	// The step that run failed in; absent when not known.
 	GateStep string `json:"gateStep,omitempty"`
+	// What the host read from the diff of HEAD against its fork point from the base; absent when nothing was read
+	// (HEAD not ahead, a failed read, a replay), which is not none. Informational: no step, stamp or guard reads it.
+	Risk *CourseRisk `json:"risk,omitempty"`
 }
 
 // CourseDeployState is part of the contract.

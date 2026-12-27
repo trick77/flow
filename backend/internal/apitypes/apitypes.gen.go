@@ -1858,13 +1858,70 @@ type CoursePull struct {
 	Repo     string            `json:"repo,omitempty"`
 }
 
+// CourseRiskLevel is part of the contract.
+type CourseRiskLevel string
+
+// CourseRiskLevel values.
+const (
+	CourseRiskLevelNone    CourseRiskLevel = "none"
+	CourseRiskLevelLook    CourseRiskLevel = "look"
+	CourseRiskLevelSerious CourseRiskLevel = "serious"
+)
+
+// CourseRiskLevelValues lists every CourseRiskLevel.
+var CourseRiskLevelValues = []CourseRiskLevel{CourseRiskLevelNone, CourseRiskLevelLook, CourseRiskLevelSerious}
+
+// CourseRiskKind is part of the contract.
+type CourseRiskKind string
+
+// CourseRiskKind values.
+const (
+	CourseRiskKindFloorLowered    CourseRiskKind = "floor_lowered"
+	CourseRiskKindStepRemoved     CourseRiskKind = "step_removed"
+	CourseRiskKindCheckOff        CourseRiskKind = "check_off"
+	CourseRiskKindWaiverAdded     CourseRiskKind = "waiver_added"
+	CourseRiskKindGateRemoved     CourseRiskKind = "gate_removed"
+	CourseRiskKindPatchSkipped    CourseRiskKind = "patch_skipped"
+	CourseRiskKindChecksChanged   CourseRiskKind = "checks_changed"
+	CourseRiskKindTestsRemoved    CourseRiskKind = "tests_removed"
+	CourseRiskKindDependencyAdded CourseRiskKind = "dependency_added"
+)
+
+// CourseRiskKindValues lists every CourseRiskKind.
+var CourseRiskKindValues = []CourseRiskKind{CourseRiskKindFloorLowered, CourseRiskKindStepRemoved, CourseRiskKindCheckOff, CourseRiskKindWaiverAdded, CourseRiskKindGateRemoved, CourseRiskKindPatchSkipped, CourseRiskKindChecksChanged, CourseRiskKindTestsRemoved, CourseRiskKindDependencyAdded}
+
+// CourseRiskItem: One thing the host read from the diff, as course.updated logs it (contract/events.schema.json,
+// CourseRiskItem).
+type CourseRiskItem struct {
+	Kind    CourseRiskKind `json:"kind"`
+	Where   string         `json:"where"`
+	Name    string         `json:"name,omitempty"`
+	From    string         `json:"from,omitempty"`
+	To      string         `json:"to,omitempty"`
+	Removed int            `json:"removed,omitempty"`
+	Added   int            `json:"added,omitempty"`
+	Files   []string       `json:"files,omitempty"`
+	More    int            `json:"more,omitempty"`
+}
+
+// CourseRisk: What the host read from a worktree's diff, as course.updated logs it (contract/events.schema.json,
+// CourseRisk).
+type CourseRisk struct {
+	Level   CourseRiskLevel  `json:"level"`
+	Files   int              `json:"files"`
+	Added   int              `json:"added"`
+	Removed int              `json:"removed"`
+	Items   []CourseRiskItem `json:"items"`
+}
+
 // CourseWork: A worktree as course.updated logs it (contract/events.schema.json, CourseWork).
 type CourseWork struct {
-	Repo       string `json:"repo"`
-	Ahead      int    `json:"ahead"`
-	Pushed     bool   `json:"pushed"`
-	GateFailed bool   `json:"gateFailed,omitempty"`
-	GateStep   string `json:"gateStep,omitempty"`
+	Repo       string      `json:"repo"`
+	Ahead      int         `json:"ahead"`
+	Pushed     bool        `json:"pushed"`
+	GateFailed bool        `json:"gateFailed,omitempty"`
+	GateStep   string      `json:"gateStep,omitempty"`
+	Risk       *CourseRisk `json:"risk,omitempty"`
 }
 
 // CourseDeployState is part of the contract.

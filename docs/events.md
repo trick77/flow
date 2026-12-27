@@ -863,7 +863,10 @@ one), or in a later turn after a release or deploy without a merge, opens the ne
 would in a build. A turn that only found an earlier `failed` run healthy deployed nothing: its commits open one too. A build forked from its spec session takes the spec's worktrees, as its turn facts do. Git is read
 again at every turn's end. Every `course.updated` with a git read carries `work`, per worktree (clones included,
 the course's first repository first): `ahead` and `pushed` from git, `gateFailed`/`gateStep` from the last `check.ran` on that
-HEAD. `deploy` is one target's last run (`state`, `version`, `server`, `target` as `<project>/<service>`): of the
+HEAD, and `risk`: what the host read from the diff of HEAD against its fork point from the base, by fixed rules (the
+range's size, and `items` for weakened checks, removed tests, new dependencies; `level` is the highest among them).
+Absent means nothing was read (HEAD not ahead, a failed read, a replay), not `none`. It holds nothing: no step, stamp
+or guard reads it. `deploy` is one target's last run (`state`, `version`, `server`, `target` as `<project>/<service>`): of the
 targets the session deployed the last found `failed`, else the last still `running`, else the last answered; until
 the next merge, release or cycle; a build's course carries it too. Nothing comes from GitHub: a merge or close there
 is not seen.
