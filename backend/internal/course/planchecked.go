@@ -3,6 +3,8 @@ package course
 import (
 	"slices"
 	"strconv"
+
+	"github.com/trick77/flow/internal/event"
 )
 
 // PlanChecked reports whether a spec session's plan reviewer session call ended in the current cycle, whatever its
@@ -16,10 +18,12 @@ func (f *Fold) PlanChecked() bool { return f.tried }
 
 // Unrated names the objections of a spec session's plan check still without the plan writer's verdict, each as a
 // VERDICTS line names it: "<review session> <k>", just "<k>" for a subagent's. Only those such a line can reach
-// (judgedPass): one it cannot would hold the plan for good. Never nil: the host's answer says [], not null.
+// (judgedPass): one it cannot would hold the plan for good. None of a check from before the latest approval: a reviewer
+// call that failed since puts that check back (checkUndone), but the owner approved the plan it read. Never nil: the
+// host's answer says [], not null.
 func (f *Fold) Unrated() []string {
 	out := []string{}
-	if !f.spec {
+	if !f.spec || f.approved && !f.steps[event.CourseStepIdPlanCheck].at.After(f.approvedAt) {
 		return out
 	}
 	nth := map[string]int{} // per reviewer, its objections of that pass so far

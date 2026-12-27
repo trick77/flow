@@ -451,6 +451,15 @@ describe("specPlanHook", () => {
     });
   });
 
+  it("leaves a subagent's call to its later refusal, asked without its id", async () => {
+    const input = { ...tool("ExitPlanMode"), agent_id: "ag1" } as HookInput;
+    const p = specPlanHook(f.path)(input, "tu1", opts());
+    const c = await f.next();
+    expect(c.req).toEqual({ id: "plan", op: "plan_check" });
+    c.answer({ id: "plan", plan: { checked: true, unrated: ["s 1"] } });
+    expect(await p).toEqual({});
+  });
+
   it("fails closed", async () => {
     const unreachable = {
       hookSpecificOutput: {
