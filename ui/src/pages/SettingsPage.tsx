@@ -50,7 +50,6 @@ import { GitHubRow } from "./GitHubRow";
 import { Harnesses } from "./Harnesses";
 import { McpServers } from "./McpServers";
 import { Page } from "./Page";
-import { NetworkSection } from "../egress/NetworkSection";
 import { SandboxSection } from "./SandboxSection";
 import { SettingLine, SettingRow } from "./SettingRow";
 
@@ -87,9 +86,6 @@ export function SettingsPage({
   alerts,
   connectionsRev = 0,
   profileRev = 0,
-  egressWaiting = 0,
-  egressUnseen = 0,
-  onOpenNetwork,
 }: {
   // sandbox: the one sandbox, as the app stream keeps it.
   sandbox?: Sandbox;
@@ -99,12 +95,6 @@ export function SettingsPage({
   alerts?: readonly string[];
   connectionsRev?: number;
   profileRev?: number;
-  // egressWaiting: the open network questions; a change reads the Network
-  // section again. egressUnseen: the unapproved hosts not seen yet.
-  // onOpenNetwork opens the host lists.
-  egressWaiting?: number;
-  egressUnseen?: number;
-  onOpenNetwork?: () => void;
 }) {
   const { t } = useTranslation("settings");
   const [innerTab, setInnerTab] = useState<SettingsTab>("general");
@@ -385,17 +375,6 @@ export function SettingsPage({
                 <p className="sec-hint">{t("sandboxHint")}</p>
               </div>
               <SandboxSection sandbox={sandbox} profile={loaded.profile} />
-            </section>
-            <section className="set-sec" aria-labelledby="set-network">
-              <div>
-                <h2 id="set-network">{t("section", { ns: "egress" })}</h2>
-                <p className="sec-hint">{t("sectionHint", { ns: "egress" })}</p>
-              </div>
-              <NetworkSection
-                waiting={egressWaiting}
-                unseen={egressUnseen}
-                onManage={onOpenNetwork ?? (() => {})}
-              />
             </section>
           </div>
         </div>

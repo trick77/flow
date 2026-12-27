@@ -556,6 +556,8 @@ describe("App address", () => {
     await at("/settings");
     openPage(en.shell.projects);
     await at("/projects");
+    openPage(en.shell.network);
+    await at("/network");
     fireEvent.click(screen.getByRole("button", { name: en.sidebar.archived }));
     await at("/archived");
     openPage(en.shell.log);
@@ -569,7 +571,7 @@ describe("App address", () => {
 
   it.each([
     ["/projects", en.projects.title],
-    ["/settings/network", en.egress.title],
+    ["/network", en.egress.title],
     ["/archived", en.projects.archivedTitle],
     ["/schedules", en.schedules.title],
     ["/schedules/x1", en.schedules.title],

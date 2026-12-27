@@ -1,16 +1,14 @@
-// The sandbox's way out: the Network section in Settings, its page, the ask
-// banner and the line in a project's delete dialog. Owned by the egress area.
+// The sandbox's way out: the Network page, the ask banner and the line in a
+// project's delete dialog. Owned by the egress area.
 export const egress = {
-  // Settings section
-  section: "Network",
-  sectionHint:
-    "The sandbox reaches the internet only through Flow, with one list for the whole sandbox.",
+  // The page's head: the lock's state and the mode for unknown hosts
   lock: "Egress lock",
   stateLocked: "active",
   stateNotLocked: "not locked",
   stateProxyDown: "proxy not running",
   stateUnknown: "unknown",
   stateOff: "off",
+  // The active lock's one is the pill's tooltip, the others stand below it.
   hintLocked:
     "Everything goes through Flow's proxy; the host firewall refuses the rest.",
   hintNotLocked:
@@ -19,7 +17,7 @@ export const egress = {
   hintUnknown: "Not known now: {{reason}}",
   hintOff:
     "The sandbox reaches the internet directly. Set BACKEND_EGRESS_PROXY=1 to send it through Flow.",
-  checked: "Checked {{time}}.",
+  checked: "checked {{time}}",
   // Beside the lock's state: asks the sandbox at once.
   checkNow: "Check now",
   checking: "Checking…",
@@ -37,24 +35,40 @@ export const egress = {
     "A banner asks you. The connection waits up to 25 s, then is refused; the question stays open 10 min and your answer counts for the next try.",
   modeStrictHint: "Only listed hosts. Everything else is refused at once.",
   modeFailed: "The mode was not changed.",
-  manage: "Manage hosts",
-  counts: "{{allowed}} allowed · {{blocked}} blocked · {{builtin}} built-in",
   loadFailed: "The network settings could not be loaded.",
   retry: "Retry",
   loading: "Loading…",
 
   // Network page
   title: "Network",
-  lead: "Hosts the sandbox may reach. One list for the whole sandbox; «first asked by» only says which project asked first.",
-  backToSettings: "Settings",
+  lead: "Hosts the sandbox may reach. One list for the whole sandbox, whichever project asked.",
   tabs: "Host lists",
   tabAllowed: "Allowed",
   tabBlocked: "Blocked",
-  tabUnapproved: "Unapproved",
-  tabRecent: "Recent",
+  tabUnapproved: "To decide",
+  tabRecent: "Activity",
   tabBuiltin: "Built-in",
-  filter: "Filter hosts or projects",
-  colHost: "Host · holds for the whole sandbox",
+  // Tab marks: how many hosts to decide are new, and the dot's words.
+  tabNew: "{{n}} new",
+  tabChanged: "Changed since you last looked at it",
+  // The one search above the tabs.
+  find: "Find a host in every list",
+  found_one: "{{n}} host found across all lists",
+  found_other: "{{n}} hosts found across all lists",
+  clearFind: "Clear search",
+  colStands: "Where it stands",
+  standsDecide: "To decide",
+  standsAllowed: "Allowed",
+  standsHour: "Allowed until {{time}}",
+  standsBlocked: "Blocked",
+  standsBuiltin: "Built-in",
+  standsSeen: "Seen only",
+  // Under Seen only, and under a host a wider rule decides.
+  seenOnly: "no rule, on Activity",
+  byWider: "by a wider rule",
+  colHost: "Host",
+  // After colHost and a middot.
+  colHostWhole: "holds for the whole sandbox",
   colFirst: "First asked by",
   colUsed: "Last used",
   none: "—",
@@ -83,6 +97,7 @@ export const egress = {
   addPort: "Port",
   addPortPlaceholder: "port",
   allow: "Allow",
+  allowHour: "Allow 1 h",
   block: "Block",
   addHint:
     "Exact host, *.domain (any depth) or a name like build*.example.com (* inside the first label only). Port optional, otherwise 443 and 80.",
@@ -91,6 +106,15 @@ export const egress = {
   ipv6: "Flow's proxy dials IPv4 only.",
   invalidPattern:
     "Not a host, *.domain, name like build*.example.com or IPv4 network.",
+  // Allowed: the hosts allowed for an hour, above the rules (groupAlways).
+  groupHour: "For 1 hour",
+  groupAlways: "Always",
+  hourNote:
+    "Ends by itself. Then the host is gone from every list until the sandbox tries it again.",
+  hourUntil: "until {{time}}",
+  minutesLeft: "{{n}} min left",
+  allowAlways: "Allow always",
+  endNow: "End now",
   // Above a list: rules differing only in a number in their first label.
   mergeLine_one: "{{n}} rule fits",
   mergeLine_other: "{{n}} rules fit",
@@ -99,7 +123,6 @@ export const egress = {
   everyPort: "every port",
   own: "Flow's own address",
   ownFrom: "Flow's own address, from {{name}}",
-  ownLabel: "Always refused",
   actionFailed: "That did not work.",
   recentHost: "Host",
   recentResult: "Result",
@@ -109,9 +132,15 @@ export const egress = {
   recentActions: "Actions",
   recentNote:
     "Every host the sandbox reached or tried, per day, kept 30 days; this list shows the last 7.",
+  // To decide: its groups, and what happened to each host.
+  decideNote:
+    "Hosts the sandbox tried that no rule covers yet. Decide once: Allow or Block holds for the whole sandbox.",
+  decideResult: "What happened",
+  groupWaiting: "Waiting now",
+  groupNew: "New since your last visit",
+  groupEarlier: "Earlier",
+  new: "new",
   emptyUnapproved: "No host without a rule in the last 7 days.",
-  unapprovedNote:
-    "Hosts without a rule from the last 7 days: let through unlisted, refused or waiting for an answer. Allow or block them here. Generated host names of one domain stand as one row; Allow there allows the whole pattern.",
   unapprovedCapped: "Showing {{shown}} of {{total}}.",
   // One row for the generated names of one domain and port, opened by its toggle.
   groupHosts_one: "{{n}} host",
@@ -121,7 +150,7 @@ export const egress = {
   allowPattern: "Allow {{pattern}}",
   resultBuiltin: "built-in",
   resultAllowed: "allowed",
-  resultUnlisted: "unlisted",
+  resultUnlisted: "let through",
   resultBlocked: "blocked",
   resultRefused: "refused",
   resultWaiting: "waiting",
@@ -129,7 +158,7 @@ export const egress = {
   builtinNote:
     "Built into Flow: what agents, package managers and GitHub need. Always allowed, can't be removed here.",
 
-  // Ask banner
+  // Ask banner, and the waiting questions on the page
   asks: "Network questions",
   sandbox: "The sandbox",
   wantsToReach: "{{who}} wants to reach",

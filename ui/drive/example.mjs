@@ -50,7 +50,7 @@ try {
   await done("settings", settings);
 
   // The rest, as they come.
-  const rest = "projects settings/network usage system logs schedules signals";
+  const rest = "projects network usage system logs schedules signals";
   await Promise.all(
     [...rest.split(" "), "archived"].map(async (path) =>
       done(path.replace("/", "-"), await ui.open(`/${path}`)),

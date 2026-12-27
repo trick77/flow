@@ -48,12 +48,12 @@ export const shell = {
   // with ", " when there are several. The sandbox needs a rebuild
   // (Sandbox.outdated):
   settingsAlert: "Sandbox outdated",
-  // Unapproved hosts (Network page) that turned up since its Unapproved tab
-  // was last seen:
-  settingsAlertHosts_one: "{{n}} new unapproved host",
-  settingsAlertHosts_other: "{{n}} new unapproved hosts",
-  // The rail avatar's tooltip with the dot: the joined reasons.
-  settingsWithAlert: "Settings: {{reasons}}",
+  // The account menu's item for the sandbox's hosts, and what its count and
+  // the avatar's dot say: hosts to decide that turned up since the page was
+  // last looked at.
+  network: "Network",
+  networkUnseen_one: "{{n}} new host on Network",
+  networkUnseen_other: "{{n}} new hosts on Network",
   // The header's menu button on narrow screens.
   openSidebar: "Open sidebar",
   // The sandbox chip (Projects and Settings headers) and the sandbox

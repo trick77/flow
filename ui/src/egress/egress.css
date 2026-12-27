@@ -1,147 +1,105 @@
-/* The sandbox's way out: Settings' Network section, the Network page and the
-   ask banner. */
-.eg-sec {
+/* The sandbox's way out: the Network page and the ask banner. */
+
+/* The page's head: the lock's state left, the mode for unknown hosts right,
+   their hints below. */
+.eg-head {
   display: grid;
-  gap: 14px;
-  min-width: 0;
+  gap: 4px;
 }
 .eg-status {
-  display: grid;
-  gap: 6px;
-  justify-items: start;
-  margin-bottom: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 20px;
+  margin-bottom: 2px;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  font-size: 0.8125rem;
 }
-.eg-status-line {
+.eg-status > div {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
+.eg-status .log-seg button {
+  height: 24px;
+}
+.eg-k {
+  color: var(--color-ink-bright);
+}
 .eg-hint,
-.eg-today,
 .eg-note {
   margin: 0;
   color: var(--color-muted);
   font-size: 0.8125rem;
   line-height: 1.35;
 }
-.eg-today {
+.eg-hint {
+  font-size: 0.75rem;
+}
+.eg-hint.warn {
   color: var(--color-ink-warm);
-}
-.eg-modes {
-  display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.eg-modes legend {
-  margin-bottom: 6px;
-  padding: 0;
-  color: var(--color-ink-bright);
-  font-size: 0.875rem;
-}
-.eg-mode {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  cursor: pointer;
-}
-.eg-mode input {
-  margin-top: 3px;
-}
-.eg-mode > span {
-  display: grid;
-  gap: 2px;
-}
-.eg-mode-name {
-  color: var(--color-ink);
-  font-size: 0.875rem;
-}
-.eg-mode-hint {
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  line-height: 1.35;
-}
-.eg-own {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-}
-.eg-own li {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-}
-.eg-own code {
-  color: var(--color-ink-warm);
-}
-.eg-manage {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  padding: 12px 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-ui);
-  text-align: left;
-}
-.eg-manage:hover {
-  background: var(--color-raised);
-}
-.eg-manage-name {
-  color: var(--color-ink-bright);
-  font-size: 0.875rem;
-}
-.eg-manage-main {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-/* The unapproved hosts not seen yet: the dot beside its text, under the
-   name. */
-.eg-unseen {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--color-ink);
-  font-size: 0.75rem;
-}
-.eg-manage-counts {
-  flex: 1;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  text-align: right;
 }
 
-/* the page */
-.eg-up {
-  display: inline-flex;
+/* The one search over every list. */
+.eg-find {
+  position: relative;
+  margin: 18px 0 6px;
+}
+.eg-find svg.i {
+  position: absolute;
+  top: 50%;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  transform: translateY(-50%);
+  color: var(--color-muted);
+  pointer-events: none;
+}
+.eg-find .input {
+  height: 36px;
+  padding-left: 34px;
+}
+.eg-found {
+  display: flex;
   align-items: center;
-  gap: 4px;
-  margin-bottom: 14px;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 8px;
   color: var(--color-muted);
   font-size: 0.8125rem;
 }
-.eg-up:hover {
-  color: var(--color-ink);
+
+/* To decide's mark is a count, not the dot: its text shows in the accent. */
+.eg-tabs [data-tab="unapproved"] .up-tab-dot {
+  display: none;
 }
-.eg-up svg.i {
-  width: 14px;
-  height: 14px;
+.eg-tabs [data-tab="unapproved"] .up-sr {
+  position: static;
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 6px;
+  clip: auto;
+  border-radius: 8px;
+  background: var(--color-accent);
+  color: var(--color-ink);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 1px;
 }
 .eg-panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   min-width: 0;
-}
-.eg-filter {
-  max-width: 360px;
 }
 .eg-merge {
   display: flex;
@@ -173,6 +131,7 @@
   white-space: nowrap;
 }
 .eg-table td {
+  position: relative;
   padding: 9px 10px 9px 0;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-ink-warm);
@@ -182,9 +141,93 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.eg-table .when {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.eg-table td:last-child,
+.eg-table th:last-child {
+  padding-right: 0;
+}
 .eg-table .confirm {
   margin-top: 8px;
   max-width: 460px;
+}
+/* A group's heading inside a table. */
+.eg-table .eg-group th {
+  padding: 18px 0 6px;
+  color: var(--color-ink-dim);
+}
+.eg-table .eg-group:first-child th {
+  padding-top: 8px;
+}
+.eg-group-note {
+  margin-left: 8px;
+  color: var(--color-muted);
+  font-weight: 400;
+  white-space: normal;
+}
+/* The bar left of a row that is new (accent) or waits for an answer (sun),
+   outside the table's edge: the text stays aligned. */
+.is-new > td:first-child::before,
+.is-waiting > td:first-child::before {
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: -10px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--color-accent);
+}
+.is-waiting > td:first-child::before {
+  background: var(--color-sun);
+}
+.eg-table .pill-new {
+  height: 16px;
+  padding: 0 6px;
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent-strong);
+  font-size: 0.625rem;
+  letter-spacing: 0.02em;
+}
+/* Under a pill: the time left, or why a host stands there. */
+.eg-table .eg-left {
+  display: block;
+  margin: 3px 0 0;
+}
+/* Phones: a row's cells stand below each other, its actions last. The count
+   says nothing without its column's heading. */
+@media (max-width: 720px) {
+  .eg-table,
+  .eg-table tbody,
+  .eg-table tr,
+  .eg-table td,
+  .eg-table .eg-group th {
+    display: block;
+  }
+  .eg-table thead,
+  .eg-table td.num {
+    display: none;
+  }
+  .eg-table tr:not(.eg-group) {
+    position: relative;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .eg-table td {
+    position: static;
+    padding: 2px 0;
+    border-bottom: 0;
+  }
+  .eg-table .eg-group th {
+    white-space: normal;
+  }
+  .eg-table .eg-acts {
+    padding-top: 6px;
+    text-align: left;
+    white-space: normal;
+  }
 }
 .eg-host {
   color: var(--color-ink-bright);
@@ -200,7 +243,7 @@
   color: var(--color-muted);
   font-size: 0.75rem;
 }
-/* The Unapproved tab's group of generated names: its toggle is a plain
+/* To decide's group of generated names: its toggle is a plain
    chevron button beside the pattern, its host rows indented under it. */
 .eg-fold {
   margin-right: 6px;
@@ -222,6 +265,9 @@
 }
 .eg-acts .btn + .btn {
   margin-left: 6px;
+}
+.eg-acts .btn.ghost + .btn.ghost {
+  margin-left: 0;
 }
 .eg-list {
   margin: 0;
@@ -283,6 +329,10 @@
 }
 .eg-add-row .eg-port {
   flex: 0 0 90px;
+}
+.eg-add-row .btn.sm {
+  height: 34px;
+  padding: 0 14px;
 }
 
 /* a project's delete dialog */

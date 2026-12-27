@@ -1,6 +1,7 @@
 import { useContext, useId } from "react";
 import { useTranslation } from "react-i18next";
 
+import { formatNumber } from "../i18n/format";
 import { AccountContext } from "./AuthGate";
 import { Icon } from "./Icon";
 import { useMenu } from "./useMenu";
@@ -21,25 +22,38 @@ function initials(name: string): string {
 
 const noAlerts: readonly string[] = [];
 
+// Globe is the Network item's icon.
+function Globe() {
+  return (
+    <svg className="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.7 2.9 2.7 14.1 0 17M12 3.5c-2.7 2.9-2.7 14.1 0 17" />
+    </svg>
+  );
+}
+
 // UserMenu is the sidebar's foot: the owner's avatar, name and plan, and a
-// menu with Projects, Settings, Usage, System, the server's log page and
-// sign-out. projectsOpen, settingsOpen, usageOpen, systemOpen and logsOpen
-// mark the item of the
-// page shown. settingsAlerts, the reasons Settings needs a look (already
-// translated: the sandbox is outdated, new unapproved hosts), put one dot on
-// the Settings item and on the avatar, so it shows with the menu closed. The
-// account button keeps its name and gets all reasons as its description. In
-// the rail (compact) only the avatar shows; it opens Settings, settingsOpen
-// marks it, settingsAlerts dot it and its tooltip names them (the rail has
-// its own Projects, Usage, System and Log icons). Renders nothing outside
-// AuthGate.
+// menu with Projects, Network, Settings, Usage, System, the server's log page
+// and sign-out. projectsOpen, networkOpen, settingsOpen, usageOpen, systemOpen
+// and logsOpen mark the item of the page shown. networkUnseen, the hosts new
+// on the network page, stands as a count on Network; settingsAlerts, the
+// reasons Settings needs a look (already translated: the sandbox is
+// outdated), put a dot on Settings. Either dots the avatar, so it shows with
+// the menu closed. The account button keeps its name and gets all reasons as
+// its description. In the rail (compact) only the avatar shows; it opens the
+// same menu beside the rail, its tooltip names the reasons, and it is marked
+// while Network or Settings shows (the other pages have icons of their own
+// there). Renders nothing outside AuthGate.
 export function UserMenu({
   onOpenProjects,
+  onOpenNetwork,
   onOpenSettings,
   onOpenUsage,
   onOpenSystem,
   onOpenLogs,
   projectsOpen = false,
+  networkOpen = false,
+  networkUnseen = 0,
   settingsOpen = false,
   usageOpen = false,
   systemOpen = false,
@@ -53,6 +67,9 @@ export function UserMenu({
   onOpenSystem?: () => void;
   onOpenLogs?: () => void;
   projectsOpen?: boolean;
+  onOpenNetwork?: () => void;
+  networkOpen?: boolean;
+  networkUnseen?: number;
   settingsOpen?: boolean;
   usageOpen?: boolean;
   systemOpen?: boolean;
@@ -69,56 +86,65 @@ export function UserMenu({
   const name = account.name;
   const alert = settingsAlerts.length > 0 && onOpenSettings !== undefined;
   const reasons = settingsAlerts.join(", ");
-
-  if (compact) {
-    return (
-      <div className="rail-col rail-foot">
-        <button
-          type="button"
-          className="avatar"
-          aria-label={t("account", { name })}
-          aria-describedby={alert ? unseenId : undefined}
-          aria-current={settingsOpen ? "page" : undefined}
-          title={alert ? t("settingsWithAlert", { reasons }) : t("settings")}
-          onClick={onOpenSettings}
-        >
-          {initials(name)}
-          {alert && <span className="log-dot" aria-hidden="true" />}
-        </button>
-        {alert && (
-          <span id={unseenId} className="sr-only">
-            {reasons}
-          </span>
-        )}
-      </div>
-    );
-  }
+  const newHosts =
+    networkUnseen > 0 && onOpenNetwork !== undefined
+      ? t("networkUnseen", {
+          count: networkUnseen,
+          n: formatNumber(networkUnseen),
+        })
+      : undefined;
+  // Everything the avatar's dot stands for.
+  const why = [...(newHosts ? [newHosts] : []), ...(alert ? [reasons] : [])];
+  const dotted = why.length > 0;
 
   return (
-    <div className="sb-foot user-wrap" ref={wrap} onKeyDown={onKeyDown}>
+    <div
+      className={compact ? "rail-col rail-foot user-wrap" : "sb-foot user-wrap"}
+      ref={wrap}
+      onKeyDown={onKeyDown}
+    >
       <button
         ref={button}
-        className="user-btn"
+        className={compact ? "avatar" : "user-btn"}
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("account", { name })}
-        aria-describedby={alert ? unseenId : undefined}
+        aria-describedby={dotted ? unseenId : undefined}
+        aria-current={
+          compact && (settingsOpen || networkOpen) ? "page" : undefined
+        }
+        title={
+          compact
+            ? dotted
+              ? why.join(", ")
+              : t("account", { name })
+            : undefined
+        }
         onClick={() => setOpen((o) => !o)}
       >
-        <span className="avatar" aria-hidden="true">
-          {initials(name)}
-          {alert && <span className="log-dot" />}
-        </span>
-        <span className="user-meta">
-          <span className="nm">{name}</span>
-          <span className="sub">{t("plan")}</span>
-        </span>
-        <Icon name="chevUpDown" />
+        {compact ? (
+          <>
+            {initials(name)}
+            {dotted && <span className="log-dot" aria-hidden="true" />}
+          </>
+        ) : (
+          <>
+            <span className="avatar" aria-hidden="true">
+              {initials(name)}
+              {dotted && <span className="log-dot" />}
+            </span>
+            <span className="user-meta">
+              <span className="nm">{name}</span>
+              <span className="sub">{t("plan")}</span>
+            </span>
+            <Icon name="chevUpDown" />
+          </>
+        )}
       </button>
-      {alert && (
+      {dotted && (
         <span id={unseenId} className="sr-only">
-          {reasons}
+          {why.join(", ")}
         </span>
       )}
       {open && (
@@ -136,6 +162,27 @@ export function UserMenu({
             >
               <Icon name="folder" />
               <span className="grow">{t("projects")}</span>
+            </button>
+          )}
+          {onOpenNetwork && (
+            <button
+              className="opt"
+              type="button"
+              role="menuitem"
+              aria-current={networkOpen ? "page" : undefined}
+              title={newHosts}
+              onClick={() => {
+                setOpen(false);
+                onOpenNetwork();
+              }}
+            >
+              <Globe />
+              <span className="grow">{t("network")}</span>
+              {newHosts && (
+                <span className="nav-count" role="img" aria-label={newHosts}>
+                  {formatNumber(networkUnseen)}
+                </span>
+              )}
             </button>
           )}
           {onOpenSettings && (
@@ -202,6 +249,7 @@ export function UserMenu({
             </button>
           )}
           {(onOpenProjects ||
+            onOpenNetwork ||
             onOpenSettings ||
             onOpenUsage ||
             onOpenSystem ||

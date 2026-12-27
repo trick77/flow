@@ -36,8 +36,10 @@ export const PAGE_TITLES = {
   system: { ns: "shell", key: "system" },
 } as const satisfies Record<Exclude<View, "session">, PageTitle>;
 
-// NETWORK_PATH is the network page's address, a page under Settings.
-const NETWORK_PATH = "/settings/network";
+// NETWORK_PATH is the network page's address; OLD_NETWORK_PATH the one
+// notifications sent before it still carry.
+const NETWORK_PATH = "/network";
+const OLD_NETWORK_PATH = "/settings/network";
 
 // SettingsTab is one of the Settings page's tabs. "general", the first, is
 // the plain "/settings" address.
@@ -76,8 +78,8 @@ function decoded(segment: string): string | null {
 }
 
 // routeFromPath reads a canonical path ("/session/<id>", "/new",
-// "/projects", "/settings", "/settings/<tab>", "/settings/network",
-// "/archived", "/schedules", "/schedules/<id>", "/signals", "/signals/<id>",
+// "/projects", "/settings", "/settings/<tab>", "/network" (and its old
+// address "/settings/network"), "/archived", "/schedules", "/schedules/<id>", "/signals", "/signals/<id>",
 // "/logs", "/usage", "/system"), one trailing slash tolerated; anything else
 // is null.
 export function routeFromPath(pathname: string): Route | null {
@@ -85,7 +87,8 @@ export function routeFromPath(pathname: string): Route | null {
     pathname.length > 1 && pathname.endsWith("/")
       ? pathname.slice(0, -1)
       : pathname;
-  if (path === NETWORK_PATH) return { view: "network" };
+  if (path === NETWORK_PATH || path === OLD_NETWORK_PATH)
+    return { view: "network" };
   const session = /^\/session\/([^/]+)$/.exec(path);
   if (session) {
     const id = decoded(session[1]);

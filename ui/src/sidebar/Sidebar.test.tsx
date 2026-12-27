@@ -246,22 +246,26 @@ describe("Sidebar", () => {
     fireEvent.click(items[items.length - 1]);
     expect(props.onSelect).toHaveBeenCalledWith("b1");
     fireEvent.click(screen.getByRole("button", { name: "Account: owner" }));
+    expect(props.onOpenSettings).not.toHaveBeenCalled();
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: resources.en.shell.settings }),
+    );
     expect(props.onOpenSettings).toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: en.expand }));
     expect(props.onRail).toHaveBeenLastCalledWith(false);
   });
 
-  it("hands the Settings alerts to the avatar, in the sidebar and the rail", () => {
-    const settingsAlerts = ["Sandbox outdated", "2 new unapproved hosts"];
-    const { update } = renderSidebar({ settingsAlerts });
+  it("hands the avatar its reasons, in the sidebar and the rail", () => {
+    const { update } = renderSidebar({
+      settingsAlerts: ["Sandbox outdated"],
+      onOpenNetwork: vi.fn(),
+      networkUnseen: 2,
+    });
     const avatar = () => screen.getByRole("button", { name: "Account: owner" });
-    expect(avatar()).toHaveAccessibleDescription(
-      "Sandbox outdated, 2 new unapproved hosts",
-    );
+    const reasons = "2 new hosts on Network, Sandbox outdated";
+    expect(avatar()).toHaveAccessibleDescription(reasons);
     update({ rail: true });
-    expect(avatar()).toHaveAccessibleDescription(
-      "Sandbox outdated, 2 new unapproved hosts",
-    );
+    expect(avatar()).toHaveAccessibleDescription(reasons);
     expect(avatar().querySelector(".log-dot")).not.toBeNull();
   });
 
