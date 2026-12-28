@@ -1480,7 +1480,7 @@ describe("a turn's work", () => {
       end: (over: Record<string, unknown> = {}) => {
         const last = send(result(over)).at(-1);
         expect(last?.kind).toBe("turn.ended");
-        return (last?.data as TurnEnded).work;
+        return (last!.data as TurnEnded).work;
       },
     };
   }
@@ -2453,7 +2453,7 @@ describe("context window", () => {
     tr.endQuery();
     const ended = valid(tr.translate(result(), turn()).drafts).at(-1);
     expect(ended?.kind).toBe("turn.ended");
-    expect((ended?.data as { context?: unknown }).context).toEqual({
+    expect((ended!.data as { context?: unknown }).context).toEqual({
       tokens: 50,
       limit: 400000,
     });

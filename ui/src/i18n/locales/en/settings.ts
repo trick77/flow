@@ -1,6 +1,6 @@
 // The Settings page. Owned by the projects and settings pages area.
 
-// EN is an en space, as a literal one trips eslint.
+// EN is an en space, as a literal one trips the linter.
 const EN = String.fromCharCode(0x2002);
 
 export const settings = {
