@@ -1,4 +1,4 @@
-// EN is an en space, as a literal one trips eslint.
+// EN is an en space, as a literal one trips the linter.
 const EN = String.fromCharCode(0x2002);
 
 // The composer: input, agent and model picker, permission modes, queue, and

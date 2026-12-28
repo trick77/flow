@@ -1,5 +1,5 @@
 // SEP is the middot between two parts of a line, an en space each side: plain
-// spaces read cramped (owner decision). A literal en space trips eslint.
+// spaces read cramped (owner decision). A literal en space trips the linter.
 const EN = String.fromCharCode(0x2002);
 export const SEP = `${EN}·${EN}`;
 

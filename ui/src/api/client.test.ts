@@ -37,7 +37,7 @@ describe("API client", () => {
       clientId: "m1",
       text: "hi",
     });
-    expect((init?.headers as Record<string, string>)["Content-Type"]).toBe(
+    expect((init!.headers as Record<string, string>)["Content-Type"]).toBe(
       "application/json",
     );
   });

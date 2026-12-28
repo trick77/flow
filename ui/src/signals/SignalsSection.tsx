@@ -83,6 +83,8 @@ export function SignalsSection({
     listed.kind === "ready" && listed.settings.lastDeliveryAt !== undefined
       ? new Date(listed.settings.lastDeliveryAt)
       : undefined;
+  // eslint-disable-next-line react-hooks/purity -- each render asks which day it is, a kept one would be stale after midnight
+  const today = new Date();
   return (
     <div className="sig-set">
       {listed.kind === "failed" && (
@@ -118,7 +120,7 @@ export function SignalsSection({
             <div className="sig-last">
               {lastAt === undefined ? (
                 <span className="sig-dim">{t("lastDeliveryNone")}</span>
-              ) : sameDay(lastAt, new Date()) ? (
+              ) : sameDay(lastAt, today) ? (
                 t("todayAt", { time: formatTime(lastAt) })
               ) : (
                 formatDateTime(lastAt)

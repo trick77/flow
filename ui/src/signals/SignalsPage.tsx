@@ -160,6 +160,8 @@ function SignalRow({
 }) {
   const { t } = useTranslation("signals");
   const at = new Date(s.createdAt);
+  // eslint-disable-next-line react-hooks/purity -- each render asks which day it is, a kept one would be stale after midnight
+  const today = new Date();
   const project = projects.find((p) => p.id === s.projectId);
   const session =
     s.sessionId !== undefined && !s.sessionArchived ? s.sessionId : undefined;
@@ -174,7 +176,7 @@ function SignalRow({
     <li className={s.attention ? "sig-row ack" : "sig-row"}>
       <div className="sig-at">
         <span className="t">{formatTime(at)}</span>
-        <span>{sameDay(at, new Date()) ? t("today") : formatDate(at)}</span>
+        <span>{sameDay(at, today) ? t("today") : formatDate(at)}</span>
       </div>
       <button type="button" className="sig-main" onClick={onOpen}>
         <span className="sig-head">

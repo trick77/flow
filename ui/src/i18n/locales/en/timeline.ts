@@ -1,7 +1,7 @@
 // The conversation timeline: tool rows, cards, dividers. Owned by the timeline
 // area.
 
-// EN is an en space, as a literal one trips eslint.
+// EN is an en space, as a literal one trips the linter.
 const EN = String.fromCharCode(0x2002);
 
 export const timeline = {

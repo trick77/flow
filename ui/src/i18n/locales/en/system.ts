@@ -1,5 +1,5 @@
 // EN is an en space and SEP the en-space middot en-space between figures, as
-// a literal en space trips eslint.
+// a literal en space trips the linter.
 const EN = String.fromCharCode(0x2002);
 const SEP = `${EN}·${EN}`;
 
