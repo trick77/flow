@@ -28,6 +28,7 @@ import { deployTarget } from "../test/deploys";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { foldEvents, type Folded } from "../timeline/fold";
+import { RevealContext } from "../timeline/reveal";
 import { OpenSession } from "../timeline/SessionLink";
 import { warmSession } from "../timeline/sessionStreams";
 import { clearSessionStreamCache } from "../timeline/useSessionStream";
@@ -644,6 +645,31 @@ describe("SessionView", () => {
       rerender(tree(true));
       rerender(tree(false));
       expect(box).toHaveFocus();
+    });
+
+    it("opens the conversation for a unit asked for, once per ask", async () => {
+      const s = lead({ steps }, "factory-unit");
+      const tree = (n?: number) => (
+        <RevealContext.Provider value={n ? { toolId: "u6", n } : undefined}>
+          <SessionView
+            session={s}
+            sessions={[s]}
+            projectName="flow"
+            sandbox={{ state: "warm" }}
+            EventSource={FakeEventSource}
+          />
+        </RevealContext.Provider>
+      );
+      const { rerender } = render(tree());
+      await screen.findByText("Run");
+      expect(viewTab("Factory")).toBeChecked();
+      rerender(tree(1));
+      expect(viewTab("Conversation")).toBeChecked();
+      fireEvent.click(viewTab("Factory"));
+      rerender(tree(1));
+      expect(viewTab("Factory")).toBeChecked();
+      rerender(tree(2));
+      expect(viewTab("Conversation")).toBeChecked();
     });
 
     it("asks for an answer once all is through and the last reply asks, not while its tasks run", async () => {
