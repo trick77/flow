@@ -116,6 +116,7 @@ import {
 import { useDeploysReadState } from "../deploy/useDeploys";
 import { PlanCard } from "../timeline/PlanCard";
 import { SpecPlans, type SpecPlansView } from "../timeline/SpecPlans";
+import { useRevealAsk } from "../timeline/reveal";
 import { OpenSession } from "../timeline/SessionLink";
 import { useNow } from "../timeline/time";
 import { useLogPreview } from "../timeline/useLogPreview";
@@ -1539,11 +1540,12 @@ function MainView({
   // Counts the composer's sends: each takes the timeline to its end.
   const [sent, setSent] = useState(0);
   // An orchestrator's page shows its run, a spec session's its plan; the
-  // conversation takes its place on the header's switch, and on a message
-  // written in the composer (owner decision). A button (an answer, a go) does
-  // not switch, nor does anything switch back by itself: the owner may be
-  // reading. Undefined: a spec session whose log is not read back yet. One
-  // left on the conversation opens on it again (talks.ts).
+  // conversation takes its place on the header's switch, on a message written
+  // in the composer (owner decision), and for a unit asked for, whose call only
+  // the conversation shows. A button (an answer, a go) does not switch, nor does
+  // anything switch back by itself: the owner may be reading. Undefined: a
+  // spec session whose log is not read back yet. One left on the conversation
+  // opens on it again (talks.ts).
   const [talks, setTalks] = useState(() =>
     talksOf(session.id) ? true : session.kind === "spec" ? undefined : false,
   );
@@ -1796,6 +1798,13 @@ function MainView({
   // may only be late.
   const noDoc = shown.ended || (rested && shown.items.length > 0);
   if (talks === undefined && (doc ? ready : noDoc)) setTalks(doc === undefined);
+  // Once per ask: back on the run, the owner stays there.
+  const unitAsk = useRevealAsk()?.n;
+  const [unitAskSeen, setUnitAskSeen] = useState<number>();
+  if (orchestrator && unitAsk !== undefined && unitAskSeen !== unitAsk) {
+    setUnitAskSeen(unitAsk);
+    setTalks(true);
+  }
   const talking = spec
     ? doc === undefined || talks !== false
     : orchestrator && talks === true;
