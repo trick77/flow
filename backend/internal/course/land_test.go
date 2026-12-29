@@ -82,6 +82,56 @@ func TestLand_failedInTheBackground(t *testing.T) {
 	}
 }
 
+// In the background a landing that confirms its merge counts only with that word: its failure's may be lost. One of a
+// log from before it confirmed counts by its status, as does one in the foreground.
+func TestLand_confirms(t *testing.T) {
+	background := func(l *log) { l.background("m", landCmd, "") }
+	ended := func(l *log) { l.taskEnded("m", event.TaskEndStatusCompleted) }
+	for name, c := range map[string]struct {
+		launch func(l *log)
+		notes  []event.GateStarted
+		end    func(l *log)
+		want   event.CourseState
+	}{
+		"no word": {background, []event.GateStarted{{ToolID: "m", Landing: true, Confirms: true}}, ended,
+			event.CourseStatePending},
+		"no word, held for load": {background, []event.GateStarted{{ToolID: "m", WaitedMs: 1500, Confirms: true},
+			{ToolID: "m", WaitedMs: 1500, Landing: true}}, ended, event.CourseStatePending},
+		"no word, ended before its launch returned": {
+			func(l *log) { l.shellStarted("m", landCmd).taskStarted("m", true) },
+			[]event.GateStarted{{ToolID: "m", Landing: true, Confirms: true}},
+			func(l *log) { ended(l); l.launch("m", "") }, event.CourseStatePending},
+		"merged": {background, []event.GateStarted{{ToolID: "m", Landing: true, Confirms: true},
+			{ToolID: "m", Landing: true, Merged: true}}, ended, event.CourseStateDone},
+		"old log": {background, []event.GateStarted{{ToolID: "m", WaitedMs: 1500, Landing: true}}, ended,
+			event.CourseStateDone},
+		"foreground": {func(l *log) { l.shellStarted("m", landCmd) },
+			[]event.GateStarted{{ToolID: "m", Landing: true, Confirms: true}},
+			func(l *log) { l.launch("m", "") }, event.CourseStateDone},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := builtLog(t).review("r", "Result:\n[]")
+			l.saw(notPushed)
+			c.launch(l)
+			for _, n := range c.notes {
+				l.add(event.KindGateStarted, n)
+			}
+			c.end(l)
+			git := notPushed
+			if c.want == event.CourseStateDone {
+				git = rebased
+			}
+			l.saw(git)
+			for _, id := range []event.CourseStepId{event.CourseStepIdGate, event.CourseStepIdMerge} {
+				want(t, l.f.Steps(git), id, c.want, 0)
+			}
+			if len(l.f.landNotes) != 0 {
+				t.Errorf("notes kept after the call's end: %v", l.f.landNotes)
+			}
+		})
+	}
+}
+
 // A git read begun before the landing's end may show the HEAD from before its rebase: it names no commit.
 func TestLand_readBegunBeforeItsEnd(t *testing.T) {
 	l := builtLog(t).review("r", "Result:\n[]")

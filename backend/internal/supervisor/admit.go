@@ -143,11 +143,16 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		return
 	default:
 	}
-	// Before the answer: the command asks for its call as it starts.
+	// Before the answer: the command asks for its call as it starts, and its notes must not overtake this one.
 	defer s.landings.add(session, unit, req, t.Drop)()
+	tells := req.ToolID != "" && confirms(req.Command)
+	if tells && notes.since.IsZero() {
+		s.landUpdate(ctx, session, event.GateUpdate{State: event.GateStateStarted, ToolID: req.ToolID, Landing: true,
+			Confirms: true})
+	}
 	writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, WaitedMs: t.Waited.Milliseconds(),
 		Heavy: t.Heavy()})
-	notes.started(t.Waited)
+	notes.started(t.Waited, tells)
 	select {
 	case <-gone:
 		if finished {
@@ -169,7 +174,7 @@ var gateNoteSeq atomic.Uint64
 // gateNotes tells a held call's session host where the call stands (gate.update, docs/events.md): its place in the
 // queue while held, started once it leaves the queue to run. A goroutine of its own relays them in order, so the
 // gate's loop never waits on a host; a place not sent yet is replaced by a newer one. Used from serveAdmit's goroutine
-// only (Admit calls Waiting there). A call admitted without being held tells nothing.
+// only (Admit calls Waiting there). A call admitted without being held tells nothing here.
 type gateNotes struct {
 	c      chan event.GateUpdate
 	toolID string
@@ -211,13 +216,15 @@ func (n *gateNotes) queued(position int) {
 	n.put(event.GateUpdate{State: event.GateStateQueued, Position: position, ToolID: n.toolID})
 }
 
-// started tells the end of a wait (waited, else the time since the call was first held) and ends the notes.
-func (n *gateNotes) started(waited time.Duration) {
+// started tells the end of a wait (waited, else the time since the call was first held) and ends the notes. confirms:
+// the call lands a pull request and will tell its merge.
+func (n *gateNotes) started(waited time.Duration, confirms bool) {
 	if !n.closed && !n.since.IsZero() {
 		if waited <= 0 {
 			waited = time.Since(n.since)
 		}
-		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds()})
+		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds(),
+			Confirms: confirms})
 	}
 	n.end()
 }

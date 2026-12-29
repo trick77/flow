@@ -1681,7 +1681,7 @@ func (h *Host) gate(cmd string, p *event.GateUpdate) {
 			h.append(event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position, Landing: true})
 		} else {
 			h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Landing: true,
-				Failed: p.Failed})
+				Failed: p.Failed, Merged: p.Merged, Confirms: p.Confirms})
 		}
 		return
 	}
@@ -1689,7 +1689,8 @@ func (h *Host) gate(cmd string, p *event.GateUpdate) {
 		return // flowd relayed it as the call ended: it waits no more
 	}
 	if p.State != event.GateStateQueued {
-		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
+		h.append(event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs,
+			Confirms: p.Confirms})
 		h.gateLeft(p.ToolID)
 		return
 	}

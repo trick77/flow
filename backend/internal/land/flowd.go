@@ -47,6 +47,9 @@ func (c *call) started() { c.tell(flowdproto.LandNote{WaitedMs: time.Since(c.sin
 // failed tells that nothing was merged: in the background, behind a pipe, nothing else would.
 func (c *call) failed() { c.tell(flowdproto.LandNote{Failed: true}) }
 
+// merged tells that the pull request was merged: in the background only this word makes it a merge.
+func (c *call) merged() { c.tell(flowdproto.LandNote{Merged: true}) }
+
 func (c *call) tell(n flowdproto.LandNote) {
 	if c.id.ToolID == "" {
 		return

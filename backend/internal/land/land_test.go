@@ -214,18 +214,21 @@ func (r *rig) merge(ctx context.Context, n int, method, head string) error {
 	return nil
 }
 
-// fakeFlowd takes the places told and the pushes held.
+// fakeFlowd takes the places and ends told and the pushes held.
 type fakeFlowd struct {
 	places chan int // 0: started
 	pushes chan string
+	ends   chan string
 }
 
 func newFakeFlowd() *fakeFlowd {
-	return &fakeFlowd{places: make(chan int, 16), pushes: make(chan string, 16)}
+	return &fakeFlowd{places: make(chan int, 16), pushes: make(chan string, 16), ends: make(chan string, 16)}
 }
 
 func (f *fakeFlowd) queued(n int) { f.places <- n }
 func (f *fakeFlowd) started()     { f.places <- 0 }
+func (f *fakeFlowd) failed()      { f.ends <- "failed" }
+func (f *fakeFlowd) merged()      { f.ends <- "merged" }
 func (f *fakeFlowd) admit(_ context.Context, repo string) func() {
 	f.pushes <- repo
 	return func() {}
@@ -738,6 +741,28 @@ func TestRun_saysItMergedNothing(t *testing.T) {
 		}
 		if !strings.HasSuffix(out.String(), "\n"+course.LandNotMerged+"\n") {
 			t.Errorf("%q: %s", args, out)
+		}
+	}
+}
+
+// flowd hears how a landing ended, once: in the background its exit status may be a pipe's.
+func TestRun_tellsHowItEnded(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	for _, want := range []struct {
+		refuse, status int
+		end            string
+	}{{mergeTries, 1, "failed"}, {0, 0, "merged"}} {
+		r.refuse = want.refuse
+		l, f, out := r.lander(dir)
+		if status := l.run(waittest.Context(t), 1, "--rebase"); status != want.status {
+			t.Fatalf("status %d, want %d\n%s", status, want.status, out)
+		}
+		if len(f.ends) != 1 {
+			t.Fatalf("%s: told its end %d times", want.end, len(f.ends))
+		}
+		if end := <-f.ends; end != want.end {
+			t.Errorf("told %q, want %q", end, want.end)
 		}
 	}
 }

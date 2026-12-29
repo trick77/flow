@@ -72,11 +72,13 @@ type hub interface {
 	merge(ctx context.Context, pr int, method, head string) error
 }
 
-// daemon is flowd: it hears where the landing stands in the queue, and holds a push until the sandbox has room for its
-// gate (admit; release ends the push's turn).
+// daemon is flowd: it hears where the landing stands in the queue and how it ended, and holds a push until the sandbox
+// has room for its gate (admit; release ends the push's turn).
 type daemon interface {
 	queued(place int)
 	started()
+	failed()
+	merged()
 	admit(ctx context.Context, repo string) (release func())
 }
 
@@ -106,23 +108,30 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 	if common, err := l.commonDir(ctx); err == nil {
 		repo = repoName(common)
 	}
-	c := newCall(pr, repo)
-	l.flowd = c
-	status := 1
+	l.flowd = newCall(pr, repo)
 	switch {
 	case err != nil:
-		status, err = 2, fmt.Errorf("%w\n%s", err, usage)
+		return l.notMerged(2, fmt.Errorf("%w\n%s", err, usage))
 	case derr != nil:
-		err = derr
-	default:
-		err = l.land(ctx, pr, method)
+		return l.notMerged(1, derr)
 	}
-	if err == nil {
-		return 0
+	return l.run(ctx, pr, method)
+}
+
+// run lands the pull request and tells flowd how it ended; the command's exit status.
+func (l *lander) run(ctx context.Context, pr int, method string) int {
+	if err := l.land(ctx, pr, method); err != nil {
+		return l.notMerged(1, err)
 	}
-	c.failed()
+	l.flowd.merged()
+	return 0
+}
+
+// notMerged ends a landing that merged nothing because of err; status.
+func (l *lander) notMerged(status int, err error) int {
+	l.flowd.failed()
 	// The marker comes last: a pipe through tail hides the exit status and may cut what stands before it.
-	_, _ = fmt.Fprintf(out, "%v\n%s\n", err, course.LandNotMerged)
+	_, _ = fmt.Fprintf(l.out, "%v\n%s\n", err, course.LandNotMerged)
 	return status
 }
 

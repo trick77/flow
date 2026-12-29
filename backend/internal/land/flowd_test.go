@@ -69,6 +69,12 @@ func TestCall(t *testing.T) {
 		t.Fatalf("told %+v", n)
 	}
 	waittest.Recv(t, "the end", ended)
+	c.merged()
+	n = flowdproto.LandNote{}
+	if got(&n); n != (flowdproto.LandNote{Op: "land", Session: "s1", ToolID: "t1", Merged: true}) {
+		t.Fatalf("told %+v", n)
+	}
+	waittest.Recv(t, "the end", ended)
 	release := c.admit(waittest.Context(t), "app")
 	var a flowdproto.AdmitRequest
 	if got(&a); a != (flowdproto.AdmitRequest{Op: "admit", Session: "s1", ToolID: "t1", Command: "git push", Repo: "app"}) {
