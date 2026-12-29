@@ -56,6 +56,11 @@ export async function start({ shots, engine = "chromium" } = {}) {
 //   stored   localStorage of the first visit, a reload keeps what the app wrote
 //   events   a session's log by its id
 //   scale    2: at 1 small letters look squeezed in a screenshot
+//   motion   the page's prefers-reduced-motion: "reduce" or "no-preference"
+//   video    a directory: the page is recorded into it, the file is whole after
+//            close() (page.video().path())
+//   fixed    false: the real clock, now is unused. The fixed one also swaps
+//            requestAnimationFrame for a timer, so no frame could be measured
 async function open(
   { browser, url, shots },
   path,
@@ -70,6 +75,9 @@ async function open(
     height = 900,
     scale = 2,
     touch = false,
+    motion = "reduce",
+    video,
+    fixed = true,
   } = {},
 ) {
   const host = new URL(url).host;
@@ -78,11 +86,12 @@ async function open(
     viewport: { width, height },
     deviceScaleFactor: scale,
     colorScheme: "dark",
-    reducedMotion: "reduce",
+    reducedMotion: motion,
     locale: "en-CH",
     timezoneId: "Europe/Zurich",
     hasTouch: touch,
     isMobile: touch,
+    ...(video && { recordVideo: { dir: video, size: { width, height } } }),
   });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
@@ -93,7 +102,7 @@ async function open(
   const log = { errors: [], missing: [], writes: [] };
   const gates = new Map(hold.map((p) => [p, Promise.withResolvers()]));
   page.on("pageerror", (e) => log.errors.push(e.message));
-  await page.clock.setFixedTime(now);
+  if (fixed) await page.clock.setFixedTime(now);
   // A predicate, not a glob: **/api/** also catches Vite's /src/api modules.
   await page.route(
     (u) => u.host === host && u.pathname.startsWith("/api/"),
@@ -140,6 +149,10 @@ async function open(
               new MessageEvent("app", { data: JSON.stringify(e) }),
             );
       }, event),
+    // live sends events of a session's stream after its log: deltas, or
+    // durable ones with the next seq. In the page: window.driveLive.
+    live: (sessionId, list) =>
+      page.evaluate(([id, l]) => window.driveLive(id, l), [sessionId, list]),
     // shot writes <shots>/<name>.png, of the page or one element (of).
     shot: async (name, { of, ...options } = {}) => {
       const file = resolve(shots, `${name}.png`);
@@ -162,6 +175,15 @@ function streams({ stored, events }) {
     for (const [k, v] of Object.entries(stored)) localStorage.setItem(k, v);
   }
   const all = (window.driveStreams = []);
+  window.driveLive = (id, list) => {
+    const path = `/api/sessions/${id}/events`;
+    for (const e of list)
+      for (const es of [...all])
+        if (new URL(es.url, location.href).pathname === path)
+          es.dispatchEvent(
+            new MessageEvent("flow", { data: JSON.stringify(e) }),
+          );
+  };
   window.EventSource = class extends EventTarget {
     readyState = 1;
     constructor(url) {
