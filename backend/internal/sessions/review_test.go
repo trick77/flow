@@ -48,9 +48,9 @@ func settle(t *testing.T, r *rig, id, status string) {
 	if err := r.svc.Store.MarkReported(t.Context(), id, seq); err != nil {
 		t.Fatal(err)
 	}
-	r.svc.mu.Lock()
-	delete(r.svc.lastActive, id)
-	r.svc.mu.Unlock()
+	r.svc.idle.mu.Lock()
+	delete(r.svc.idle.lastActive, id)
+	r.svc.idle.mu.Unlock()
 }
 
 // An orchestrator past plan starts a reviewer: on OpenCode's default model, in plan whatever mode was asked for and

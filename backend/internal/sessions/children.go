@@ -969,9 +969,7 @@ func (s *Service) abandoned(se Session) bool {
 	if over(se) || !isWorker(se) || !stuckReview(se) || se.ReportedSeq < se.StatusSeq {
 		return false
 	}
-	s.mu.Lock()
-	at, ok := s.lastActive[se.ID]
-	s.mu.Unlock()
+	at, ok := s.stopper().activeAt(se.ID)
 	return !ok || s.now().Sub(at) >= cmp.Or(s.doneQuiet, doneQuiet)
 }
 

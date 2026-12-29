@@ -1643,9 +1643,7 @@ func TestEndLocked_followerCatchesUpAndGoes(t *testing.T) {
 	if got := row(t, r, c.ID); got.LastSeq != last || got.TurnStartedAt != nil {
 		t.Errorf("row at seq %d, turn open %v; log ends at %d", got.LastSeq, got.TurnStartedAt != nil, last)
 	}
-	r.svc.mu.Lock()
-	_, clock := r.svc.lastActive[c.ID]
-	r.svc.mu.Unlock()
+	_, clock := r.svc.stopper().activeAt(c.ID)
 	if clock {
 		t.Error("the idle clock stays")
 	}

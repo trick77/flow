@@ -212,6 +212,8 @@ type Service struct {
 	// pulls is the pull poller with what GitHub said of the sessions' pull requests (pulls.go); reached through poller,
 	// which wires it.
 	pulls pullPoller
+	// idle is the idle stopper with every session's clock (idle.go); reached through stopper, which wires it.
+	idle idleStopper
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
@@ -253,11 +255,6 @@ type Service struct {
 	base    context.Context
 	follows map[string]*follower
 	locks   map[string]*sessionLock
-	// lastActive is each session's last activity (Touch), in memory only: a Flow restart restarts every clock.
-	lastActive map[string]time.Time
-	// releaseChecked is, per session, the flowd release its host was last found not outdated against (current, or
-	// not running): a running host never changes its release, so it is not asked again until it starts or stops.
-	releaseChecked map[string]string
 	// state is, per session, what the service's parts share of it (state.go).
 	state map[string]*sessionState
 	// recoverBusy holds the sessions whose recovery read (recoverScheduled) is under way.

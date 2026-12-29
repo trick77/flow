@@ -27,9 +27,11 @@ func heldBy(s *Service, id string) []string {
 
 // fillHolders puts something of the session into every map a holder has.
 func fillHolders(s *Service, id string) {
-	s.setChecked(id, "r1")
+	s.stopper().setChecked(id, "r1")
+	s.idle.mu.Lock()
+	s.idle.lastActive = map[string]time.Time{id: s.now()}
+	s.idle.mu.Unlock()
 	s.mu.Lock()
-	s.lastActive = map[string]time.Time{id: s.now()}
 	s.stateOf(id).stoppedSeq = 7
 	s.mu.Unlock()
 	s.words.mu.Lock()
