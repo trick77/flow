@@ -1,6 +1,8 @@
 // What the stubbed API answers (harness.mjs): one answer per path, and other
 // states of them to pass as open()'s api. Invented, typed against the API: a
 // contract change breaks the type check here.
+import { crc32, deflateSync } from "node:zlib";
+
 import type {
   AgentCatalog,
   ApiToken,
@@ -33,6 +35,7 @@ import type {
   UsageLimits,
   UsageReport,
 } from "../src/api/types.gen";
+import type { TypedEvent } from "../src/contract/events.gen";
 
 // The clock every page sees.
 export const NOW = Date.parse("2026-12-26T14:00:00+01:00");
@@ -990,3 +993,143 @@ export const base = (): Record<string, unknown> => ({
   "/api/projects/p2/ideas": [],
   "/api/projects/p3/ideas": [],
 });
+
+// A session with previews: list it in "/api/sessions", pass shotEvents as its
+// events. Not in base(): the harness answers JSON only, its images need a
+// route of their own that fulfills with shotPng(path).
+export const shotSession = session({
+  id: "0190a1b2-c3d4-7e5f-8a9b-0123456789ab",
+  title: "Login form: labels, spacing, error state",
+  branch: "flow/login-form",
+  lastActivityAt: ago(5),
+});
+const shotUrl = (path: string, port = 0) =>
+  `https://preview-0123456789ab-${port}.example.com/${path}`;
+const shot = (n: number, title: string) =>
+  `- [${title}](${shotUrl(`.scratch/shot-${n}.png`)})`;
+
+const shotTurns: { min: number; ask: string; answer: string }[] = [
+  {
+    min: 90,
+    ask: "Show me the sign-up form first.",
+    answer: [
+      "The sign-up form as it is now:",
+      "",
+      shot(21, "Sign-up · 1440 px"),
+      shot(22, "Sign-up · 390 px"),
+      shot(23, "Sign-up · error"),
+      shot(24, "Sign-up · dark"),
+    ].join("\n"),
+  },
+  {
+    min: 40,
+    ask: "And the password reset?",
+    answer: `Two pictures, unnamed: ${shotUrl(".scratch/reset-1.png")} and ${shotUrl(".scratch/reset-2.png")}`,
+  },
+  {
+    min: 6,
+    ask: "Fix the login form.",
+    answer: [
+      "The login form is fixed. Before and after:",
+      "",
+      shot(1, "Login · 1440 px · before"),
+      shot(2, "Login · 1440 px · after"),
+      shot(3, "Login · 390 px · before"),
+      shot(4, "Login · 390 px · after"),
+      shot(5, "Error state"),
+      shot(6, "Dark mode"),
+      shot(7, "Focus on the first field"),
+      shot(8, "Password shown"),
+      shot(9, "Button while it signs in"),
+      "",
+      `The mock is [Login mock](${shotUrl("mock/login.html")}), the dev server runs at ${shotUrl("login", 5173)}.`,
+    ].join("\n"),
+  },
+];
+export const shotEvents: TypedEvent[] = shotTurns.flatMap(
+  ({ min, ask, answer }, i) => {
+    const at = {
+      v: 1 as const,
+      ts: ago(min),
+      session: shotSession.id,
+      turn: `t${i}`,
+    };
+    const seq = i * 4;
+    return [
+      {
+        ...at,
+        turn: undefined,
+        seq: seq + 1,
+        kind: "message.user",
+        data: { messageId: `m${i}`, text: ask, origin: "user" },
+      },
+      {
+        ...at,
+        seq: seq + 2,
+        kind: "turn.started",
+        data: { messageId: `m${i}` },
+      },
+      {
+        ...at,
+        seq: seq + 3,
+        kind: "assistant.text",
+        data: { blockId: `b${i}`, text: answer },
+      },
+      {
+        ...at,
+        seq: seq + 4,
+        kind: "turn.ended",
+        data: { outcome: "completed", durationMs: 60_000 },
+      },
+    ] satisfies TypedEvent[];
+  },
+);
+
+// shotPng is the picture at a path: a page with a card on it, a colour and a
+// card height per number in the name, phone-shaped for shots 3 and 4.
+export function shotPng(path: string): Buffer {
+  const n = Number(/(\d+)\.png$/.exec(path)?.[1] ?? 0);
+  const [w, h] = n === 3 || n === 4 ? [390, 844] : [1440, 900];
+  const hue = [0, 2, 4].map((k) =>
+    Math.round(150 + 90 * Math.cos(n * 1.1 + (k * Math.PI) / 3)),
+  );
+  const colors = [[238, 240, 244], [205, 210, 220], [255, 255, 255], hue];
+  const raw = Buffer.alloc(h * (1 + w));
+  const top = h * 0.2;
+  const cardW = Math.min(w * 0.8, 520);
+  const cardH = h * (0.3 + (n % 5) * 0.07);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const inCard = Math.abs(x - w / 2) < cardW / 2 && y > top;
+      const color =
+        y < 48
+          ? 1
+          : inCard && y < top + 80
+            ? 3
+            : inCard && y < top + cardH
+              ? 2
+              : 0;
+      raw[y * (1 + w) + 1 + x] = color;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(w, 0);
+  head.writeUInt32BE(h, 4);
+  // 8 bits a pixel, by palette.
+  head.set([8, 3], 8);
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", head),
+    chunk("PLTE", Buffer.from(colors.flat())),
+    chunk("IDAT", deflateSync(raw)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}

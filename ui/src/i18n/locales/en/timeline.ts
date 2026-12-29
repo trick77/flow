@@ -364,8 +364,10 @@ export const timeline = {
   // The preview card below an agent's text holding a preview address. A
   // port is an identifier: passed raw, never grouped.
   previewPort: "Dev server on port {{port}}",
-  previewFiles_one: "{{n}} file to look at",
-  previewFiles_other: "{{n}} files to look at",
+  previewImages_one: "{{n}} image",
+  previewImages_other: "{{n}} images",
+  previewFiles_one: "{{n}} file",
+  previewFiles_other: "{{n}} files",
   previewOpen: "Open in new tab",
   previewOpenFile: "Open {{label}}",
   previewMore: "+{{n}} more",
