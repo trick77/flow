@@ -277,6 +277,8 @@ func (e *Error) Is(target error) bool {
 		return target == flowdproto.ErrProviderUnavailable
 	case flowdproto.CodeCleanupIncomplete:
 		return target == flowdproto.ErrCleanupIncomplete
+	case flowdproto.CodeWorkFull:
+		return target == flowdproto.ErrWorkFull
 	}
 	return false
 }

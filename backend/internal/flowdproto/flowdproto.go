@@ -119,6 +119,9 @@ var (
 	// (containers, worktrees, branches, its directory) are not all removed (CodeCleanupIncomplete). Safe to retry.
 	// DropSessionLog answers it too while the archive is not finished (host running, claim still held).
 	ErrCleanupIncomplete = errors.New("flowd: host stopped, session cleanup incomplete")
+	// ErrWorkFull: the work volume has too little free space for a session host, which ends when it cannot write its
+	// log (CodeWorkFull). Nothing was started.
+	ErrWorkFull = errors.New("flowd: work volume full")
 )
 
 // CleanupError is ErrCleanupIncomplete with its cause as one chain: errors.Is matches ErrCleanupIncomplete and
@@ -162,6 +165,8 @@ const (
 	CodeProviderUnavailable = "provider_unavailable"
 	// CodeCleanupIncomplete: the host is stopped, the session's leftovers are not all removed; safe to retry.
 	CodeCleanupIncomplete = "cleanup_incomplete"
+	// CodeWorkFull: the work volume has too little free space to start a session host.
+	CodeWorkFull = "work_full"
 )
 
 // UnitState is a systemd unit's state as flowd sees it.

@@ -751,6 +751,9 @@ func TestCommandAndHost(t *testing.T) {
 	if _, err := r.svc.Command(ctx, "nope", "c", event.CmdTurnInterrupt, event.TurnInterrupt{}); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown session: %v", err)
 	}
+	breakAPI(r, flowdproto.ErrWorkFull, "EnsureSession")
+	_, err := r.svc.Host(ctx, s.Summary.ID)
+	failsWith(t, "full work volume", err, apitypes.ErrorCodeWorkVolumeFull)
 	if err := r.svc.Store.Archive(ctx, s.Summary.ID, false); err != nil {
 		t.Fatal(err)
 	}
