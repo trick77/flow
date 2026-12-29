@@ -284,6 +284,9 @@ type Host struct {
 	endedOrder []string
 	stop       chan struct{}
 	stopped    bool
+	// dead ends, with the writer's error as its cause, once the log took no event (fatal).
+	dead context.Context
+	die  context.CancelCauseFunc
 	// stopping is a stop that waits for the open turn's own end (HostShutdown), nil for none: no command is taken and
 	// no request reaches the owner any more. finishStop ends it.
 	stopping *stopping
@@ -375,7 +378,8 @@ func (h *Host) waitReplies() {
 
 // New opens the log, rebuilds the state from it, closes a turn that died with the previous host and announces the
 // session (session.started on first start, session.resumed after). A plan or question that turn left unanswered
-// stays open (keepLate): the session still reads as waiting for the owner's answer, not as failed.
+// stays open (keepLate): the session still reads as waiting for the owner's answer, not as failed. A log that does not
+// take the start's events fails it.
 func New(cfg Config) (*Host, error) {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
@@ -398,6 +402,7 @@ func New(cfg Config) (*Host, error) {
 	// Every host sends commands to its adapter, also one started without Pump (a startup drain, a test): the
 	// forwarder belongs to the host, not to the adapter's run.
 	h.jobsCtx, h.jobsCancel = context.WithCancel(context.Background())
+	h.dead, h.die = context.WithCancelCause(context.Background())
 	go h.forward()
 	if h.effort == "" {
 		h.effort = event.EffortDefault // a spec from a Flow before efforts
@@ -424,6 +429,17 @@ func New(cfg Config) (*Host, error) {
 	if h.course != nil {
 		h.course.Recovered()
 	}
+	h.announce()
+	if err := h.Err(); err != nil {
+		_ = h.Close()
+		return nil, err
+	}
+	return h, nil
+}
+
+// announce logs the host's start: the end of a turn the host before left open, the session, and what changed while no
+// host ran.
+func (h *Host) announce() {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.courseLive, h.liveSince = true, h.cfg.Now()
@@ -435,7 +451,7 @@ func New(cfg Config) (*Host, error) {
 		h.keepLate()
 		h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeLost}, "")
 	}
-	s := cfg.Spec
+	s := h.cfg.Spec
 	if !h.started {
 		h.started = true
 		h.append(event.KindSessionStarted, "", event.SessionStarted{Provider: s.Session.Provider,
@@ -447,7 +463,7 @@ func New(cfg Config) (*Host, error) {
 				BaseRef: wt.BaseRef, BaseSHA: wt.BaseSHA})
 		}
 	} else {
-		h.append(event.KindSessionResumed, "", event.SessionResumed{Reason: cfg.ResumeReason,
+		h.append(event.KindSessionResumed, "", event.SessionResumed{Reason: h.cfg.ResumeReason,
 			ProviderSessionID: s.Session.ID})
 	}
 	// Changes made while the host was down, before the agent starts: it starts with them. One the log holds (a spec
@@ -458,7 +474,7 @@ func New(cfg Config) (*Host, error) {
 		}
 		set := held.Set
 		if err := h.logSettings(held.ID, &set); err != nil {
-			cfg.Log.Warn("held settings not logged", "session", s.Session.ID, "cmd", held.ID, logging.Err(err))
+			h.cfg.Log.Warn("held settings not logged", "session", s.Session.ID, "cmd", held.ID, logging.Err(err))
 			continue
 		}
 		h.seen[held.ID] = true
@@ -474,7 +490,6 @@ func New(cfg Config) (*Host, error) {
 		// turn's start wrote): no request is open, so the session waits for none.
 		h.setStatus(event.SessionStatusDone)
 	}
-	return h, nil
 }
 
 // loadSecrets fills the masked set: the process's own credentials and every secret moved into the session's
@@ -657,8 +672,45 @@ func (h *Host) Close() error {
 	return h.w.Close()
 }
 
-// Stopped is closed when a host.shutdown asks the host to end.
+// Stopped is closed when a host.shutdown asks the host to end, or its log no longer takes events (Err).
 func (h *Host) Stopped() <-chan struct{} { return h.stop }
+
+// Err is the writer's error that ended the host, nil for none.
+func (h *Host) Err() error { return context.Cause(h.dead) }
+
+// fatal ends the host at once: the log does not hold what happened, and only a new host reading it has a state that
+// does. No turn's end and no other event is written after it, a later one that fits would leave a gap no reader sees;
+// the adapter is cancelled (Pump) and gets none of the commands still queued. The first error stays. Callers hold mu.
+func (h *Host) fatal(err error) {
+	if h.Err() != nil {
+		return
+	}
+	h.cfg.Log.Error("event log not written, the host ends", logging.Err(err))
+	h.die(err)
+	if h.stopping != nil {
+		h.stopping.timer.Stop()
+		h.stopping = nil
+	}
+	h.jobsCancel()
+	h.jobsMu.Lock()
+	h.jobsPending -= len(h.jobs)
+	h.jobs = nil
+	if !h.jobsClosed {
+		h.jobsClosed = true
+		close(h.jobsEnd)
+	}
+	h.jobsMu.Unlock()
+	if !h.stopped { // else requestStop has closed stop, or is about to
+		h.stopped = true
+		close(h.stop)
+	}
+}
+
+// unfit reports an append error of the event itself (too long, not JSON), not of the log: the next event fits.
+func unfit(err error) bool {
+	var m *json.MarshalerError
+	return errors.Is(err, event.ErrTooLong) || errors.As(err, &m)
+}
 
 // stopping is a host.shutdown (c) whose interrupted turn has not ended yet; timer ends the wait.
 type stopping struct {
@@ -715,10 +767,10 @@ func (h *Host) Hello(pid int) hostproto.Hello {
 		PID: pid, LastSeq: h.w.LastSeq(), Status: h.status, Busy: h.turn != "", PeerMessages: true, UserRuns: &runs}
 }
 
-// append numbers and logs one durable event and announces it; callers hold mu. A failure is logged: callers whose
-// later steps depend on the event use tryAppend.
+// append numbers and logs one durable event and announces it; callers hold mu. An event that cannot be written is
+// logged: callers whose later steps depend on it use tryAppend. A log that cannot be written ends the host (fatal).
 func (h *Host) append(kind event.EventKind, cmd string, payload any) {
-	if err := h.tryAppend(kind, cmd, h.turn, payload); err != nil {
+	if err := h.tryAppend(kind, cmd, h.turn, payload); err != nil && h.Err() == nil {
 		h.cfg.Log.Error("append", "kind", kind, logging.Err(err))
 	}
 }
@@ -734,18 +786,24 @@ func (h *Host) tryAppend(kind event.EventKind, cmd, turn string, payload any) er
 }
 
 func (h *Host) write(e event.Event) {
-	if err := h.tryWrite(e); err != nil {
+	if err := h.tryWrite(e); err != nil && h.Err() == nil {
 		h.cfg.Log.Error("append", "kind", e.Kind, logging.Err(err))
 	}
 }
 
 func (h *Host) tryWrite(e event.Event) error {
+	if err := h.Err(); err != nil {
+		return err
+	}
 	orig := e.Data
 	if maskedKind(e.Kind) {
 		e.Data = h.secrets.MaskFields(e.Data, idKey)
 	}
 	e, err := h.w.Append(e)
 	if err != nil {
+		if !unfit(err) {
+			h.fatal(err)
+		}
 		return err
 	}
 	// The host's own state follows what happened, not what was written.
@@ -1011,7 +1069,12 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 	if h.stopped || h.stopping != nil {
 		return false, &CommandError{Code: hostproto.CodeShutdown, Detail: "host is stopping"}
 	}
-	if err := h.apply(c, p); err != nil {
+	err = h.apply(c, p)
+	if ferr := h.Err(); ferr != nil {
+		// Whatever apply made of it: the sender tries again, with the next host.
+		return false, &CommandError{Code: hostproto.CodeShutdown, Detail: ferr.Error()}
+	}
+	if err != nil {
 		return false, err
 	}
 	h.seen[c.ID] = true
@@ -1046,7 +1109,7 @@ func (h *Host) Notice(n event.Notice) bool {
 		return false
 	}
 	h.append(event.KindNotice, "", n)
-	return true
+	return !h.stopped
 }
 
 // Queued reports whether the message with this id waits in the queue: what a message.send's reply tells the sender
@@ -2336,6 +2399,9 @@ func (h *Host) removeQueued(cmd, id string) {
 	removed := h.queue[i]
 	h.queue = slices.Delete(h.queue, i, i+1)
 	h.append(event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: id, Reason: event.DequeueReasonRemoved})
+	if h.Err() != nil {
+		return // the log still queues it: the next host sends it, with its files
+	}
 	h.removeAttachments(removed.Attachments)
 }
 
@@ -2404,6 +2470,9 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	// The adapter's marker is for the host alone: the log's turn.started already says who began the turn.
 	t.Origin = ""
 	h.append(event.KindTurnEnded, cmd, t)
+	if h.Err() != nil {
+		return // the turn is open in the log: the next host ends it as lost
+	}
 	h.turn, h.interruptCmd, h.providerTurn, h.turnFrom = "", "", false, ""
 	if processGone(t) {
 		h.clearHanded()
@@ -2513,6 +2582,9 @@ func (h *Host) Draft(d event.EventDraft) {
 // draft takes one draft from the adapter; callers hold mu. withFacts hands a turn.ended over this way too, after
 // its facts are in the log.
 func (h *Host) draft(d event.EventDraft) {
+	if h.Err() != nil {
+		return
+	}
 	switch d.Kind {
 	case event.KindAssistantTextDelta:
 		var p event.AssistantTextDelta
@@ -2832,8 +2904,16 @@ func streamKey(parentTool, blockID string) string {
 }
 
 // Pump feeds the adapter's drafts into the host until ctx ends or the adapter stops; an adapter that stops on its
-// own fails the turn it had.
-func (h *Host) Pump(ctx context.Context) error {
+// own fails the turn it had. A log that no longer takes events cancels the adapter, and Pump returns its error (Err).
+func (h *Host) Pump(ctx context.Context) (err error) {
+	defer func() {
+		if ferr := h.Err(); ferr != nil {
+			err = ferr
+		}
+	}()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer context.AfterFunc(h.dead, cancel)()
 	out := make(chan event.EventDraft, 64)
 	errc := make(chan error, 1)
 	go func() { errc <- h.cfg.Adapter.Run(ctx, out) }()
