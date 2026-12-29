@@ -687,7 +687,7 @@ func (h *Host) readGit(wts []event.WorktreeAdded) []course.Git {
 			return nil
 		}
 		out = append(out, course.Git{Repo: wt.Repo, Dir: wt.Path, Branch: s.Branch, Head: s.Head, Pushed: s.Pushed,
-			Hook: s.Hook, Gated: s.Gated, Ahead: s.Ahead})
+			Hook: s.Hook, Gated: s.Gated, Ran: s.Ran, Ahead: s.Ahead})
 	}
 	return out
 }
@@ -820,8 +820,8 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	// first such worktree, which may be pushed), so the agent pushes the branch that lacks it. Only the repository the
 	// command merges in, when the guard knew it.
 	// One of them with a gate (ship.yaml) but no hook, whatever the others' hooks: pushing it runs nothing, the hook is
-	// what is missing.
-	var unpushed []string
+	// what is missing. One pushed with no gate run on record: pushing again moves nothing and runs no gate.
+	var unpushed, unrun []string
 	noHook := false
 	for _, g := range h.courseGit {
 		if g.Ahead == 0 || g.Head == "" || (v.Repo != "" && g.Repo != v.Repo) {
@@ -831,17 +831,21 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 		if g.Hook && g.Pushed != g.Head {
 			unpushed = append(unpushed, short(g.Head)+" of "+g.Repo)
 		}
+		if g.Hook && g.Pushed == g.Head && g.Gated && !g.Ran {
+			unrun = append(unrun, short(g.Head)+" of "+g.Repo)
+		}
 	}
 	return hostproto.CourseVerdict{Deny: true,
-		Reason: refusal(v.Missing, v.Head, unpushed, noHook, h.course.ReviewDebt(), command)}
+		Reason: refusal(v.Missing, v.Head, unpushed, unrun, noHook, h.course.ReviewDebt(), command)}
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
 // owner decides otherwise. unpushed are the HEADs ("<sha> of <repo>") the gate waits on, empty when git did not say:
-// a merge in one repo may be held by another one's gate. noHook: the repository has a gate but no pre-push hook runs
-// it, so a push alone does not pass it. debt: a code review ran, a further one is owed for its fixes (nil:
-// none is).
-func refusal(missing []event.CourseStepId, head string, unpushed []string, noHook bool, debt *course.ReviewDebt, command string) string {
+// a merge in one repo may be held by another one's gate. unrun, named alike, are the ones pushed with no gate run on
+// record. noHook: the repository has a gate but no pre-push hook runs it, so a push alone does not pass it. debt: a code
+// review ran, a further one is owed for its fixes (nil: none is).
+func refusal(missing []event.CourseStepId, head string, unpushed, unrun []string, noHook bool, debt *course.ReviewDebt,
+	command string) string {
 	m, _ := course.Merging(command, nil)
 	var parts []string
 	for _, id := range missing {
@@ -869,12 +873,17 @@ func refusal(missing []event.CourseStepId, head string, unpushed []string, noHoo
 				parts = append(parts, "the repository has a gate (ship.yaml) but no pre-push hook: run `make hooks` "+
 					"(no Makefile: `go run github.com/trick77/ship@master hooks`), then push")
 			} else {
-				on := short(head)
-				if len(unpushed) > 0 {
-					on = strings.Join(unpushed, ", HEAD ")
+				if len(unpushed) > 0 || len(unrun) == 0 {
+					on := short(head)
+					if len(unpushed) > 0 {
+						on = strings.Join(unpushed, ", HEAD ")
+					}
+					parts = append(parts, "the gate has not passed on HEAD "+on+
+						" (push that branch: the pre-push hook runs it)")
 				}
-				parts = append(parts, "the gate has not passed on HEAD "+on+
-					" (push that branch: the pre-push hook runs it)")
+				if len(unrun) > 0 {
+					parts = append(parts, turnfacts.NoGateRun(strings.Join(unrun, ", HEAD ")))
+				}
 			}
 		}
 	}

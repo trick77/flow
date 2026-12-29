@@ -23,8 +23,8 @@ type TurnFacts interface {
 	Take(ctx context.Context, dir string) (turnfacts.Snapshot, error)
 	Facts(ctx context.Context, dir, repo string, start turnfacts.Snapshot,
 		base turnfacts.Base) (*event.FilesChanged, *event.CommitsAdded, *turnfacts.Snapshot, error)
-	// CheckRuns reads the gate runs ship recorded in the worktree since the last were taken; RemoveCheckRuns deletes
-	// them once their check.ran events are written.
+	// CheckRuns reads the gate runs ship recorded in the worktree since the last were taken and marks the HEADs that
+	// passed (turnfacts.GateRan); RemoveCheckRuns deletes the records once their check.ran events are written.
 	CheckRuns(ctx context.Context, dir, repo string) ([]turnfacts.CheckRun, error)
 	RemoveCheckRuns(runs []turnfacts.CheckRun) error
 }

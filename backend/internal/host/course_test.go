@@ -254,7 +254,7 @@ func TestCourse_fromSpec(t *testing.T) {
 // With no unpushed repo named by git, the refusal names the short HEAD.
 func TestRefusal_namesTheUnpushedRepos(t *testing.T) {
 	t.Parallel()
-	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, false, nil, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
+	if r := refusal([]event.CourseStepId{event.CourseStepIdGate}, "a1", nil, nil, false, nil, "gh pr merge 3"); !strings.Contains(r, "HEAD a1 (") {
 		t.Fatalf("without git: %q", r)
 	}
 }
@@ -267,7 +267,7 @@ func TestRefusal_namesTheWorktreesToReview(t *testing.T) {
 		"at level medium, still missing for: /a)":     {"", "/a"},
 		"at level medium)":                            {""},
 	} {
-		r := refusal([]event.CourseStepId{event.CourseStepIdCodeReview}, "a1", nil, false,
+		r := refusal([]event.CourseStepId{event.CourseStepIdCodeReview}, "a1", nil, nil, false,
 			&course.ReviewDebt{Count: 12, Missing: missing}, "gh pr merge 3")
 		if !strings.Contains(r, want) {
 			t.Errorf("%q: refusal %q", missing, r)
@@ -339,6 +339,23 @@ func TestCourse_gatedWithoutAHookBesideAHookedRepo(t *testing.T) {
 	v := r.h.courseCheck("gh pr merge 12 --rebase -R trick77/other")
 	if !v.Deny || !strings.Contains(v.Reason, "make hooks") {
 		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// A HEAD pushed with no gate run on record: another push of it runs no gate, so the refusal must not ask for one.
+func TestCourse_pushedWithNoGateRun(t *testing.T) {
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Gated: true, Ahead: 1})
+	r := startCfg(t, Config{Spec: orchestrator(), LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
+		Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	if v := r.h.courseCheck("gh pr merge 12"); !v.Deny || !strings.Contains(v.Reason, "HEAD c1 of trick77/toolkit was pushed") ||
+		strings.Contains(v.Reason, "push that branch") {
+		t.Fatalf("verdict %+v", v)
+	}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Gated: true, Ran: true, Ahead: 1})
+	if v := r.h.courseCheck("gh pr merge 12"); strings.Contains(v.Reason, "no gate run") {
+		t.Fatalf("with a run on record: %+v", v)
 	}
 }
 
