@@ -209,9 +209,9 @@ type Service struct {
 	// release run is past that and stays so (github.Service's); set before Start. One nil: nothing is asked.
 	PullState func(ctx context.Context, repo string, number int) (waits, closed bool, err error)
 	RunPast   func(ctx context.Context, run string, failed time.Time) (past, done bool, err error)
-	// pulls is what GitHub said of the sessions' pull requests (pulls.go); pulling holds RunPulls started by GoPulls.
-	pulls   pullWatch
-	pulling sync.WaitGroup
+	// pulls is the pull poller with what GitHub said of the sessions' pull requests (pulls.go); reached through poller,
+	// which wires it.
+	pulls pullPoller
 
 	// settling holds RunSettle started by GoSettle (WaitSettle waits for it).
 	settling sync.WaitGroup
