@@ -366,6 +366,14 @@ export function listPreviews(sessionId: string): Promise<PreviewList> {
   );
 }
 
+// previewImageUrl is the address an <img> loads an image of the session's
+// directory from. to: its path as its preview address has it, still escaped;
+// query and fragment are dropped.
+export function previewImageUrl(sessionId: string, to: string): string {
+  const path = to.split(/[?#]/)[0];
+  return `/api/sessions/${seg(sessionId)}/preview-image?path=${seg(path)}`;
+}
+
 // createPreviewTicket is a one-use URL that signs the browser in to the
 // port's preview origin and lands on it; to: the path it lands on.
 export function createPreviewTicket(

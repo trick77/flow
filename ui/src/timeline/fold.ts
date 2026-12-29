@@ -43,7 +43,12 @@ import type {
 } from "../api/types.gen";
 import { stepKey } from "../course/model";
 import { resultData, resultPrint } from "../course/results/data";
-import { fileLabel, findUrls, parsePreviewLink } from "../preview/previewLink";
+import {
+  fileLabel,
+  findLinks,
+  isImagePath,
+  parsePreviewLink,
+} from "../preview/previewLink";
 import { sameLine, type StreamState } from "./state";
 
 // Every item and row knows its place in the log: the seq of the event that
@@ -473,12 +478,19 @@ export interface NoticeItem extends Placed {
 // A preview the agent handed the owner: the addresses of this session's
 // preview hosts in its text, below that text (withPreviews). ports: dev
 // servers, one entry per distinct address (port and to); files: port 0, the
-// files of the session's directory (to: path, query and fragment).
+// files of the session's directory (to: path, query and fragment; title: the
+// agent's link text; image: Flow can show it itself).
 export interface PreviewItem extends Placed {
   type: "preview";
   key: string;
   ports: { port: number; to: string; url: string }[];
-  files: { label: string; to: string; url: string }[];
+  files: {
+    label: string;
+    to: string;
+    url: string;
+    title?: string;
+    image: boolean;
+  }[];
 }
 
 export type TimelineItem =
@@ -2754,23 +2766,38 @@ export function chipTasks(
   return [...backgroundTasks, ...fg].sort((a, b) => startMs(a) - startMs(b));
 }
 
-// previewOf is the preview card for an agent's text: its addresses of the
-// session's preview hosts (short: the session's short id), each once, in
-// the order they appear; null without one. Fenced code counts: agents put
+// previewLinks is a text's addresses of the session's preview hosts (short:
+// the session's short id), each once, in the order they appear; a file named
+// several times has the first title given. Fenced code counts: agents put
 // addresses there too.
-function previewOf(text: TextItem, short: string): PreviewItem | null {
+function previewLinks(
+  text: string,
+  short: string,
+): Pick<PreviewItem, "ports" | "files"> {
   const ports: PreviewItem["ports"] = [];
   const files: PreviewItem["files"] = [];
-  for (const url of findUrls(text.text)) {
+  for (const { url, title } of findLinks(text)) {
     const link = parsePreviewLink(url, short);
     if (!link) continue;
-    if (link.port === 0) {
-      if (files.some((f) => f.to === link.to)) continue;
-      files.push({ label: fileLabel(link.to), to: link.to, url });
-    } else if (!ports.some((p) => p.port === link.port && p.to === link.to)) {
-      ports.push({ port: link.port, to: link.to, url });
+    const { port, to } = link;
+    if (port === 0) {
+      let file = files.find((f) => f.to === to);
+      if (!file) {
+        file = { label: fileLabel(to), to, url, image: isImagePath(to) };
+        files.push(file);
+      }
+      if (title !== undefined) file.title ??= title;
+    } else if (!ports.some((p) => p.port === port && p.to === to)) {
+      ports.push({ port, to, url });
     }
   }
+  return { ports, files };
+}
+
+// previewOf is the preview card for an agent's text (previewLinks); null
+// without an address.
+function previewOf(text: TextItem, short: string): PreviewItem | null {
+  const { ports, files } = previewLinks(text.text, short);
   if (ports.length === 0 && files.length === 0) return null;
   const card: PreviewItem = {
     type: "preview",
@@ -2834,24 +2861,24 @@ export function previewFiles(
   items: readonly TimelineItem[],
   mocks: readonly CourseMockFile[] = [],
   short = "",
-): { label: string; path: string }[] {
-  const out: { label: string; path: string }[] = [];
-  const add = (label: string, path: string) => {
-    if (!out.some((o) => o.path === path)) out.push({ label, path });
+): { label: string; path: string; title?: string; image: boolean }[] {
+  const out: ReturnType<typeof previewFiles> = [];
+  const add = (path: string, label: string, image: boolean, title?: string) => {
+    if (out.some((o) => o.path === path)) return;
+    out.push({ label, path, ...(title !== undefined && { title }), image });
   };
   for (const m of [...mocks].sort((a, b) => b.round - a.round)) {
     if (m.open || m.to === undefined) continue;
-    add(fileLabel(m.to), m.to);
+    add(m.to, fileLabel(m.to), isImagePath(m.to));
   }
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.type === "preview") {
-      for (const f of item.files) add(f.label, f.to);
+      for (const f of item.files) add(f.to, f.label, f.image, f.title);
     } else if (item.type === "question" && short !== "") {
       for (const q of item.request.questions) {
-        for (const url of findUrls(q.text)) {
-          const link = parsePreviewLink(url, short);
-          if (link?.port === 0) add(fileLabel(link.to), link.to);
+        for (const f of previewLinks(q.text, short).files) {
+          add(f.to, f.label, f.image, f.title);
         }
       }
     }
