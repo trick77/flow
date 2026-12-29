@@ -8,11 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trick77/ship/kit/logging"
-
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/control"
-	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 )
 
@@ -46,22 +43,38 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 		return flowdproto.ChildInfo{}, refuse("a prompt is required")
 	}
 	// A request sent again answers the session it made, also once the turn that asked for it has ended.
-	if se, err := s.Store.ByClientID(ctx, reqID); err == nil {
-		if se.ParentID == nil && se.ProjectID == caller.ProjectID {
-			return s.childInfo(ctx, se)
+	mine := func(se Session) bool { return se.ParentID == nil && se.ProjectID == caller.ProjectID }
+	mayUnattended := caller.ScheduleTargetID != nil && in.Kind == string(apitypes.SessionKindSpec) &&
+		s.ReserveScheduleSpec != nil
+	unattended := false
+	se, found, err := s.repeated(ctx, reqID, caller.ID, mine, func() string {
+		if mayUnattended {
+			_, asked := s.ownerTurn(ctx, caller)
+			unattended = !asked
 		}
-		return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
-	} else if !errors.Is(err, ErrNotFound) {
+		if unattended {
+			return unattendedBrief + in.Prompt
+		}
+		return in.Prompt
+	})
+	switch {
+	case err != nil:
+		if found && unattended {
+			s.releaseUnmade(ctx, *caller.ScheduleTargetID, reqID, in.Title)
+		}
 		return flowdproto.ChildInfo{}, err
+	case found && !mine(se):
+		return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
+	case found:
+		return s.childInfo(ctx, se)
 	}
 	// Read again: an archive of the caller may have held the lock (archive).
-	caller, err := s.childCaller(ctx, caller.ID)
+	caller, err = s.childCaller(ctx, caller.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
 	_, asked := s.ownerTurn(ctx, caller)
-	unattended := !asked && caller.ScheduleTargetID != nil && in.Kind == string(apitypes.SessionKindSpec) &&
-		s.ReserveScheduleSpec != nil
+	unattended = !asked && mayUnattended
 	if !asked && !unattended {
 		return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeForbidden,
 			"only when the owner asks for it in this turn")
@@ -146,7 +159,7 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 		}
 		return flowdproto.ChildInfo{}, err
 	}
-	se, err := s.Store.Get(ctx, created.Summary.ID)
+	se, err = s.Store.Get(ctx, created.Summary.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -154,15 +167,22 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	// The source session's log tells the owner what it handed over; the create stands without it.
-	if _, err := s.Command(ctx, caller.ID, "child-"+se.ID, event.CmdChildStart, event.ChildStart{
-		Session: se.ID, Title: se.Title, Repos: info.Repos, Mode: event.PermissionMode(se.Mode),
-		Provider: event.Provider(se.Provider), Model: se.Model, Kind: event.SessionKind(in.Kind)}); err != nil {
-		s.partLog("control").Warn("telling the source of its handed-over session", "session", caller.ID, "child", se.ID,
-			logging.Err(err))
-	}
+	s.tellStarted(ctx, caller.ID, se, info.Repos)
 	s.Publish(ctx, se.ID)
 	return info, nil
+}
+
+// releaseUnmade takes back the place the request reqID holds of the target's run, its session taken back out: the
+// next request would be refused for it. A session still there keeps its place.
+func (s *Service) releaseUnmade(ctx context.Context, target, reqID, title string) {
+	ctx = context.WithoutCancel(ctx)
+	if _, err := s.Store.ByClientID(ctx, reqID); !errors.Is(err, ErrNotFound) {
+		return
+	}
+	// The same request again is answered with its own reservation.
+	if release, err := s.ReserveScheduleSpec(ctx, target, reqID, title); err == nil {
+		release()
+	}
 }
 
 // handoffChoice is the catalog entry a handoff starts on.
