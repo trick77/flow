@@ -34,7 +34,7 @@ type Config struct {
 }
 
 // Heartbeat is the keepalive interval of event streams.
-const Heartbeat = 15 * time.Second
+const Heartbeat = flowdproto.StreamHeartbeat
 
 // Handler is the flowdproto HTTP server for s, every route behind the bearer token.
 func (s *Supervisor) Handler(token string) http.Handler {

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"iter"
@@ -37,14 +38,18 @@ type Dialer struct {
 	proxyLog proxyThrottle
 }
 
-// NewDialer returns a Dialer with a transport for many long-lived streams.
+// NewDialer returns a Dialer with a transport for many long-lived streams. It follows no redirect: flowd sends none,
+// and one would carry the request's body to an address the sandbox picked. A 3xx fails the call as any non-2xx.
 func NewDialer() *Dialer {
 	t := &http.Transport{
 		DialContext:         (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		MaxIdleConnsPerHost: 8,
 		IdleConnTimeout:     90 * time.Second,
 	}
-	return &Dialer{HTTP: &http.Client{Transport: t}}
+	return &Dialer{HTTP: &http.Client{
+		Transport:     t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 }
 
 // Dial implements flowdproto.Dialer.
@@ -158,6 +163,9 @@ var callTimeout = 5 * time.Minute
 // and starts from zero on every try. A var for tests.
 var cloneTimeout = 15 * time.Minute
 
+// maxAnswer bounds a JSON answer. The largest legitimate one is a diff, about 48 MiB once JSON-escaped.
+const maxAnswer = 64 << 20
+
 // rawBody is a request body sent as it is (application/octet-stream), not as JSON: a secret's value. Nothing in this
 // package logs a request body, and no error it returns quotes one.
 type rawBody []byte
@@ -210,7 +218,30 @@ func (c *Client) callWithin(ctx context.Context, timeout time.Duration, method, 
 	if out == nil {
 		return nil
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(http.MaxBytesReader(nil, resp.Body, maxAnswer)).Decode(out)
+}
+
+// streamIdle is how long an event stream may stay silent: three of flowd's keepalives missed.
+const streamIdle = 3 * flowdproto.StreamHeartbeat
+
+var errStreamIdle = fmt.Errorf("stream idle for %.0fs", streamIdle.Seconds())
+
+// idleReader is a stream's body whose Read fails with errStreamIdle once it has waited streamIdle for flowd. The
+// time between two reads does not count: that is the consumer's.
+type idleReader struct {
+	ctx    context.Context // the request's
+	cancel context.CancelCauseFunc
+	body   io.Reader
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	t := time.AfterFunc(streamIdle, func() { r.cancel(errStreamIdle) })
+	n, err := r.body.Read(p)
+	t.Stop()
+	if err != nil && errors.Is(context.Cause(r.ctx), errStreamIdle) {
+		err = errStreamIdle
+	}
+	return n, err
 }
 
 // Error is a refusal flowd answered with; Is maps its code to the flowdproto errors.
@@ -340,7 +371,9 @@ func (c *Client) Command(ctx context.Context, cmd event.Command) (flowdproto.Com
 // the last seq it got).
 func (c *Client) Events(ctx context.Context, sessionID string, after int64) iter.Seq2[event.Event, error] {
 	return func(yield func(event.Event, error) bool) {
-		req, err := c.request(ctx, http.MethodGet, "/v1/sessions/"+url.PathEscape(sessionID)+"/events", nil)
+		reqCtx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		req, err := c.request(reqCtx, http.MethodGet, "/v1/sessions/"+url.PathEscape(sessionID)+"/events", nil)
 		if err != nil {
 			yield(event.Event{}, err)
 			return
@@ -358,7 +391,7 @@ func (c *Client) Events(ctx context.Context, sessionID string, after int64) iter
 			return
 		}
 		stopped := false
-		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
+		err = ssewire.Parse(&idleReader{reqCtx, cancel, resp.Body}, func(f ssewire.Frame) bool {
 			var e event.Event
 			if json.Unmarshal([]byte(f.Data), &e) != nil {
 				return true // not an event: skip, as for an unknown kind
@@ -391,7 +424,9 @@ func (c *Client) Diff(ctx context.Context, sessionID, repo string) (apitypes.Dif
 // request again).
 func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
 	return func(yield func(flowdproto.ControlRequest, error) bool) {
-		req, err := c.request(ctx, http.MethodGet, "/v1/control", nil)
+		reqCtx, cancel := context.WithCancelCause(ctx)
+		defer cancel(nil)
+		req, err := c.request(reqCtx, http.MethodGet, "/v1/control", nil)
 		if err != nil {
 			yield(flowdproto.ControlRequest{}, err)
 			return
@@ -408,7 +443,7 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 			return
 		}
 		stopped := false
-		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
+		err = ssewire.Parse(&idleReader{reqCtx, cancel, resp.Body}, func(f ssewire.Frame) bool {
 			var r flowdproto.ControlRequest
 			if f.Event == flowdproto.ControlEventDropped {
 				var d flowdproto.ControlDropped

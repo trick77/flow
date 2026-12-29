@@ -1,14 +1,20 @@
 package flowdclient
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
+	"iter"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -62,6 +68,89 @@ func TestUnsupportedAndErrors(t *testing.T) {
 	if len(got) != 1 || !errors.Is(last, flowdproto.ErrUnavailable) {
 		t.Errorf("events %v, end %v", got, last)
 	}
+}
+
+// A redirect fails the call: following it would carry the body, here a secret, to wherever the answer points.
+func TestCall_refusesRedirects(t *testing.T) {
+	var followed atomic.Int32
+	b := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		followed.Add(1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer b.Close()
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, b.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer a.Close()
+	err := dial(a).PutSecret(t.Context(), "s1", "db-password", []byte("value"))
+	var fe *Error
+	if !errors.As(err, &fe) || fe.Status != http.StatusTemporaryRedirect {
+		t.Errorf("redirected put: %v", err)
+	}
+	if n := followed.Load(); n != 0 {
+		t.Errorf("the redirect's target saw %d requests", n)
+	}
+}
+
+// A stream flowd goes silent on ends with ErrUnavailable three heartbeats after its last byte, a comment included.
+func TestStreams_idleBreaks(t *testing.T) {
+	tests := []struct {
+		name, frame string
+		// read returns the items before the stream's error, and that error.
+		read func(context.Context, flowdproto.API) (int, error)
+	}{
+		{"events", `{"v":1,"seq":1,"kind":"notice"}`, func(ctx context.Context, c flowdproto.API) (int, error) {
+			return drain(c.Events(ctx, "s", 0))
+		}},
+		{"control", `{"id":"r1"}`, func(ctx context.Context, c flowdproto.API) (int, error) {
+			return drain(c.Control(ctx))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+					client, server := net.Pipe()
+					go func() {
+						defer func() { _ = server.Close() }()
+						br := bufio.NewReader(server)
+						if _, err := http.ReadRequest(br); err != nil {
+							return
+						}
+						_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"+
+							"data: "+tt.frame+"\n\n")
+						time.Sleep(flowdproto.StreamHeartbeat)
+						_, _ = io.WriteString(server, ": keepalive\n\n")
+						_, _ = io.Copy(io.Discard, br) // silent until the client hangs up
+					}()
+					return client, nil
+				}}
+				c := (&Dialer{HTTP: &http.Client{Transport: tr}}).Dial(flowdproto.Endpoint{Address: "flowd", Token: "t"})
+				ctx, cancel := context.WithTimeout(t.Context(), time.Hour) // hang guard, fake time
+				defer cancel()
+				start := time.Now()
+				n, err := tt.read(ctx, c)
+				if n != 1 || !errors.Is(err, flowdproto.ErrUnavailable) {
+					t.Errorf("%d items, end %v", n, err)
+				}
+				if got, want := time.Since(start), 4*flowdproto.StreamHeartbeat; got != want {
+					t.Errorf("ended after %v, want %v", got, want)
+				}
+			})
+		})
+	}
+}
+
+// drain counts a stream's items up to its error.
+func drain[T any](items iter.Seq2[T, error]) (int, error) {
+	n := 0
+	for _, err := range items {
+		if err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
 }
 
 // A secret goes as the raw body (octet-stream, no JSON) to its route, its names path-escaped; the drop is a DELETE
