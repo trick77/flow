@@ -488,19 +488,20 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	if in.Kind != "" {
 		return s.handoff(ctx, reqID, caller, in)
 	}
-	if se, err := s.Store.ByClientID(ctx, reqID); err == nil {
-		if se.ParentID == nil || *se.ParentID != caller.ID {
-			return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
-		}
-		if se.ReviewRole == "" {
-			return s.childInfo(ctx, se)
-		}
-		return s.replayRound(ctx, reqID, caller.ID, se, in)
-	} else if !errors.Is(err, ErrNotFound) {
+	mine := func(se Session) bool { return se.ParentID != nil && *se.ParentID == caller.ID }
+	se, found, err := s.repeated(ctx, reqID, caller.ID, mine, func() string { return in.Prompt })
+	switch {
+	case err != nil:
 		return flowdproto.ChildInfo{}, err
+	case found && !mine(se):
+		return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
+	case found && se.ReviewRole == "":
+		return s.childInfo(ctx, se)
+	case found:
+		return s.replayRound(ctx, reqID, caller.ID, se, in)
 	}
 	// Read again: an archive of the caller may have held the lock (archive), and it took along what the caller started.
-	caller, err := s.childCaller(ctx, caller.ID)
+	caller, err = s.childCaller(ctx, caller.ID)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
@@ -657,6 +658,60 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	return first, nil
 }
 
+// repeated looks up the session an earlier send of the request reqID made (found: there is one). One that is the
+// caller's (mine) and whose create was cut off before its first message went out has it finished first, under the
+// create's lock (answerCreate); text is that message's, asked only then. found with an error: finishing it failed.
+func (s *Service) repeated(ctx context.Context, reqID, caller string, mine func(Session) bool, text func() string) (
+	se Session, found bool, err error) {
+	defer s.Lock("create-" + reqID)()
+	se, err = s.Store.ByClientID(ctx, reqID)
+	if errors.Is(err, ErrNotFound) {
+		return Session{}, false, nil
+	}
+	if err != nil {
+		return Session{}, false, err
+	}
+	if !mine(se) || !se.CreatePending || over(se) {
+		return se, true, nil
+	}
+	// As for a new session: from here on a drop of the request no longer stops it.
+	if err := ctx.Err(); err != nil {
+		return Session{}, false, err
+	}
+	ctx = control.Undropped(ctx)
+	first := event.MessageSend{MessageID: reqID, Text: text(), Origin: event.MessageOriginParentSession, FromSession: caller}
+	if se.ParentID == nil {
+		first.Origin = event.MessageOriginHandoff
+	}
+	if _, err := s.answerCreate(ctx, se, first, false); err != nil {
+		return se, true, err
+	}
+	if se, err = s.Store.Get(ctx, se.ID); err != nil {
+		return Session{}, false, err
+	}
+	s.Publish(ctx, se.ID)
+	info, err := s.childInfo(ctx, se)
+	if err != nil {
+		return Session{}, false, err
+	}
+	s.tellStarted(ctx, caller, se, info.Repos)
+	return se, true, nil
+}
+
+// tellStarted tells caller's log, and so the owner, of the session it started or handed over; the create stands
+// without it.
+func (s *Service) tellStarted(ctx context.Context, caller string, se Session, repos []string) {
+	card := event.ChildStart{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
+		Provider: event.Provider(se.Provider), Model: se.Model}
+	failed := "telling the parent of its started session"
+	if se.ParentID == nil {
+		card.Kind, failed = event.SessionKind(se.Kind), "telling the source of its handed-over session"
+	}
+	if _, err := s.Command(ctx, caller, "child-"+se.ID, event.CmdChildStart, card); err != nil {
+		s.partLog("control").Warn(failed, "session", caller, "child", se.ID, logging.Err(err))
+	}
+}
+
 // reviewLink ties a review session to the session that starts it: in its worktrees, in plan for good (nobody raises a
 // reviewer, the owner neither).
 func reviewLink(caller, role string) *parentLink {
@@ -714,16 +769,20 @@ func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first
 	if over(first) {
 		return flowdproto.ChildInfo{}, refuse("the review round of request %s did not start: create it again", reqID)
 	}
-	rows := []Session{first}
+	rows, made := []Session{first}, []string{first.ID}
+	mine := func(se Session) bool { return se.ParentID != nil && *se.ParentID == callerID }
 	for i := 1; ; i++ {
-		r, err := s.Store.ByClientID(ctx, roundID(reqID, i))
-		if errors.Is(err, ErrNotFound) || (err == nil && (r.ParentID == nil || *r.ParentID != callerID)) {
-			break
-		}
+		r, found, err := s.repeated(ctx, roundID(reqID, i), callerID, mine, func() string { return in.Prompt })
 		if err != nil {
+			if found { // as in startReviews: the round stands whole or not at all
+				s.endRound(control.Undropped(ctx), callerID, made)
+			}
 			return flowdproto.ChildInfo{}, err
 		}
-		rows = append(rows, r)
+		if !found || !mine(r) {
+			break
+		}
+		rows, made = append(rows, r), append(made, r.ID)
 	}
 	info, err := s.childInfo(ctx, first)
 	if err != nil {
@@ -749,10 +808,8 @@ func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first
 	reviewers, _ := s.roundReviewers(table, keyed,
 		rowKind(caller) == apitypes.SessionKindSpec || caller.SignalTargetID != nil, caller)
 	have := map[string]bool{}
-	var made []string
 	for _, r := range rows {
 		have[r.Provider+"/"+r.Model] = true
-		made = append(made, r.ID)
 	}
 	var missing []apitypes.CompositionRole
 	for _, r := range reviewers {
@@ -796,13 +853,7 @@ func (s *Service) startChild(ctx context.Context, caller Session, create apitype
 	if err != nil {
 		return flowdproto.ChildInfo{}, id, err
 	}
-	// The parent's log tells the owner what it started; the create stands without it.
-	if _, err := s.Command(ctx, caller.ID, "child-"+child.ID, event.CmdChildStart, event.ChildStart{
-		Session: child.ID, Title: child.Title, Repos: info.Repos, Mode: event.PermissionMode(child.Mode),
-		Provider: event.Provider(child.Provider), Model: child.Model}); err != nil {
-		s.partLog("control").Warn("telling the parent of its started session", "session", caller.ID, "child", child.ID,
-			logging.Err(err))
-	}
+	s.tellStarted(ctx, caller.ID, child, info.Repos)
 	return info, id, nil
 }
 

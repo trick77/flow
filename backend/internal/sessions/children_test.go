@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -234,6 +235,142 @@ func TestChildCreate(t *testing.T) {
 	}
 	if list, _ := r.svc.Store.Children(t.Context(), par); len(list) != 1 {
 		t.Errorf("%d children", len(list))
+	}
+}
+
+// halfMadeRig is a rig with the session "run" of a schedule's run, which may start spec sessions, and store, which
+// stores a row "run" made for a request: of a create cut off before its first message (pending), or a whole one.
+func halfMadeRig(t *testing.T) (r *rig, store func(se Session, pending bool), released *[]string) {
+	t.Helper()
+	r = newRig(t)
+	r.svc.Keys = bothKeys
+	released = &[]string{}
+	r.svc.ReserveScheduleSpec = func(_ context.Context, _, reqID, _ string) (func(), error) {
+		return func() { *released = append(*released, reqID) }, nil
+	}
+	store = func(se Session, pending bool) {
+		t.Helper()
+		se.ProjectID, se.Name, se.Title, se.CreatePending = "p1", se.ID, se.ID, pending
+		se.Provider, se.Mode, se.Model = cmp.Or(se.Provider, "claude"), "plan", cmp.Or(se.Model, "m")
+		if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target := "t1"
+	store(Session{ID: "run", ScheduleTargetID: &target}, false)
+	return r, store, released
+}
+
+// reviewRow is the row of a review session of "run" on model.
+func reviewRow(id, clientID, model string) Session {
+	run := "run"
+	return Session{ID: id, ClientID: clientID, ParentID: &run, WorksIn: &run, ReviewRole: flowdproto.ReviewRolePlan,
+		Provider: "opencode", Model: model}
+}
+
+// A request sent again whose create was cut off before the first message finishes it: the same session, its message
+// sent once and its card in the caller's log once, however often the request comes.
+func TestChildCreate_retryFinishesHalfMadeCreate(t *testing.T) {
+	run := "run"
+	started := flowdproto.ChildCreate{Title: "t", Prompt: "do it"}
+	review, build, spec := started, started, started
+	review.Role, build.Kind, spec.Kind = flowdproto.ReviewRolePlan, "build", "spec"
+	for _, tc := range []struct {
+		name   string
+		whole  []Session // made before the one cut off
+		half   Session
+		in     flowdproto.ChildCreate
+		origin event.MessageOrigin
+		text   string
+	}{
+		{"started session", nil, Session{ID: "half", ClientID: "c-1", ParentID: &run}, started,
+			event.MessageOriginParentSession, "do it"},
+		{"handoff", nil, Session{ID: "half", ClientID: "c-1", Kind: "build"}, build, event.MessageOriginHandoff, "do it"},
+		{"handoff of an unattended run", nil, Session{ID: "half", ClientID: "c-1", Kind: "spec"}, spec,
+			event.MessageOriginHandoff, unattendedBrief + "do it"},
+		{"first review of a round", nil, reviewRow("half", "c-1", opencodeDefaultModel), review,
+			event.MessageOriginParentSession, "do it"},
+		{"later review of a round", []Session{reviewRow("whole", "c-1", opencodeDefaultModel)},
+			reviewRow("half", "c-1/2", opencodeMimoModel), review, event.MessageOriginParentSession, "do it"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, store, _ := halfMadeRig(t)
+			for _, se := range tc.whole {
+				store(se, false)
+			}
+			store(tc.half, true)
+			for i := range 2 {
+				got, err := r.svc.childCreate(t.Context(), "c-1", row(t, r, run), tc.in)
+				if err != nil {
+					t.Fatalf("retry %d: %v", i, err)
+				}
+				if got.Session != "half" && !slices.ContainsFunc(got.Reviews, func(c flowdproto.ChildInfo) bool {
+					return c.Session == "half"
+				}) {
+					t.Errorf("retry %d answers %+v", i, got)
+				}
+				var sent []event.UserMessage
+				for _, e := range logOf(t, r, "half") {
+					if e.Kind == event.KindMessageUser {
+						var m event.UserMessage
+						_ = json.Unmarshal(e.Data, &m)
+						sent = append(sent, m)
+					}
+				}
+				if len(sent) != 1 || sent[0].MessageID != tc.half.ClientID || sent[0].Origin != tc.origin ||
+					sent[0].FromSession != run || sent[0].Text != tc.text {
+					t.Errorf("retry %d: messages %+v", i, sent)
+				}
+				cards := 0
+				for _, e := range logOf(t, r, run) {
+					if e.Kind == event.KindChildStarted && e.Cmd == "child-half" {
+						cards++
+					}
+				}
+				if cards != 1 {
+					t.Errorf("retry %d: %d child.started cards", i, cards)
+				}
+			}
+			if row(t, r, "half").CreatePending {
+				t.Error("the finished create is still pending")
+			}
+		})
+	}
+}
+
+// A retry that cannot finish the create leaves what a failed create leaves: no session, no round without it, and no
+// place of the run's taken.
+func TestChildCreate_retryFails(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		half     Session
+		in       flowdproto.ChildCreate
+		released []string
+	}{
+		{"unattended handoff", Session{ID: "half", ClientID: "c-1", Kind: "spec"},
+			flowdproto.ChildCreate{Title: "t", Prompt: "p", Kind: "spec"}, []string{"c-1"}},
+		{"later review of a round", reviewRow("half", "c-1/2", opencodeMimoModel),
+			flowdproto.ChildCreate{Title: "t", Prompt: "p", Role: flowdproto.ReviewRolePlan}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, store, released := halfMadeRig(t)
+			if tc.half.ReviewRole != "" {
+				store(reviewRow("whole", "c-1", opencodeDefaultModel), false)
+			}
+			store(tc.half, true)
+			breakAPI(r, nil, "EnsureSession")
+			_, err := r.svc.childCreate(t.Context(), "c-1", row(t, r, "run"), tc.in)
+			failsWith(t, "the retry", err, apitypes.ErrorCodeSandboxUnavailable)
+			if _, err := r.svc.Store.Get(t.Context(), "half"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("the half-made session: %v, want none", err)
+			}
+			if tc.half.ReviewRole != "" && !over(row(t, r, "whole")) {
+				t.Error("the round was left open")
+			}
+			if !slices.Equal(*released, tc.released) {
+				t.Errorf("released %q, want %q", *released, tc.released)
+			}
+		})
 	}
 }
 
