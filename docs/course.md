@@ -130,9 +130,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   where the default branch is checked out: a clone below the session directory stands on it, a session worktree on
   the session's. Where nobody can tell the branch (a directory in no known worktree, `git checkout -`) the push counts
   as one of the default branch; the refusal says to name the branch. Both sides split a command line at quoted separators too, on purpose: an apostrophe in a heredoc or a
-  comment must not hide the commands after it; what that cuts apart (`X="a;b" git push`) is read a second time. Only a heredoc that is text for sure is left out
-  (quoted delimiter, read by a plain `cat` or `tee`, or a `git commit -m "$(cat <<'EOF' …)"`): agents write tests and
-  notes that way, and a merge named in one was refused, its card standing until the gate passed. A script written
+  comment must not hide the commands after it; what that cuts apart (`X="a;b" git push`) is read a second time. Only what is text for sure is left out: a heredoc
+  (quoted delimiter, read by a plain `cat` or `tee`, or a `git commit -m "$(cat <<'EOF' …)"`) and a commit's quoted
+  message with no expansion in it (`git commit -m "…"`), unless the commit's output is piped on: git prints the
+  subject, and a shell would run it. Agents write tests and notes that way, and a merge named in one was refused, its card standing until the gate passed. A script written
   so and run in the same line is not seen, like any script. The host reads git at that moment, so a unit and a merge in the same turn
   are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
   beside load admission, not before it.

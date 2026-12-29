@@ -37,6 +37,10 @@ func TestWithoutText(t *testing.T) {
 		{"cat <<'E'\nE", "cat <<'E'\nE"},
 		{"cd /w && \\\ncat > f <<'E' && ls\na\nE", "cd /w && \\\ncat > f <<'E' && ls\nE"},
 		{"cat <<'E'\na\n E\nE", "cat <<'E'\nE"},
+		{"git -C /w commit -q \\\n-m \"a \\`b\\` \\\"c\\\"\nd\" -m 'e\n$f' && ls", "git -C /w commit -q \\\n-m \"\" -m '' && ls"},
+		{"git commit --message=\"a\nb\"; git commit -am\"a\nb\"", "git commit --message=\"\"; git commit -am\"\""},
+		{"git commit -m 'a\nb' >&2 2>| f || ls | cat", "git commit -m '' >&2 2>| f || ls | cat"},
+		{"git commit -m 'a\nb' && cat <<'E'\nc\nE", "git commit -m '' && cat <<'E'\nE"},
 	} {
 		if got := withoutText(c.in); got != c.out {
 			t.Errorf("%q: got %q, want %q", c.in, got, c.out)
@@ -53,6 +57,11 @@ func TestWithoutText(t *testing.T) {
 		"wh\\\nile :; do cat <<'E'\na\nE\ndone | sh", "echo \\ #'x\ncat <<'E'\na\nE", "sh >| tee <<'E'\na\nE",
 		"sh >& cat <<'E'\na\nE", "eval $(true #)\ncat <<'E'\na\nE\n)", "eval $(case x in x)\ncat <<'E'\na\nE\n;; esac)",
 		"cat <<'E' `",
+		// No message, not all of it, or one that runs something.
+		"git commit -m \"a\n$(b)\"", "git commit -m \"a\n`b`\"", "git commit -m \"a\nb", "git commit -m 'a\nb'$(c)",
+		// git prints the subject.
+		"git commit -m 'a; b' -a 2>&1 | sh", "git commit -m 'a; b' |& sh", "git commit -m 'a; b' \\\n| sh",
+		"git commit -m x; echo \"a\nb\"", "git commit -F \"a\nb\"", "git log -m 'commit\nb'", "sh -c \"git commit -m x\nb\"",
 	} {
 		if got := withoutText(s); got != s {
 			t.Errorf("%q: got %q", s, got)
