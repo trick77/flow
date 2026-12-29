@@ -41,6 +41,44 @@ test("a lump shows in steps and is whole within 300 ms", () => {
   expect(view.shown()).toBe(text);
 });
 
+test("deltas after a lump do not put off its catch-up", () => {
+  let text = HEAD + "a".repeat(1700);
+  const view = open(HEAD);
+  view.set(text);
+  for (let at = 50; at <= 400; at += 50) {
+    view.watch(50);
+    text += "b".repeat(14);
+    view.set(text);
+  }
+  // The last delta alone may still be due.
+  expect(text.length - view.shown().length).toBeLessThanOrEqual(14);
+});
+
+test("time before a lump does not count at the lump's rate", () => {
+  let text = HEAD + "a".repeat(100);
+  const view = open(HEAD);
+  view.set(text);
+  // Up to just before the third step.
+  let steps = 0;
+  let before = view.shown();
+  let sinceStep = 0;
+  while (steps < 2 || sinceStep < 40) {
+    view.watch(1);
+    sinceStep++;
+    if (view.shown() !== before) {
+      before = view.shown();
+      steps++;
+      sinceStep = 0;
+    }
+  }
+  expect(before).not.toBe(text);
+  text += "b".repeat(1700);
+  view.set(text);
+  while (view.shown() === before) view.watch(1);
+  // Less than 20 of the lump's 300 ms have passed.
+  expect(view.shown().length - before.length).toBeLessThan((1800 * 20) / 300);
+});
+
 test("no step cuts a surrogate pair", () => {
   // Both parities of a pair's place.
   for (const head of ["", "x"]) {

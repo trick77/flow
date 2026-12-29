@@ -266,6 +266,53 @@ describe("Flow chat panel", () => {
     await waitFor(() => expect(screen.queryByText(/^Working/)).toBeNull());
   });
 
+  it("stays at the bottom as the content grows without a render, until scrolled up", async () => {
+    // jsdom lays nothing out: the heights are given here.
+    let height = 500;
+    const scrollHeight = vi
+      .spyOn(Element.prototype, "scrollHeight", "get")
+      .mockImplementation(() => height);
+    const clientHeight = vi
+      .spyOn(Element.prototype, "clientHeight", "get")
+      .mockReturnValue(100);
+    const observed: { el: Element; cb: () => void }[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private cb: () => void) {}
+        observe(el: Element) {
+          observed.push({ el, cb: this.cb });
+        }
+        disconnect() {}
+      },
+    );
+    try {
+      setup();
+      await waitFor(() => expect(state?.loaded).toBe(true));
+      const body = openPanel().querySelector(".fc-body")!;
+      const grow = (to: number) => {
+        height = to;
+        for (const o of observed)
+          if (o.el !== body && body.contains(o.el)) o.cb();
+      };
+      grow(700);
+      expect(body.scrollTop).toBe(700);
+      // That scroll's event comes once the content has grown again.
+      height = 900;
+      fireEvent.scroll(body);
+      grow(900);
+      expect(body.scrollTop).toBe(900);
+      body.scrollTop = 300;
+      fireEvent.scroll(body);
+      grow(1100);
+      expect(body.scrollTop).toBe(300);
+    } finally {
+      scrollHeight.mockRestore();
+      clientHeight.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("sends on Enter but not on Shift+Enter", async () => {
     const calls = setup({ "POST /api/chats": json(201, chat({ id: "c1" })) });
     openPanel();

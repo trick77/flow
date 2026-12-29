@@ -99,6 +99,15 @@
         };
         break;
       case "live.snapshot":
+        // Deltas between the two subscriptions are lost.
+        if (data.blocks.some(({ blockId }) => turn?.ids.has(blockId))) {
+          warn(
+            "the live stream was renewed mid-answer, recording the next turn",
+          );
+          turn = undefined;
+          warned = true;
+          break;
+        }
         for (const { blockId } of data.blocks) {
           warn("a block began before the recording, dropped");
           turn?.dropped.add(blockId);
