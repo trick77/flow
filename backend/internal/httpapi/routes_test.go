@@ -1,9 +1,11 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ncruces/go-sqlite3"
 
 	"github.com/trick77/flow/internal/apitypes"
 )
@@ -231,5 +235,31 @@ func TestWriteError(t *testing.T) {
 	WriteError(rec, errors.New("disk on fire"))
 	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "fire") {
 		t.Errorf("internal error = %d %s, want 500 without the detail", rec.Code, rec.Body)
+	}
+}
+
+// A call its client gave up is no error in the log, a failing database is.
+func TestWriteError_logLevel(t *testing.T) {
+	def := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(def) })
+	for _, c := range []struct {
+		err        error
+		level, msg string
+	}{
+		{fmt.Errorf("list: %w", sqlite3.INTERRUPT), "INFO", "call interrupted"},
+		{errors.New("disk full"), "ERROR", "unhandled"},
+	} {
+		var out bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+		rec := httptest.NewRecorder()
+		WriteError(rec, c.err)
+		if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != apitypes.ErrorCodeInternal {
+			t.Errorf("%v: answer %d %s", c.err, rec.Code, rec.Body)
+		}
+		var line struct{ Level, Msg string }
+		// Unmarshal refuses a second line.
+		if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Level != c.level || line.Msg != c.msg {
+			t.Errorf("%v: logged %q (%v), want one line %s %q", c.err, out.String(), err, c.level, c.msg)
+		}
 	}
 }

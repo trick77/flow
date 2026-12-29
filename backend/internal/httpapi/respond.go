@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/store"
 )
 
 var errNotImplemented = apitypes.Fail(apitypes.ErrorCodeNotImplemented, "")
@@ -27,11 +28,17 @@ const MaxBody = 1 << 20
 func WriteJSON(w http.ResponseWriter, status int, v any) { httpx.WriteJSON(w, status, v) }
 
 // WriteError answers err as an apitypes.Error: its code and status when it is one (wrapped or not), internal
-// otherwise. The detail of an internal error is logged, never sent.
+// otherwise. The detail of an internal error is logged, never sent. An interrupted call is whoever cancelled it giving
+// up, no error of Flow's; the access line says whether a client was still there (a 5xx to one that left is logged as
+// 499).
 func WriteError(w http.ResponseWriter, err error) {
 	var e *apitypes.Error
 	if !errors.As(err, &e) {
-		slog.Error("unhandled", logging.Err(err))
+		if store.Interrupted(err) {
+			slog.Info("call interrupted", logging.Err(err))
+		} else {
+			slog.Error("unhandled", logging.Err(err))
+		}
 		e = apitypes.Fail(apitypes.ErrorCodeInternal, "")
 	}
 	httpx.WriteJSON(w, e.Code.Status(), e)
