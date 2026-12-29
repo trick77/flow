@@ -1292,6 +1292,84 @@ describe("stdio loop against a stand-in SDK", () => {
     expect(sdk.calls[0].interrupts).toBe(0);
   });
 
+  it("a query that ends closes a background task's open calls before the task", async () => {
+    const call = (id: string, name: string, parent: string | null) => ({
+      ...assistant(`msg_${id}`, [{ type: "tool_use", id, name, input: {} }]),
+      parent_tool_use_id: parent,
+    });
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        ctx.emit(call("toolu_A", "Agent", null));
+        ctx.emit({
+          ...base,
+          type: "system",
+          subtype: "task_started",
+          task_id: "t1",
+          tool_use_id: "toolu_A",
+          description: "d",
+        });
+        ctx.emit(backgroundTasks(["t1"]));
+        ctx.emit({
+          ...base,
+          type: "user",
+          parent_tool_use_id: null,
+          message: {
+            role: "user",
+            content: [
+              { type: "tool_result", tool_use_id: "toolu_A", content: "x" },
+            ],
+          },
+        });
+        ctx.emit(call("toolu_B", "Bash", "toolu_A"));
+        ctx.emit(result(u));
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    const finished = await h.kind("tool.finished");
+    expect(finished).toMatchObject({
+      parentTool: "toolu_A",
+      data: { toolId: "toolu_B", status: "interrupted" },
+    });
+    expect((await h.kind("provider.passthrough")).data).toMatchObject({
+      name: "system/task_notification",
+      raw: { task_id: "t1", synthetic: true },
+    });
+    await h.close();
+  });
+
+  // The measured work goes out with the main thread's interrupted call, still
+  // inside the turn.
+  it("a query that ends inside a turn closes its calls once and reports the work", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        await ctx.next();
+        const m = assistant("msg_1", [
+          { type: "tool_use", id: "toolu_1", name: "Bash", input: {} },
+        ]);
+        Object.assign(m.message, {
+          model: "opus",
+          usage: { input_tokens: 10, output_tokens: 1 },
+        });
+        ctx.emit(m);
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
+    await h.kind("turn.ended");
+    await h.close();
+    const kinds = h.drafts.map((d) => d.kind);
+    expect(kinds.slice(kinds.indexOf("tool.finished"))).toEqual([
+      "tool.finished",
+      "turn.work",
+      "turn.ended",
+    ]);
+  });
+
   it("sends a message's attachments as image blocks before its text; one without stays plain text", async () => {
     const dir = mkdtempSync(join(tmpdir(), "flow-att-"));
     const png = Buffer.from([

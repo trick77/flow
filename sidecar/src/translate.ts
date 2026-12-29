@@ -602,6 +602,8 @@ export class Translator {
   private readonly streamMessages = new Map<string, string>();
   private readonly blockCounts = new Map<string, number>();
   private readonly openTools = new Map<string, OpenTool>();
+  // liveTasks: the launching call per task that has not ended.
+  private readonly liveTasks = new Map<string, string>();
   private readonly todos: TodoList;
   private costTotal: number | undefined;
   // modelTotals is the cumulative modelUsage as of the last result that set
@@ -760,11 +762,14 @@ export class Translator {
   // endQuery forgets the tasks' progress: the tasks went with the query, and
   // their ends (real or synthetic) say the rest. So did its messages: their
   // block counts go too. Its model calls stay for the next turn that ends with
-  // a result, as their cost does; its unseen tasks ran up to now.
-  endQuery(): void {
+  // a result, as their cost does; its unseen tasks ran up to now. No result
+  // comes for a call still open: the drafts returned end each as interrupted.
+  endQuery(): EventDraft[] {
     this.taskProgress.clear();
     this.blockCounts.clear();
+    this.liveTasks.clear();
     this.work.endTasks(this.now());
+    return this.interruptTools(true);
   }
 
   // topTool is the top-level tool call that parent runs under, parent itself
@@ -1041,6 +1046,8 @@ export class Translator {
             // lost.
             if (m.subtype === "task_started") {
               this.unseenStarted(m);
+              if (m.tool_use_id !== undefined)
+                this.liveTasks.set(m.task_id, m.tool_use_id);
               return {
                 drafts: [
                   passthrough(messageName(m), compactStarted(m), m.tool_use_id),
@@ -1048,8 +1055,7 @@ export class Translator {
                 endsTurn: false,
               };
             }
-            this.work.endTask(m.task_id, this.now());
-            const drafts: EventDraft[] = [];
+            const drafts = this.endTask(m.task_id);
             const held = this.taskProgress.get(m.task_id)?.held;
             if (held !== undefined) drafts.push(held);
             this.taskProgress.delete(m.task_id);
@@ -1062,14 +1068,13 @@ export class Translator {
             );
             return { drafts, endsTurn: false };
           }
-          case "task_updated":
-            if (TASK_END_STATES.has(String(m.patch?.status))) {
-              this.work.endTask(m.task_id, this.now());
-            }
-            return {
-              drafts: [passthrough(messageName(m), compactUpdated(m))],
-              endsTurn: false,
-            };
+          case "task_updated": {
+            const drafts = TASK_END_STATES.has(String(m.patch?.status))
+              ? this.endTask(m.task_id)
+              : [];
+            drafts.push(passthrough(messageName(m), compactUpdated(m)));
+            return { drafts, endsTurn: false };
+          }
         }
         break;
     }
@@ -1403,15 +1408,56 @@ export class Translator {
     const top = [...this.openTools.values()].some(
       (t) => t.parentTool === undefined,
     );
-    const out = this.interruptTools();
+    const out = this.interruptTools(true);
     const work = top ? this.workAdded() : undefined;
     if (work !== undefined) out.push(work);
     return out;
   }
 
-  private interruptTools(): EventDraft[] {
+  // endTask forgets a task that ended and ends the calls it left open.
+  private endTask(taskId: string): EventDraft[] {
+    this.work.endTask(taskId, this.now());
+    const launch = this.liveTasks.get(taskId);
+    if (launch === undefined) return [];
+    this.liveTasks.delete(taskId);
+    return this.interrupt(
+      [...this.openTools].filter(
+        ([, t]) => this.runsUnder(t, new Set([launch])) && !this.outlives(t),
+      ),
+    );
+  }
+
+  // interruptTools ends the open calls as interrupted: all of them, or at a
+  // result only those that end with the turn.
+  private interruptTools(all: boolean): EventDraft[] {
+    return this.interrupt(
+      [...this.openTools].filter(([, t]) => all || !this.outlives(t)),
+    );
+  }
+
+  // outlives: t belongs to a live background task, so it runs on after the
+  // turn and its result still comes.
+  private outlives(t: OpenTool): boolean {
+    return this.runsUnder(t, new Set(this.liveTasks.values()));
+  }
+
+  // runsUnder: t runs under one of the launching calls, at any depth, and
+  // that call has its result already: the task went to the background. A
+  // foreground subagent's launching call is open as long as it runs.
+  private runsUnder(t: OpenTool, launches: Set<string>): boolean {
+    let up = t.parentTool;
+    while (up !== undefined) {
+      const open = this.openTools.get(up);
+      if (open === undefined) return launches.has(up);
+      up = open.parentTool;
+    }
+    return false;
+  }
+
+  private interrupt(calls: [string, OpenTool][]): EventDraft[] {
     const out: EventDraft[] = [];
-    for (const [id, t] of this.openTools) {
+    for (const [id, t] of calls) {
+      this.openTools.delete(id);
       this.cfg.bashCwd?.(id);
       this.todos.forget(id);
       out.push(
@@ -1426,7 +1472,6 @@ export class Translator {
         ),
       );
     }
-    this.openTools.clear();
     return out;
   }
 
@@ -1569,7 +1614,7 @@ export class Translator {
     if (turn.provider === true) t.origin = "provider";
     return {
       // No turn.work with it: turn.ended carries the whole turn's.
-      drafts: [...this.interruptTools(), draft("turn.ended", t)],
+      drafts: [...this.interruptTools(false), draft("turn.ended", t)],
       endsTurn: true,
     };
   }

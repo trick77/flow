@@ -1094,6 +1094,7 @@ export class Session {
     admission?.close();
     if (this.admission === admission) this.admission = undefined;
     const ended: { task: BackgroundTask; toolUseId?: string }[] = [];
+    let calls: EventDraft[] = [];
     if (this.q === q) {
       this.q = undefined;
       this.input = undefined;
@@ -1120,13 +1121,30 @@ export class Session {
       // Schedules live in the process: they went with it.
       this.schedules.clear();
       this.trigger = undefined;
-      this.translator.endQuery();
+      calls = this.translator.endQuery();
+      // A turn still open ends without a result: with a main thread's call
+      // cut off, the work measured so far goes out here.
+      if (
+        this.turn !== undefined &&
+        calls.some((d) => d.parentTool === undefined)
+      ) {
+        const work = this.translator.workAdded();
+        if (work !== undefined) calls.push(work);
+      }
       this.mcp = undefined;
       this.progressCancel?.();
       this.progressCancel = undefined;
       this.cancelWork();
     }
-    // None of them reports its own end now: each gets one here, or the UI
+    // The calls cut off end before their tasks do.
+    for (const d of calls) {
+      try {
+        await this.emit(d);
+      } catch (err) {
+        this.deps.log(`${d.kind} not written: ${errorText(err)}`);
+      }
+    }
+    // None of the tasks reports its own end now: each gets one here, or the UI
     // would show it running (and a stop for it) with nothing behind it. They
     // go before the end of a turn still open, so they land inside it; one
     // that cannot be written keeps neither the next one nor the turn's end
