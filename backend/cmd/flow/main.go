@@ -243,8 +243,14 @@ func serve(logs *logstore.Store) (err error) {
 			cancel()
 			bg.Wait()
 		}()
-		svc, ctl, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, hub, eg, obs, &opts.Areas, &bg,
-			func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
+		runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
+			CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
+			ReservedCPUs: cfg.SandboxReservedCPUs})
+		if err != nil {
+			return err
+		}
+		svc, ctl, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, runtime, flowdclient.NewDialer(), hub, eg,
+			obs, &opts.Areas, &bg, func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
 				return p, err
@@ -635,13 +641,14 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 	return svc
 }
 
-// wire builds the areas of the walking skeleton: projects, sandboxes on Incus, sessions, timeline, credentials,
-// notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
-// manager exist, before any of their hooks is set or can run. bg holds the loops wire starts that end with ctx but
-// may write the database after it (the GitHub renewal): the caller waits for it before db.Close.
-func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *apphub.Hub[apitypes.AppEvent], eg *egressParts,
-	obs *decisions.Observer, areas *httpapi.Areas, bg *sync.WaitGroup,
-	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
+// wire builds the areas of the walking skeleton: projects, sandboxes on runtime with their flowd reached through
+// dialer, sessions, timeline, credentials, notifications. previews builds the preview service (nil while previews are
+// off) once the sessions and the sandbox manager exist, before any of their hooks is set or can run. bg holds the
+// loops wire starts that end with ctx but may write the database after it (the GitHub renewal): the caller waits for
+// it before db.Close.
+func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Runtime, dialer flowdproto.Dialer,
+	hub *apphub.Hub[apitypes.AppEvent], eg *egressParts, obs *decisions.Observer, areas *httpapi.Areas,
+	bg *sync.WaitGroup, previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *control.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service,
 	*chats.Service, error) {
 	key, err := sealKey(cfg)
@@ -652,16 +659,10 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *apphub.Hub[ap
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, nil, err
 	}
-	runtime, err := incus.New(incus.Config{URL: cfg.IncusURL, Project: cfg.IncusProject, Pool: cfg.IncusPool,
-		CertFile: cfg.IncusCert, KeyFile: cfg.IncusKey, ServerCertFile: cfg.IncusServerCert,
-		ReservedCPUs: cfg.SandboxReservedCPUs})
-	if err != nil {
-		return nil, nil, nil, nil, nil, nil, nil, err
-	}
 	projectStore := projects.SQL{DB: db}
 	creds := &credentials.Service{Store: credentials.SQL{DB: db}, Sealer: sealer, Log: areaLog("credentials"),
 		Profile: profile.SQL{DB: db}}
-	manager := sandboxManager(cfg, db, projectStore, runtime, sealer, hub)
+	manager := sandboxManager(cfg, db, projectStore, runtime, dialer, sealer, hub)
 	manager.Base = ctx
 	manager.Env = creds.Env
 	manager.Preview = previewEnv(cfg)
@@ -1109,7 +1110,7 @@ func handler(cfg config.Config, opts httpapi.Options) http.Handler {
 // sandboxManager is the sandboxes area: the one sandbox on its fixed address, its memory limit the host's RAM less
 // the configured reserve.
 func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, runtime sandbox.Runtime,
-	sealer credentials.Sealer, hub *apphub.Hub[apitypes.AppEvent]) *sandboxes.Manager {
+	dialer flowdproto.Dialer, sealer credentials.Sealer, hub *apphub.Hub[apitypes.AppEvent]) *sandboxes.Manager {
 	// Packed once per Flow process: the same files give the same bytes, and so the same release.
 	bundle := sync.OnceValues(func() ([]byte, error) {
 		t0 := time.Now()
@@ -1126,7 +1127,7 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		return b, nil
 	})
 	m := &sandboxes.Manager{Store: sandboxes.SQL{DB: db}, Projects: projectStore, Runtime: runtime,
-		Dialer: flowdclient.NewDialer(), Sealer: sealer, Image: cfg.SandboxImage, Network: cfg.SandboxNetwork,
+		Dialer: dialer, Sealer: sealer, Image: cfg.SandboxImage, Network: cfg.SandboxNetwork,
 		Address: cfg.SandboxAddress, MemoryReserveMiB: cfg.SandboxMemoryReserveMiB, CPUs: cfg.SandboxCPUs,
 		Processes: cfg.SandboxProcesses, HomeVolume: cfg.HomeVolume, WorkVolume: cfg.WorkVolume, Sidecar: bundle,
 		Version: version.String(), Log: areaLog("sandboxes"), JanitorLog: areaLog("janitor"),
