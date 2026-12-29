@@ -3,8 +3,10 @@ package terminals
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,13 +30,32 @@ const (
 	pid = "0193f1e2-bbbb-7bbb-8ccc-0123456789ab"
 )
 
-type sessionStore map[string]sessions.Session
+// sessionStore serves rows and records in done the ids CreateDone was called for, which answers doneErr.
+type sessionStore struct {
+	rows    map[string]sessions.Session
+	doneErr error
+	mu      sync.Mutex
+	done    []string
+}
 
-func (s sessionStore) Get(_ context.Context, id string) (sessions.Session, error) {
-	if se, ok := s[id]; ok {
+func (s *sessionStore) Get(_ context.Context, id string) (sessions.Session, error) {
+	if se, ok := s.rows[id]; ok {
 		return se, nil
 	}
 	return sessions.Session{}, sessions.ErrNotFound
+}
+
+func (s *sessionStore) CreateDone(_ context.Context, id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.done = append(s.done, id)
+	return s.doneErr
+}
+
+func (s *sessionStore) doneIDs() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.done)
 }
 
 type projectStore map[string]projects.Project
@@ -77,6 +98,7 @@ type rig struct {
 	t    *testing.T
 	fake *flowdfake.Fake
 	sb   *fakeSandboxes
+	st   *sessionStore
 	srv  *httptest.Server
 }
 
@@ -84,10 +106,13 @@ func newRig(t *testing.T) *rig {
 	t.Helper()
 	fake := flowdfake.New()
 	sb := &fakeSandboxes{api: fake}
+	st := &sessionStore{rows: map[string]sessions.Session{
+		sid:        {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
+		"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}},
+		"ended":    {ID: "ended", ProjectID: pid, Name: "over", EndedAt: &time.Time{}},
+		"pending":  {ID: "pending", ProjectID: pid, Name: "half", CreatePending: true}}}
 	a := &API{
-		Sessions: sessionStore{sid: {ID: sid, ProjectID: pid, Name: "flaky-test", Provider: "claude", ClaudeAuth: "api_key"},
-			"archived": {ID: "archived", ProjectID: pid, Name: "old", ArchivedAt: &time.Time{}},
-			"ended":    {ID: "ended", ProjectID: pid, Name: "over", EndedAt: &time.Time{}}},
+		Sessions:  st,
 		Projects:  projectStore{pid: {ID: pid, Dir: "demo-p1"}},
 		Sandboxes: sb,
 	}
@@ -95,7 +120,7 @@ func newRig(t *testing.T) *rig {
 	srv := httptest.NewServer(httpapi.New(httpapi.Options{Guard: auth.Dev{}, Static: http.NotFoundHandler(),
 		Areas: httpapi.Areas{Terminals: a}}))
 	t.Cleanup(srv.Close)
-	return &rig{t: t, fake: fake, sb: sb, srv: srv}
+	return &rig{t: t, fake: fake, sb: sb, st: st, srv: srv}
 }
 
 func (r *rig) post(body string) (*http.Response, map[string]any) {
@@ -182,6 +207,37 @@ func TestCreate(t *testing.T) {
 	}
 	if resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"ended","cols":80,"rows":24}`); out["code"] != "session_archived" {
 		t.Errorf("ended session: %d %v", resp.StatusCode, out)
+	}
+}
+
+// A terminal ends its session's pending create, else the idle pass removes the session under the open shell; when that
+// cannot be written, no terminal opens.
+func TestCreateTerminalEndsPendingCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name, session string
+		doneErr       error
+		status        int
+		done          []string
+		terminals     int
+	}{
+		{"pending", "pending", nil, http.StatusCreated, []string{"pending"}, 1},
+		{"not pending", sid, nil, http.StatusCreated, nil, 1},
+		{"store fails", "pending", errors.New("disk"), http.StatusInternalServerError, []string{"pending"}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			r.st.doneErr = tc.doneErr
+			resp, out := r.post(`{"projectId":"` + pid + `","sessionId":"` + tc.session + `","cols":80,"rows":24}`)
+			if resp.StatusCode != tc.status {
+				t.Errorf("create = %d %v, want %d", resp.StatusCode, out, tc.status)
+			}
+			if got := r.st.doneIDs(); !slices.Equal(got, tc.done) {
+				t.Errorf("creates ended = %v, want %v", got, tc.done)
+			}
+			if n := len(r.fake.TerminalStates()); n != tc.terminals {
+				t.Errorf("%d terminals, want %d", n, tc.terminals)
+			}
+		})
 	}
 }
 
