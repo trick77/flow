@@ -17,9 +17,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/trick77/ship/kit/logging"
-	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
@@ -89,7 +89,7 @@ type Service struct {
 	Store     Store
 	Projects  projects.Store
 	Sandboxes Sandboxes
-	Hub       *sse.Hub[apitypes.AppEvent]
+	Hub       *apphub.Hub[apitypes.AppEvent]
 	Log       *slog.Logger
 	// Retry is the wait before a follower dials again, and its first wait for a sandbox that does not run, doubling up
 	// to MaxRetry (sandboxwait.FollowWaits' defaults).

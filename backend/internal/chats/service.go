@@ -13,9 +13,9 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
-	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
@@ -98,7 +98,7 @@ type Service struct {
 	// Publish tells the owner's browsers that the chat list changed (app events); nil: none.
 	Publish func(apitypes.AppEvent)
 	// Hub is the app hub: a sandbox change wakes a follower waiting on a sandbox that does not run.
-	Hub *sse.Hub[apitypes.AppEvent]
+	Hub *apphub.Hub[apitypes.AppEvent]
 	Log *slog.Logger
 	// Now is the clock, time.Now by default. Retry and MaxRetry bound the follower's redial and its wait for a
 	// sandbox that does not run (sandboxwait.FollowWaits' defaults, as the sessions follower). Check is how often a

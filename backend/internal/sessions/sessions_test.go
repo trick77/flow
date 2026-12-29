@@ -17,10 +17,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -71,7 +71,7 @@ func (f *fakeSandboxes) Forget() { f.forgets++ }
 type rig struct {
 	svc *Service
 	sb  *fakeSandboxes
-	hub *sse.Hub[apitypes.AppEvent]
+	hub *apphub.Hub[apitypes.AppEvent]
 }
 
 func newRig(t *testing.T) *rig {
@@ -83,7 +83,7 @@ func newRig(t *testing.T) *rig {
 		{ID: "r2", FullName: "trick77/ship", DefaultBranch: "main"}}); err != nil {
 		t.Fatal(err)
 	}
-	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
+	hub := apphub.New[apitypes.AppEvent](apphub.Options{})
 	t.Cleanup(hub.Close)
 	sb := &fakeSandboxes{api: flowdfake.New()}
 	return &rig{svc: &Service{Store: SQL{DB: db}, Projects: ps, Sandboxes: sb, Hub: hub, Log: slog.New(slog.DiscardHandler),

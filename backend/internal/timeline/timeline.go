@@ -20,9 +20,9 @@ import (
 	"unicode"
 
 	"github.com/trick77/ship/kit/logging"
-	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
@@ -39,7 +39,7 @@ import (
 type API struct {
 	httpapi.NotImplemented
 	Sessions *sessions.Service
-	Hub      *sse.Hub[apitypes.AppEvent]
+	Hub      *apphub.Hub[apitypes.AppEvent]
 	// Retry, MaxRetry and Heartbeat are the streams' redial waits and keepalive (relay.Stream's); zero takes relay's
 	// defaults.
 	Retry, MaxRetry, Heartbeat time.Duration
@@ -186,9 +186,11 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 	httpapi.WriteReader(w, r, page)
 }
 
-// StreamAppEvents implements httpapi.Timeline: AppEvents as SSE events named "app"; no replay.
+// StreamAppEvents implements httpapi.Timeline: AppEvents as SSE events named "app"; no replay. A
+// browser that falls behind the hub's buffer has its stream ended: EventSource reconnects and the UI loads its lists
+// again, where a dropped event would leave them stale.
 func (a *API) StreamAppEvents(w http.ResponseWriter, r *http.Request) {
-	ch, unsubscribe, ok := a.Hub.Subscribe("")
+	ch, unsubscribe, ok := a.Hub.SubscribeOrClose("")
 	if !ok {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeInternal, "app stream closed"))
 		return

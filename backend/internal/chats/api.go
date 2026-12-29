@@ -9,9 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
-
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/relay"
 )
@@ -21,7 +20,7 @@ type API struct {
 	httpapi.NotImplemented
 	Service *Service
 	// Hub is the app hub: a sandbox change wakes a chat stream waiting on a sandbox that does not run.
-	Hub *sse.Hub[apitypes.AppEvent]
+	Hub *apphub.Hub[apitypes.AppEvent]
 	// Retry, MaxRetry and Heartbeat are the chat stream's redial waits and keepalive (the timeline's defaults).
 	Retry, MaxRetry, Heartbeat time.Duration
 }
