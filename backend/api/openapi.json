@@ -653,6 +653,15 @@
         "responses": { "200": { "description": "The requests.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/PreviewLog" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/preview-image": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["previews"], "operationId": "readPreviewImage", "x-flow-area": "previews",
+        "summary": "Read an image of the session's files", "description": "An image file of the session's directory, at most 20 MB, its type fixed by the extension. If-Modified-Since is answered with 304 when the file is unchanged. A path that is malformed or names no png, jpg, jpeg, gif or webp (never SVG), and a larger file, are invalid_request; a missing file is not_found. Only a warm sandbox is read; one that is not is never started for it (sandbox_unavailable). An archived session is session_archived.",
+        "parameters": [{ "name": "path", "in": "query", "required": true, "description": "The path of the file's port 0 preview address as it stands there: escaped, a single leading slash, without query and fragment.", "schema": { "type": "string" } }],
+        "responses": { "200": { "description": "The image.", "content": { "image/png": { "schema": { "type": "string", "format": "binary" } }, "image/jpeg": { "schema": { "type": "string", "format": "binary" } }, "image/gif": { "schema": { "type": "string", "format": "binary" } }, "image/webp": { "schema": { "type": "string", "format": "binary" } } } }, "304": { "description": "Unchanged since If-Modified-Since." }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "503": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/previews/{port}/ticket": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }, { "$ref": "#/components/parameters/Port" }],
       "post": {

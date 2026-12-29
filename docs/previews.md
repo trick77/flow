@@ -39,7 +39,8 @@ preview host, another site, signed out, no such session) is an INFO `preview ref
 `method`, `path` as stored); a refused ticket stays the WARN it was.
 
 Previews open only in a browser tab of their own (the header's Preview button points it at a ticket); Flow frames
-nothing (owner decision).
+nothing (owner decision). The one exception: images of the session (`png`, `jpg`, `jpeg`, `gif`, `webp`) are shown
+inside Flow through `readPreviewImage`, never an app or HTML.
 
 - Port 0: the files of the session's directory, for HTML an agent wrote without a dev server. Served through flowd's
   `GET /v1/sessions/{id}/files/{path...}`; a first segment naming a worktree of the session makes that worktree the
@@ -59,6 +60,17 @@ nothing (owner decision).
   names the session. What the signed-in owner can read there: every agent-owned file of the session directory, not only
   the worktrees' (`.git` aside), untracked and ignored ones too, an `.env` among them. The agent reads them anyway; the cookie and the site rule keep everyone
   else out.
+- Images inside Flow: `readPreviewImage` (`GET /api/sessions/{id}/preview-image?path=<path>`) serves an image of port 0
+  on Flow's own origin, behind Flow's sign-in: an `<img>` in Flow's page cannot use the preview host, whose cookie only
+  a ticket in a tab sets. `path` is the path of the port 0 address as it stands there (escaped, no query or fragment:
+  `/.scratch/shot-1.png`, `/<worktree>/docs/x.png`), decoded once and cleaned as on the host; flowd's files route
+  makes the same checks. Only the five extensions, any case, else `invalid_request`: no SVG, its script could run on
+  Flow's origin. The type is fixed by the extension, never flowd's, with `nosniff` and CSP `default-src 'none';
+  sandbox`; no other header of flowd's passes but `Last-Modified` and `Content-Length`. `Cache-Control: private,
+  no-cache`: revalidated by `If-Modified-Since`, so an unchanged picture costs a 304 and an overwritten one comes
+  anew. Over 20 MB (or without a length): `invalid_request`. Any other answer of flowd's (404, a directory's redirect)
+  is `not_found`; a sandbox not warm or a flowd that cannot be reached `sandbox_unavailable`, never started for it. No
+  activity of the session (`Touch`) and not in its request log.
 - Ticket: `createPreviewTicket` hands the UI `<preview origin>/__flow/ticket?t=<token>`: 32 random bytes, in memory,
   valid 60 s, one use, bound to that host. Optional `to`: the path (query allowed) the redeem lands on instead of `/`;
   a single leading slash, no `//`, no backslash (a browser may read it as a slash), no control characters, at most
