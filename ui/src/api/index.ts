@@ -99,6 +99,7 @@ export {
   parseSchedule,
   pollGitHubDeviceFlow,
   postPresence,
+  previewImageUrl,
   provideSecret,
   putPushSubscription,
   readTaskOutput,

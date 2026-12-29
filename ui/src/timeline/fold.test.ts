@@ -1511,16 +1511,40 @@ describe("preview cards from the agent's text", () => {
           label: "docs/a.html",
           to: "/web/docs/a.html",
           url: `${host(0)}/web/docs/a.html`,
+          image: false,
         },
         {
           label: "web/b c.html",
           to: "/web/b%20c.html?x=1",
           url: `${host(0)}/web/b%20c.html?x=1`,
+          image: false,
         },
       ],
       // Where its text stands.
       seq: 1,
     });
+  });
+
+  it("takes a file's first title; an image behind a dev server stays a port", () => {
+    const shot = `${host(0)}/.scratch/a.png`;
+    const app = `${host(5173)}/logo.png`;
+    const folded = withPreviews(
+      fold(`${shot} [Login](${shot}) [Again](${shot}) [Logo](${app})`),
+      S,
+    );
+    expect(folded.items[1]).toMatchObject({
+      ports: [{ port: 5173, to: "/logo.png", url: app }],
+      files: [{ to: "/.scratch/a.png", title: "Login", image: true }],
+    });
+    // The header's list carries both along.
+    expect(previewFiles(folded.items)).toEqual([
+      {
+        label: ".scratch/a.png",
+        path: "/.scratch/a.png",
+        title: "Login",
+        image: true,
+      },
+    ]);
   });
 });
 
@@ -2592,8 +2616,16 @@ describe("previewFiles", () => {
         ],
       ),
     ).toEqual([
-      { label: "app/index.html", path: "/.scratch/mock/app/index.html" },
-      { label: "app/settings.html", path: "/.scratch/mock/app/settings.html" },
+      {
+        label: "app/index.html",
+        path: "/.scratch/mock/app/index.html",
+        image: false,
+      },
+      {
+        label: "app/settings.html",
+        path: "/.scratch/mock/app/settings.html",
+        image: false,
+      },
     ]);
   });
 
@@ -2623,13 +2655,18 @@ describe("previewFiles", () => {
         questions: [
           {
             id: "q0",
-            text: `Mock: ${host(own, 0)}/.scratch/mock/a.html — or ${host(own, 5173)}/ or ${host("ba9876543210", 0)}/b.html?`,
+            text: `Mock: [Start page](${host(own, 0)}/.scratch/mock/a.html) — or ${host(own, 5173)}/ or ${host("ba9876543210", 0)}/b.html?`,
           },
         ],
       },
     } as unknown as TimelineItem;
     expect(previewFiles([question], [], own)).toEqual([
-      { label: "mock/a.html", path: "/.scratch/mock/a.html" },
+      {
+        label: "mock/a.html",
+        path: "/.scratch/mock/a.html",
+        title: "Start page",
+        image: false,
+      },
     ]);
   });
 });

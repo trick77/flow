@@ -85,14 +85,78 @@ export function trimUrl(raw: string): string {
 // with its address as the label holds two.
 export const BARE_URL = /https?:\/\/(?:(?!\]\()[^\s<>"'`])+/g;
 
-// findUrls lists the http(s) addresses in text, trailing punctuation cut off.
-export function findUrls(text: string): string[] {
-  const out: string[] = [];
+// FoundLink is an address in a text; title: the text of the Markdown link it
+// is the target of, none for a bare address.
+export interface FoundLink {
+  url: string;
+  title?: string;
+}
+
+// findLinks lists the http(s) addresses in text in its order, trailing
+// punctuation cut off.
+export function findLinks(text: string): FoundLink[] {
+  const out: FoundLink[] = [];
   for (const m of text.matchAll(BARE_URL)) {
-    const u = trimUrl(m[0]);
-    if (u.length > "https://".length) out.push(u);
+    const url = trimUrl(m[0]);
+    if (url.length <= "https://".length) continue;
+    const title = linkTitle(linkLabel(text, m.index));
+    out.push(title === "" ? { url } : { url, title });
   }
   return out;
+}
+
+// findUrls lists the addresses alone.
+export function findUrls(text: string): string[] {
+  return findLinks(text).map((l) => l.url);
+}
+
+// linkLabel is the raw label of the Markdown link whose target starts at
+// index at of text: [label](target or [label](<target; "" without one.
+function linkLabel(text: string, at: number): string {
+  let i = at - 1;
+  if (text[i] === "<") i--;
+  while (text[i] === " ") i--;
+  if (text[i] !== "(" || text[i - 1] !== "]") return "";
+  const end = i - 1;
+  // Back to the bracket that opens the label; pairs inside belong to it.
+  let depth = 0;
+  for (i = end; i >= 0; i--) {
+    // A blank line ends the paragraph, and with it any link.
+    if (text[i] === "\n" && text[i - 1] === "\n") return "";
+    if ((text[i] !== "[" && text[i] !== "]") || text[i - 1] === "\\") continue;
+    depth += text[i] === "]" ? 1 : -1;
+    if (depth === 0) return text.slice(i + 1, end);
+  }
+  return "";
+}
+
+// Emphasis around a whole label, not around two parts of it.
+const EMPHASIS = /^(\*{1,3}|_{1,3}|~~)((?:(?!\1).)+)\1$/;
+const CODE = /^(`+)((?:(?!\1).)+)\1$/;
+
+// linkTitle is a link's label as plain text; "" for one that is itself an
+// address, which names nothing.
+function linkTitle(label: string): string {
+  let s = label
+    // An image as the label: its alt text.
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  for (let m = EMPHASIS.exec(s); m; m = EMPHASIS.exec(s)) s = m[2].trim();
+  const code = CODE.exec(s);
+  // Code is literal, a backslash in it escapes nothing.
+  s = code ? code[2].trim() : s.replace(/\\([[\]*_`~\\])/g, "$1");
+  return /^<?https?:\/\/\S*$/i.test(s) ? "" : s;
+}
+
+// The files Flow shows as images itself, the ones its image route serves
+// (backend/internal/preview). Not svg: it can carry script.
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp"];
+
+// isImagePath tells whether to (path, query and fragment) names an image.
+export function isImagePath(to: string): boolean {
+  const path = to.split(/[?#]/)[0].toLowerCase();
+  return IMAGE_EXTENSIONS.some((ext) => path.endsWith(`.${ext}`));
 }
 
 // fileLabel names a file by the last two segments of its path, decoded.

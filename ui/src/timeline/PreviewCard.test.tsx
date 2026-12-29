@@ -53,6 +53,7 @@ const files = (n: number): PreviewItem => ({
     label: `docs/p${i}.html`,
     to: `/web/docs/p${i}.html`,
     url: `${host(0)}/web/docs/p${i}.html`,
+    image: false,
   })),
 });
 
