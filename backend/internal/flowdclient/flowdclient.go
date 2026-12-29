@@ -244,6 +244,25 @@ func (r *idleReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// stream sends an event stream's request, whose context cancel ends. A wait of streamIdle for the response's headers
+// fails with errStreamIdle, as one for its body does (idleReader).
+func (c *Client) stream(req *http.Request, cancel context.CancelCauseFunc) (*http.Response, error) {
+	t := time.AfterFunc(streamIdle, func() { cancel(errStreamIdle) })
+	resp, err := c.http.Do(req)
+	t.Stop()
+	if err != nil {
+		if errors.Is(context.Cause(req.Context()), errStreamIdle) {
+			err = errStreamIdle
+		}
+		return nil, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err)
+	}
+	resp.Body = struct {
+		io.Reader
+		io.Closer
+	}{&idleReader{req.Context(), cancel, resp.Body}, resp.Body}
+	return resp, nil
+}
+
 // Error is a refusal flowd answered with; Is maps its code to the flowdproto errors.
 type Error struct {
 	Status int
@@ -382,9 +401,9 @@ func (c *Client) Events(ctx context.Context, sessionID string, after int64) iter
 		}
 		req.Header.Set("Last-Event-ID", strconv.FormatInt(after, 10))
 		req.Header.Set("Accept", "text/event-stream")
-		resp, err := c.http.Do(req)
+		resp, err := c.stream(req, cancel)
 		if err != nil {
-			yield(event.Event{}, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err))
+			yield(event.Event{}, err)
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
@@ -393,7 +412,7 @@ func (c *Client) Events(ctx context.Context, sessionID string, after int64) iter
 			return
 		}
 		stopped := false
-		err = ssewire.Parse(&idleReader{reqCtx, cancel, resp.Body}, func(f ssewire.Frame) bool {
+		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
 			var e event.Event
 			if json.Unmarshal([]byte(f.Data), &e) != nil {
 				return true // not an event: skip, as for an unknown kind
@@ -434,9 +453,9 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 			return
 		}
 		req.Header.Set("Accept", "text/event-stream")
-		resp, err := c.http.Do(req)
+		resp, err := c.stream(req, cancel)
 		if err != nil {
-			yield(flowdproto.ControlRequest{}, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, err))
+			yield(flowdproto.ControlRequest{}, err)
 			return
 		}
 		defer func() { _ = resp.Body.Close() }()
@@ -445,7 +464,7 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 			return
 		}
 		stopped := false
-		err = ssewire.Parse(&idleReader{reqCtx, cancel, resp.Body}, func(f ssewire.Frame) bool {
+		err = ssewire.Parse(resp.Body, func(f ssewire.Frame) bool {
 			var r flowdproto.ControlRequest
 			if f.Event == flowdproto.ControlEventDropped {
 				var d flowdproto.ControlDropped

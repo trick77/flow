@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -59,5 +60,89 @@ func TestCommand_failedAppendIsRefused(t *testing.T) {
 	case c := <-f.got:
 		t.Errorf("the adapter got %s", c.Kind)
 	default:
+	}
+}
+
+// A log that ends behind a message.user, no turn.started after it, owes the message its turn: the next host starts it,
+// once and without logging the message again. A host started held leaves it to the sender's retry, but for the message
+// that tells of an answer to a late plan. A report whose outcome the log does not hold waits for its command.
+func TestRecover_messageWithoutItsTurn(t *testing.T) {
+	logged := func(cmd string, m event.UserMessage) event.Event {
+		e := ev(t, event.KindMessageUser, "t-1", m)
+		e.Cmd = cmd
+		return e
+	}
+	one := event.ChildReport{Session: "c1", Outcome: event.ReportOutcomeDone, Title: "one", Summary: "a"}
+	two := event.ChildReport{Session: "c2", Outcome: event.ReportOutcomeFailed, Title: "two", Summary: "b"}
+	inQueue := func(id string, r event.ChildReport) event.Event {
+		return ev(t, event.KindMessageQueued, "", event.MessageQueued{MessageID: id, Text: r.Summary,
+			Origin: event.MessageOriginChildReport, FromSession: r.Session, Report: &r})
+	}
+	sent := func(id string) event.Event {
+		return ev(t, event.KindMessageDequeued, "", event.MessageDequeued{MessageID: id, Reason: event.DequeueReasonSent})
+	}
+	owner := event.UserMessage{MessageID: "m1", Text: "go", Origin: event.MessageOriginUser}
+	header := func(r event.ChildReport) string {
+		return reportHeader(r.Title, r.Session, r.Outcome) + "\n" + r.Summary
+	}
+	retry := send(t, "m1", "go")
+	reportRetry := report(t, "r1", "c1", one.Outcome, one.Title, one.Summary)
+	for name, tc := range map[string]struct {
+		log    []event.Event
+		reason event.ResumeReason
+		waits  bool           // for retry
+		retry  *event.Command // nil: the message came from the queue
+		dup    bool
+		id     string
+		text   string
+		cards  int
+	}{
+		"sent": {log: []event.Event{logged("m1", owner)}, retry: &retry, dup: true, id: "m1", text: "go"},
+		"sent, host started held": {log: []event.Event{logged("m1", owner)}, reason: event.ResumeReasonCommand,
+			waits: true, retry: &retry, dup: true, id: "m1", text: "go"},
+		"queued": {log: []event.Event{ev(t, event.KindMessageQueued, "", event.MessageQueued{MessageID: "m1", Text: "go",
+			Origin: event.MessageOriginUser}), sent("m1"), logged("", owner)}, id: "m1", text: "go"},
+		"queued reports, one card logged": {log: []event.Event{inQueue("r1", one), inQueue("r2", two), sent("r1"),
+			sent("r2"), logged("", event.UserMessage{MessageID: "r1", Text: "both", Origin: event.MessageOriginChildReport}),
+			ev(t, event.KindChildReported, "t-1", event.ChildReported(one))}, id: "r1",
+			text: header(one) + "\n\n" + header(two), cards: 2},
+		"report without its card": {log: []event.Event{logged("r1", event.UserMessage{MessageID: "r1", Text: "a",
+			Origin: event.MessageOriginChildReport, FromSession: "c1"})}, waits: true, retry: &reportRetry, id: "r1",
+			text: header(one), cards: 1},
+		"answer to a late plan, host started held": {log: []event.Event{logged("reply-pl", event.UserMessage{
+			MessageID: "reply-pl", Text: planApproved, Origin: event.MessageOriginPlanReply})},
+			reason: event.ResumeReasonCommand, id: "reply-pl", text: planApproved},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			writeLog(t, path, append([]event.Event{ev(t, event.KindSessionStarted, "", event.SessionStarted{
+				Provider: event.ProviderClaude, Model: "m", Mode: event.PermissionModeAuto, Cwd: "/"})}, tc.log...)...)
+			f := newFake()
+			r := startCfg(t, Config{LogPath: path, Adapter: f, ResumeReason: tc.reason})
+			if tc.waits {
+				pumped(t, r, f)
+				nothingSent(t, r, f)
+			}
+			if tc.retry != nil {
+				if dup, err := r.h.Command(*tc.retry); dup != tc.dup || err != nil {
+					t.Errorf("retry: duplicate %v, %v", dup, err)
+				}
+			}
+			if m := nextSend(t, f); m.MessageID != tc.id || m.Text != tc.text {
+				t.Errorf("the adapter got %+v", m)
+			}
+			r.waitStatusAfter(event.KindTurnStarted, 1)
+			endTurn(f, event.TurnOutcomeCompleted)
+			r.waitStatusAfter(event.KindTurnEnded, 1)
+			r.stop()
+			r, f = life(t, path, spec())
+			pumped(t, r, f)
+			nothingSent(t, r, f)
+			evs := r.events()
+			if got := users(t, evs); !slices.Equal(got, []string{tc.id}) || count(evs, event.KindTurnStarted) != 1 ||
+				count(evs, event.KindChildReported) != tc.cards {
+				t.Errorf("messages %v, log %v", got, kinds(evs))
+			}
+		})
 	}
 }

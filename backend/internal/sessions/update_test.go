@@ -412,3 +412,53 @@ func TestCreate_retryFinishesHalfMadeCreate(t *testing.T) {
 		t.Error("the finished create is still pending")
 	}
 }
+
+// A retry that fails leaves the session while its first message may be in the log unmirrored: the log is ahead of the
+// row, or flowd cannot say. The next retry finishes it, the message sent once.
+func TestCreate_failedRetryKeepsSentMessage(t *testing.T) {
+	for name, broken := range map[string][]string{
+		"log ahead":  {"Command"},
+		"log unread": {"Command", "Session"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			spec, err := r.svc.Spec(t.Context(), cutOffCreate(t, r, "half", "c-1", nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.sb.api.EnsureSession(t.Context(), spec); err != nil {
+				t.Fatal(err)
+			}
+			c, err := event.NewCommand("c-1", "half", event.CmdMessageSend, event.MessageSend{MessageID: "c-1",
+				Text: "Fix the flaky test", Origin: event.MessageOriginUser})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.sb.api.Command(t.Context(), c); err != nil {
+				t.Fatal(err)
+			}
+			const body = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
+				"message":{"clientId":"c-1","text":"Fix the flaky test"}}`
+			breakAPI(r, nil, broken...)
+			if w := create(t, r, body); w.Code != http.StatusServiceUnavailable {
+				t.Errorf("failing retry: %d %s", w.Code, w.Body)
+			}
+			if _, err := r.svc.Store.Get(t.Context(), "half"); err != nil {
+				t.Fatalf("the session after the failed retry: %v", err)
+			}
+			r.svc.Sandboxes = r.sb
+			if w := create(t, r, body); w.Code != http.StatusCreated {
+				t.Errorf("retry: %d %s", w.Code, w.Body)
+			}
+			n := 0
+			for _, e := range logOf(t, r, "half") {
+				if e.Kind == event.KindMessageUser {
+					n++
+				}
+			}
+			if n != 1 {
+				t.Errorf("the message ran %d times, want once", n)
+			}
+		})
+	}
+}

@@ -208,17 +208,19 @@ or move its instance, or it is cut off from its bridge or on another address. Ar
 whatever starts the session's host or terminal hold one per-session lock, so a send in flight cannot recreate them
 after an archive. A stopped host restarts on the next message with resume and logs `session.resumed`.
 A host whose log takes no event (a full work volume) ends by itself at once, its open turn without an end in the log
-(events.md, "Envelope, ids, ordering"): the next start logs that turn `lost`. flowd refuses a start with less than
-16 MiB free on the work volume, the API's `work_volume_full`.
+(events.md, "Envelope, ids, ordering"): the next start logs that turn `lost`. A message logged without its turn is
+run by the next start that drains the queue, or on its sender's retry, never logged twice. flowd refuses
+a start with less than 16 MiB free on the work volume, the API's `work_volume_full`.
 
 **Create cut off.** A create with a first message is idempotent by the message's clientId. Its row says
-`create_pending` from the insert until the message went out (or the mirror saw it, or another of the owner's); a
-message the create holds back for its attachments is the browser's to send, so that row never says it. A create that
-fails is taken back out, sandbox and row. One cut off in between (Flow ended) is finished by the same create again:
-host start, then the message, which the host takes only once by its id. That holds for the owner's, a schedule's and
-a signal's create, `create_session`, a handoff and each session of a review round. A row nobody retried for 15 min is
-taken out like a failed create's, looked at every minute, only while the sandbox is warm (flowd is asked whether the
-log holds more than Flow has read), never when the session was used since or its schedule or signal target is still
+`create_pending` from the insert until the message went out (or the mirror saw it, or another of the owner's, or
+the owner ran a shell command in the session); a message the create holds back for its attachments is the browser's to
+send, so that row never says it. A create that fails is taken back out, sandbox and row. One cut off in between (Flow
+ended) is finished by the same create again: host start, then the message, which the host takes only once by its id. A
+retry that fails leaves the session while its log is ahead of the row or flowd cannot be asked, as the message may be
+out. That holds for the owner's, a schedule's and a signal's create, `create_session`, a handoff and each session of a
+review round. A row nobody retried for 15 min is taken out like a failed create's, looked at every minute, only while
+the sandbox is warm (flowd is asked whether the log holds more than Flow has read), never when the session was used since or its schedule or signal target is still
 `pending`: that target's next start is the retry.
 
 **What an archive ends.** The session's host unit with everything in it (the agent and every process it started);

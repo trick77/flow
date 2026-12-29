@@ -374,6 +374,22 @@ func TestChildCreate_retryFails(t *testing.T) {
 	}
 }
 
+// A message to another session sent again while the work volume is full keeps its request: the host may have taken the
+// first try, and its reply finds the request.
+func TestPeerSend_retryOnAFullWorkVolume(t *testing.T) {
+	r := peerRows(t)
+	if _, err := r.svc.Store.AddRequest(t.Context(), Request{ID: "req-1", FromSession: "par",
+		ToSession: "target"}); err != nil {
+		t.Fatal(err)
+	}
+	breakAPI(r, flowdproto.ErrWorkFull, "EnsureSession")
+	_, err := send(t, r, "req-1", "par", "target", "x")
+	failsWith(t, "the retry", err, apitypes.ErrorCodeWorkVolumeFull)
+	if st := requestState(t, r, "req-1"); st != "sent" {
+		t.Errorf("state %q, want sent", st)
+	}
+}
+
 // statusIs waits until the session's row has status.
 func statusIs(t *testing.T, r *rig, id, status string) {
 	t.Helper()

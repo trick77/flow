@@ -518,20 +518,25 @@ func (s *Service) dropHalfMadeOne(ctx context.Context, api flowdproto.API, se Se
 	if over(se) || !halfMade(se) || reading || s.isSending(se.ID) {
 		return nil
 	}
-	st, err := api.Session(ctx, se.ID)
-	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+	if ahead, err := logAhead(ctx, api, se); err != nil || ahead {
 		return err
-	}
-	if err == nil && st.LastSeq > se.LastSeq {
-		return nil // the mirror is behind: the first message may be in what it has not read
 	}
 	s.Log.Info("removing a session whose create was cut off", "session", se.ID, "created", se.CreatedAt)
 	_, err = s.undoCreate(ctx, se, nil)
 	return err
 }
 
+// logAhead reports whether the session's log holds more than its row has mirrored: the first message may be in it.
+func logAhead(ctx context.Context, api flowdproto.API, se Session) (bool, error) {
+	st, err := api.Session(ctx, se.ID)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && st.LastSeq > se.LastSeq, err
+}
+
 // halfMade reports whether the session's create is pending and nothing else has used the session since: no message of
-// the owner's on its way, no turn, nothing queued.
+// the owner's on its way, no turn, nothing queued. A shell command of the owner's ended the create (ownerWrites).
 func halfMade(se Session) bool {
 	return se.CreatePending && !se.OwnerWrote && se.TurnStartedAt == nil && se.TurnEndSeq == 0 && len(se.QueuedIDs) == 0
 }

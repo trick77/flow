@@ -869,7 +869,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if se.SpecID != nil {
 		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
 	}
-	return s.finishCreate(ctx, se, first)
+	return s.finishCreate(ctx, se, first, false)
 }
 
 // answerCreate answers a create repeated with the clientId of se's first message: se as it is, or, when the create
@@ -880,24 +880,30 @@ func (s *Service) answerCreate(ctx context.Context, se Session, first event.Mess
 		return s.Describe(ctx, se)
 	}
 	s.Log.Info("finishing a create that was cut off", "session", se.ID)
-	return s.finishCreate(ctx, se, first)
+	return s.finishCreate(ctx, se, first, true)
 }
 
 // finishCreate is a create from its row on: the host's start, the first message (while the row's create is pending; a
 // held one is the browser's to send, once its attachments are in the new session's sandbox) and the follower. Run
 // again for a create that was cut off in between, it sends the message once: the host takes a command id only once.
-// Until the session is usable a failure takes it back out (undoCreate). Callers hold the create's lock.
-func (s *Service) finishCreate(ctx context.Context, se Session, first event.MessageSend) (apitypes.Session, error) {
+// Until the session is usable a failure takes it back out (undoCreate), one of a create run again (retried) only when
+// its first call cannot have sent the message (undoRetried). Callers hold the create's lock.
+func (s *Service) finishCreate(ctx context.Context, se Session, first event.MessageSend, retried bool) (
+	apitypes.Session, error) {
 	// From the host's start to the answer, the gap between it and the first message included: Quiet must not see the new
 	// session idle over it.
 	defer s.markSend()()
+	undo := s.undoCreate
+	if retried {
+		undo = s.undoRetried
+	}
 	if _, err := s.Host(ctx, se.ID); err != nil {
-		return s.undoCreate(ctx, se, err)
+		return undo(ctx, se, err)
 	}
 	s.knownNew(se.ID) // a new session's first host has nothing scheduled
 	if se.CreatePending {
 		if _, err := s.Command(ctx, se.ID, first.MessageID, event.CmdMessageSend, first); err != nil {
-			return s.undoCreate(ctx, se, err)
+			return undo(ctx, se, err)
 		}
 		// The message is out, so no failure: the follower clears it too, once it mirrors the message.
 		if err := s.Store.CreateDone(context.WithoutCancel(ctx), se.ID); err != nil {
@@ -920,6 +926,31 @@ func (s *Service) finishCreate(ctx context.Context, se Session, first event.Mess
 		return apitypes.Session{}, err
 	}
 	return s.Describe(ctx, se)
+}
+
+// undoRetried is undoCreate for a create run again: its first call may have sent the message, and the row says so only
+// once the mirror has read it. The session stays, its create pending, while its log holds more than the row knows
+// (logAhead), a command is on its way or flowd cannot be asked: the next retry or dropHalfMade decides.
+func (s *Service) undoRetried(ctx context.Context, se Session, err error) (apitypes.Session, error) {
+	ctx = context.WithoutCancel(ctx)
+	defer s.Lock(se.ID)() // a message or shell command of the owner's goes before the look or finds no session
+	cur, aerr := s.Store.Get(ctx, se.ID)
+	ahead := false
+	if aerr == nil {
+		var api flowdproto.API
+		if api, aerr = s.Sandboxes.Warm(ctx); aerr == nil {
+			ahead, aerr = logAhead(ctx, api, cur)
+		}
+	}
+	if aerr != nil {
+		s.Log.Warn("a failed retry of a create leaves its session: its log could not be asked", "session", se.ID,
+			logging.Err(aerr))
+	}
+	if aerr != nil || ahead || s.isSending(se.ID) {
+		s.Follow(se.ID)
+		return apitypes.Session{}, err
+	}
+	return s.undoCreate(ctx, se, err)
 }
 
 // undoCreate takes a session whose create failed with err, or was cut off and never retried, back out and returns err:
@@ -2337,8 +2368,12 @@ func (s *Service) isSending(id string) bool {
 // a message of the owner's other than the one the session was created with. The follower mirrors the message only
 // once the host logged it, seconds later when the host had to start; until then nothing else on the row tells an
 // archive waiting for the lock that a message is on its way. Before the send, so a send that then fails leaves the
-// mark: the session counts as the owner's, which keeps it.
+// mark: the session counts as the owner's, which keeps it. A shell command of the owner's leaves no mark, only a
+// create still pending ends with it: the session is in use, its files the owner's (halfMade).
 func (s *Service) ownerWrites(ctx context.Context, id string, c event.Command) error {
+	if c.Kind == event.CmdShellRun {
+		return s.Store.CreateDone(ctx, id)
+	}
 	if c.Kind != event.CmdMessageSend {
 		return nil
 	}
