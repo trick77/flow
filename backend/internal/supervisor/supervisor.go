@@ -1258,8 +1258,7 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 // workFree refuses a host start on a work volume with less than MinWorkFree left: the host could not write its log.
 // A volume that cannot be read refuses nothing.
 func (s *Supervisor) workFree() error {
-	total, used, ok := diskUsage(s.p(layout.WorkVolume))
-	if free := total - used; ok && free < s.o.MinWorkFree {
+	if free, ok := diskFree(s.p(layout.WorkVolume)); ok && free < s.o.MinWorkFree {
 		return fmt.Errorf("%w: %d bytes free, %d needed", flowdproto.ErrWorkFull, free, s.o.MinWorkFree)
 	}
 	return nil

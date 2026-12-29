@@ -447,21 +447,23 @@ func TestCreate_badText(t *testing.T) {
 	}
 }
 
-// A sandbox that does not run leaves no ghost chat behind: 503 and no row.
-func TestCreate_sandboxDown(t *testing.T) {
-	h := newHarness(t)
-	h.sbx.setEnsure(sandboxes.ErrNotWarm)
-	h.start(t)
-	_, err := h.svc.Create(t.Context(), "Why?")
-	if err == nil {
-		t.Fatal("Create with the sandbox down succeeded")
-	}
-	var e *apitypes.Error
-	if !errors.As(err, &e) || e.Code != apitypes.ErrorCodeSandboxUnavailable {
-		t.Errorf("Create = %v, want sandbox_unavailable", err)
-	}
-	if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
-		t.Errorf("chats left behind: %+v, %v", list, err)
+// A start that fails leaves no ghost chat behind: the failure's own code and no row.
+func TestCreate_startFails(t *testing.T) {
+	for want, fails := range map[apitypes.ErrorCode]error{
+		apitypes.ErrorCodeSandboxUnavailable: sandboxes.ErrNotWarm,
+		apitypes.ErrorCodeWorkVolumeFull:     flowdproto.ErrWorkFull,
+	} {
+		t.Run(string(want), func(t *testing.T) {
+			h := newHarness(t)
+			h.sbx.setEnsure(fails)
+			h.start(t)
+			if _, err := h.svc.Create(t.Context(), "Why?"); !isCode(err, want) {
+				t.Errorf("Create = %v, want %s", err, want)
+			}
+			if list, err := h.svc.List(t.Context()); err != nil || len(list) != 0 {
+				t.Errorf("chats left behind: %+v, %v", list, err)
+			}
+		})
 	}
 }
 

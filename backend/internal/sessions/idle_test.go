@@ -342,7 +342,8 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 }
 
 // A create cut off before its first message, which nobody retries, is removed once createPendingKeep passed, with all
-// Flow keeps of it in memory. One a pending target will retry stays, and so does one whose message did go out.
+// Flow keeps of it in memory. One a pending target will retry stays, and so does one whose message did go out or whose
+// owner ran a shell command in it.
 func TestIdle_removesHalfMadeCreate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r := newRig(t)
@@ -359,6 +360,7 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 		target := "t1"
 		cutOffCreate(t, r, "half", "c-1", nil)
 		cutOffCreate(t, r, "waits", ScheduleClientID(target), &target)
+		cutOffCreate(t, r, "shell", "c-3", nil)
 		sent := cutOffCreate(t, r, "sent", "c-2", nil)
 		// The database stamps the wall clock, not the bubble's.
 		exec(`UPDATE sessions SET created_at = ?`, store.Format(time.Now()))
@@ -401,13 +403,17 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 			}
 			return out
 		}
+		if _, err := r.svc.Command(t.Context(), "shell", "sh-1", event.CmdShellRun,
+			event.ShellRun{RunID: "sh-1", Command: "touch notes"}); err != nil {
+			t.Fatal(err)
+		}
 		time.Sleep(createPendingKeep - time.Second)
-		if got := there(); len(got) != 3 {
+		if got := there(); len(got) != 4 {
 			t.Fatalf("before the time is up: %v", got)
 		}
 		time.Sleep(DefaultIdleTick)
-		if got := there(); got["half"] || !got["waits"] || !got["sent"] {
-			t.Fatalf("after it: %v, want waits and sent", got)
+		if got := there(); got["half"] || !got["waits"] || !got["sent"] || !got["shell"] {
+			t.Fatalf("after it: %v, want waits, sent and shell", got)
 		}
 		if row(t, r, "sent").CreatePending {
 			t.Error("the mirrored first message left the create pending")

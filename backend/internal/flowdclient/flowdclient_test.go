@@ -92,19 +92,22 @@ func TestCall_refusesRedirects(t *testing.T) {
 	}
 }
 
-// A stream flowd goes silent on ends with ErrUnavailable three heartbeats after its last byte, a comment included.
+// A stream flowd goes silent on ends with ErrUnavailable three heartbeats after its last byte, a comment included, or
+// after the request when not even the response's headers come.
 func TestStreams_idleBreaks(t *testing.T) {
+	events := func(ctx context.Context, c flowdproto.API) (int, error) { return drain(c.Events(ctx, "s", 0)) }
+	control := func(ctx context.Context, c flowdproto.API) (int, error) { return drain(c.Control(ctx)) }
 	tests := []struct {
-		name, frame string
+		name, frame string // frame "": no headers either
 		// read returns the items before the stream's error, and that error.
-		read func(context.Context, flowdproto.API) (int, error)
+		read  func(context.Context, flowdproto.API) (int, error)
+		items int
+		ends  time.Duration
 	}{
-		{"events", `{"v":1,"seq":1,"kind":"notice"}`, func(ctx context.Context, c flowdproto.API) (int, error) {
-			return drain(c.Events(ctx, "s", 0))
-		}},
-		{"control", `{"id":"r1"}`, func(ctx context.Context, c flowdproto.API) (int, error) {
-			return drain(c.Control(ctx))
-		}},
+		{"events", `{"v":1,"seq":1,"kind":"notice"}`, events, 1, 4 * flowdproto.StreamHeartbeat},
+		{"control", `{"id":"r1"}`, control, 1, 4 * flowdproto.StreamHeartbeat},
+		{"events, no headers", "", events, 0, 3 * flowdproto.StreamHeartbeat},
+		{"control, no headers", "", control, 0, 3 * flowdproto.StreamHeartbeat},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,10 +120,12 @@ func TestStreams_idleBreaks(t *testing.T) {
 						if _, err := http.ReadRequest(br); err != nil {
 							return
 						}
-						_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"+
-							"data: "+tt.frame+"\n\n")
-						time.Sleep(flowdproto.StreamHeartbeat)
-						_, _ = io.WriteString(server, ": keepalive\n\n")
+						if tt.frame != "" {
+							_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"+
+								"data: "+tt.frame+"\n\n")
+							time.Sleep(flowdproto.StreamHeartbeat)
+							_, _ = io.WriteString(server, ": keepalive\n\n")
+						}
 						_, _ = io.Copy(io.Discard, br) // silent until the client hangs up
 					}()
 					return client, nil
@@ -130,11 +135,11 @@ func TestStreams_idleBreaks(t *testing.T) {
 				defer cancel()
 				start := time.Now()
 				n, err := tt.read(ctx, c)
-				if n != 1 || !errors.Is(err, flowdproto.ErrUnavailable) {
+				if n != tt.items || !errors.Is(err, flowdproto.ErrUnavailable) || !errors.Is(err, errStreamIdle) {
 					t.Errorf("%d items, end %v", n, err)
 				}
-				if got, want := time.Since(start), 4*flowdproto.StreamHeartbeat; got != want {
-					t.Errorf("ended after %v, want %v", got, want)
+				if got := time.Since(start); got != tt.ends {
+					t.Errorf("ended after %v, want %v", got, tt.ends)
 				}
 			})
 		})

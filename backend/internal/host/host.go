@@ -242,6 +242,9 @@ type Host struct {
 	// host before died behind its plan.resolved or question.resolved. Read from the log on start (recover), finished
 	// once by this host (settleOwed). nil for none.
 	owed *owedReply
+	// unstarted is the message whose message.user is the log's last word on it: the host before ended behind it, its
+	// turn never started. Read from the log on start (recover), its turn started once (startUnstarted). nil for none.
+	unstarted *unstartedMessage
 	// allowed: the requests (rememberKey) the owner allowed for this session although the provider offered no rule
 	// to remember; the host answers them itself. Rebuilt from the log on start, gone with the session.
 	allowed map[string]bool
@@ -360,6 +363,24 @@ func (o *owedReply) turn() bool {
 // plan), so there is nothing to implement.
 func resolvesOnly(r event.PlanResolved) bool {
 	return r.Decision == event.PlanDecisionApproved && r.Mode == event.PermissionModePlan
+}
+
+// unstartedMessage is a logged message.user without its turn.started: the turn id it was logged with, its command ("" for
+// one from the queue) and the message. reports are what a child_report message delivers, as their queue entries held
+// them, or as its child.reported does for one that was never queued; cards the child.reported logged behind it.
+// lateID is the late request it goes ahead of ("" for none).
+type unstartedMessage struct {
+	turn, cmd string
+	m         event.MessageSend
+	reports   []event.MessageSend
+	cards     []event.ChildReport
+	lateID    string
+}
+
+// needsRetry reports a report the log holds no outcome of (it was never queued, its card not logged): only its
+// command, sent again, has it.
+func (u *unstartedMessage) needsRetry() bool {
+	return u.m.Origin == event.MessageOriginChildReport && len(u.reports) == 0
 }
 
 // beginReply marks a command reply as in flight; call the result once it is written.
@@ -556,9 +577,15 @@ func idKey(key string) bool {
 // next turn.started. The owner's answer to it (plan.resolved or question.resolved under the reply's command id) is
 // owed its end until the reply's message.user follows, or, for an approval that leaves plan in force, a status: the
 // command is seen either way, so a retry of the reply is a duplicate and only the host can still finish it
-// (settleOwed).
+// (settleOwed). A message.user the log ends its turn with, no turn.started behind it, is owed that turn likewise
+// (unstarted).
 func (h *Host) recover(events []event.Event) {
+	var leaving []event.MessageSend // reports dequeued for the turn about to be logged
 	for _, e := range events {
+		if u := h.unstarted; u != nil && (e.Kind == event.KindTurnStarted ||
+			e.Turn == u.turn && e.Kind != event.KindChildReported) {
+			h.unstarted = nil
+		}
 		switch {
 		case e.Cmd == "":
 		case e.Kind == event.KindChildReported:
@@ -587,6 +614,7 @@ func (h *Host) recover(events []event.Event) {
 			h.turns++
 			h.turn, h.turnStart = e.Turn, e.TS
 			h.lateID, h.lateKind, h.lateQuestions, h.owed = "", "", nil, nil
+			leaving = nil
 			if h.providerTurn = p.Origin == event.TurnOriginProvider; h.providerTurn {
 				h.turnFrom = ""
 			}
@@ -594,9 +622,22 @@ func (h *Host) recover(events []event.Event) {
 			// The message that starts a turn is logged just before the turn.started; one steered into it is not its.
 			if h.turn == "" {
 				h.turnFrom = p.Origin
+				if e.Turn != "" {
+					h.unstarted = &unstartedMessage{turn: e.Turn, cmd: e.Cmd, m: event.MessageSend{MessageID: p.MessageID,
+						Text: p.Text, Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments,
+						Spec: p.Spec, Go: p.Go}}
+					if e.Cmd == "" && p.Origin == event.MessageOriginChildReport {
+						h.unstarted.reports = leaving
+					}
+				}
+				leaving = nil
 			}
 			if h.owed != nil && e.Cmd == h.owed.cmd {
 				h.owed = nil
+			}
+		case *event.ChildReported:
+			if h.unstarted != nil && e.Turn == h.unstarted.turn {
+				h.unstarted.cards = append(h.unstarted.cards, event.ChildReport(*p))
 			}
 		case *event.TurnEnded:
 			h.turn, h.providerTurn, h.turnFrom = "", false, ""
@@ -649,8 +690,47 @@ func (h *Host) recover(events []event.Event) {
 				h.queue = append(h.queue, m)
 			}
 		case *event.MessageDequeued:
+			for _, m := range h.queue {
+				if m.MessageID == p.MessageID && m.Report != nil && p.Reason == event.DequeueReasonSent {
+					leaving = append(leaving, m)
+				}
+			}
 			h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 		}
+	}
+	h.recoverUnstarted()
+}
+
+// recoverUnstarted readies what recover found of a message without its turn: which of its reports have their card.
+func (h *Host) recoverUnstarted() {
+	u := h.unstarted
+	if u == nil {
+		return
+	}
+	u.lateID = h.lateID
+	if u.cmd != "" && len(u.cards) > 0 {
+		u.reports = []event.MessageSend{{MessageID: u.cmd, Report: &u.cards[0]}}
+	}
+	for _, r := range u.reports {
+		if slices.Contains(u.cards, *r.Report) {
+			h.reported[r.MessageID] = true
+		}
+	}
+	if u.needsRetry() {
+		delete(h.seen, u.cmd)
+	}
+}
+
+// startUnstarted starts the turn of the message the host before logged and did not start (unstarted); callers hold
+// mu. While a plan or question waits only a message that was to go ahead of it is started. One that needs its
+// command again waits for it.
+func (h *Host) startUnstarted() {
+	u := h.unstarted
+	if u == nil || u.needsRetry() || h.stopped || h.turn != "" || h.lateID != "" && h.lateID != u.lateID {
+		return
+	}
+	if err := h.startTurn(u.cmd, u.m, u.reports); err != nil {
+		h.cfg.Log.Error("starting a logged message", "message", u.m.MessageID, logging.Err(err))
 	}
 }
 
@@ -1060,6 +1140,9 @@ func (h *Host) Command(c event.Command) (duplicate bool, err error) {
 		h.settleOwed()
 	}
 	if h.seen[c.ID] {
+		if h.unstarted != nil && c.ID == h.unstarted.cmd {
+			h.startUnstarted() // a host started held left it: its sender asks for the turn again
+		}
 		return true, nil
 	}
 	p, err := c.Payload()
@@ -1344,7 +1427,7 @@ func (h *Host) apply(c event.Command, p any) error {
 			// Never an interrupt and never ahead: the parent's turn, and a request it waits on, go on undisturbed. So
 			// does a plan or question that waits with no turn open: the report waits behind the owner's answer.
 			return h.enqueue(cmd, m, false)
-		case len(h.queue) > 0:
+		case h.waiting():
 			if err := h.enqueue(cmd, m, false); err != nil {
 				return err
 			}
@@ -1467,6 +1550,10 @@ func (h *Host) lateQuestionReply(cmd string, p *event.QuestionReply) error {
 // Once per log: the turn's message.user, or the status, ends the debt for every later host. The agent of this host
 // started in the approved mode already (observe took it from the logged plan.resolved), so no mode change is sent.
 func (h *Host) settleOwed() {
+	if u := h.unstarted; u != nil && (u.m.Origin == event.MessageOriginPlanReply ||
+		u.m.Origin == event.MessageOriginQuestionReply) {
+		h.startUnstarted() // the answer's message is logged, its turn still owed
+	}
 	o := h.owed
 	if o == nil || h.stopped || h.turn != "" {
 		return
@@ -1539,6 +1626,12 @@ func (h *Host) finishLateQuestion(cmd string, questions []event.Question, resolv
 	return nil
 }
 
+// waiting reports whether an idle host has something to run ahead of a new message: a queue, or a logged message whose
+// turn never started; callers hold mu.
+func (h *Host) waiting() bool {
+	return len(h.queue) > 0 || h.unstarted != nil && !h.unstarted.needsRetry()
+}
+
 // message runs a message.send: a turn of its own when idle, else as its whenBusy says; callers hold mu.
 func (h *Host) message(cmd string, p *event.MessageSend) error {
 	if h.turn == "" && h.lateID != "" {
@@ -1548,7 +1641,7 @@ func (h *Host) message(cmd string, p *event.MessageSend) error {
 		if p.Origin != event.MessageOriginUser {
 			return h.enqueue(cmd, *p, false)
 		}
-		if len(h.queue) > 0 {
+		if h.waiting() {
 			// Queued first: a message that cannot be logged leaves the request open. Then the queue moves again.
 			if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
 				return err
@@ -1559,7 +1652,7 @@ func (h *Host) message(cmd string, p *event.MessageSend) error {
 		}
 	}
 	switch {
-	case h.turn == "" && len(h.queue) > 0:
+	case h.turn == "" && h.waiting():
 		// Idle with messages still queued (a host started held): the new one goes behind them, or ahead with
 		// interrupt as on a busy host, and the queue drains in that order.
 		if err := h.enqueue(cmd, *p, p.WhenBusy == event.WhenBusyInterrupt); err != nil {
@@ -2060,12 +2153,14 @@ func (h *Host) deliverReports(cmd string, batch []event.MessageSend, fromQueue b
 // holds the text as sent; the adapter gets agentText. reports are the entries a child_report message delivers: each
 // is logged as child.reported after the message, never before it, so the log holds no report card without its turn
 // and a refused report, sent again, makes no second card. A card logged before its message (an older log, the turn
-// never written) is not logged again.
+// never written) is not logged again, and neither is a message the host before logged without its turn (unstarted).
 func (h *Host) startTurn(cmd string, m event.MessageSend, reports []event.MessageSend) error {
 	// A fork's first turn: whatever message starts it carries the fork's note (agentText).
 	forkFirst := h.cfg.Spec.Session.ForkOf != "" && h.turns == 0
 	turn := "t-" + strconv.Itoa(h.turns+1)
-	if err := h.tryAppend(event.KindMessageUser, cmd, turn, loggedMessage(m)); err != nil {
+	if u := h.unstarted; u != nil && u.m.MessageID == m.MessageID {
+		h.unstarted = nil
+	} else if err := h.tryAppend(event.KindMessageUser, cmd, turn, loggedMessage(m)); err != nil {
 		return &CommandError{Code: hostproto.CodeInvalid, Detail: err.Error()}
 	}
 	delivered := make([]event.ChildReport, 0, len(reports))
@@ -2436,6 +2531,7 @@ func processGone(t event.TurnEnded) bool {
 // answer's turn goes first, and what expires the request (the owner's message or send now) does so before it
 // drains.
 func (h *Host) drain() {
+	h.startUnstarted() // its message left the queue, or never was in it: ahead of the rest
 	if h.turn != "" || len(h.queue) == 0 || len(h.handed) > 0 || h.stopped || h.lateID != "" {
 		return
 	}

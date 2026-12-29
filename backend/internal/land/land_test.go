@@ -9,7 +9,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -681,9 +683,16 @@ func TestLand_tellsAnOldLandingAhead(t *testing.T) {
 			if err := l.land(waittest.Context(t), 1, "--rebase"); err != nil {
 				t.Fatal(err)
 			}
-			const line = "#9 has been landing for 47 min (pid 4242); if it hangs, stop it: its place frees itself\n"
-			if n := strings.Count(out.String(), line); n != c.want || strings.Count(out.String(), "has been landing") != n {
-				t.Errorf("told %d times, want %d:\n%s", n, c.want, out)
+			told := regexp.MustCompile(`#9 has been landing for (\d+) min \(pid 4242\); if it hangs, stop it: its place `+
+				`frees itself\n`).FindAllStringSubmatch(out.String(), -1)
+			if len(told) != c.want || strings.Count(out.String(), "has been landing") != len(told) {
+				t.Errorf("told %d times, want %d:\n%s", len(told), c.want, out)
+			}
+			for _, m := range told {
+				// At least: the clock runs on until the line is written.
+				if n, err := strconv.Atoi(m[1]); err != nil || n < 47 {
+					t.Errorf("told %s min, want 47 or more", m[1])
+				}
 			}
 		})
 	}

@@ -417,10 +417,14 @@ func (s *Service) start(ctx context.Context, id, msg, text string, reason event.
 func isGone(err error) bool { return errors.Is(err, flowdproto.ErrUnavailable) }
 
 // unavailable is a start's failure as the API answers it: 503, whatever stopped the sandbox from answering. The
-// provider's own refusal stands as its code: the key is the owner's to store.
+// provider's own refusal stands as its code, and so does a full work volume: the key is the owner's to store, the
+// space the owner's to free.
 func unavailable(err error) error {
 	if errors.Is(err, flowdproto.ErrProviderUnavailable) {
 		return apitypes.Fail(apitypes.ErrorCodeProviderUnavailable, err.Error())
+	}
+	if errors.Is(err, flowdproto.ErrWorkFull) {
+		return apitypes.Fail(apitypes.ErrorCodeWorkVolumeFull, err.Error())
 	}
 	return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 }

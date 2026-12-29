@@ -1354,7 +1354,7 @@ func (s *Service) ownerTurn(ctx context.Context, se Session) (since time.Time, o
 
 // sendRequest sends a request's message; again: an earlier try may have sent it. A definite refusal drops the request,
 // and so does a failure before anything was sent; after any other the message may have been taken, so the request stays
-// and sweepRequests settles it.
+// and sweepRequests settles it. A full work volume refuses the host's start, not the message: no definite refusal.
 func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target Session, text string, again bool) (
 	flowdproto.ChildSent, error) {
 	if _, sent, err := s.commandSent(ctx, target.ID, reqID, event.CmdMessageSend, event.MessageSend{MessageID: reqID,
@@ -1362,7 +1362,7 @@ func (s *Service) sendRequest(ctx context.Context, reqID string, caller, target 
 		WhenBusy: event.WhenBusyQueue}); err != nil {
 		var ae *apitypes.Error
 		refused := ctx.Err() == nil && errors.As(err, &ae) && ae.Code != apitypes.ErrorCodeSandboxUnavailable &&
-			ae.Code != apitypes.ErrorCodeInternal
+			ae.Code != apitypes.ErrorCodeWorkVolumeFull && ae.Code != apitypes.ErrorCodeInternal
 		if refused || !sent && !again {
 			s.dropRequest(ctx, reqID)
 		}
