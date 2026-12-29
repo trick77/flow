@@ -45,6 +45,10 @@ name instead is listed under "Pass-through".
   `<message id>:<index>`.
 - Order: one writer per log, so durable events are totally ordered by seq. Ephemeral events interleave in emission
   order on the live stream only. Across sessions there is no order.
+- A log that takes no event (a full disk) ends its host at once, exit status not 0: nothing more is written, not even
+  the open turn's end, as a later event that fits would leave a gap no reader sees; the adapter is cancelled, a
+  command is refused and its sender tries again. The next start logs the turn `lost`. An event that is itself over
+  the line limit is only logged (the host's own log) and left out: the next one fits.
 - A session stream sends the durable events after its position, then `stream.caught_up` once the log is read to
   its end (again after every reconnect), then live events.
 - Durable vs ephemeral is per kind (`ephemeral` in `x-unions`): deltas, tool progress, live snapshot, stream caught
@@ -497,13 +501,16 @@ merge or new plan comes records nothing; after a merge put a done release back t
 the next release; shown once the session called `deploy` or `deploy_status` in a project with a target (`deployable`, or an answer that
 listed one or ran there), read from the answer's first line `deploy <id> <state> …` (the agent's word, relayed by
 Flow; not what the orchestrator says), back to pending with the session's next release or merge, never guarded; gate =
-git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>` and
-an executable `pre-push` hook (`off` without one where HEAD has no `ship.yaml`: only the review counts; `missing`
-where it has, whatever another worktree's hook did, a merge refused until the hook is installed); shown `running` while a `git push` call
-runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no hook) and until git is read after it,
-its time the end of the push that passed it (none for a HEAD pushed outside the orchestrator's own calls; a host
-restart drops it, but a kept gate carries its push's end through one, its commit then from the `check.ran` that passed
-inside that push: the log's last head may predate a rebase in the same turn); a turn's
+git at check time: every worktree with commits ahead of its base has HEAD equal to `refs/remotes/origin/<branch>`,
+an executable `pre-push` hook and, where HEAD has a `ship.yaml`, a passing, clean gate run on HEAD on record: one of
+ship's records not taken yet, or the mark a taken one left (`check.ran`, below). Without the hook it is `off` where
+HEAD has no `ship.yaml` (only the review counts) and `missing` where it has, a merge refused until the hook is
+installed; `missing` too for a HEAD pushed with no run on record (before the hook was installed, or from elsewhere),
+until `make check` ran on the committed tree; one such worktree is enough, whatever another's hook did; shown
+`running` while a `git push` call runs (the hook runs inside it; not with `--no-verify`, a dry run, a delete, no
+hook) and until git is read after it, its time the end of the push that passed it (none for a HEAD pushed outside the
+orchestrator's own calls, or one whose run came after the push; a host restart drops it, but a kept gate carries its
+push's end through one, its commit then from the `check.ran` that passed inside that push: the log's last head may predate a rebase in the same turn); a turn's
 end ends a push whose call never finished; git is read again after every shell command that runs git or names a push.
 A shell call in the background (its task's `task.started`, `parentTool` the call, says `background`, or a
 `task.updated` moves it there) ends for gate, merge and release with its `task.ended`, across turns: its
@@ -516,9 +523,9 @@ merge called in their turn is the new cycle's, a push with its repository and it
 process gone or a host restart (in a replay each `session.resumed`, at the last event before that start) ends such a
 call without a stamp, its gate no longer `running`.
 Once the cycle's merge is `done`, the gate keeps what it was at the merge (`done` bound to the merged HEAD with its
-time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate no hook ran)
-while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` or `missing` (no hook)
-decides over it. The kept commit is the one the merge found; a replay takes it from
+time, `off`, or `missing` without commit and time for a merge the owner's override let past a gate with no run)
+while no worktree has a pushed ref again or a HEAD other than the merged one, and git's `off` or `missing` (no hook,
+or no run on record) decides over it. The kept commit is the one the merge found; a replay takes it from
 the log's last head, or from the first git read after it, and carries the push's end that passed it only when the last push call ended ok
 with nothing committed since. A default push that skipped the gate (`--no-verify`, a dry run) keeps no pass of its
 own. A new plan proposed after an approval opens a new round: later steps go back to pending, a plan
@@ -772,8 +779,8 @@ the same call) has released nothing when it ends: with the run's address in its 
 `course.run` tells how the run ended (`done`, or `failed`: the owner is offered the release again), or the tag comes
 first. Without an address nothing could tell, and the command counts like any other.
 
-The gate is git's (the pushed ref is HEAD), which only knows a pass. Where git cannot tell, the last `check.ran` of
-the repository does: with commits to push and a run that failed on HEAD the gate is `failed`; after a merge that kept
+The gate is git's (the pushed ref is HEAD) with the pass on record, which know no failure. Where they cannot tell, the
+last `check.ran` of the repository does: with commits to push and a run that failed on HEAD the gate is `failed`; after a merge that kept
 no gate (merged while stale, nothing left to push) the last run on the head the log knows decides, `done` or
 `failed`, a `ship check` by hand included.
 
@@ -852,7 +859,9 @@ tree while it is on disk.
 `check.ran` has no timeline row. ship leaves a record of every gate run in the worktree's git dir
 (`ship/runs/<start ns>.json`: HEAD, the steps reached, the tests it saw fail). At a turn's end, beside the facts, the
 host turns each record into a `check.ran` and deletes it once written; a run in a background task or the owner's
-terminal lands with the next turn's end. Read from the record, not the push's output: agents pipe a push through
+terminal lands with the next turn's end. A run that passed on a clean tree it first marks with an empty file
+`flow/gated/<head>` in the same git dir, which stays: the gate step and `flowd land` ask for it once the record is
+gone. A run whose mark fails keeps its record for the next turn's end. Read from the record, not the push's output: agents pipe a push through
 `tail` and tool output is capped, both cut the FAIL lines. The checks area keeps them per project and lists the tests
 that were red in one run and green in another (`listFlakyTests`). After each run it adds it writes that list to
 `.checks/flaky-tests.md` beside the project's `.sessions/` (flowd's `PUT /v1/projects/{dir}/flaky-tests`), which the
@@ -966,6 +975,7 @@ Sources: [typescript](https://code.claude.com/docs/en/agent-sdk/typescript),
 | `assistant` content `tool_use` of a tool not in the list above | `tool.started` kind `other`, `name` and `input` as given |
 | `user` message `tool_use_result` (structured result) | `tool.finished.rawResult` |
 | any other message type or subtype | `provider.passthrough` (`name` = `type` or `type/subtype`) |
+| a call still open at its turn's `result`, at its background task's end or at the query's end | `tool.finished {interrupted}`: at the `result`, before the `turn.ended`, every open call but those under a live background task (one whose launching call has its result already, at any depth), which close with their own `tool_result`; at the task's end (`task_notification`, or `task_updated` completed / failed / killed) those it left open, before its `task.ended`; when the query ends, or the turn without a `result`, all of them |
 | `result` `error_during_execution` after `interrupt()` | `turn.ended {interrupted}` |
 | `result` other `error_*` | `turn.ended {error, errorCode}` (max_turns, budget, …) |
 | `result` that belongs to no turn (a CLI that does not stamp its frames began one, a session shutting down took none, a result stamped for another turn, an unstamped one with `origin.kind` `task-notification` in a turn not begun for it, zeroed or not; without an origin, an unstamped one not zeroed after `command_lifecycle` `queued` named the turn's own message and before its `started`) | `provider.passthrough` (`name` `result`); its spend counts in the next turn that ends. Measured (Claude Code 2.1.341): a resumed process that closes a background task of the last one (`task_notification` `reason: unfinished_at_resume`) answers that row with an unstamped `result` (`origin` `task-notification`, `num_turns` 0, zero usage) between the message's `queued` and `started`, before it has stamped any frame |

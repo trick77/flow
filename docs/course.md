@@ -83,8 +83,10 @@ after another:
 - The worktree is on the pull request's branch, or on the one that branch was renamed to since the push (its reflog
   says so); a push goes to the pull request's name.
 - Its turn: when the default branch took nothing of its files since the fork and HEAD is what the pull request holds, it
-  merges at once, with no gate. Otherwise it rebases, pushes through the hook, looks again and merges that very commit
-  (`--match-head-commit`). A merge past the queue (by hand, from another machine, `gh pr merge`) costs another round, at
+  merges at once, with no gate; where HEAD has a `ship.yaml` it first asks for a passing gate run on that HEAD on
+  record (`docs/events.md`, `check.ran`), since the hook may be younger than the push, and ends without one, naming
+  `make check` on the committed tree. Otherwise it rebases, pushes through the hook, looks again and merges that very
+  commit (`--match-head-commit`). A merge past the queue (by hand, from another machine, `gh pr merge`) costs another round, at
   most three.
 - What it merges is the HEAD it was called with (or its rebase): a commit or checkout in the worktree while it waits
   ends it, nobody reviewed that. So does a pull request closed, made a draft or retargeted meanwhile, and a
@@ -92,8 +94,13 @@ after another:
 - A conflict, a migration number the default branch took meanwhile, a red gate, uncommitted changes, a missing hook: it
   ends with the reason and gives its place up. The agent repairs and lands again, at the end of the queue.
 - A ticket counts while its process holds the file's lock. The kernel drops that with the process, so a landing killed
-  while it waits or gates holds nobody up; no sign of life, no timeout. flowd has no part in the order: it restarts
-  with every update of Flow, the landings go on.
+  while it waits or gates holds nobody up; no sign of life, and a place in the queue has no timeout. flowd has no part
+  in the order: it restarts with every update of Flow, the landings go on.
+- What could hang has a deadline, so no landing keeps its place for good: 2 min for each `git` or `gh` call (a fetch is
+  tried 4 times, each try with its own), 30 min for the push that runs the gate, counted from its admission on. Past
+  that the push's process group gets SIGTERM (git's end does not end its hook) and SIGKILL after 10 s, and the landing
+  ends with the reason. One that waits says once when the landing ahead of it has had its turn for more than 45 min,
+  with its pid, and goes on waiting: stopping it is the agent's or the owner's call.
 - Accepted: a file the branch uses but does not touch may have changed on the default branch without a new gate, as
   before; two Flow projects on one repository are two clones, so two queues; a machine outside Flow is not in it.
 - Seen: the call's row, the line below the timeline and the list of background tasks say "Waiting to land (place 2)"
@@ -116,7 +123,7 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   push and nothing waits on Flow being up. The host folds after each applied event, re-reads git (5 s bound) after
   commits, worktrees and overrides, and logs `course.updated` when the steps or the ways back taken change.
 - `flowd land` needs the review alone: the gate runs in it, and its end stamps gate and merge on the commit it rebased
-  to. Without a hook to run it is refused like any merge.
+  to. Without a hook to run, or on a HEAD pushed with no gate run on record, it is refused like any merge.
 - The check: the sidecar's PreToolUse Bash hook matches merge-ish commands only (`gh pr merge`, `flowd land`, `git push`
   to the default branch, `git push --no-verify`; fixture `contract/fixtures/merge.jsonl`, read by Go and Node) and asks the
   host over its socket (`course_check`). A push that names no branch (`git push`, `git push origin HEAD`) merges
@@ -172,9 +179,13 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off` only
   when the repository has no gate (no `ship.yaml` in HEAD; read from HEAD, so an uncommitted deletion does not
   count): the guard then checks only the review. With `ship.yaml` in HEAD the gate is `missing`, whatever another
-  repository's hook did, and the guard refuses with the `make hooks` hint; the owner's override per commit is the only
-  way past, and the merge it lets through keeps the gate `missing`, never `done`: no hook ran. A committed deletion of
-  `ship.yaml` reads `off` again; it shows in the pull request's diff.
+  repository's hook did, and the guard refuses with the `make hooks` hint. A hook alone proves nothing either, it may
+  be younger than the push: with `ship.yaml` in HEAD a pushed HEAD needs a passing, clean gate run on record (one of
+  ship's records, or the mark the host keeps of a taken one; `docs/events.md`, `check.ran`), else the gate is
+  `missing` too and the refusal names `make check` on the committed tree, since pushing again moves nothing and runs
+  no gate. Short of that the owner's override per commit is the only way past, and the merge it lets through keeps
+  the gate `missing`, never `done`: no gate ran. A committed deletion of `ship.yaml` reads `off` again; it shows in
+  the pull request's diff.
 - A repository whose own CI releases on a push to its default branch (its workflows: such a trigger plus a release
   job) shows release `ci` once merged, no release button: no command of the agent's releases it. Its release step
   says so (`selfRelease`) as soon as the host read the workflows, before the merge too, so the go never
