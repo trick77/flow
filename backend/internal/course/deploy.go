@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/flow/internal/deploytext"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/versions"
 )
@@ -22,42 +23,13 @@ const deployFailed = "failed"
 // deployRunning is the state of a run that had not ended when the tool answered.
 const deployRunning = "running"
 
-// deployLine is the first line of a deploy answer about one run, as sessions' runText writes it:
-// deploy <id> <state> <server> <project>/<service>[ <before> -> <after>].
-var deployLine = regexp.MustCompile(`^deploy (\S+) (done|failed|running) (.+) (\S*)/(\S*)(?: (\S+) -> (\S+))?$`)
-
-// listedRun is a target's last run in the list of targets (sessions' deployTargets): ... last deploy <id> <state>,
-// the state as the agent sent it (spaces kept).
-var listedRun = regexp.MustCompile(` last deploy (\S+)`)
-
-// listedTarget is one line of the list of targets with a last run: <server> <project>/<service> <image>
-// version=<version> <state>[...] last deploy <id> <state>, the version the target runs now.
-var listedTarget = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) .* last deploy (\S+) (.+)$`)
-
-// listedHealth is the line of a listed target that runs and passes its health check, with a last run or without. One
-// without a check has no health in its line, which proves nothing.
-var listedHealth = regexp.MustCompile(`^(.+) (\S*)/(\S*) \S+ version=(\S+) running/healthy(?: last deploy .*)?$`)
-
-// targetLine is any target's line in that list, with a last run or without. The list names only the project's own.
-var targetLine = regexp.MustCompile(`^.+ \S*/\S* \S+ version=\S+ `)
-
-// unlabelled is in the line of a target not known to carry the deploy label, by the agent's reason; stopped in one
-// that is only when it was never deployed (deploy's Target.Labelled).
-var (
-	unlabelled = regexp.MustCompile(` not deployable: (?:self|no_label)(?: |$)`)
-	stopped    = regexp.MustCompile(` not deployable: not_running(?: |$)`)
-)
-
-// listedImage is any target's line in that list, with its image.
-var listedImage = regexp.MustCompile(`^(.+ \S*/\S*) (\S+) version=\S+ `)
-
 // seeImages keeps the images of a list of targets, in place of the last list's; an answer that lists none (a run's)
 // changes nothing.
 func (f *Fold) seeImages(output string) {
 	images := map[string]string{}
 	for l := range strings.Lines(output) {
-		if m := listedImage.FindStringSubmatch(l); m != nil {
-			images[m[1]] = m[2]
+		if t, ok := deploytext.ParseTarget(l); ok {
+			images[t.Server+" "+t.Project+"/"+t.Service] = t.Image
 		}
 	}
 	if len(images) > 0 {
@@ -103,15 +75,13 @@ func (f *Fold) OwnReleases(server, project, service string) []OwnRelease {
 }
 
 // provesTarget reports whether the answer of call c says the project has a target: a start had a run, or a call that
-// is no run's answer listed a labelled one.
+// is no run's answer listed a labelled one (the list names only the project's own).
 func provesTarget(c deployCall, output string) bool {
 	if _, run := deployRun(output); run {
 		return c.start
 	}
 	for l := range strings.Lines(output) {
-		l = strings.TrimRight(l, "\r\n")
-		if targetLine.MatchString(l) && !unlabelled.MatchString(l) &&
-			(!stopped.MatchString(l) || listedRun.MatchString(l)) {
+		if _, ok := deploytext.ParseTarget(l); ok && deploytext.Labelled(l) {
 			return true
 		}
 	}
@@ -148,12 +118,9 @@ type runLine struct {
 // deployRun reads the run of a deploy answer, ok only when its first line is a run's.
 func deployRun(output string) (runLine, bool) {
 	first, _, _ := strings.Cut(output, "\n")
-	m := deployLine.FindStringSubmatch(strings.TrimRight(first, "\r"))
-	if m == nil {
-		return runLine{}, false
-	}
-	return runLine{id: m[1], state: m[2], server: m[3], project: m[4], service: m[5], before: m[6],
-		after: m[7]}, true
+	r, ok := deploytext.ParseRun(first)
+	return runLine{id: r.ID, state: r.State, server: r.Server, project: r.Project, service: r.Service,
+		before: r.Before, after: r.After}, ok
 }
 
 // deployCall is a deploy or deploy_status call running: whether it is a start, when it began, and whether it is stale (it began
@@ -202,11 +169,12 @@ func (f *Fold) claims(c deployCall, r runLine) bool {
 func (f *Fold) listedClaim(c deployCall, output string) []runLine {
 	var out []runLine
 	for l := range strings.Lines(output) {
-		m := listedTarget.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
-		if m == nil || m[6] != deployDone {
+		t, ok := deploytext.ParseRanTarget(l)
+		if !ok || t.LastRun.State != deployDone {
 			continue
 		}
-		r := runLine{id: m[5], state: m[6], server: m[1], project: m[2], service: m[3], after: m[4]}
+		r := runLine{id: t.LastRun.ID, state: t.LastRun.State, server: t.Server, project: t.Project, service: t.Service,
+			after: t.Version}
 		if f.claim(c, r) {
 			out = append(out, r)
 		}
@@ -241,19 +209,20 @@ func (f *Fold) claim(c deployCall, r runLine) bool {
 func (f *Fold) listedHealthy(output string) []runLine {
 	var out []runLine
 	for l := range strings.Lines(output) {
-		m := listedHealth.FindStringSubmatch(strings.TrimRight(l, "\r\n"))
-		if m == nil {
+		now, ok := deploytext.ParseHealthyTarget(l)
+		if !ok {
 			continue
 		}
 		i := slices.IndexFunc(f.deployTargets, func(t deployTarget) bool {
-			return t.state == deployFailed && t.server == m[1] && t.project == m[2] && t.service == m[3]
+			return t.state == deployFailed && t.server == now.Server && t.project == now.Project &&
+				t.service == now.Service
 		})
 		if i < 0 {
 			continue
 		}
-		if t := f.deployTargets[i]; versions.Reached(f.deployRuns[t.run].version, t.before, m[4]) {
-			out = append(out, runLine{id: t.run, state: deployDone, server: m[1], project: m[2], service: m[3],
-				after: m[4]})
+		if t := f.deployTargets[i]; versions.Reached(f.deployRuns[t.run].version, t.before, now.Version) {
+			out = append(out, runLine{id: t.run, state: deployDone, server: now.Server, project: now.Project,
+				service: now.Service, after: now.Version})
 		}
 	}
 	return out
@@ -266,10 +235,7 @@ func (f *Fold) seeRuns(output string, at time.Time) {
 	if r, ok := deployRun(output); ok {
 		ids = append(ids, r.id)
 	}
-	for _, m := range listedRun.FindAllStringSubmatch(output, -1) {
-		ids = append(ids, m[1])
-	}
-	for _, id := range ids {
+	for _, id := range append(ids, deploytext.LastRuns(output)...) {
 		if _, ok := f.runsSeen[id]; !ok {
 			f.runsSeen[id] = at
 		}
