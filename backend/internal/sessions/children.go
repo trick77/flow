@@ -1567,7 +1567,7 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 		if stopped, err = s.endUnlessLoss(ctx, target.ID); stopped {
 			// The stop's end of the turn may not be mirrored yet: told up to the log's end at the stop.
 			s.mu.Lock()
-			seq := s.stoppedSeq[target.ID]
+			seq := s.peekState(target.ID).stoppedSeq
 			s.mu.Unlock()
 			if se, err := s.Store.Get(ctx, target.ID); err == nil {
 				seq = max(seq, se.StatusSeq)

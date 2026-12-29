@@ -90,12 +90,12 @@ func TestQuiet(t *testing.T) {
 		{"unreadable log", false, func(t *testing.T, r *rig, id string) {
 			mirror(t, r, id, Mirror{Status: idle, At: r.svc.now()})
 			r.svc.forgetSession(id)
-			r.svc.recoverRetry = map[string]*recoverBackoff{id: {wait: recoverRetryFirst}}
+			r.svc.stateOf(id).recoverRetry = &recoverBackoff{wait: recoverRetryFirst}
 		}},
 		{"unreadable log, quiet for a day", true, func(t *testing.T, r *rig, id string) {
 			mirror(t, r, id, Mirror{Status: idle, At: r.svc.now()})
 			r.svc.forgetSession(id)
-			r.svc.recoverRetry = map[string]*recoverBackoff{id: {wait: recoverRetryFirst}}
+			r.svc.stateOf(id).recoverRetry = &recoverBackoff{wait: recoverRetryFirst}
 			later(r, backgroundKeep)
 		}},
 		{"ended session", true, func(t *testing.T, r *rig, id string) {

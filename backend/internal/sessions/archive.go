@@ -296,7 +296,7 @@ func (s *Service) cutOff(ctx context.Context, started []Session) map[string]int6
 			continue
 		}
 		s.mu.Lock()
-		end := s.stoppedSeq[c.ID]
+		end := s.peekState(c.ID).stoppedSeq
 		s.mu.Unlock()
 		cut := c.TurnStartedAt != nil || blocksSettle(c)
 		if err := readTurn(ctx, api, c.ID, c.LastSeq, end+1, func(e event.Event) {
@@ -490,6 +490,8 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		// drops it.
 		s.dropLogOf(ctx, api, id)
 	}
+	// The stops above noted something of it, after its follower forgot it if that was gone before (an ended session's).
+	s.forgetUnfollowed(id)
 	s.Publish(ctx, id)
 	s.forgetDeploys(ctx, id)
 	if s.Archived != nil {
@@ -698,7 +700,9 @@ func (s *Service) Sweep(ctx context.Context, api flowdproto.API) {
 		s.Log.Warn("archived sessions to clean up", logging.Err(err))
 	}
 	for _, se := range list {
-		if err := s.stop(ctx, api, se.ID, true); err != nil {
+		err := s.stop(ctx, api, se.ID, true)
+		s.forgetUnfollowed(se.ID) // what the stop noted, a failed one too
+		if err != nil {
 			s.Log.Warn("cleaning up an archived session", "session", se.ID, logging.Err(err))
 			continue
 		}

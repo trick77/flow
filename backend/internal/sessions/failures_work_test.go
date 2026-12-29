@@ -687,7 +687,7 @@ func TestFailures_hosts(t *testing.T) {
 		{"log's end unknown after a stop", slog.LevelWarn, "reading the log's end after a host stop",
 			func(t *testing.T, r *rig) []string {
 				r.svc.hostStopped(t.Context(), breakAPI(r, nil, "Session"), "s1")
-				if sched, known := r.svc.scheduled["s1"]; !known || sched.pending {
+				if sched, known := r.svc.schedule("s1"); !known || sched.pending {
 					t.Errorf("schedules %+v, known %v: they died with the host", sched, known)
 				}
 				return []string{"session", "s1"}

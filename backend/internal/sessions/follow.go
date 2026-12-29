@@ -280,7 +280,7 @@ func (s *Service) turnCutOff(ctx context.Context, se Session) {
 		// Neither a turn.ended nor the tasks' end comes: the rename that waited for one is dropped, the branch keeps
 		// its name.
 		s.mu.Lock()
-		delete(s.renames, se.ID)
+		s.takeRename(se.ID)
 		s.mu.Unlock()
 	}
 	if cut {

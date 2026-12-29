@@ -71,25 +71,31 @@ func (s *Service) retitle(id, projectID, text string) {
 // the branch then keeps its name.
 func (s *Service) renameWhenIdle(ctx context.Context, id, title string) {
 	if s.branchInUse(ctx, id) {
+		defer s.forgetIfGone(ctx, id) // archived meanwhile, its turn's end never mirrored
 		s.mu.Lock()
-		if s.renames == nil {
-			s.renames = map[string]string{}
-		}
-		s.renames[id] = title
+		s.stateOf(id).rename = &title
 		s.mu.Unlock()
 		// They may have ended between the look and the note, the mirrored end finding nothing to do.
 		if s.branchInUse(ctx, id) {
 			return
 		}
 		s.mu.Lock()
-		_, ok := s.renames[id]
-		delete(s.renames, id)
+		waits := s.takeRename(id)
 		s.mu.Unlock()
-		if !ok {
+		if waits == nil {
 			return // the follower took it
 		}
 	}
 	s.renameBranch(ctx, id, title)
+}
+
+// takeRename takes the title whose branch rename waits, nil when none does. Callers hold mu.
+func (s *Service) takeRename(id string) *string {
+	title := s.peekState(id).rename
+	if title != nil {
+		s.stateOf(id).rename = nil
+	}
+	return title
 }
 
 // renameAfterTurn starts the branch rename that waited for the session's turn (renameWhenIdle), once the follower
@@ -98,16 +104,15 @@ func (s *Service) renameWhenIdle(ctx context.Context, id, title string) {
 func (s *Service) renameAfterTurn(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	title, ok := s.renames[id]
-	if !ok {
+	title := s.takeRename(id)
+	if title == nil {
 		return
 	}
-	delete(s.renames, id)
 	if s.flushing || s.base == nil {
 		return // shutting down: the branch keeps its name
 	}
 	ctx := s.base
-	s.titling.Go(func() { s.renameWhenIdle(ctx, id, title) })
+	s.titling.Go(func() { s.renameWhenIdle(ctx, id, *title) })
 }
 
 // renameTimeout bounds renameBranch's flowd call: a few git commands per worktree. setBranchesTries bounds its
@@ -336,11 +341,11 @@ func (s *Service) uniqueName(ctx context.Context, projectID, base string, after 
 // mirrored that turn.started first.
 const renameQuiet = doneQuiet
 
-// armRename starts renameQuiet for a session whose branch rename waits (renames), after its turn.ended was mirrored;
-// a turn.started mirrored before it fires stops it (stopRename), the next turn.ended arms it again.
+// armRename starts renameQuiet for a session whose branch rename waits (renameWhenIdle), after its turn.ended was
+// mirrored; a turn.started mirrored before it fires stops it (stopRename), the next turn.ended arms it again.
 func (s *Service) armRename(id string, ns *noteState) {
 	s.mu.Lock()
-	_, waits := s.renames[id]
+	waits := s.peekState(id).rename != nil
 	s.mu.Unlock()
 	if !waits {
 		return

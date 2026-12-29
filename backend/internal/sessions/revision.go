@@ -164,6 +164,7 @@ func (s *Service) deliverRevision(ctx context.Context, id string) bool {
 // before each try: one try at a time, and none after one that landed, so a revision the owner brings back
 // (Reopen) stays. In memory only: a restart between the send and that status leaves the revision in the list.
 func (s *Service) settleSent(ctx context.Context, id string) {
+	defer s.forgetIfGone(ctx, id) // archived meanwhile
 	// Twice at most: a status mirrored between a refusal and the note owed again found no note, so the row is read
 	// once more. A refusal on a status that does not block (a busy child) waits for the next status.
 	for range 2 {
@@ -182,25 +183,24 @@ func (s *Service) settleSent(ctx context.Context, id string) {
 func (s *Service) oweSettle(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.settleOwed == nil {
-		s.settleOwed = map[string]bool{}
-	}
-	s.settleOwed[id] = true
+	s.stateOf(id).settleOwed = true
 }
 
 // owesSettle reports whether revision id is still to be set aside.
 func (s *Service) owesSettle(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.settleOwed[id]
+	return s.peekState(id).settleOwed
 }
 
 // takeSettle takes revision id's note, whether there was one.
 func (s *Service) takeSettle(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	owed := s.settleOwed[id]
-	delete(s.settleOwed, id)
+	owed := s.peekState(id).settleOwed
+	if owed {
+		s.stateOf(id).settleOwed = false
+	}
 	return owed
 }
 
