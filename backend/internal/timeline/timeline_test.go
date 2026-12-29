@@ -741,6 +741,10 @@ func (s orchestratorStore) Get(ctx context.Context, id string) (sessions.Session
 func TestOverrideCourse(t *testing.T) {
 	r := newRig(t)
 	r.api.Sessions.Store = orchestratorStore{r.api.Sessions.Store.(sessions.SQL)}
+	// The rig's host started without the role, and so without a course to override: the next one has it.
+	if err := r.fake.StopSession(t.Context(), r.id, false); err != nil {
+		t.Fatal(err)
+	}
 	const head = "5c1e0b2a9f3d4e8b7c6a5d4e3f2a1b0c9d8e7f6a"
 	// A short id would be taken and never match HEAD: refused.
 	if c := r.post(t, "/s/"+r.id+"/course/override", `{"head":"5c1e0b2"}`); c != http.StatusBadRequest {

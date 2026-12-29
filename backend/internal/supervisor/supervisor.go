@@ -2087,16 +2087,25 @@ func (s *Supervisor) relayCommand(ctx context.Context, c event.Command) (res flo
 		}
 		return flowdproto.CommandResult{}, false, err
 	}
-	switch resp.Error {
-	case "":
-		return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued,
-			Steered: resp.Steered}, false, nil
-	case hostproto.CodeNotPending:
-		return flowdproto.CommandResult{}, true, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, c.ID)
-	case hostproto.CodeShutdown:
-		return flowdproto.CommandResult{}, true, fmt.Errorf("%w: host shutting down", errHostDown)
+	if err := CommandRefusal(c, resp.Error); err != nil {
+		return flowdproto.CommandResult{}, true, err
 	}
-	return flowdproto.CommandResult{}, true, invalid("host refused %s: %s", c.Kind, resp.Error)
+	return flowdproto.CommandResult{ID: c.ID, Duplicate: resp.Duplicate, Queued: resp.Queued,
+		Steered: resp.Steered}, false, nil
+}
+
+// CommandRefusal is the error flowd answers c with when the session's host refused it with code (hostproto's codes);
+// nil for no code, a command the host took.
+func CommandRefusal(c event.Command, code string) error {
+	switch code {
+	case "":
+		return nil
+	case hostproto.CodeNotPending:
+		return fmt.Errorf("%w: %s", flowdproto.ErrNotPending, c.ID)
+	case hostproto.CodeShutdown:
+		return fmt.Errorf("%w: host shutting down", errHostDown)
+	}
+	return invalid("host refused %s: %s", c.Kind, code)
 }
 
 // errRepoBroken is flowdproto.ErrRepoBroken.

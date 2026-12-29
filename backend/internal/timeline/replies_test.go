@@ -63,17 +63,25 @@ func TestReplies_questionAndPlan(t *testing.T) {
 func TestQueue_sendNowAndRemove(t *testing.T) {
 	r := newRig(t)
 	base := "/s/" + r.id + "/queue/"
-	if code, _ := r.do(t, "POST", base+"m2/send-now", ""); code != http.StatusNoContent {
-		t.Errorf("send now: %d", code)
-	}
-	if c := r.fake.last(); c.Kind != event.CmdMessageSendNow || c.ID != "send-now-m2" {
-		t.Errorf("send now sent %s %s", c.Kind, c.ID)
+	// The host takes both only for a message in its queue: m2 and m3 wait behind a turn that waits on its plan.
+	r.fake.Script = planScript
+	for _, body := range []string{`{"clientId":"m1","text":"plan"}`, `{"clientId":"m2","text":"two"}`,
+		`{"clientId":"m3","text":"three"}`} {
+		if code := r.post(t, "/s/"+r.id+"/messages", body); code != http.StatusAccepted {
+			t.Fatalf("message %s: %d", body, code)
+		}
 	}
 	if code, _ := r.do(t, "DELETE", base+"m3", ""); code != http.StatusNoContent {
 		t.Errorf("remove: %d", code)
 	}
 	if c := r.fake.last(); c.Kind != event.CmdMessageRemove || c.ID != "remove-m3" {
 		t.Errorf("remove sent %s %s", c.Kind, c.ID)
+	}
+	if code, _ := r.do(t, "POST", base+"m2/send-now", ""); code != http.StatusNoContent {
+		t.Errorf("send now: %d", code)
+	}
+	if c := r.fake.last(); c.Kind != event.CmdMessageSendNow || c.ID != "send-now-m2" {
+		t.Errorf("send now sent %s %s", c.Kind, c.ID)
 	}
 	if code, _ := r.do(t, "DELETE", base+"gone", ""); code != http.StatusNotFound {
 		t.Errorf("remove of a message not queued: %d", code)
