@@ -1402,6 +1402,7 @@ Go types:
 | `signal_target_id` | TEXT | yes |  |  |
 | `owner_ask_seq` | INTEGER | no | `0` |  |
 | `reopened_at` | TEXT | yes |  |  |
+| `create_pending` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1440,6 +1441,7 @@ Checks:
 - `CHECK (review_role IN ('', 'plan-reviewer', 'reviewer'))`
 - `CHECK (owner_wrote IN (0, 1))`
 - `CHECK (kind IN ('build', 'spec'))`
+- `CHECK (create_pending IN (0, 1))`
 
 ## signal_deliveries
 
@@ -2282,6 +2284,7 @@ erDiagram
         TEXT signal_target_id
         INTEGER owner_ask_seq
         TEXT reopened_at
+        INTEGER create_pending
     }
     signal_deliveries {
         TEXT id PK

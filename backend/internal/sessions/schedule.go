@@ -42,8 +42,8 @@ func (s *Service) CheckSettings(provider, claudeAuth, model, effort, mode string
 // CreateForSchedule makes the session of a schedule's run target, as the owner's create would with every repository
 // of the project, the schedule's name as title and the prompt as first message: the id of the session. A stopped
 // sandbox is started for it, as for any create (Host). It is idempotent by the target: a second call (a retry after
-// a crash between the create and the target's update) answers the session the first one made. A failure leaves no
-// session behind (create's undo).
+// a crash between the create and the target's update) answers the session the first one made, and sends the prompt
+// when the first was cut off before it did (finishCreate). A failure leaves no session behind (undoCreate).
 func (s *Service) CreateForSchedule(ctx context.Context, in ScheduleStart) (string, error) {
 	repos, err := s.Projects.Repos(ctx, in.ProjectID)
 	if err != nil {

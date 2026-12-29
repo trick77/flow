@@ -371,3 +371,44 @@ func TestCreate_idempotentByClientID(t *testing.T) {
 		t.Errorf("another clientId: %d, %s", w.Code, s.Summary.ID)
 	}
 }
+
+// cutOffCreate stores the row a create leaves that was cut off before its first message (clientID) went out.
+func cutOffCreate(t *testing.T, r *rig, id, clientID string, target *string) Session {
+	t.Helper()
+	se := Session{ID: id, ProjectID: "p1", Name: id, Title: id, Provider: "claude", Model: "m", Mode: "auto",
+		ClientID: clientID, ScheduleTargetID: target, CreatePending: true}
+	if err := r.svc.Store.Create(t.Context(), se, nil); err != nil {
+		t.Fatal(err)
+	}
+	return se
+}
+
+// A create cut off before its first message went out is finished by its retry: the same session, the message sent
+// once however often the create is repeated.
+func TestCreate_retryFinishesHalfMadeCreate(t *testing.T) {
+	r := newRig(t)
+	cutOffCreate(t, r, "half", "c-1", nil)
+	for i := range 2 {
+		w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
+			"message":{"clientId":"c-1","text":"Fix the flaky test"}}`)
+		var s apitypes.Session
+		_ = json.Unmarshal(w.Body.Bytes(), &s)
+		if w.Code != http.StatusCreated || s.Summary.ID != "half" {
+			t.Fatalf("retry %d: %d %s", i, w.Code, w.Body)
+		}
+		var ids []string
+		for _, e := range logOf(t, r, "half") {
+			if e.Kind == event.KindMessageUser {
+				var m event.UserMessage
+				_ = json.Unmarshal(e.Data, &m)
+				ids = append(ids, m.MessageID)
+			}
+		}
+		if !slices.Equal(ids, []string{"c-1"}) {
+			t.Errorf("retry %d: messages %v, want c-1 once", i, ids)
+		}
+	}
+	if row(t, r, "half").CreatePending {
+		t.Error("the finished create is still pending")
+	}
+}
