@@ -1748,6 +1748,9 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 		if errors.Is(err, flowdproto.ErrProviderUnavailable) {
 			return nil, false, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable, err.Error())
 		}
+		if errors.Is(err, flowdproto.ErrWorkFull) { // the owner's to free
+			return nil, false, apitypes.Fail(apitypes.ErrorCodeWorkVolumeFull, err.Error())
+		}
 		if err != nil {
 			return nil, false, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
 		}

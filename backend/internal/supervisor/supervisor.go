@@ -56,7 +56,13 @@ type Options struct {
 	HelperWait time.Duration
 	// Egress routes the sandbox through Flow's proxy when Flow's push says so (run makes it); nil: never.
 	Egress *egressd.Manager
+	// MinWorkFree is the free space in bytes the work volume needs for EnsureSession to start a host
+	// (defaultMinWorkFree).
+	MinWorkFree int64
 }
+
+// defaultMinWorkFree is Options.MinWorkFree when unset: room for a host's spec and the start of its log.
+const defaultMinWorkFree = 16 << 20
 
 // Supervisor is flowd's state.
 type Supervisor struct {
@@ -305,6 +311,9 @@ func New(o Options) *Supervisor {
 	}
 	if o.HelperWait == 0 {
 		o.HelperWait = 10 * time.Second
+	}
+	if o.MinWorkFree == 0 {
+		o.MinWorkFree = defaultMinWorkFree
 	}
 	s := &Supervisor{o: o, envWake: make(chan struct{}), notices: map[string]time.Time{}, ocKick: make(chan struct{}, 1),
 		ctl: newControlQueue()}
@@ -1246,6 +1255,16 @@ func agentPreferences(sp flowdproto.SessionSpec, logged bool) *flowdproto.Prefer
 	return &p
 }
 
+// workFree refuses a host start on a work volume with less than MinWorkFree left: the host could not write its log.
+// A volume that cannot be read refuses nothing.
+func (s *Supervisor) workFree() error {
+	total, used, ok := diskUsage(s.p(layout.WorkVolume))
+	if free := total - used; ok && free < s.o.MinWorkFree {
+		return fmt.Errorf("%w: %d bytes free, %d needed", flowdproto.ErrWorkFull, free, s.o.MinWorkFree)
+	}
+	return nil
+}
+
 // EnsureSession implements flowdproto.API: worktrees are created as needed, the spec is written beside the log and
 // the host unit is started unless it runs. A session that works in another one (WorkIn) gets that one's working
 // directory (sharedCwd) and no worktrees; its own directory and claim are made as for any other. Any other
@@ -1279,6 +1298,9 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 		return s.Session(ctx, sp.ID)
 	}
 	if err := s.envReady(); err != nil {
+		return flowdproto.SessionState{}, err
+	}
+	if err := s.workFree(); err != nil {
 		return flowdproto.SessionState{}, err
 	}
 	shared, other, cwdOf := "", host.Spec{}, sp.ID

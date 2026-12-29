@@ -413,6 +413,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 		writeErr(w, http.StatusConflict, flowdproto.CodeRepoBroken, err.Error())
 	case errors.Is(err, errHostDown):
 		writeErr(w, http.StatusConflict, flowdproto.CodeBusy, err.Error())
+	case errors.Is(err, flowdproto.ErrWorkFull):
+		writeErr(w, http.StatusInsufficientStorage, flowdproto.CodeWorkFull, err.Error())
 	default:
 		slog.Error("flowd request", logging.Err(err))
 		writeErr(w, http.StatusInternalServerError, flowdproto.CodeInternal, err.Error())

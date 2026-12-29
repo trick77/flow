@@ -42,10 +42,11 @@ const (
 	ErrorCodeScheduleBusy          ErrorCode = "schedule_busy"
 	ErrorCodeTooManySchedules      ErrorCode = "too_many_schedules"
 	ErrorCodeSpecRequired          ErrorCode = "spec_required"
+	ErrorCodeWorkVolumeFull        ErrorCode = "work_volume_full"
 )
 
 // ErrorCodeValues lists every ErrorCode.
-var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften, ErrorCodeScheduleNeverRuns, ErrorCodeScheduleBusy, ErrorCodeTooManySchedules, ErrorCodeSpecRequired}
+var ErrorCodeValues = []ErrorCode{ErrorCodeNotImplemented, ErrorCodeUnauthenticated, ErrorCodeForbidden, ErrorCodePreviewOrigin, ErrorCodeNotFound, ErrorCodeInvalidRequest, ErrorCodeConflict, ErrorCodeInternal, ErrorCodeUpstream, ErrorCodeGithubNotConnected, ErrorCodeSandboxUnavailable, ErrorCodeSandboxBusy, ErrorCodeSessionArchived, ErrorCodeRequestNotPending, ErrorCodeModeAboveCap, ErrorCodeProviderUnavailable, ErrorCodeRepoInUse, ErrorCodeTooManySessions, ErrorCodeSandboxNetworkMissing, ErrorCodeProjectHasSessions, ErrorCodeSandboxSetupFailed, ErrorCodeProjectSetupFailed, ErrorCodeWorkWouldBeLost, ErrorCodeScheduleNotUnderstood, ErrorCodeScheduleTooOften, ErrorCodeScheduleNeverRuns, ErrorCodeScheduleBusy, ErrorCodeTooManySchedules, ErrorCodeSpecRequired, ErrorCodeWorkVolumeFull}
 
 // Error is part of the contract.
 type Error struct {

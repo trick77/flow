@@ -1137,7 +1137,7 @@
           "too_many_sessions", "sandbox_network_missing", "project_has_sessions",
           "sandbox_setup_failed", "project_setup_failed", "work_would_be_lost",
           "schedule_not_understood", "schedule_too_often", "schedule_never_runs", "schedule_busy", "too_many_schedules",
-          "spec_required"
+          "spec_required", "work_volume_full"
         ]
       },
       "Error": {

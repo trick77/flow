@@ -40,4 +40,6 @@ export const errors: Record<ErrorCode, string> = {
   schedule_busy: "The last run is still going in every project.",
   too_many_schedules: "There are 50 schedules already. Delete one first.",
   spec_required: "Orchestrating starts from an approved spec.",
+  work_volume_full:
+    "The sandbox's work volume is full. Free some space, then try again.",
 };
