@@ -34,6 +34,7 @@ import { SessionLink } from "./SessionLink";
 import { SpeakButton } from "./SpeakButton";
 import { markdownToSpeech } from "./speech";
 import { SpecCard } from "./SpecCard";
+import { usePacedText } from "./usePacedText";
 import { WorkingDots } from "./WorkingDots";
 
 export function UserMessage({
@@ -178,7 +179,7 @@ export function AssistantText({ item }: { item: TextItem }) {
   const { t } = useTranslation("timeline");
   const answer = (
     <div className={item.live ? "answer live" : "answer"}>
-      <Markdown text={item.text} />
+      <Markdown text={usePacedText(item.text, item.live)} />
     </div>
   );
   if (!item.endsTurn || item.ts === undefined) return answer;
