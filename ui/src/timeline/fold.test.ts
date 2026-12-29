@@ -1512,12 +1512,14 @@ describe("preview cards from the agent's text", () => {
           to: "/web/docs/a.html",
           url: `${host(0)}/web/docs/a.html`,
           image: false,
+          version: TS,
         },
         {
           label: "web/b c.html",
           to: "/web/b%20c.html?x=1",
           url: `${host(0)}/web/b%20c.html?x=1`,
           image: false,
+          version: TS,
         },
       ],
       // Where its text stands, and when it was written.
@@ -1542,12 +1544,14 @@ describe("preview cards from the agent's text", () => {
       {
         key: "preview:text:b0",
         at: TS,
+        latest: true,
         files: [
           {
             label: ".scratch/a.png",
             path: "/.scratch/a.png",
             title: "Login",
             image: true,
+            version: TS,
           },
         ],
       },
@@ -2652,34 +2656,43 @@ describe("previewGroups", () => {
             label: "app/index.html",
             path: "/.scratch/mock/app/index.html",
             image: false,
+            version: "round-2",
           },
           {
             label: "app/settings.html",
             path: "/.scratch/mock/app/settings.html",
             image: false,
+            version: "round-1",
           },
         ],
       },
     ]);
   });
 
-  it("lists a mock its card names too once, before the other files", () => {
-    const card = {
-      type: "preview",
-      key: "card",
-      files: [
-        { label: "shots/a.png", to: "/.scratch/shots/a.png" },
-        { label: "mock/a.html", to: "/.scratch/mock/a.html" },
-      ],
-    } as unknown as TimelineItem;
-    expect(
-      previewGroups([card], [mock(1, "/.scratch/mock/a.html")]).map((g) => [
+  it("lists a mock its card names too once, the card latest with files left", () => {
+    const shot = "/.scratch/shots/a.png";
+    const page = "/.scratch/mock/a.html";
+    const card = (key: string, ...paths: string[]) =>
+      ({
+        type: "preview",
+        key,
+        files: paths.map((to) => ({ label: to, to })),
+      }) as unknown as TimelineItem;
+    const groups = (...items: TimelineItem[]) =>
+      previewGroups(items, [mock(1, page)]).map((g) => [
         g.key,
+        g.latest ?? false,
         g.files.map((f) => f.path),
-      ]),
-    ).toEqual([
-      ["mocks", ["/.scratch/mock/a.html"]],
-      ["card", ["/.scratch/shots/a.png"]],
+      ]);
+    // A card of a port alone names no file.
+    expect(groups(card("a", shot, page), card("b"))).toEqual([
+      ["mocks", false, [page]],
+      ["a", true, [shot]],
+    ]);
+    // The newest answer's one file is a mock: the older is not the latest.
+    expect(groups(card("a", shot), card("b", page))).toEqual([
+      ["mocks", false, [page]],
+      ["a", false, [shot]],
     ]);
   });
 
@@ -2705,12 +2718,14 @@ describe("previewGroups", () => {
       {
         key: "question:q",
         at: TS,
+        latest: true,
         files: [
           {
             label: "mock/a.html",
             path: "/.scratch/mock/a.html",
             title: "Start page",
             image: false,
+            version: TS,
           },
         ],
       },

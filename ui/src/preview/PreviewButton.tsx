@@ -17,7 +17,7 @@ import {
 } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { clear, show } from "../notify";
-import { ImageTile, type ViewerImage } from "./ImageViewer";
+import { fullName, ImageTile, type ViewerImage } from "./ImageViewer";
 import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
 import { useOpenPreview } from "./useOpenPreview";
 import { usePreviews } from "./usePreviews";
@@ -25,19 +25,21 @@ import "./preview.css";
 
 // PreviewFile is a file of the session a preview can land on (path): label
 // its filename, title what the agent called it, image: Flow can show it
-// itself.
+// itself, version: what named it, for a picture replaced in place.
 export interface PreviewFile {
   label: string;
   path: string;
   title?: string;
   image: boolean;
+  version: string;
 }
 
-// PreviewGroup is the files one answer or question named (at: when), or with
-// the key "mocks" the course's mock pages.
+// PreviewGroup is the files one answer or question named (at: when; latest:
+// the newest to name any), or with the key "mocks" the course's mock pages.
 export interface PreviewGroup {
   key: string;
   at?: string;
+  latest?: boolean;
   files: PreviewFile[];
 }
 
@@ -63,6 +65,7 @@ const viewerImage = (f: PreviewFile): ViewerImage => ({
   to: f.path,
   title: f.title,
   label: f.label,
+  version: f.version,
 });
 
 // usePreviewTargets reads the session's ports while enabled (usePreviews);
@@ -134,10 +137,17 @@ export function useLonePreview(
   if (targets.error || targets.held) return null;
   const file = targets.files.length > 0 ? targets.files[0] : null;
   const port = file ? null : targets.ports[0];
+  const doubled = () => {
+    const now = performance.now();
+    if (now - openedAt.current < DOUBLE_CLICK_MS) return true;
+    openedAt.current = now;
+    return false;
+  };
   if (file?.image && ctx) {
     return {
       hint: t("viewOne", { target: file.title ?? file.label }),
       open: (opener) => {
+        if (doubled()) return;
         ctx.openViewer([viewerImage(file)], 0, opener);
         targets.refresh();
       },
@@ -152,9 +162,7 @@ export function useLonePreview(
     // The list's badge says it otherwise.
     hint: port?.shared ? `${hint}. ${t("sharedHint")}` : hint,
     open: () => {
-      const now = performance.now();
-      if (now - openedAt.current < DOUBLE_CLICK_MS) return;
-      openedAt.current = now;
+      if (doubled()) return;
       void preview.open(port?.port ?? 0, file?.path).then(targets.refresh);
     },
   };
@@ -173,12 +181,14 @@ function GroupFiles({
   sessionId,
   files,
   epoch,
+  loads,
   openFile,
   openImage,
 }: {
   sessionId: string;
   files: PreviewFile[];
   epoch: number;
+  loads?: ReadonlyMap<string, number>;
   openFile: (path: string) => void;
   openImage: (images: ViewerImage[], index: number) => void;
 }) {
@@ -195,6 +205,7 @@ function GroupFiles({
               // The tile is narrow: with its directory a name lost its end.
               image={{ ...image, label: image.label.replace(/^.*\//, "") }}
               epoch={epoch}
+              loads={loads?.get(image.to)}
               role="menuitem"
               onOpen={() => openImage(images, i)}
             />
@@ -209,6 +220,7 @@ function GroupFiles({
             type="button"
             className="opt pv-opt"
             role="menuitem"
+            title={fullName(f.title, f.path)}
             onClick={() => openFile(f.path)}
           >
             <span className="grow">
@@ -223,8 +235,8 @@ function GroupFiles({
 }
 
 // PreviewPopup is the list of targets under its button (anchor): the ports,
-// then the files by the answer that named them, the mock pages and the newest
-// answer open, each older one a row that unfolds. A port or file opens in a
+// then the files by the answer that named them, the mock pages and the latest
+// answer open, each other one a row that unfolds. A port or file opens in a
 // new tab, an image in the viewer. Up and Down move between the entries;
 // Escape, a click outside and an opened target close it, the focus goes back
 // to the anchor.
@@ -340,12 +352,14 @@ export function PreviewPopup({
       return now;
     });
   const mocks = groups.find((g) => g.key === "mocks");
-  const [latest, ...older] = groups.filter((g) => g !== mocks);
+  const latest = groups.find((g) => g.latest);
+  const older = groups.filter((g) => g !== mocks && g !== latest);
   const files = (g: PreviewGroup) => (
     <GroupFiles
       sessionId={sessionId}
       files={g.files}
       epoch={ctx?.imageEpoch ?? 0}
+      loads={ctx?.imageLoads}
       openFile={(path) => open(0, path)}
       openImage={openImage}
     />

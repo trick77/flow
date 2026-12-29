@@ -36,12 +36,14 @@ const page: PreviewFile = {
   label: "a.html",
   path: "/web/a.html",
   image: false,
+  version: "v1",
 };
 const image = (n: number): PreviewFile => ({
   label: `s${n}.png`,
   path: `/s${n}.png`,
   title: `Shot ${n}`,
   image: true,
+  version: "v1",
 });
 // answer is a group of files written at hh:mm of the tests' day.
 const answer = (
@@ -53,6 +55,7 @@ const answer = (
   at: new Date(`2026-12-05T${at}:00`).toISOString(),
   files,
 });
+const newest = (g: PreviewGroup): PreviewGroup => ({ ...g, latest: true });
 
 type Answer = { status: number; body: unknown };
 type Handler = (method: string, url: string) => Answer | Promise<Answer>;
@@ -248,7 +251,7 @@ describe("PreviewButton", () => {
   it("shows the list for a lone file while the ports cannot be read", async () => {
     serve(() => ({ status: 500, body: { code: "internal" } }));
     const open = vi.spyOn(window, "open");
-    renderButton({ groups: [answer("a", [page])] });
+    renderButton({ groups: [newest(answer("a", [page]))] });
     await tick(RETRY_MS);
     fireEvent.click(previewButton());
     expect(screen.getByRole("menuitem", { name: /a\.html/ })).toBeVisible();
@@ -321,7 +324,7 @@ describe("PreviewButton", () => {
 });
 
 describe("PreviewButton's list of files", () => {
-  const latest = answer("b", [image(1), page, image(2)]);
+  const latest = newest(answer("b", [image(1), page, image(2)]));
   const older = answer("a", [image(3)], "13:40");
   const oldest = answer("0", [image(4), { ...page, path: "/b.html" }], "13:12");
 
@@ -377,8 +380,18 @@ describe("PreviewButton's list of files", () => {
     expect(screen.getByRole("menuitem", { name: /^13:40/ })).toBeVisible();
   });
 
+  it("folds an older answer when the latest one is all mock pages", async () => {
+    await openList([{ key: "mocks", files: [page] }, older]);
+    expect(entries()).toEqual([
+      expect.stringContaining(":5173"),
+      expect.stringContaining("/web/a.html"),
+      olderRow,
+    ]);
+    expect(screen.queryByText(new RegExp(en.latestAnswer))).toBeNull();
+  });
+
   it("moves through tiles and folded rows with the arrow keys", async () => {
-    await openList([answer("b", [image(1)]), older]);
+    await openList([newest(answer("b", [image(1)])), older]);
     const [port, tile, toggle] = screen.getAllByRole("menuitem");
     expect(port).toHaveFocus();
     fireEvent.keyDown(port, { key: "ArrowDown" });
@@ -400,7 +413,10 @@ describe("PreviewButton's list of files", () => {
   it("keeps hearing keys when a new answer folds the focused tile away", async () => {
     const update = await openList([latest]);
     screen.getByRole("menuitem", { name: /Shot 1/ }).focus();
-    update([answer("c", [image(5)], "14:30"), latest]);
+    update([
+      newest(answer("c", [image(5)], "14:30")),
+      { ...latest, latest: false },
+    ]);
     expect(entries()).toContain(`14:05${SEP}2 images${SEP}1 file`);
     expect(screen.getByRole("menu")).toContainElement(
       document.activeElement as HTMLElement,
@@ -416,6 +432,10 @@ describe("PreviewButton's list of files", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.getByRole("dialog", { name: /Shot 1/ })).toBeVisible();
     expect(open).not.toHaveBeenCalled();
+    // A double click opens it once: the ports are read again once.
+    fireEvent.click(previewButton());
+    await flush();
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 });
 

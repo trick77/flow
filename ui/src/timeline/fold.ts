@@ -482,7 +482,8 @@ export interface NoticeItem extends Placed {
 // preview hosts in its text, below that text (withPreviews). ports: dev
 // servers, one entry per distinct address (port and to); files: port 0, the
 // files of the session's directory (to: path, query and fragment; title: the
-// agent's link text; image: Flow can show it itself).
+// agent's link text; image: Flow can show it itself; version: its text's
+// time, a file named again may be another picture).
 export interface PreviewItem extends Placed {
   type: "preview";
   key: string;
@@ -495,6 +496,7 @@ export interface PreviewItem extends Placed {
     url: string;
     title?: string;
     image: boolean;
+    version: string;
   }[];
 }
 
@@ -2779,6 +2781,7 @@ export function chipTasks(
 function previewLinks(
   text: string,
   short: string,
+  version: string,
 ): Pick<PreviewItem, "ports" | "files"> {
   const ports: PreviewItem["ports"] = [];
   const files: PreviewItem["files"] = [];
@@ -2789,7 +2792,8 @@ function previewLinks(
     if (port === 0) {
       let file = files.find((f) => f.to === to);
       if (!file) {
-        file = { label: fileLabel(to), to, url, image: isImagePath(to) };
+        const image = isImagePath(to);
+        file = { label: fileLabel(to), to, url, image, version };
         files.push(file);
       }
       if (title !== undefined) file.title ??= title;
@@ -2803,7 +2807,7 @@ function previewLinks(
 // previewOf is the preview card for an agent's text (previewLinks); null
 // without an address.
 function previewOf(text: TextItem, short: string): PreviewItem | null {
-  const { ports, files } = previewLinks(text.text, short);
+  const { ports, files } = previewLinks(text.text, short, text.ts ?? text.key);
   if (ports.length === 0 && files.length === 0) return null;
   const card: PreviewItem = {
     type: "preview",
@@ -2861,7 +2865,9 @@ export function withPreviews(folded: Folded, short: string): Folded {
 // rounds' written pages (mocks, the course's), newest round first: a later
 // round may touch only some of them. Then a group per preview card and per
 // question naming files on the session's preview host (short: its short id),
-// newest first. A path is in its first group alone; at: when it was written.
+// newest first. A path is in its first group alone; at: when it was written;
+// latest: of the newest that names files, gone with its group when the mocks
+// hold them all: the one before is not the newest for that.
 // The mocks come from what Flow saw: an agent that does not write the address
 // in its text left the header's list empty. So did one that wrote it into its
 // question alone.
@@ -2872,13 +2878,10 @@ export function previewGroups(
 ): PreviewGroup[] {
   const out: PreviewGroup[] = [];
   const seen = new Set<string>();
-  const add = (
-    key: string,
-    at: string | undefined,
-    named: readonly Omit<PreviewItem["files"][number], "url">[],
-  ) => {
+  type Named = readonly Omit<PreviewItem["files"][number], "url">[];
+  const add = (group: Omit<PreviewGroup, "files">, named: Named) => {
     const files: PreviewGroup["files"] = [];
-    for (const { to, label, title, image } of named) {
+    for (const { to, label, title, image, version } of named) {
       if (seen.has(to)) continue;
       seen.add(to);
       files.push({
@@ -2886,32 +2889,46 @@ export function previewGroups(
         path: to,
         ...(title !== undefined && { title }),
         image,
+        version,
       });
     }
-    if (files.length === 0) return;
-    out.push({ key, ...(at !== undefined && { at }), files });
+    if (files.length > 0) out.push({ ...group, files });
   };
   add(
-    "mocks",
-    undefined,
+    { key: "mocks" },
     [...mocks]
       .sort((a, b) => b.round - a.round)
-      .flatMap(({ open, to }) =>
+      .flatMap(({ open, to, round }) =>
         open || to === undefined
           ? []
-          : [{ to, label: fileLabel(to), image: isImagePath(to) }],
+          : [
+              {
+                to,
+                label: fileLabel(to),
+                image: isImagePath(to),
+                version: `round-${round}`,
+              },
+            ],
       ),
   );
+  let latest = true;
+  const addAnswer = ({ key, ts }: PreviewItem | QuestionItem, named: Named) => {
+    if (named.length === 0) return;
+    add(
+      { key, ...(ts !== undefined && { at: ts }), ...(latest && { latest }) },
+      named,
+    );
+    latest = false;
+  };
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.type === "preview") {
-      add(item.key, item.ts, item.files);
+      addAnswer(item, item.files);
     } else if (item.type === "question" && short !== "") {
-      add(
-        item.key,
-        item.ts,
+      addAnswer(
+        item,
         item.request.questions.flatMap(
-          (q) => previewLinks(q.text, short).files,
+          (q) => previewLinks(q.text, short, item.ts ?? item.key).files,
         ),
       );
     }

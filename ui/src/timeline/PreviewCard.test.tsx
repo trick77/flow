@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Preview } from "../api/types.gen";
 import { resources } from "../i18n/resources";
@@ -54,6 +54,7 @@ const files = (n: number): PreviewItem => ({
     to: `/web/docs/p${i}.html`,
     url: `${host(0)}/web/docs/p${i}.html`,
     image: false,
+    version: "v1",
   })),
 });
 
@@ -64,6 +65,7 @@ const images = (n: number): PreviewItem["files"] =>
     to: `/.scratch/s${i}.png`,
     url: `${host(0)}/.scratch/s${i}.png`,
     image: true,
+    version: "v1",
     ...(i % 2 === 0 ? { title: `Shot ${i}` } : {}),
   }));
 
@@ -169,7 +171,7 @@ describe("PreviewCard", () => {
     const named = screen.getByRole("button", { name: "Shot 0.scratch/s0.png" });
     expect(named.querySelector("img")).toHaveAttribute(
       "src",
-      `/api/sessions/${ID}/preview-image?path=%2F.scratch%2Fs0.png`,
+      `/api/sessions/${ID}/preview-image?path=%2F.scratch%2Fs0.png&v=v1`,
     );
     expect(
       screen.getByRole("button", { name: ".scratch/s1.png" }),
@@ -217,6 +219,26 @@ describe("PreviewCard", () => {
     expect(again).toHaveLength(2);
     // The loaded one is not asked for again.
     expect(again[0]).toBe(first);
+  });
+
+  it("loads a failed tile again on a click and once the viewer has its image", async () => {
+    serve([]);
+    const { container } = inSession({ ...files(0), files: images(2) });
+    await act(async () => {});
+    const tiles = () => container.querySelectorAll("img");
+    const fail = () => tiles().forEach((img) => fireEvent.error(img));
+    fail();
+    expect(tiles()).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: /Shot 0/ }));
+    expect(tiles()).toHaveLength(1);
+    // The same trouble again; then the viewer gets both.
+    fail();
+    const dialog = screen.getByRole("dialog");
+    fireEvent.load(within(dialog).getByRole("img"));
+    expect(tiles()).toHaveLength(1);
+    fireEvent.keyDown(dialog, { key: "ArrowRight" });
+    fireEvent.load(within(dialog).getByRole("img"));
+    expect(tiles()).toHaveLength(2);
   });
 
   it("opens an image in a tab where there is no viewer", async () => {

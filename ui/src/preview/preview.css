@@ -115,6 +115,15 @@
   flex-wrap: wrap;
   gap: 6px;
 }
+/* The agent's link text can be a sentence. */
+.pv-card-files .btn {
+  max-width: 100%;
+}
+.pv-card-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Nothing to open yet: the button is quiet, without its dot and count.
    Faint, not muted: muted is every chip's ink, the idle button would read
    like its neighbours. Hovered, focused or open it lights up. */
@@ -244,6 +253,7 @@
   font-size: 0.6875rem;
   line-height: 0.9rem;
   white-space: normal;
+  overflow-wrap: anywhere;
 }
 /* An image that did not load. */
 .pv-miss {
