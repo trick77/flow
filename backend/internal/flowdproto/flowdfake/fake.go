@@ -30,8 +30,16 @@ import (
 
 // Script yields the drafts of one turn for a delivered message. A draft of kind permission.requested,
 // question.asked or plan.proposed pauses the turn until the matching reply command; the remaining drafts follow. A
-// draft of kind turn.ended ends the turn with the outcome it names (an error turn), whatever drafts remain.
+// draft of kind turn.ended ends the turn with the outcome it names (an error turn), whatever drafts remain. A Hold
+// leaves the turn running.
 type Script func(text string) []event.EventDraft
+
+// kindHold is the kind of a Hold, which no log ever carries.
+const kindHold event.EventKind = "flowdfake.hold"
+
+// Hold is a draft that leaves the turn running and waiting on nothing, until a command or a stop ends it; whatever
+// drafts follow are dropped.
+func Hold() event.EventDraft { return event.EventDraft{Kind: kindHold} }
 
 // Replay is a script that plays a recorded session's turn content for every message: each durable event of the
 // recording except what a host writes itself (session, message, turn, status, queue and worktree events) and the
@@ -204,8 +212,11 @@ type host struct {
 	lateKind      event.EventKind
 	lateQuestions []event.Question
 	started       time.Time
-	// gateWaits: the turn's calls the load admission holds, by tool id (the host's rule).
-	gateWaits map[string]bool
+	// gateWaits: the turn's calls the load admission holds, by tool id (the host's rule). turnTools are the turn's
+	// calls not finished, ended the calls that ended since the host started: a late gate.queued for one is dropped.
+	gateWaits, turnTools, ended map[string]bool
+	// beforePlan is the mode the session entered plan from, "" for none: what an approval without a mode goes on in.
+	beforePlan event.PermissionMode
 }
 
 // New returns a fake flowd.
@@ -388,7 +399,8 @@ func repoName(full string) string {
 }
 
 // EnsureSession implements flowdproto.API: a new host logs session.started and its worktrees; a known one that is
-// stopped logs session.resumed with the spec's reason. Started says whether it started the host.
+// stopped logs session.resumed with the spec's reason and, as the host, runs what is queued, unless the reason starts
+// it held (sandbox_start, command). Started says whether it started the host.
 func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -412,10 +424,15 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 		if reason == "" {
 			reason = event.ResumeReasonMessage
 		}
-		// As the host: a turn the crash left open (KillUnit) is logged lost now, on the start's own turn.
-		if h.turn != "" {
+		h.takeSpec(s)
+		// As the host: a turn the crash left open (KillUnit) is logged lost now, on the start's own turn. A plan or
+		// question it waited on stays open.
+		if keptLate(h.waitKind) {
+			f.keepLate(h, "", event.TurnOutcomeLost)
+		} else if h.turn != "" {
 			f.endTurn(h, event.TurnOutcomeLost, "")
 		}
+		h.ended = nil
 		f.append(h, event.KindSessionResumed, "", event.SessionResumed{Reason: reason, ProviderSessionID: s.ID})
 	}
 	// As the host: a held change the log lacks is logged at the start, under its command id.
@@ -424,10 +441,13 @@ func (f *Fake) EnsureSession(_ context.Context, s flowdproto.SessionSpec) (flowd
 			continue
 		}
 		set := held.Set
-		f.apply(h, held.ID, &set)
+		f.settings(h, held.ID, &set)
 		h.cmds[held.ID] = true
 	}
 	h.state.Unit = flowdproto.UnitActive
+	if started && s.ResumeReason != event.ResumeReasonSandboxStart && s.ResumeReason != event.ResumeReasonCommand {
+		f.drain(h)
+	}
 	if started {
 		// As flowd: a host starts from the release flowd runs.
 		h.state.Hello, h.state.PeerMessages, h.state.Release = true, true, f.hello.Release
@@ -513,10 +533,9 @@ func (f *Fake) Spec(id string) (flowdproto.SessionSpec, bool) {
 	return h.spec, true
 }
 
-// StopSession implements flowdproto.API: a running turn ends lost, as when the unit dies. As the host on a plain
-// stop (host.shutdown stop, which flowd sends first): a turn waiting on a plan or question ends interrupted and the
-// request stays open (keepLate). An archive (remove) expires it, and one an earlier stop left open when a host runs
-// to be told: with none running nobody writes to the log, and the request stays open in it.
+// StopSession implements flowdproto.API: a running host gets host.shutdown first, as flowd sends it (shutdown). With
+// none running nobody writes to the log: a request an earlier stop left open stays open in it, and so does a turn a
+// crash cut off (KillUnit).
 func (f *Fake) StopSession(_ context.Context, id string, remove bool) error {
 	return f.stopSession(id, remove, false)
 }
@@ -533,16 +552,11 @@ func (f *Fake) stopSession(id string, remove, keepSecrets bool) error {
 	if !ok {
 		return fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
 	}
-	switch {
-	case h.turn != "" && !remove && keptLate(h.waitKind):
-		f.keepLate(h, "")
-	case h.turn != "":
-		f.endTurn(h, event.TurnOutcomeLost, "")
-	case remove && h.state.Unit == flowdproto.UnitActive && f.expireLate(h, ""):
-		f.setStatus(h, event.SessionStatusDone)
+	reason := event.ShutdownReasonStop
+	if remove {
+		reason = event.ShutdownReasonArchive
 	}
-	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
-	h.state.UserRuns, h.state.CredentialStale = 0, false
+	f.stopHost(h, reason)
 	if !keepSecrets {
 		f.dropSecrets(id)
 	}
@@ -573,13 +587,7 @@ func (f *Fake) EndSession(_ context.Context, id string) error {
 	if !ok {
 		return fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, id)
 	}
-	if h.turn != "" {
-		f.endTurn(h, event.TurnOutcomeLost, "")
-	} else if h.state.Unit == flowdproto.UnitActive && f.expireLate(h, "") {
-		f.setStatus(h, event.SessionStatusDone)
-	}
-	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
-	h.state.UserRuns = 0
+	f.stopHost(h, event.ShutdownReasonArchive)
 	f.dropSecrets(id)
 	f.pruneAttachments(id)
 	f.notify()
@@ -587,6 +595,36 @@ func (f *Fake) EndSession(_ context.Context, id string) error {
 		return fmt.Errorf("%w: session %s", flowdproto.ErrCleanupIncomplete, id)
 	}
 	return nil
+}
+
+// stopHost ends the session's host as flowd does: host.shutdown to a running one, then its unit. Callers hold mu.
+func (f *Fake) stopHost(h *host, reason event.ShutdownReason) {
+	if h.state.Unit == flowdproto.UnitActive {
+		f.shutdown(h, "shutdown-"+strconv.FormatInt(f.Now().UnixNano(), 36), reason)
+	}
+	h.down()
+}
+
+// shutdown is the host's host.shutdown: a running turn ends interrupted and nothing queued starts. A plan or question
+// it waits on stays open on a plain stop (keepLate); an archive expires it, and one an earlier stop left open.
+// Callers hold mu.
+func (f *Fake) shutdown(h *host, cmd string, reason event.ShutdownReason) {
+	switch {
+	case h.turn == "":
+	case reason == event.ShutdownReasonStop && keptLate(h.waitKind):
+		f.keepLate(h, cmd, event.TurnOutcomeInterrupted)
+	default:
+		f.interrupt(h, cmd)
+	}
+	if reason == event.ShutdownReasonArchive && f.expireLate(h, cmd) {
+		f.setStatus(h, event.SessionStatusDone)
+	}
+}
+
+// down is the state of a host whose unit ended.
+func (h *host) down() {
+	h.state.Unit, h.state.Hello, h.state.PeerMessages, h.state.Release = flowdproto.UnitInactive, false, false, ""
+	h.state.UserRuns, h.state.CredentialStale = 0, false
 }
 
 // KillUnit stops the session's host unit as a crash does: no turn end and no status in the log (the host logs the
@@ -734,10 +772,10 @@ func (f *Fake) Command(ctx context.Context, c event.Command) (flowdproto.Command
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.lostReplies[c.ID] {
-		delete(f.lostReplies, c.ID)
 		if _, err := f.command(ctx, c); err != nil {
 			return flowdproto.CommandResult{}, err // refused: that answer is no reply to lose
 		}
+		delete(f.lostReplies, c.ID)
 		return flowdproto.CommandResult{}, fmt.Errorf("%w: reply to %s lost", flowdproto.ErrUnavailable, c.ID)
 	}
 	return f.command(ctx, c)
@@ -747,7 +785,8 @@ func (f *Fake) Command(ctx context.Context, c event.Command) (flowdproto.Command
 func (f *Fake) command(_ context.Context, c event.Command) (flowdproto.CommandResult, error) {
 	h, ok := f.sessions[c.Session]
 	if !ok {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: session %s", flowdproto.ErrNotFound, c.Session)
+		// As flowd, which finds no host to dial, as for a stopped one.
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: session host not running", flowdproto.ErrUnavailable)
 	}
 	// flowd commits a message's attachments before the command reaches the host, duplicates included, and moves the
 	// ones it committed back to pending when the host does not take the command.
@@ -768,64 +807,142 @@ func (f *Fake) command(_ context.Context, c event.Command) (flowdproto.CommandRe
 
 // hostCommand is the host's part of Command; callers hold mu.
 func (f *Fake) hostCommand(h *host, c event.Command) (flowdproto.CommandResult, error) {
+	// As flowd: no host to dial, nothing is taken, a duplicate neither.
+	if h.state.Unit != flowdproto.UnitActive {
+		return flowdproto.CommandResult{}, fmt.Errorf("%w: session host not running", flowdproto.ErrUnavailable)
+	}
+	if c.ID == "" {
+		return flowdproto.CommandResult{}, invalid("command id")
+	}
 	if h.cmds[c.ID] {
 		return flowdproto.CommandResult{ID: c.ID, Duplicate: true, Queued: queued(h, c), Steered: steered(h, c)}, nil
 	}
 	p, err := c.Payload()
 	if err != nil {
+		return flowdproto.CommandResult{}, invalid("%s", err)
+	}
+	if err := f.apply(h, c.ID, p); err != nil {
 		return flowdproto.CommandResult{}, err
 	}
-	if r, ok := p.(*event.PermissionReply); ok && !f.replyTaken(h, r) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
-	}
-	// As the host: with no turn open only the plan or question a stop left open takes a reply. Inside a turn a reply
-	// to a request the turn does not wait on is taken and ignored, as the fake always did.
-	if r, ok := p.(*event.PlanReply); ok && h.turn == "" &&
-		(h.lateKind != event.KindPlanProposed || h.lateID != r.RequestID) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
-	}
-	if r, ok := p.(*event.QuestionReply); ok && h.turn == "" &&
-		(h.lateKind != event.KindQuestionAsked || h.lateID != r.RequestID) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: %s", flowdproto.ErrNotPending, r.RequestID)
-	}
-	// As the host: a queued report is the started session's, the owner neither removes it nor sends it now.
-	var target string
-	switch p := p.(type) {
-	case *event.MessageSendNow:
-		target = p.MessageID
-	case *event.MessageRemove:
-		target = p.MessageID
-	}
-	if target != "" && slices.ContainsFunc(h.queue, func(m event.MessageSend) bool {
-		return m.MessageID == target && m.Report != nil
-	}) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: a report cannot be removed or sent now", flowdproto.ErrInvalid)
-	}
-	// As the host: the owner's go through deploy only where the agent is offered the deploy tool and its project has
-	// a target to deploy.
-	if m, ok := p.(*event.MessageSend); ok && m.Go != nil && m.Go.Through == event.CourseGoThroughDeploy &&
-		m.Origin == event.MessageOriginUser && !h.spec.Replay &&
-		(!h.spec.Deploy || !h.spec.DeployTarget || h.spec.ParentID != "" || (h.spec.Spec && h.spec.Role != "orchestrator")) {
-		return flowdproto.CommandResult{}, fmt.Errorf("%w: go through deploy: the session has nothing to deploy",
-			flowdproto.ErrInvalid)
-	}
 	h.cmds[c.ID] = true
-	f.apply(h, c.ID, p)
 	f.notify()
 	return flowdproto.CommandResult{ID: c.ID, Queued: queued(h, c), Steered: steered(h, c)}, nil
 }
 
-// replyTaken reports whether the host takes a permission reply, as the real host decides for secrets: a secret
-// request is allowed only with provided and its value staged, and provided fits nothing else. Any other reply to a
-// request the turn does not wait on is taken and ignored, as the fake always did. Callers hold mu.
+func invalid(format string, args ...any) error {
+	return fmt.Errorf("%w: %s", flowdproto.ErrInvalid, fmt.Sprintf(format, args...))
+}
+
+func notPending(id string) error { return fmt.Errorf("%w: %s", flowdproto.ErrNotPending, id) }
+
+// replyTaken reports whether the host takes a permission reply: to the request the turn waits on alone. A secret
+// request is allowed only with provided and its value staged, and provided fits nothing else. Callers hold mu.
 func (f *Fake) replyTaken(h *host, r *event.PermissionReply) bool {
-	waiting := h.waitFor == r.RequestID && h.waitKind == event.KindPermissionRequested
+	if h.waitKind != event.KindPermissionRequested || h.waitFor != r.RequestID {
+		return false
+	}
 	if r.Provided {
 		_, staged := f.secrets[stagedKey(h.spec.ID, layout.SecretKey(r.RequestID))]
-		return waiting && h.waitSecret && staged && layout.ValidName(h.waitName) &&
-			r.Decision == event.ReplyDecisionAllowOnce
+		return h.waitSecret && staged && layout.ValidName(h.waitName) && r.Decision == event.ReplyDecisionAllowOnce
 	}
-	return !waiting || !h.waitSecret || r.Decision == event.ReplyDecisionDeny
+	return !h.waitSecret || r.Decision == event.ReplyDecisionDeny
+}
+
+// unknownAnswer names the first question or option id of answers the questions do not have, "" when all are known.
+func unknownAnswer(questions []event.Question, answers []event.Answer) string {
+	for _, a := range answers {
+		i := slices.IndexFunc(questions, func(q event.Question) bool { return q.ID == a.QuestionID })
+		if i < 0 {
+			return "question " + a.QuestionID
+		}
+		for _, o := range a.OptionIds {
+			if !slices.ContainsFunc(questions[i].Options, func(x event.QuestionOption) bool { return x.ID == o }) {
+				return "option " + o + " of " + a.QuestionID
+			}
+		}
+	}
+	return ""
+}
+
+// modeRank orders the modes from least to most permissive.
+func modeRank(m event.PermissionMode) int { return slices.Index(event.PermissionModeValues, m) }
+
+// capped is mode held to the session's cap.
+func (h *host) capped(mode event.PermissionMode) event.PermissionMode {
+	if c := h.spec.ModeCap; modeRank(c) >= 0 && modeRank(mode) > modeRank(c) {
+		return c
+	}
+	return mode
+}
+
+// continueMode is the mode an approval without one goes on in: the session's, the one it entered plan from, or auto.
+func (h *host) continueMode() event.PermissionMode {
+	for _, m := range []event.PermissionMode{h.spec.Mode, h.beforePlan} {
+		if m != event.PermissionModePlan && modeRank(m) >= 0 {
+			return m
+		}
+	}
+	return event.PermissionModeAuto
+}
+
+// setMode puts a logged mode in force.
+func (h *host) setMode(mode event.PermissionMode) {
+	if modeRank(mode) >= 0 {
+		h.spec.Mode = mode
+	}
+}
+
+// settings logs a settings change and puts it in force. A cap below the mode in force pulls the mode down with it.
+// Callers hold mu.
+func (f *Fake) settings(h *host, cmd string, p *event.SettingsSet) {
+	if modeRank(p.ModeCap) >= 0 {
+		h.spec.ModeCap = p.ModeCap
+	}
+	set, mode := *p, h.spec.Mode
+	if p.Mode != "" {
+		mode = p.Mode
+	}
+	if m := h.capped(mode); m != mode {
+		set.Mode = m
+	}
+	if set.Mode == event.PermissionModePlan && h.spec.Mode != event.PermissionModePlan {
+		h.beforePlan = h.spec.Mode
+	}
+	logged := event.SessionSettings(set)
+	f.append(h, event.KindSessionSettings, cmd, logged)
+	h.inForce(&logged)
+}
+
+// inForce keeps the spec's model (the next turn's, as the host stamps it), effort, mode and cap up to date with a
+// logged event.
+func (h *host) inForce(p any) {
+	switch p := p.(type) {
+	case *event.SessionSettings:
+		if p.Model != "" {
+			h.spec.Model = p.Model
+		}
+		if p.Effort != "" {
+			h.spec.Effort = p.Effort
+		}
+		if modeRank(p.ModeCap) >= 0 {
+			h.spec.ModeCap = p.ModeCap
+		}
+		h.setMode(p.Mode)
+	case *event.PlanResolved:
+		if p.Decision == event.PlanDecisionApproved {
+			h.setMode(p.Mode)
+		}
+	}
+}
+
+// takeSpec is what a host starts with: the spec it is given, and what its log put in force over it.
+func (h *host) takeSpec(s flowdproto.SessionSpec) {
+	h.spec = s
+	for _, e := range h.log {
+		if p, err := e.Payload(); err == nil {
+			h.inForce(p)
+		}
+	}
 }
 
 // queued reports, as the real host does, whether a message.send, or a child.report (under its command's id), waits
@@ -854,131 +971,136 @@ func steered(h *host, c event.Command) bool {
 	})
 }
 
-func (f *Fake) apply(h *host, cmd string, p any) {
+// apply runs one command by the host's rules, or refuses it with nothing changed; callers hold mu.
+func (f *Fake) apply(h *host, cmd string, p any) error {
 	switch p := p.(type) {
 	case *event.MessageSend:
-		if p.Go != nil && p.Origin != event.MessageOriginUser {
+		s := h.spec
+		if p.Go != nil && (p.Origin != event.MessageOriginUser || !h.ownCourse() && (s.Replay || s.ParentID != "") ||
+			s.Spec && s.Role != string(apitypes.SessionRoleOrchestrator)) {
 			m := *p
-			m.Go = nil // the owner's word alone, as the host keeps it
+			m.Go = nil // as the host keeps it: the owner's word alone, where a course has a merge to go through
 			p = &m
 		}
-		if h.turn == "" && h.lateID != "" && (p.Origin != event.MessageOriginUser || len(h.queue) > 0) {
-			// As the host, while a plan or question a stop left open waits: a message that is not the owner's is
-			// queued and starts no turn, the request stays open. The owner's expires it; behind older queued ones it
-			// is queued too, and the queue runs in its order.
-			m := *p
-			m.WhenBusy = event.WhenBusyQueue
-			h.queue = append(h.queue, m)
-			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
-				Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments, Go: p.Go})
-			if p.Origin == event.MessageOriginUser {
-				f.expireLate(h, "")
-				f.drain(h)
-			}
-			return
+		// As the host: the owner's go through deploy only where the agent is offered the deploy tool and its project
+		// has a target to deploy.
+		if p.Go != nil && p.Go.Through == event.CourseGoThroughDeploy &&
+			(!s.Deploy || !s.DeployTarget || s.ParentID != "") {
+			return invalid("go through deploy: the session has nothing to deploy")
 		}
-		if h.turn != "" && p.WhenBusy != event.WhenBusyInterrupt {
-			m := *p
-			if h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 || m.Go != nil ||
-				h.spec.Provider != event.ProviderClaude && h.spec.Provider != event.ProviderOpencode {
-				m.WhenBusy = event.WhenBusyQueue
-			}
-			h.queue = append(h.queue, m)
-			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: p.MessageID, Text: p.Text,
-				Origin: p.Origin, FromSession: p.FromSession, Steer: m.WhenBusy == event.WhenBusySteer,
-				Attachments: p.Attachments, Go: p.Go})
-			return
-		}
-		if h.turn != "" {
-			f.endTurn(h, event.TurnOutcomeInterrupted, "")
-		}
-		f.startTurn(h, cmd, *p, nil)
+		f.message(h, cmd, *p)
 	case *event.MessageSendNow:
-		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
-		if i < 0 {
-			return
+		i, err := h.queuedOwn(p.MessageID)
+		if err != nil {
+			return err
 		}
+		// As the host: logged queued again at the head, and the drain behind the turn it ends takes it from there.
 		m := h.queue[i]
 		h.queue = slices.Delete(h.queue, i, i+1)
+		f.enqueue(h, cmd, m, true)
 		if h.turn != "" {
-			f.endTurn(h, event.TurnOutcomeInterrupted, "")
+			f.interrupt(h, cmd)
+		} else {
+			f.expireLate(h, "")
 		}
-		f.append(h, event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: m.MessageID,
-			Reason: event.DequeueReasonSent})
-		f.startTurn(h, cmd, m, nil)
+		f.drain(h)
 	case *event.MessageRemove:
-		i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
-		if i >= 0 {
-			h.queue = slices.Delete(h.queue, i, i+1)
-			f.append(h, event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: p.MessageID,
-				Reason: event.DequeueReasonRemoved})
+		i, err := h.queuedOwn(p.MessageID)
+		if err != nil {
+			return err
 		}
+		h.queue = slices.Delete(h.queue, i, i+1)
+		f.append(h, event.KindMessageDequeued, cmd, event.MessageDequeued{MessageID: p.MessageID,
+			Reason: event.DequeueReasonRemoved})
 	case *event.TurnInterrupt:
-		// As the host: a stop of the background work interrupts no turn.
-		if h.turn != "" && !p.Background {
-			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
+		// As the host: a stop of one task, of the user's shells or of the background work interrupts no turn.
+		switch {
+		case p.TaskID != "" && (p.Shells || p.Background):
+			return invalid("taskId together with background or shells")
+		case p.TaskID != "", p.Shells, p.Background, h.turn == "":
+		default:
+			f.interrupt(h, cmd)
+			f.drain(h)
+		}
+	case *event.ShellRun:
+		// Its rows are the agent's to write, which the fake has none of: a test appends them.
+		if p.RunID == "" || strings.TrimSpace(p.Command) == "" {
+			return invalid("shell run without runId or command")
+		}
+		if p.RunID != cmd {
+			return invalid("shell run whose runId is not its command id")
 		}
 	case *event.PermissionReply:
-		if h.waitFor == p.RequestID {
-			if h.waitSecret {
-				// As the host: the staged value becomes the secret on the provided allow, and goes otherwise.
-				if p.Provided {
-					f.moveStaged(h.spec.ID, p.RequestID, h.waitName)
-				}
-				f.dropStaged(h.spec.ID, p.RequestID)
-			}
-			f.append(h, event.KindPermissionResolved, cmd, event.PermissionResolved{RequestID: p.RequestID,
-				Decision: event.PermissionDecision(p.Decision), Message: p.Message})
-			f.resume(h)
+		if !f.replyTaken(h, p) {
+			return notPending(p.RequestID)
 		}
+		if h.waitSecret {
+			// As the host: the staged value becomes the secret on the provided allow, and goes otherwise.
+			if p.Provided {
+				f.moveStaged(h.spec.ID, p.RequestID, h.waitName)
+			}
+			f.dropStaged(h.spec.ID, p.RequestID)
+		}
+		f.append(h, event.KindPermissionResolved, cmd, event.PermissionResolved{RequestID: p.RequestID,
+			Decision: event.PermissionDecision(p.Decision), Message: p.Message})
+		f.resume(h)
 	case *event.QuestionReply:
-		if h.turn == "" && h.lateKind == event.KindQuestionAsked && h.lateID == p.RequestID {
+		late := h.turn == "" && h.lateKind == event.KindQuestionAsked && h.lateID == p.RequestID
+		questions := h.waitQuestions
+		if late {
+			questions = h.lateQuestions
+		} else if h.waitKind != event.KindQuestionAsked || h.waitFor != p.RequestID {
+			return notPending(p.RequestID)
+		}
+		if bad := unknownAnswer(questions, p.Answers); bad != "" {
+			return invalid("answer names %s", bad)
+		}
+		if late {
 			f.replyOpenQuestion(h, cmd, p)
-			return
+			return nil
 		}
-		if h.waitFor == p.RequestID {
-			resolved := event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeAnswered,
-				Answers: p.Answers, Text: p.Text}
-			if p.Declined {
-				resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
-			}
-			f.append(h, event.KindQuestionResolved, cmd, resolved)
-			f.resume(h)
+		resolved := event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeAnswered,
+			Answers: p.Answers, Text: p.Text}
+		if p.Declined {
+			resolved = event.QuestionResolved{RequestID: p.RequestID, Outcome: event.QuestionOutcomeDeclined}
 		}
+		f.append(h, event.KindQuestionResolved, cmd, resolved)
+		f.resume(h)
 	case *event.PlanReply:
 		if h.turn == "" && h.lateKind == event.KindPlanProposed && h.lateID == p.RequestID {
 			f.replyOpenPlan(h, cmd, p)
-			return
+			return nil
 		}
-		if h.waitFor == p.RequestID {
-			f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
-				Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: p.Mode})
-			f.resume(h)
+		if h.waitKind != event.KindPlanProposed || h.waitFor != p.RequestID {
+			return notPending(p.RequestID)
 		}
+		approved, mode := p.Decision == event.PlanReplyDecisionApproved, p.Mode
+		if approved && mode == "" {
+			mode = h.continueMode()
+		}
+		mode = h.capped(mode)
+		f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
+			Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: mode})
+		if approved {
+			h.setMode(mode)
+		}
+		f.resume(h)
 	case *event.SettingsSet:
-		f.append(h, event.KindSessionSettings, cmd, event.SessionSettings{Model: p.Model, Effort: p.Effort,
-			Mode: p.Mode, ModeCap: p.ModeCap})
-		if p.Model != "" {
-			h.spec.Model = p.Model // the next turn's, as the host stamps it
-		}
-		if p.Effort != "" {
-			h.spec.Effort = p.Effort
-		}
+		f.settings(h, cmd, p)
 	case *event.GateUpdate:
 		f.gate(h, cmd, p)
 	case *event.ChildStart:
 		f.append(h, event.KindChildStarted, cmd, event.ChildStarted(*p))
 	case *event.ChildReport:
-		// As the host: queued during a turn (never an interrupt) and behind a plan or question a stop left open,
-		// delivered as a turn of its own when idle.
+		// As the host: queued during a turn (never an interrupt), behind a plan or question a stop left open and
+		// behind older queued ones, delivered as a turn of its own when idle.
 		r := *p
 		m := event.MessageSend{MessageID: cmd, Text: r.Summary, Origin: event.MessageOriginChildReport,
 			FromSession: r.Session, Report: &r}
-		if h.turn != "" || h.lateID != "" {
-			h.queue = append(h.queue, m)
-			f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: m.MessageID, Text: m.Text,
-				Origin: m.Origin, FromSession: m.FromSession, Report: m.Report})
-			return
+		if h.turn != "" || h.lateID != "" || len(h.queue) > 0 {
+			f.enqueue(h, cmd, m, false)
+			f.drain(h)
+			return nil
 		}
 		f.deliverReports(h, cmd, []event.MessageSend{m}, false)
 	case *event.ReportWithdraw:
@@ -996,17 +1118,88 @@ func (f *Fake) apply(h *host, cmd string, p any) {
 	case *event.WorktreeAdd:
 		f.append(h, event.KindWorktreeAdded, cmd, event.WorktreeAdded(*p))
 	case *event.CourseOverride:
+		// As the host: only a session with a course of its own has a guard to override.
+		if !h.ownCourse() || p.Head == "" {
+			return invalid("no course or no commit")
+		}
 		f.append(h, event.KindCourseOverridden, cmd, event.CourseOverridden(*p))
 	case *event.HostShutdown:
-		switch {
-		case h.turn != "" && p.Reason == event.ShutdownReasonStop && keptLate(h.waitKind):
-			f.keepLate(h, cmd)
-		case h.turn != "":
-			f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
-		case p.Reason == event.ShutdownReasonArchive && f.expireLate(h, cmd):
-			f.setStatus(h, event.SessionStatusDone)
+		f.shutdown(h, cmd, p.Reason)
+		h.down()
+	default:
+		return invalid("unknown command")
+	}
+	return nil
+}
+
+// ownCourse reports whether the session keeps a course with steps of its own, as an orchestrator's and a spec session's
+// host does.
+func (h *host) ownCourse() bool {
+	return h.spec.Role == string(apitypes.SessionRoleOrchestrator) || h.spec.Spec
+}
+
+// queuedOwn is the queue index of the owner's message id. As the host: one not queued is not pending, and a queued
+// report is the started session's, the owner neither removes it nor sends it now.
+func (h *host) queuedOwn(id string) (int, error) {
+	i := slices.IndexFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == id })
+	if i < 0 {
+		return i, notPending(id)
+	}
+	if h.queue[i].Report != nil {
+		return i, invalid("a report cannot be removed or sent now")
+	}
+	return i, nil
+}
+
+// message is the host's message.send. While a plan or question a stop left open waits, a message that is not the
+// owner's is queued and starts no turn, the request stays open; the owner's expires it. Behind older queued ones a
+// message is queued too, ahead of them with interrupt, and the queue runs in its order. Callers hold mu.
+func (f *Fake) message(h *host, cmd string, m event.MessageSend) {
+	front := m.WhenBusy == event.WhenBusyInterrupt
+	switch {
+	case h.turn == "" && h.lateID != "" && m.Origin != event.MessageOriginUser:
+		f.enqueue(h, cmd, m, false)
+	case h.turn == "" && len(h.queue) > 0:
+		f.enqueue(h, cmd, m, front)
+		f.expireLate(h, "")
+		f.drain(h)
+	case h.turn == "":
+		f.startTurn(h, cmd, m, nil)
+	default:
+		f.enqueue(h, cmd, m, front)
+		if front {
+			f.interrupt(h, cmd)
+			f.drain(h)
 		}
 	}
+}
+
+// enqueue logs a message as queued and queues it, first with front. It keeps whenBusy steer only where the host hands
+// the message into the running turn. Callers hold mu.
+func (f *Fake) enqueue(h *host, cmd string, m event.MessageSend, front bool) {
+	if h.turn == "" || h.waitFor != "" || m.Origin != event.MessageOriginUser || len(m.Attachments) > 0 || m.Go != nil ||
+		m.WhenBusy != event.WhenBusySteer || front ||
+		h.spec.Provider != event.ProviderClaude && h.spec.Provider != event.ProviderOpencode {
+		m.WhenBusy = event.WhenBusyQueue
+	}
+	at := len(h.queue)
+	if front {
+		at = 0
+	}
+	h.queue = slices.Insert(h.queue, at, m)
+	f.append(h, event.KindMessageQueued, cmd, event.MessageQueued{MessageID: m.MessageID, Text: m.Text,
+		Origin: m.Origin, FromSession: m.FromSession, Front: front, Steer: m.WhenBusy == event.WhenBusySteer,
+		Attachments: m.Attachments, Report: m.Report, Go: m.Go})
+}
+
+// interrupt ends the open turn as the host's stop of it does, once its agent answered: an open request expires and
+// the turn is working until its end. What is queued is the caller's to start. Callers hold mu.
+func (f *Fake) interrupt(h *host, cmd string) {
+	if h.waitKind != "" {
+		f.expire(h, cmd)
+		f.setStatus(h, event.SessionStatusWorking)
+	}
+	f.endTurn(h, event.TurnOutcomeInterrupted, cmd)
 }
 
 // keptLate reports whether an open request outlives a plain stop, as the host keeps it: a plan or question. A
@@ -1015,10 +1208,10 @@ func keptLate(kind event.EventKind) bool {
 	return kind == event.KindPlanProposed || kind == event.KindQuestionAsked
 }
 
-// keepLate ends, as the host on a plain stop, a turn that waits on a plan or question: no resolution, the turn ends
-// interrupted, and no status follows it: the status stays plan or question, so the session still waits for the
-// answer with no turn open. Nothing queued starts: the host is going down. Callers hold mu.
-func (f *Fake) keepLate(h *host, cmd string) {
+// keepLate ends, as the host on a plain stop (interrupted) or at the start after a crash (lost), a turn that waits on
+// a plan or question: no resolution, the turn ends, and no status follows it: the status stays plan or question, so
+// the session still waits for the answer with no turn open. Nothing queued starts. Callers hold mu.
+func (f *Fake) keepLate(h *host, cmd string, outcome event.TurnOutcome) {
 	h.lateID, h.lateKind = h.waitFor, h.waitKind
 	h.lateQuestions = nil
 	if h.waitKind == event.KindQuestionAsked {
@@ -1026,9 +1219,24 @@ func (f *Fake) keepLate(h *host, cmd string) {
 	}
 	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
 	h.waitQuestions, h.pending = nil, nil
-	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: event.TurnOutcomeInterrupted,
+	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: outcome,
 		DurationMs: f.Now().Sub(h.started).Milliseconds()})
-	h.turn, h.gateWaits = "", nil
+	h.turnOver()
+}
+
+// turnOver forgets the turn that just ended; its calls still open end with it.
+func (h *host) turnOver() {
+	for id := range h.turnTools {
+		h.toolEnded(id)
+	}
+	h.turn, h.gateWaits, h.turnTools = "", nil, nil
+}
+
+func (h *host) toolEnded(id string) {
+	if h.ended == nil {
+		h.ended = map[string]bool{}
+	}
+	h.ended[id] = true
 }
 
 // expireLate closes the plan or question a stop left open as expired: an archive (the session is done then), or a
@@ -1055,32 +1263,30 @@ const PlanReplyText = "The owner approved the plan. Implement it."
 // replyOpenPlan is, as the host, the reply to a plan a stop left open, with no turn open: plan.resolved, then a
 // turn of its own under a message.user of origin plan_reply (the approval's line, or the rejection's feedback),
 // whose id is the command's; an approval's mode that differs from the session's is logged as session.settings
-// first. An approval under a mode cap of plan only resolves: the agent stays in plan, the session is done, and the
-// queue behind the plan drains at once. Callers hold mu.
+// first. An approval that leaves plan in force (a mode cap of plan) only resolves: the agent stays in plan, the session
+// is done, and the queue behind the plan drains at once. Callers hold mu.
 func (f *Fake) replyOpenPlan(h *host, cmd string, p *event.PlanReply) {
 	h.lateID, h.lateKind, h.lateQuestions = "", "", nil
-	mode := p.Mode
-	capped := h.spec.ModeCap == event.PermissionModePlan
-	text := p.Feedback
+	resolved := event.PlanResolved{RequestID: p.RequestID, Decision: event.PlanDecision(p.Decision)}
+	text, before := p.Feedback, h.capped(h.spec.Mode)
 	if p.Decision == event.PlanReplyDecisionApproved {
 		text = PlanReplyText
-		if mode == "" {
-			mode = event.PermissionModeAuto
+		if resolved.Mode = p.Mode; resolved.Mode == "" {
+			resolved.Mode = h.continueMode()
 		}
-		if capped {
-			mode = event.PermissionModePlan
-		}
+		resolved.Mode = h.capped(resolved.Mode)
+	} else {
+		resolved.Feedback = p.Feedback
 	}
-	f.append(h, event.KindPlanResolved, cmd, event.PlanResolved{RequestID: p.RequestID,
-		Decision: event.PlanDecision(p.Decision), Feedback: p.Feedback, Mode: mode})
-	if p.Decision == event.PlanReplyDecisionApproved && capped {
+	f.append(h, event.KindPlanResolved, cmd, resolved)
+	h.setMode(resolved.Mode)
+	if resolved.Mode == event.PermissionModePlan {
 		f.setStatus(h, event.SessionStatusDone)
 		f.drain(h)
 		return
 	}
-	if mode != "" && mode != h.spec.Mode {
-		f.append(h, event.KindSessionSettings, cmd, event.SessionSettings{Mode: mode})
-		h.spec.Mode = mode
+	if resolved.Mode != "" && resolved.Mode != before {
+		f.append(h, event.KindSessionSettings, cmd, event.SessionSettings{Mode: resolved.Mode})
 	}
 	f.startTurn(h, cmd, event.MessageSend{MessageID: cmd, Text: text, Origin: event.MessageOriginPlanReply}, nil)
 }
@@ -1103,7 +1309,7 @@ func (f *Fake) replyOpenQuestion(h *host, cmd string, p *event.QuestionReply) {
 }
 
 // startTurn logs the message and starts its turn; reports, as the host, are logged as child.reported right behind
-// the message, outside the turn.
+// the message, under the turn's id.
 func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []event.ChildReport) {
 	h.turns++
 	turn := "t-" + strconv.Itoa(h.turns)
@@ -1111,13 +1317,13 @@ func (f *Fake) startTurn(h *host, cmd string, m event.MessageSend, reports []eve
 	h.started = f.Now()
 	f.append(h, event.KindMessageUser, cmd, event.UserMessage{MessageID: m.MessageID, Text: m.Text,
 		Origin: m.Origin, FromSession: m.FromSession, Attachments: m.Attachments, Spec: m.Spec, Go: m.Go})
-	h.turn = ""
-	// As the host: a turn that starts before the reply to a plan or question a stop left open expires that request,
-	// behind the turn's message and under no command.
-	f.expireLate(h, "")
 	for _, r := range reports {
 		f.append(h, event.KindChildReported, cmd, event.ChildReported(r))
 	}
+	// As the host: a turn that starts before the reply to a plan or question a stop left open expires that request,
+	// behind the turn's message, under no command and in no turn.
+	h.turn = ""
+	f.expireLate(h, "")
 	h.turn = turn
 	f.append(h, event.KindTurnStarted, cmd, event.TurnStarted{MessageID: m.MessageID, Provider: h.spec.Provider,
 		Model: h.spec.Model, Effort: h.spec.Effort})
@@ -1160,12 +1366,17 @@ func (f *Fake) gate(h *host, cmd string, p *event.GateUpdate) {
 		if p.State == event.GateStateQueued {
 			f.append(h, event.KindGateQueued, cmd, event.GateQueued{ToolID: p.ToolID, Position: p.Position, Landing: true})
 		} else {
-			f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs, Landing: true})
+			f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs,
+				Landing: true, Failed: p.Failed, Merged: p.Merged, Confirms: p.Confirms})
 		}
 		return
 	}
+	if p.State == event.GateStateQueued && h.ended[p.ToolID] {
+		return // a late note of a call that waits no more
+	}
 	if p.State != event.GateStateQueued {
-		f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs})
+		f.append(h, event.KindGateStarted, cmd, event.GateStarted{ToolID: p.ToolID, WaitedMs: p.WaitedMs,
+			Confirms: p.Confirms})
 		f.gateLeft(h, p.ToolID)
 		return
 	}
@@ -1208,11 +1419,16 @@ func (f *Fake) resume(h *host) {
 	for len(h.pending) > 0 {
 		d := h.pending[0]
 		h.pending = h.pending[1:]
+		if d.Kind == kindHold {
+			h.pending = nil
+			return
+		}
 		if d.Kind == event.KindTurnEnded {
 			// The script ends the turn itself, with the outcome it names (an error turn, say).
 			var te event.TurnEnded
 			if json.Unmarshal(d.Data, &te) == nil {
 				f.endTurn(h, te.Outcome, "")
+				f.drain(h)
 				return
 			}
 		}
@@ -1222,12 +1438,7 @@ func (f *Fake) resume(h *host) {
 			continue // the fake has no live channel
 		}
 		f.appendEvent(h, e)
-		if d.Kind == event.KindToolFinished && len(h.gateWaits) > 0 {
-			var tf event.ToolFinished
-			if json.Unmarshal(d.Data, &tf) == nil {
-				f.gateLeft(h, tf.ToolID)
-			}
-		}
+		f.toolTracked(h, d)
 		var req struct {
 			RequestID string `json:"requestId"`
 		}
@@ -1259,10 +1470,36 @@ func (f *Fake) resume(h *host) {
 		}
 	}
 	f.endTurn(h, event.TurnOutcomeCompleted, "")
+	f.drain(h)
 }
 
-func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
-	// A request that dies with the turn is resolved as expired, so no card stays open forever.
+// toolTracked keeps the turn's open calls and the ended ones for a call's row just logged, the user's own (bash mode)
+// aside; callers hold mu.
+func (f *Fake) toolTracked(h *host, d event.EventDraft) {
+	switch d.Kind {
+	case event.KindToolStarted:
+		var t event.ToolStarted
+		if json.Unmarshal(d.Data, &t) != nil || t.ToolID == "" || t.Origin == event.ToolOriginUser {
+			return
+		}
+		if h.turnTools == nil {
+			h.turnTools = map[string]bool{}
+		}
+		h.turnTools[t.ToolID] = true
+	case event.KindToolFinished:
+		var t event.ToolFinished
+		if json.Unmarshal(d.Data, &t) != nil || t.ToolID == "" {
+			return
+		}
+		delete(h.turnTools, t.ToolID)
+		h.toolEnded(t.ToolID)
+		f.gateLeft(h, t.ToolID)
+	}
+}
+
+// expire resolves the open request, if any, as expired: it dies with the turn, so no card stays open forever.
+// Callers hold mu.
+func (f *Fake) expire(h *host, cmd string) {
 	switch h.waitKind {
 	case event.KindPermissionRequested:
 		f.append(h, event.KindPermissionResolved, cmd, event.PermissionResolved{RequestID: h.waitFor,
@@ -1278,18 +1515,21 @@ func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
 		f.dropStaged(h.spec.ID, h.waitFor)
 	}
 	h.waitFor, h.waitKind, h.waitSecret, h.waitName = "", "", false, ""
-	h.waitQuestions, h.pending = nil, nil
+	h.waitQuestions = nil
+}
+
+// endTurn closes the open request and the turn; what is queued is the caller's to start (drain). Callers hold mu.
+func (f *Fake) endTurn(h *host, outcome event.TurnOutcome, cmd string) {
+	f.expire(h, cmd)
+	h.pending = nil
 	f.append(h, event.KindTurnEnded, cmd, event.TurnEnded{Outcome: outcome,
 		DurationMs: f.Now().Sub(h.started).Milliseconds()})
-	h.turn, h.gateWaits = "", nil
+	h.turnOver()
 	status := event.SessionStatusDone
 	if outcome == event.TurnOutcomeError || outcome == event.TurnOutcomeLost {
 		status = event.SessionStatusFailed
 	}
 	f.setStatus(h, status)
-	if outcome != event.TurnOutcomeLost {
-		f.drain(h)
-	}
 }
 
 // drain starts, as the host with no turn open, the next queued message; nothing while a plan or question a stop left
