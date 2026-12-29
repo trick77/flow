@@ -5,6 +5,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -19,33 +20,41 @@ import { useOpenPreview } from "./useOpenPreview";
 import "./preview.css";
 
 // ViewerImage is an image of the session's directory: to its path, label its
-// filename, title what the agent called it.
+// filename, title what the agent called it, version its naming answer's: the
+// same path named by a later one is another picture.
 export interface ViewerImage {
   to: string;
   title?: string;
   label: string;
+  version: string;
 }
 
 // PreviewImage loads one image of the session, missing in its place when it
 // does not load. An <img> asks only once: another epoch (the sandbox turned
-// warm) asks again for one that has not loaded. One still on its way is asked
-// for anew too: its answer can come from before the sandbox ran.
+// warm, or answers again) asks again for one that has not loaded. One still
+// on its way is asked for anew too: its answer can come from before the
+// sandbox ran. Another retry asks again for a failed one alone.
 function PreviewImage({
   sessionId,
-  to,
+  image: { to, version },
   epoch,
+  retry = 0,
   alt,
   lazy = false,
   missing,
+  onLoaded,
 }: {
   sessionId: string;
-  to: string;
+  image: ViewerImage;
   epoch: number;
+  retry?: number;
   alt: string;
   lazy?: boolean;
   missing: ReactNode;
+  onLoaded?: () => void;
 }) {
   const [asked, setAsked] = useState(epoch);
+  const [retried, setRetried] = useState(retry);
   const [state, setState] = useState<"loading" | "loaded" | "failed">(
     "loading",
   );
@@ -53,15 +62,22 @@ function PreviewImage({
     setAsked(epoch);
     setState("loading");
   }
+  if (retry !== retried) {
+    setRetried(retry);
+    if (state === "failed") setState("loading");
+  }
   if (state === "failed") return missing;
   return (
     <img
       key={asked}
-      src={previewImageUrl(sessionId, to)}
+      src={previewImageUrl(sessionId, to, version)}
       alt={alt}
       loading={lazy ? "lazy" : undefined}
       decoding="async"
-      onLoad={() => setState("loaded")}
+      onLoad={() => {
+        setState("loaded");
+        onLoaded?.();
+      }}
       onError={() => setState("failed")}
     />
   );
@@ -80,13 +96,22 @@ function ImageMissing({ children }: { children?: ReactNode }) {
   );
 }
 
+// fullName is a file's hint where its title may be cut: the title in full
+// over its path (to).
+export function fullName(title: string | undefined, to: string): string {
+  return title === undefined ? to : `${title}\n${to}`;
+}
+
 // ImageTile is an image as a thumbnail over its title and filename, the
 // filename alone without a title. more: the images not shown, this one
-// among them, counted over the thumbnail.
+// among them, counted over the thumbnail. A click, and another loads (how
+// often the viewer loaded this image), ask again for one that failed: what
+// kept it away can be over with the sandbox warm all along.
 export function ImageTile({
   sessionId,
   image,
   epoch,
+  loads = 0,
   more = 0,
   role,
   onOpen,
@@ -94,6 +119,7 @@ export function ImageTile({
   sessionId: string;
   image: ViewerImage;
   epoch: number;
+  loads?: number;
   more?: number;
   // role: as an entry of a menu, its arrow keys reach it.
   role?: "menuitem";
@@ -101,26 +127,31 @@ export function ImageTile({
   onOpen: (tile: HTMLButtonElement) => void;
 }) {
   const { t } = useTranslation("preview");
-  const { to, title, label } = image;
+  const { to, title, label, version } = image;
+  const [clicks, setClicks] = useState(0);
   return (
     <button
       type="button"
       className="pv-th"
       role={role}
-      title={to}
+      title={fullName(title, to)}
       aria-label={
         more > 0
           ? t("moreImages", { count: more, n: formatNumber(more) })
           : undefined
       }
-      onClick={(e) => onOpen(e.currentTarget)}
+      onClick={(e) => {
+        setClicks((n) => n + 1);
+        onOpen(e.currentTarget);
+      }}
     >
       <span className="pv-th-img">
         <PreviewImage
-          key={`${sessionId}:${to}`}
+          key={`${sessionId}:${to}:${version}`}
           sessionId={sessionId}
-          to={to}
+          image={image}
           epoch={epoch}
+          retry={loads + clicks}
           alt=""
           lazy
           missing={<ImageMissing />}
@@ -145,13 +176,15 @@ export function ImageTile({
 
 // ImageViewer shows the images it was opened with one at a time, over the
 // page. The arrow keys and the buttons step through them, stopping at the
-// ends; Escape, the close button and a click beside the image close it.
+// ends; Escape, the close button and a click beside the image close it. The
+// rest of the double click that opened it does nothing.
 export function ImageViewer({
   sessionId,
   images,
   start,
   epoch,
   view,
+  onLoaded,
   onClose,
   onGone,
 }: {
@@ -161,6 +194,8 @@ export function ImageViewer({
   epoch: number;
   // view: the session view it was opened in; onGone: that left the screen.
   view: Element | null;
+  // onLoaded: the image at to loaded here.
+  onLoaded: (to: string) => void;
   onClose: () => void;
   onGone: () => void;
 }) {
@@ -180,14 +215,24 @@ export function ImageViewer({
     setIndex((i) => Math.min(last, Math.max(0, i + by)));
 
   // A button disabled under the focus hears no more keys: the other one
-  // takes it.
+  // takes it. One that went (the placeholder's, with another image or epoch)
+  // leaves it to the dialog.
   const prev = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     const at = document.activeElement;
     if (at === prev.current && index === 0) next.current?.focus();
     if (at === next.current && index === last) prev.current?.focus();
-  }, [index, last]);
+    if (at === null || at === document.body) dialog.current?.focus();
+  }, [index, last, epoch, dialog]);
+
+  // The second click of a double click on the tile lands in here: on the
+  // scrim or a button, whatever has come up under the pointer.
+  const opening = useRef(true);
+  const onClickCapture = (e: MouseEvent) => {
+    if (opening.current && e.detail > 1) e.stopPropagation();
+    else opening.current = false;
+  };
 
   const onKeys = (e: KeyboardEvent) => {
     const arrow = e.key === "ArrowLeft" || e.key === "ArrowRight";
@@ -213,7 +258,7 @@ export function ImageViewer({
     </>
   );
   return createPortal(
-    <div className="pv-vw-scrim" {...scrim}>
+    <div className="pv-vw-scrim" {...scrim} onClickCapture={onClickCapture}>
       <div
         ref={dialog}
         className="pv-vw"
@@ -269,8 +314,9 @@ export function ImageViewer({
             <PreviewImage
               key={index}
               sessionId={sessionId}
-              to={to}
+              image={images[index]}
               epoch={epoch}
+              onLoaded={() => onLoaded(to)}
               alt={title ?? label}
               missing={
                 <div className="pv-vw-miss">

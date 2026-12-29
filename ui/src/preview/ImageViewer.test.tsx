@@ -11,6 +11,7 @@ const images: ViewerImage[] = Array.from({ length: 8 }, (_, i) => ({
   to: `/s${i + 1}.png`,
   title: `Shot ${i + 1}`,
   label: `s${i + 1}.png`,
+  version: "v1",
 }));
 
 // Opener opens the viewer at start; its button can go while it is open.
@@ -86,7 +87,7 @@ describe("ImageViewer", () => {
     expect(dialog).toHaveTextContent("8 / 8");
     expect(screen.getByRole("img", { name: "Shot 8" })).toHaveAttribute(
       "src",
-      "/api/sessions/s1/preview-image?path=%2Fs8.png",
+      "/api/sessions/s1/preview-image?path=%2Fs8.png&v=v1",
     );
     expect(button(en.viewerNext)).toBeDisabled();
     // The focus left the disabled button: the keys still work.
@@ -123,6 +124,35 @@ describe("ImageViewer", () => {
     key("ArrowRight");
     key("ArrowLeft");
     expect(screen.getByRole("img", { name: "Shot 1" })).toBeInTheDocument();
+  });
+
+  it("keeps hearing keys when the placeholder goes with its focused button", async () => {
+    await show({});
+    fireEvent.error(screen.getByRole("img", { name: "Shot 1" }));
+    screen.getAllByRole("button", { name: en.open })[1].focus();
+    key("ArrowRight");
+    key("ArrowRight");
+    expect(screen.getByRole("dialog")).toHaveTextContent("3 / 8");
+  });
+
+  it("leaves the rest of the double click that opened it alone", async () => {
+    await show({ start: 1 });
+    const click = (el: Element, detail: number) => {
+      fireEvent.pointerDown(el);
+      fireEvent.pointerUp(el);
+      fireEvent.click(el, { detail });
+    };
+    const dialog = screen.getByRole("dialog");
+    const scrim = dialog.parentElement as HTMLElement;
+    for (const at of [scrim, button(en.viewerClose), button(en.viewerNext)])
+      click(at, 2);
+    expect(dialog).toHaveTextContent("2 / 8");
+    // Later ones count: Next clicked fast.
+    click(button(en.viewerNext), 1);
+    click(button(en.viewerNext), 2);
+    expect(dialog).toHaveTextContent("4 / 8");
+    click(scrim, 1);
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it.each([

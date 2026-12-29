@@ -86,9 +86,12 @@ describe("PreviewProvider", () => {
     await tick(POLL_MS);
     await tick(retryDelay(1));
     expect(session?.state.kind).toBe("error");
+    const epoch = session?.imageEpoch ?? 0;
     fail = false;
     await tick(retryDelay(2));
     expect(session?.state).toMatchObject({ kind: "ready", reads: 3 });
+    // What kept images away can be over too.
+    expect(session?.imageEpoch).toBe(epoch + 1);
   });
 
   it("shows an ask once: closing the list ends it", async () => {

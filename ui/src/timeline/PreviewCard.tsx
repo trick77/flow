@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
 import {
+  fullName,
   ImageTile,
   portStatus,
   readsOf,
@@ -130,6 +131,7 @@ export function PreviewCard({
                 sessionId={sessionId}
                 image={f}
                 epoch={session?.imageEpoch ?? 0}
+                loads={session?.imageLoads.get(f.to)}
                 more={hidden > 0 && i === MAX_TILES - 1 ? hidden + 1 : 0}
                 onOpen={(tile) => show(i, tile)}
               />
@@ -143,10 +145,12 @@ export function PreviewCard({
                 key={`f:${f.to}`}
                 type="button"
                 className="btn sm"
-                title={f.to}
+                title={fullName(f.title, f.to)}
                 onClick={() => open(0, f.to)}
               >
-                {t("previewOpenFile", { label: f.title ?? f.label })}
+                <span className="pv-card-file">
+                  {t("previewOpenFile", { label: f.title ?? f.label })}
+                </span>
               </button>
             ))}
             {more > 0 && (

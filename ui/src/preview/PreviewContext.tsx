@@ -55,10 +55,15 @@ export interface PreviewSession {
     index: number,
     opener?: HTMLElement | null,
   ) => void;
-  // imageEpoch changes whenever the sandbox turned warm: an image that did
-  // not load is worth another try.
+  // imageEpoch changes whenever the sandbox turned warm, or its ports can be
+  // read again: an image that did not load is worth another try.
   imageEpoch: number;
+  // imageLoads: how often the viewer loaded an image, by its path; its tile
+  // is worth another try then too.
+  imageLoads: ReadonlyMap<string, number>;
 }
+
+const NO_LOADS: ReadonlyMap<string, number> = new Map();
 
 const Ctx = createContext<PreviewSession | null>(null);
 
@@ -194,13 +199,23 @@ export function PreviewProvider({
     setSeenEnabled(enabled);
     if (enabled) setImageEpoch((n) => n + 1);
   }
+  const failing = state.kind === "error";
+  const [seenFailing, setSeenFailing] = useState(failing);
+  if (failing !== seenFailing) {
+    setSeenFailing(failing);
+    if (state.kind === "ready") setImageEpoch((n) => n + 1);
+  }
 
   const [viewer, setViewer] = useState<Viewer | null>(null);
+  const [imageLoads, setImageLoads] = useState(NO_LOADS);
   const [viewerOf, setViewerOf] = useState(sessionId);
   if (viewerOf !== sessionId) {
     setViewerOf(sessionId);
     setViewer(null);
+    setImageLoads(NO_LOADS);
   }
+  const imageLoaded = (to: string) =>
+    setImageLoads((was) => new Map(was).set(to, (was.get(to) ?? 0) + 1));
   const openViewer = useCallback<PreviewSession["openViewer"]>(
     (images, index, opener = null) => {
       if (images.length === 0) return;
@@ -244,6 +259,7 @@ export function PreviewProvider({
       watchPorts,
       openViewer,
       imageEpoch,
+      imageLoads,
     }),
     [
       sessionId,
@@ -259,6 +275,7 @@ export function PreviewProvider({
       watchPorts,
       openViewer,
       imageEpoch,
+      imageLoads,
     ],
   );
   return (
@@ -271,6 +288,7 @@ export function PreviewProvider({
           start={viewer.index}
           epoch={imageEpoch}
           view={viewer.view}
+          onLoaded={imageLoaded}
           onClose={closeViewer}
           onGone={() => setViewer(null)}
         />

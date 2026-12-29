@@ -13,7 +13,7 @@ export {
   type PreviewGroup,
   type PreviewTargets,
 } from "./PreviewButton";
-export { ImageTile, type ViewerImage } from "./ImageViewer";
+export { fullName, ImageTile, type ViewerImage } from "./ImageViewer";
 export { previewSlot, useOpenPreview } from "./useOpenPreview";
 export {
   PreviewProvider,

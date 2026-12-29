@@ -75,9 +75,11 @@ describe("previewLink", () => {
     expect(isImagePath(to)).toBe(image);
   });
 
-  it("addresses an image on the API by its escaped path alone", () => {
-    expect(previewImageUrl("s/1", "/web/a%20b&c.png?v=1#top")).toBe(
-      "/api/sessions/s%2F1/preview-image?path=%2Fweb%2Fa%2520b%26c.png",
-    );
+  it("addresses an image on the API by its escaped path and its version", () => {
+    const url =
+      "/api/sessions/s%2F1/preview-image?path=%2Fweb%2Fa%2520b%26c.png";
+    const to = "/web/a%20b&c.png?v=1#top";
+    expect(previewImageUrl("s/1", to)).toBe(url);
+    expect(previewImageUrl("s/1", to, "10:00&x")).toBe(`${url}&v=10%3A00%26x`);
   });
 });
