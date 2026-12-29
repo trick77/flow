@@ -1,9 +1,15 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { Preview } from "../api/types.gen";
+import { SEP } from "../i18n/middot";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
-import { PreviewAskNotice, PreviewButton } from "./PreviewButton";
+import {
+  PreviewAskNotice,
+  PreviewButton,
+  type PreviewFile,
+  type PreviewGroup,
+} from "./PreviewButton";
 import { PreviewProvider } from "./PreviewContext";
 import { POLL_MS, RETRY_MS } from "./usePreviews";
 
@@ -25,6 +31,28 @@ const api: Preview = {
   shared: true,
   process: "api",
 };
+
+const page: PreviewFile = {
+  label: "a.html",
+  path: "/web/a.html",
+  image: false,
+};
+const image = (n: number): PreviewFile => ({
+  label: `s${n}.png`,
+  path: `/s${n}.png`,
+  title: `Shot ${n}`,
+  image: true,
+});
+// answer is a group of files written at hh:mm of the tests' day.
+const answer = (
+  key: string,
+  files: PreviewFile[],
+  at = "14:05",
+): PreviewGroup => ({
+  key,
+  at: new Date(`2026-12-05T${at}:00`).toISOString(),
+  files,
+});
 
 type Answer = { status: number; body: unknown };
 type Handler = (method: string, url: string) => Answer | Promise<Answer>;
@@ -209,7 +237,7 @@ describe("PreviewButton", () => {
     const calls = serve(list([], () => ticket("https://t.example/a")));
     const win = fakeWindow();
     vi.spyOn(window, "open").mockReturnValue(win as unknown as Window);
-    renderButton({ files: [{ label: "a.html", path: "/web/a.html" }] });
+    renderButton({ groups: [answer("a", [page])] });
     await flush();
     fireEvent.click(previewButton());
     await flush();
@@ -220,7 +248,7 @@ describe("PreviewButton", () => {
   it("shows the list for a lone file while the ports cannot be read", async () => {
     serve(() => ({ status: 500, body: { code: "internal" } }));
     const open = vi.spyOn(window, "open");
-    renderButton({ files: [{ label: "a.html", path: "/web/a.html" }] });
+    renderButton({ groups: [answer("a", [page])] });
     await tick(RETRY_MS);
     fireEvent.click(previewButton());
     expect(screen.getByRole("menuitem", { name: /a\.html/ })).toBeVisible();
@@ -289,6 +317,105 @@ describe("PreviewButton", () => {
     await tick(POLL_MS * 3);
     expect(container).toBeEmptyDOMElement();
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe("PreviewButton's list of files", () => {
+  const latest = answer("b", [image(1), page, image(2)]);
+  const older = answer("a", [image(3)], "13:40");
+  const oldest = answer("0", [image(4), { ...page, path: "/b.html" }], "13:12");
+
+  // view is the button under its session's provider.
+  const view = (groups: PreviewGroup[]) => (
+    <PreviewProvider sessionId="s1" enabled>
+      <PreviewButton sessionId="s1" sandboxWarm groups={groups} />
+    </PreviewProvider>
+  );
+  async function openList(groups: PreviewGroup[], ports = [vite]) {
+    vi.setSystemTime(new Date("2026-12-05T15:00:00"));
+    serve(list(ports));
+    const { rerender } = render(view(groups));
+    await flush();
+    fireEvent.click(previewButton());
+    return (next: PreviewGroup[]) => rerender(view(next));
+  }
+  const entries = () =>
+    screen.getAllByRole("menuitem").map((e) => e.textContent);
+  const olderRow = `13:40${SEP}1 image`;
+  const oldestRow = `13:12${SEP}1 image${SEP}1 file`;
+
+  it("shows the ports, the latest answer open, older ones folded", async () => {
+    await openList([latest, older, oldest]);
+    const shown = [
+      expect.stringContaining(":5173"),
+      "Shot 1s1.png",
+      "Shot 2s2.png",
+      expect.stringContaining("/web/a.html"),
+      olderRow,
+    ];
+    expect(entries()).toEqual([...shown, oldestRow]);
+    expect(
+      screen.getByRole("group", { name: `${en.latestAnswer}${SEP}14:05` }),
+    ).toBeVisible();
+    const toggle = screen.getByRole("menuitem", { name: /^13:40/ });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(entries()).toEqual([...shown, "Shot 3s3.png", oldestRow]);
+    fireEvent.click(toggle);
+    expect(entries()).toEqual([...shown, oldestRow]);
+  });
+
+  it("leaves the latest answer open below the mock pages", async () => {
+    await openList([{ key: "mocks", files: [page] }, latest, older]);
+    expect(screen.getByRole("group", { name: en.mockPages })).toHaveTextContent(
+      "a.html",
+    );
+    expect(
+      screen.getByRole("group", { name: `${en.latestAnswer}${SEP}14:05` }),
+    ).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: /^13:40/ })).toBeVisible();
+  });
+
+  it("moves through tiles and folded rows with the arrow keys", async () => {
+    await openList([answer("b", [image(1)]), older]);
+    const [port, tile, toggle] = screen.getAllByRole("menuitem");
+    expect(port).toHaveFocus();
+    fireEvent.keyDown(port, { key: "ArrowDown" });
+    expect(tile).toHaveFocus();
+    fireEvent.keyDown(tile, { key: "ArrowDown" });
+    expect(toggle).toHaveFocus();
+  });
+
+  it("opens a tile's group in the viewer, the list closed", async () => {
+    await openList([latest, older]);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Shot 2/ }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    const dialog = screen.getByRole("dialog", { name: /Shot 2/ });
+    expect(dialog).toHaveTextContent("2 / 2");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(previewButton()).toHaveFocus();
+  });
+
+  it("keeps hearing keys when a new answer folds the focused tile away", async () => {
+    const update = await openList([latest]);
+    screen.getByRole("menuitem", { name: /Shot 1/ }).focus();
+    update([answer("c", [image(5)], "14:30"), latest]);
+    expect(entries()).toContain(`14:05${SEP}2 images${SEP}1 file`);
+    expect(screen.getByRole("menu")).toContainElement(
+      document.activeElement as HTMLElement,
+    );
+  });
+
+  it("opens a lone image in the viewer, no tab", async () => {
+    const open = vi.spyOn(window, "open");
+    await openList([answer("a", [image(1)])], []);
+    expect(previewButton().title).toBe(
+      en.viewOne.replace("{{target}}", "Shot 1"),
+    );
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.getByRole("dialog", { name: /Shot 1/ })).toBeVisible();
+    expect(open).not.toHaveBeenCalled();
   });
 });
 

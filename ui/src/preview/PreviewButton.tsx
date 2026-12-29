@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useRef,
   useState,
@@ -8,24 +9,45 @@ import {
 import { useTranslation } from "react-i18next";
 
 import type { ErrorCode, Preview } from "../api/types.gen";
-import { formatNumber } from "../i18n/format";
+import {
+  formatDateTime,
+  formatNumber,
+  formatTime,
+  isToday,
+} from "../i18n/format";
+import { SEP } from "../i18n/middot";
 import { clear, show } from "../notify";
+import { ImageTile, type ViewerImage } from "./ImageViewer";
 import { usePreviewSession, type PreviewAsk } from "./PreviewContext";
 import { useOpenPreview } from "./useOpenPreview";
 import { usePreviews } from "./usePreviews";
 import "./preview.css";
 
-// PreviewFile is a file of the session a preview can land on (to).
+// PreviewFile is a file of the session a preview can land on (path): label
+// its filename, title what the agent called it, image: Flow can show it
+// itself.
 export interface PreviewFile {
   label: string;
   path: string;
+  title?: string;
+  image: boolean;
+}
+
+// PreviewGroup is the files one answer or question named (at: when), or with
+// the key "mocks" the course's mock pages.
+export interface PreviewGroup {
+  key: string;
+  at?: string;
+  files: PreviewFile[];
 }
 
 // PreviewTargets is what can be opened: the session's ports (the server
-// lists only listening ones) and the files; count: both together. error:
+// lists only listening ones) and the files, as groups (newest first, the mock
+// pages before them) and all in one; count: ports and files together. error:
 // the ports could not be read.
 export interface PreviewTargets {
   ports: Preview[];
+  groups: PreviewGroup[];
   files: PreviewFile[];
   count: number;
   error?: ErrorCode;
@@ -35,7 +57,13 @@ export interface PreviewTargets {
   refresh: () => void;
 }
 
-const NO_FILES: PreviewFile[] = [];
+const NO_GROUPS: PreviewGroup[] = [];
+
+const viewerImage = (f: PreviewFile): ViewerImage => ({
+  to: f.path,
+  title: f.title,
+  label: f.label,
+});
 
 // usePreviewTargets reads the session's ports while enabled (usePreviews);
 // null while previews are off or not read yet. With nothing to open it
@@ -43,7 +71,7 @@ const NO_FILES: PreviewFile[] = [];
 export function usePreviewTargets(
   sessionId: string,
   enabled: boolean,
-  files: PreviewFile[] = NO_FILES,
+  groups: PreviewGroup[] = NO_GROUPS,
 ): PreviewTargets | null {
   // Under a PreviewProvider of this session the shared poll answers.
   const shared = usePreviewSession();
@@ -51,9 +79,11 @@ export function usePreviewTargets(
   const own = usePreviews(sessionId, enabled && !ctx);
   const { state, refresh } = ctx ?? own;
   if (!enabled) return null;
+  const files = groups.flatMap((g) => g.files);
   if (state.kind === "error") {
     return {
       ports: [],
+      groups,
       files,
       count: files.length,
       error: state.code,
@@ -66,6 +96,7 @@ export function usePreviewTargets(
   const ports = state.items.filter((p) => !p.stray);
   return {
     ports,
+    groups,
     files,
     count: ports.length + files.length,
     held: state.reads === 0,
@@ -78,10 +109,11 @@ export function usePreviewTargets(
 const DOUBLE_CLICK_MS = 1000;
 
 // LonePreview is the one thing to open: hint, what a click does, and open,
-// to be called inside the click.
+// to be called inside the click; an image opens in the viewer, which gives the
+// focus back to opener.
 export interface LonePreview {
   hint: string;
-  open: () => void;
+  open: (opener: HTMLElement | null) => void;
 }
 
 // useLonePreview is the session's only target, opened without the list; null
@@ -94,15 +126,27 @@ export function useLonePreview(
 ): LonePreview | null {
   const { t } = useTranslation("preview");
   const shared = usePreviewSession();
-  const asked = shared?.sessionId === sessionId && shared.askPending;
+  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const asked = ctx?.askPending;
   const preview = useOpenPreview(sessionId);
   const openedAt = useRef(-Infinity);
   if (!targets || targets.count !== 1 || asked) return null;
   if (targets.error || targets.held) return null;
   const file = targets.files.length > 0 ? targets.files[0] : null;
   const port = file ? null : targets.ports[0];
+  if (file?.image && ctx) {
+    return {
+      hint: t("viewOne", { target: file.title ?? file.label }),
+      open: (opener) => {
+        ctx.openViewer([viewerImage(file)], 0, opener);
+        targets.refresh();
+      },
+    };
+  }
   const hint = t("openOne", {
-    target: file ? file.label : t("port", { port: String(port?.port) }),
+    target: file
+      ? (file.title ?? file.label)
+      : t("port", { port: String(port?.port) }),
   });
   return {
     // The list's badge says it otherwise.
@@ -116,9 +160,73 @@ export function useLonePreview(
   };
 }
 
-// PreviewPopup is the list of targets under its button (anchor): a row per
-// file and port opens it in a new tab. Up and Down move between the rows;
-// Escape, a click outside and an opened tab close it, the focus goes back
+// timeOf is an ISO time as its time of day, with the date when it is not
+// today: a session goes on for days.
+function timeOf(iso: string): string {
+  const d = new Date(iso);
+  return isToday(d) ? formatTime(d) : formatDateTime(d);
+}
+
+// GroupFiles is a group's files: a tile per image, which opens the group's
+// images in the viewer (openImage), then a row per other file.
+function GroupFiles({
+  sessionId,
+  files,
+  epoch,
+  openFile,
+  openImage,
+}: {
+  sessionId: string;
+  files: PreviewFile[];
+  epoch: number;
+  openFile: (path: string) => void;
+  openImage: (images: ViewerImage[], index: number) => void;
+}) {
+  const { t } = useTranslation("preview");
+  const images = files.filter((f) => f.image).map(viewerImage);
+  return (
+    <>
+      {images.length > 0 && (
+        <div className="pv-thumbs" role="none">
+          {images.map((image, i) => (
+            <ImageTile
+              key={image.to}
+              sessionId={sessionId}
+              // The tile is narrow: with its directory a name lost its end.
+              image={{ ...image, label: image.label.replace(/^.*\//, "") }}
+              epoch={epoch}
+              role="menuitem"
+              onOpen={() => openImage(images, i)}
+            />
+          ))}
+        </div>
+      )}
+      {files
+        .filter((f) => !f.image)
+        .map((f) => (
+          <button
+            key={f.path}
+            type="button"
+            className="opt pv-opt"
+            role="menuitem"
+            onClick={() => openFile(f.path)}
+          >
+            <span className="grow">
+              <span className="t pv-name">{f.title ?? f.label}</span>
+              <span className="d mono pv-path">{f.path}</span>
+            </span>
+            <span className="pv-act">{t("open")}</span>
+          </button>
+        ))}
+    </>
+  );
+}
+
+// PreviewPopup is the list of targets under its button (anchor): the ports,
+// then the files by the answer that named them, the mock pages and the newest
+// answer open, each older one a row that unfolds. A port or file opens in a
+// new tab, an image in the viewer. Up and Down move between the entries;
+// Escape, a click outside and an opened target close it, the focus goes back
 // to the anchor.
 export function PreviewPopup({
   sessionId,
@@ -151,6 +259,17 @@ export function PreviewPopup({
   useEffect(() => {
     root.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, []);
+
+  // A new answer folds the one before, the focused entry with it: the list
+  // would hear no more keys.
+  const { ports, groups } = targets;
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at !== null && at !== document.body) return;
+    root.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]')
+      ?.focus({ preventScroll: true });
+  }, [groups]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => {
@@ -200,17 +319,74 @@ export function PreviewPopup({
     });
   };
 
+  const shared = usePreviewSession();
+  const ctx = shared?.sessionId === sessionId ? shared : null;
+  const openImage = (images: ViewerImage[], index: number) => {
+    // Without a session there is no viewer: the image opens like any file.
+    if (!ctx) {
+      open(0, images[index].to);
+      return;
+    }
+    // The tile goes with the list, the anchor stays.
+    ctx.openViewer(images, index, anchor.current);
+    onClose();
+  };
+
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  const toggle = (key: string) =>
+    setUnfolded((was) => {
+      const now = new Set(was);
+      if (!now.delete(key)) now.add(key);
+      return now;
+    });
+  const mocks = groups.find((g) => g.key === "mocks");
+  const [latest, ...older] = groups.filter((g) => g !== mocks);
+  const files = (g: PreviewGroup) => (
+    <GroupFiles
+      sessionId={sessionId}
+      files={g.files}
+      epoch={ctx?.imageEpoch ?? 0}
+      openFile={(path) => open(0, path)}
+      openImage={openImage}
+    />
+  );
+  const section = (g: PreviewGroup, name: string) => (
+    <div key={g.key} className="pv-sec" role="group" aria-label={name}>
+      <div className="pop-h" aria-hidden="true">
+        {name}
+      </div>
+      {files(g)}
+    </div>
+  );
+  // holds counts a group's images and files.
+  const holds = (g: PreviewGroup) => {
+    const images = g.files.filter((f) => f.image).length;
+    const others = g.files.length - images;
+    return [
+      ...(images > 0
+        ? [t("groupImages", { count: images, n: formatNumber(images) })]
+        : []),
+      ...(others > 0
+        ? [t("groupFiles", { count: others, n: formatNumber(others) })]
+        : []),
+    ];
+  };
+
+  const grouped = groups.length > 0;
   return (
     <div
       ref={root}
       className={`pop down pv-pop ${className}`}
       onKeyDown={onKeyDown}
     >
-      <div className="pop-h" aria-hidden="true">
-        {t("listLabel")}
-      </div>
+      {!grouped && (
+        <div className="pop-h" aria-hidden="true">
+          {t("listLabel")}
+        </div>
+      )}
       {ask && <p className="pv-note">{t("fromPreview")}</p>}
-      <div role="menu" aria-label={t("listLabel")}>
+      {/* With files among them not all opens in a tab. */}
+      <div role="menu" aria-label={grouped ? t("button") : t("listLabel")}>
         {ask && (
           <button
             type="button"
@@ -226,41 +402,85 @@ export function PreviewPopup({
             <span className="pv-act">{t("open")}</span>
           </button>
         )}
-        {targets.files.map((f) => (
-          <button
-            key={`f:${f.path}`}
-            type="button"
-            className="opt pv-opt"
-            role="menuitem"
-            onClick={() => open(0, f.path)}
+        {ports.length > 0 && (
+          <div
+            className="pv-sec"
+            role={grouped ? "group" : "none"}
+            aria-label={grouped ? t("devServers") : undefined}
           >
-            <span className="grow">
-              <span className="t pv-name">{f.label}</span>
-              <span className="d mono pv-path">{f.path}</span>
-            </span>
-            <span className="pv-act">{t("open")}</span>
-          </button>
-        ))}
-        {targets.ports.map((p) => (
-          <button
-            key={`p:${p.port}`}
-            type="button"
-            className="opt pv-opt"
-            role="menuitem"
-            onClick={() => open(p.port)}
-          >
-            <span className="pv-port mono">
-              {t("port", { port: String(p.port) })}
-            </span>
-            <span className="grow pv-proc mono">{p.process}</span>
-            {p.shared && (
-              <span className="label-pill pill-cold" title={t("sharedHint")}>
-                {t("shared")}
-              </span>
+            {grouped && (
+              <div className="pop-h" aria-hidden="true">
+                {t("devServers")}
+              </div>
             )}
-            <span className="pv-act">{t("open")}</span>
-          </button>
-        ))}
+            {ports.map((p) => (
+              <button
+                key={p.port}
+                type="button"
+                className="opt pv-opt"
+                role="menuitem"
+                onClick={() => open(p.port)}
+              >
+                <span className="pv-port mono">
+                  {t("port", { port: String(p.port) })}
+                </span>
+                <span className="grow pv-proc mono">{p.process}</span>
+                {p.shared && (
+                  <span
+                    className="label-pill pill-cold"
+                    title={t("sharedHint")}
+                  >
+                    {t("shared")}
+                  </span>
+                )}
+                <span className="pv-act">{t("open")}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {mocks && section(mocks, t("mockPages"))}
+        {latest &&
+          section(
+            latest,
+            latest.at === undefined
+              ? t("latestAnswer")
+              : `${t("latestAnswer")}${SEP}${timeOf(latest.at)}`,
+          )}
+        {older.length > 0 && (
+          <div className="pv-sec" role="none">
+            {older.map((g) => {
+              const time =
+                g.at === undefined ? t("earlierAnswer") : timeOf(g.at);
+              const held = holds(g).join(SEP);
+              const shown = unfolded.has(g.key);
+              return (
+                <Fragment key={g.key}>
+                  <button
+                    type="button"
+                    className="opt pv-opt pv-grp"
+                    role="menuitem"
+                    aria-expanded={shown}
+                    onClick={() => toggle(g.key)}
+                  >
+                    <span className="chev" aria-hidden="true" />
+                    <span className="grow">
+                      {time}
+                      <span className="pv-grp-n">
+                        {SEP}
+                        {held}
+                      </span>
+                    </span>
+                  </button>
+                  {shown && (
+                    <div role="group" aria-label={`${time}${SEP}${held}`}>
+                      {files(g)}
+                    </div>
+                  )}
+                </Fragment>
+              );
+            })}
+          </div>
+        )}
       </div>
       {targets.error ? (
         <div className="pv-empty" role="alert">
@@ -291,15 +511,14 @@ export function PreviewButton({
   sessionId,
   sandboxWarm,
   shown = true,
-  files,
+  groups,
 }: {
   sessionId: string;
   sandboxWarm: boolean;
   shown?: boolean;
-  // files: rows above the ports, each landing on its path.
-  files?: PreviewFile[];
+  groups?: PreviewGroup[];
 }) {
-  const targets = usePreviewTargets(sessionId, sandboxWarm && shown, files);
+  const targets = usePreviewTargets(sessionId, sandboxWarm && shown, groups);
   if (!targets) return null;
   return <PreviewMenuButton sessionId={sessionId} targets={targets} />;
 }
@@ -384,7 +603,7 @@ function PreviewMenuButton({
         title={lone ? lone.hint : t("buttonHint")}
         aria-haspopup={lone ? undefined : "menu"}
         aria-expanded={lone ? undefined : open}
-        onClick={lone ? lone.open : () => setOpen(!open)}
+        onClick={(e) => (lone ? lone.open(e.currentTarget) : setOpen(!open))}
       >
         {!idle && <span className="chip-dot pv-dot" aria-hidden="true" />}
         <span className="pv-btn-t">{t("button")}</span>
@@ -392,6 +611,8 @@ function PreviewMenuButton({
       </button>
       {open && (
         <PreviewPopup
+          // Another session's list is another list: none of it unfolded.
+          key={sessionId}
           sessionId={sessionId}
           targets={targets}
           anchor={button}

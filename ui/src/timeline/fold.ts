@@ -43,6 +43,7 @@ import type {
 } from "../api/types.gen";
 import { stepKey } from "../course/model";
 import { resultData, resultPrint } from "../course/results/data";
+import type { PreviewGroup } from "../preview/PreviewButton";
 import {
   fileLabel,
   findLinks,
@@ -381,6 +382,8 @@ export interface QuestionItem extends Placed {
   type: "question";
   key: string;
   request: QuestionAsked;
+  // When it was asked.
+  ts?: string;
   // The turn it was asked in.
   turn?: string;
   resolved?: QuestionResolved;
@@ -483,6 +486,8 @@ export interface NoticeItem extends Placed {
 export interface PreviewItem extends Placed {
   type: "preview";
   key: string;
+  // Its text's time.
+  ts?: string;
   ports: { port: number; to: string; url: string }[];
   files: {
     label: string;
@@ -2260,6 +2265,7 @@ function createFolder(): Folder {
           type: "question",
           key: `question:${e.data.requestId}`,
           request: e.data,
+          ts: e.ts,
           turn: e.turn,
           // Open until resolved or another turn starts, its own turn's end
           // or not; one logged after its turn ended and another began never
@@ -2807,6 +2813,7 @@ function previewOf(text: TextItem, short: string): PreviewItem | null {
   };
   // The card stands where its text does.
   if (text.seq !== undefined) card.seq = text.seq;
+  if (text.ts !== undefined) card.ts = text.ts;
   return card;
 }
 
@@ -2850,37 +2857,63 @@ export function withPreviews(folded: Folded, short: string): Folded {
   return items ? { ...folded, items } : folded;
 }
 
-// previewFiles lists the mock rounds' written pages (mocks, the course's),
-// newest round first: a later round may touch only some of them. Then the
-// files of a timeline's preview cards and those its questions name on the
-// session's preview host (short: its short id), newest first, each path once.
+// previewGroups lists the session's files by what named them: first the mock
+// rounds' written pages (mocks, the course's), newest round first: a later
+// round may touch only some of them. Then a group per preview card and per
+// question naming files on the session's preview host (short: its short id),
+// newest first. A path is in its first group alone; at: when it was written.
 // The mocks come from what Flow saw: an agent that does not write the address
 // in its text left the header's list empty. So did one that wrote it into its
 // question alone.
-export function previewFiles(
+export function previewGroups(
   items: readonly TimelineItem[],
   mocks: readonly CourseMockFile[] = [],
   short = "",
-): { label: string; path: string; title?: string; image: boolean }[] {
-  const out: ReturnType<typeof previewFiles> = [];
-  const add = (path: string, label: string, image: boolean, title?: string) => {
-    if (out.some((o) => o.path === path)) return;
-    out.push({ label, path, ...(title !== undefined && { title }), image });
+): PreviewGroup[] {
+  const out: PreviewGroup[] = [];
+  const seen = new Set<string>();
+  const add = (
+    key: string,
+    at: string | undefined,
+    named: readonly Omit<PreviewItem["files"][number], "url">[],
+  ) => {
+    const files: PreviewGroup["files"] = [];
+    for (const { to, label, title, image } of named) {
+      if (seen.has(to)) continue;
+      seen.add(to);
+      files.push({
+        label,
+        path: to,
+        ...(title !== undefined && { title }),
+        image,
+      });
+    }
+    if (files.length === 0) return;
+    out.push({ key, ...(at !== undefined && { at }), files });
   };
-  for (const m of [...mocks].sort((a, b) => b.round - a.round)) {
-    if (m.open || m.to === undefined) continue;
-    add(m.to, fileLabel(m.to), isImagePath(m.to));
-  }
+  add(
+    "mocks",
+    undefined,
+    [...mocks]
+      .sort((a, b) => b.round - a.round)
+      .flatMap(({ open, to }) =>
+        open || to === undefined
+          ? []
+          : [{ to, label: fileLabel(to), image: isImagePath(to) }],
+      ),
+  );
   for (let i = items.length - 1; i >= 0; i--) {
     const item = items[i];
     if (item.type === "preview") {
-      for (const f of item.files) add(f.to, f.label, f.image, f.title);
+      add(item.key, item.ts, item.files);
     } else if (item.type === "question" && short !== "") {
-      for (const q of item.request.questions) {
-        for (const f of previewLinks(q.text, short).files) {
-          add(f.to, f.label, f.image, f.title);
-        }
-      }
+      add(
+        item.key,
+        item.ts,
+        item.request.questions.flatMap(
+          (q) => previewLinks(q.text, short).files,
+        ),
+      );
     }
   }
   return out;

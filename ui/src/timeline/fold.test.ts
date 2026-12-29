@@ -22,7 +22,7 @@ import {
   THINKING_TOKENS as THINKING,
   type TimelineItem,
   type ToolRow,
-  previewFiles,
+  previewGroups,
   withPreviews,
 } from "./fold";
 import { emptyStream, reduceStream, type StreamState } from "./state";
@@ -1520,8 +1520,9 @@ describe("preview cards from the agent's text", () => {
           image: false,
         },
       ],
-      // Where its text stands.
+      // Where its text stands, and when it was written.
       seq: 1,
+      ts: TS,
     });
   });
 
@@ -1537,13 +1538,41 @@ describe("preview cards from the agent's text", () => {
       files: [{ to: "/.scratch/a.png", title: "Login", image: true }],
     });
     // The header's list carries both along.
-    expect(previewFiles(folded.items)).toEqual([
+    expect(previewGroups(folded.items)).toEqual([
       {
-        label: ".scratch/a.png",
-        path: "/.scratch/a.png",
-        title: "Login",
-        image: true,
+        key: "preview:text:b0",
+        at: TS,
+        files: [
+          {
+            label: ".scratch/a.png",
+            path: "/.scratch/a.png",
+            title: "Login",
+            image: true,
+          },
+        ],
       },
+    ]);
+  });
+
+  it("groups the list by answer, a file in its newest group alone", () => {
+    const file = (name: string) => `${host(0)}/.scratch/${name}`;
+    const folded = withPreviews(
+      fold(
+        `${file("a.png")} ${file("b.png")}`,
+        // Every one of its files is named again: no group is left.
+        file("c.png"),
+        `${file("c.png")} ${file("a.png")}`,
+      ),
+      S,
+    );
+    expect(
+      previewGroups(folded.items).map((g) => [
+        g.key,
+        g.files.map((f) => f.path),
+      ]),
+    ).toEqual([
+      ["preview:text:b2", ["/.scratch/c.png", "/.scratch/a.png"]],
+      ["preview:text:b0", ["/.scratch/b.png"]],
     ]);
   });
 });
@@ -2595,7 +2624,7 @@ describe("foldEvents with mcp.status", () => {
   });
 });
 
-describe("previewFiles", () => {
+describe("previewGroups", () => {
   const mock = (round: number, to?: string, open?: boolean) => ({
     round,
     file: `/w${to ?? "/x.html"}`,
@@ -2605,7 +2634,7 @@ describe("previewFiles", () => {
 
   it("lists every round's written mock pages once, the newest first, with no card", () => {
     expect(
-      previewFiles(
+      previewGroups(
         [],
         [
           mock(1, "/.scratch/mock/app/index.html"),
@@ -2617,14 +2646,19 @@ describe("previewFiles", () => {
       ),
     ).toEqual([
       {
-        label: "app/index.html",
-        path: "/.scratch/mock/app/index.html",
-        image: false,
-      },
-      {
-        label: "app/settings.html",
-        path: "/.scratch/mock/app/settings.html",
-        image: false,
+        key: "mocks",
+        files: [
+          {
+            label: "app/index.html",
+            path: "/.scratch/mock/app/index.html",
+            image: false,
+          },
+          {
+            label: "app/settings.html",
+            path: "/.scratch/mock/app/settings.html",
+            image: false,
+          },
+        ],
       },
     ]);
   });
@@ -2632,40 +2666,53 @@ describe("previewFiles", () => {
   it("lists a mock its card names too once, before the other files", () => {
     const card = {
       type: "preview",
+      key: "card",
       files: [
         { label: "shots/a.png", to: "/.scratch/shots/a.png" },
         { label: "mock/a.html", to: "/.scratch/mock/a.html" },
       ],
     } as unknown as TimelineItem;
     expect(
-      previewFiles([card], [mock(1, "/.scratch/mock/a.html")]).map(
-        (f) => f.path,
-      ),
-    ).toEqual(["/.scratch/mock/a.html", "/.scratch/shots/a.png"]);
+      previewGroups([card], [mock(1, "/.scratch/mock/a.html")]).map((g) => [
+        g.key,
+        g.files.map((f) => f.path),
+      ]),
+    ).toEqual([
+      ["mocks", ["/.scratch/mock/a.html"]],
+      ["card", ["/.scratch/shots/a.png"]],
+    ]);
   });
 
   it("lists the files a question names on the session's own host", () => {
     const host = (short: string, port: number) =>
       `https://preview-${short}-${port}.example.com`;
     const own = "0123456789ab";
-    const question = {
-      type: "question",
-      request: {
+    const { items } = foldRaw([
+      mk("question.asked", {
         requestId: "q",
         questions: [
           {
             id: "q0",
+            header: "Mock",
             text: `Mock: [Start page](${host(own, 0)}/.scratch/mock/a.html) — or ${host(own, 5173)}/ or ${host("ba9876543210", 0)}/b.html?`,
+            options: [],
+            multiSelect: false,
           },
         ],
-      },
-    } as unknown as TimelineItem;
-    expect(previewFiles([question], [], own)).toEqual([
+      }),
+    ]);
+    expect(previewGroups(items, [], own)).toEqual([
       {
-        label: "mock/a.html",
-        path: "/.scratch/mock/a.html",
-        title: "Start page",
-        image: false,
+        key: "question:q",
+        at: TS,
+        files: [
+          {
+            label: "mock/a.html",
+            path: "/.scratch/mock/a.html",
+            title: "Start page",
+            image: false,
+          },
+        ],
       },
     ]);
   });

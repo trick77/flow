@@ -74,7 +74,7 @@ import {
   usePreviewSession,
   usePreviewTargets,
   type PreviewAsk,
-  type PreviewFile,
+  type PreviewGroup,
 } from "../preview";
 import { usePreviewsReadState } from "../preview/usePreviews";
 import type { SessionPatch } from "../sidebar";
@@ -97,7 +97,7 @@ import {
 import {
   chipTasks,
   latestPlan,
-  previewFiles,
+  previewGroups,
   shownPlan,
   shownSchedule,
   withPreviews,
@@ -321,7 +321,7 @@ function MoreMenu({
   onTogglePlan,
   sessionId,
   previewsOn,
-  files,
+  groups,
 }: {
   buttonRef: RefObject<HTMLButtonElement | null>;
   panelOpen: boolean;
@@ -332,11 +332,11 @@ function MoreMenu({
   sessionId: string;
   // previewsOn: the session's ports are read (shared poll).
   previewsOn: boolean;
-  files: PreviewFile[];
+  groups: PreviewGroup[];
 }) {
   const { t } = useTranslation("shell");
   const { open, setOpen, wrap, menu, onKeyDown } = useMenu({ buttonRef });
-  const previews = usePreviewTargets(sessionId, previewsOn, files);
+  const previews = usePreviewTargets(sessionId, previewsOn, groups);
   const lone = useLonePreview(sessionId, previews);
   // The list's state is the session's: a card's "+n more" opens it too.
   const pv = usePreviewSession();
@@ -371,6 +371,7 @@ function MoreMenu({
       </button>
       {previewOpen && previews && (
         <PreviewPopup
+          key={sessionId}
           sessionId={sessionId}
           targets={previews}
           anchor={buttonRef}
@@ -419,7 +420,7 @@ function MoreMenu({
               aria-haspopup={lone ? undefined : "menu"}
               onClick={() => {
                 if (lone) {
-                  choose(lone.open);
+                  choose(() => lone.open(buttonRef.current));
                   return;
                 }
                 setOpen(false);
@@ -1510,8 +1511,8 @@ function MainView({
   // The course's mocks and the files of the session's preview cards and
   // questions, in the header's list.
   const mocks = session.course?.mocks;
-  const files = useMemo(
-    () => previewFiles(shown.items, mocks, short),
+  const previewed = useMemo(
+    () => previewGroups(shown.items, mocks, short),
     [shown.items, mocks, short],
   );
   // The bar follows the sidebar's clock: one truth for both.
@@ -2225,7 +2226,7 @@ function MainView({
                     sessionId={session.id}
                     sandboxWarm={warm}
                     shown={!hidden}
-                    files={files}
+                    groups={previewed}
                   />
                 )}
                 <div className="hdr-icons">
@@ -2258,7 +2259,7 @@ function MainView({
                       onTogglePlan={togglePlan}
                       sessionId={session.id}
                       previewsOn={previewsOn}
-                      files={files}
+                      groups={previewed}
                     />
                   ) : (
                     <button

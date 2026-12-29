@@ -11,7 +11,8 @@
   background: var(--color-success);
 }
 .pop.pv-pop {
-  width: 320px;
+  width: 360px;
+  max-height: min(520px, calc(100dvh - 64px));
 }
 .pop.down.pv-pop {
   left: auto;
@@ -136,6 +137,20 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
+/* The list's sections: the ports, the open groups, the older answers. */
+.pv-sec + .pv-sec::before {
+  content: "";
+  display: block;
+  height: 1px;
+  margin: 5px 14px;
+  background: var(--color-border-strong);
+}
+.pv-grp {
+  color: var(--color-ink-warm);
+}
+.pv-grp-n {
+  color: var(--color-muted);
+}
 /* An image as a thumbnail, whole in its frame, over its title and filename. */
 .pv-thumbs {
   display: grid;
@@ -212,6 +227,23 @@
   color: var(--color-muted-2);
   font-size: 0.6875rem;
   line-height: 1rem;
+}
+/* In the list the tiles are small: a title gets a second line. */
+.pv-pop .pv-thumbs {
+  gap: 10px 8px;
+  padding: 4px 14px 8px;
+}
+.pv-pop.pv-compact .pv-thumbs {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pv-pop .pv-th-cap:not(.mono) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  margin-top: 4px;
+  font-size: 0.6875rem;
+  line-height: 0.9rem;
+  white-space: normal;
 }
 /* An image that did not load. */
 .pv-miss {

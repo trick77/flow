@@ -10,6 +10,7 @@ export {
   usePreviewTargets,
   type LonePreview,
   type PreviewFile,
+  type PreviewGroup,
   type PreviewTargets,
 } from "./PreviewButton";
 export { ImageTile, type ViewerImage } from "./ImageViewer";
