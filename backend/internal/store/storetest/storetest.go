@@ -50,7 +50,7 @@ func template(t testing.TB) []byte {
 
 func open(t testing.TB, path string) *sql.DB {
 	t.Helper()
-	db, err := store.Open(t.Context(), path)
+	db, err := store.Open(t.Context(), path, nil)
 	must(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db

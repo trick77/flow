@@ -3,13 +3,21 @@ package dbbackup
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
+	"testing/fstest"
 	"testing/synctest"
 	"time"
+
+	"github.com/trick77/ship/kit/migrate"
+	"github.com/trick77/ship/kit/sqlitex"
 
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
@@ -43,7 +51,7 @@ func marks(t *testing.T, backup string) int {
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	db, err := store.Open(t.Context(), path)
+	db, err := store.Open(t.Context(), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,6 +97,106 @@ func TestCopy(t *testing.T) {
 		} else if fi.Mode().Perm() != want {
 			t.Errorf("%s: %v, want %v", path, fi.Mode().Perm(), want)
 		}
+	}
+}
+
+func openRaw(t *testing.T, path string) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return db
+}
+
+// The copy holds the data under the schema before the update; without a copy the migration does not start.
+func TestBeforeMigration_copiesThePriorSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "flow.db")
+	files, err := migrate.Files(store.Migrations())
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := files[len(files)-1].Name
+	prior := fstest.MapFS{}
+	for _, f := range files[:len(files)-1] {
+		data, err := fs.ReadFile(store.Migrations(), f.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		prior[f.Name] = &fstest.MapFile{Data: data}
+	}
+	db := openRaw(t, path)
+	if _, err := migrate.Up(t.Context(), db, prior,
+		migrate.Options{Dialect: migrate.SQLite, Log: slog.New(slog.DiscardHandler)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE marks (n INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	mark(t, db, 1)
+	_ = db.Close()
+
+	full := errors.New("disk full")
+	if db, err := store.Open(t.Context(), path, func(context.Context, *sql.DB, []string) error { return full }); err == nil {
+		_ = db.Close()
+		t.Error("Open migrated without a copy")
+	} else if !errors.Is(err, full) {
+		t.Errorf("Open: %v, want the hook's error", err)
+	}
+
+	dir := Dir(path)
+	db, err = store.Open(t.Context(), path, BeforeMigration(dir, 3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	pre := filepath.Join(dir, "flow.pre-"+strings.TrimSuffix(last, ".sql")+".db")
+	if n := marks(t, pre); n != 1 {
+		t.Errorf("copy holds %d rows, want 1", n)
+	}
+	var n int
+	if err := openRaw(t, pre).QueryRow(`SELECT count(*) FROM schema_migrations WHERE name = ?`, last).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("the copy already has %s applied", last)
+	}
+}
+
+func TestBeforeMigration_keepsTheNewest(t *testing.T) {
+	db := openDB(t)
+	for _, c := range []struct {
+		name, pending string
+		want          []string
+	}{
+		{"update", "0006_f.sql", []string{"flow.db", "flow.pre-0004_d.db", "flow.pre-0005_e.db", "flow.pre-0006_f.db"}},
+		// An older database put back: its copy stays although newer ones fill the count.
+		{"restored", "0001_a.sql", []string{"flow.db", "flow.pre-0001_a.db", "flow.pre-0004_d.db", "flow.pre-0005_e.db"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range []string{"flow.db", "flow.pre-0002_b.db", "flow.pre-0003_c.db", "flow.pre-0004_d.db",
+				"flow.pre-0005_e.db"} {
+				if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := BeforeMigration(dir, 3)(t.Context(), db, []string{c.pending, "0007_g.sql"}); err != nil {
+				t.Fatal(err)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, e := range entries {
+				got = append(got, e.Name())
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("backup dir holds %v, want %v", got, c.want)
+			}
+		})
 	}
 }
 

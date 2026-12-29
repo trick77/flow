@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -24,11 +25,13 @@ func Dir(dbPath string) string { return filepath.Join(filepath.Dir(dbPath), "bac
 // Copy writes a consistent copy of db to dir/File, replacing the one before only once the new one is complete: a
 // backup that reads the directory meanwhile gets the old copy or the new, never half of one. The copy holds the
 // sealed credentials as the database does: dir and file are the owner's alone.
-func Copy(ctx context.Context, db *sql.DB, dir string) error {
+func Copy(ctx context.Context, db *sql.DB, dir string) error { return copyTo(ctx, db, dir, File) }
+
+func copyTo(ctx context.Context, db *sql.DB, dir, file string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("backup dir: %w", err)
 	}
-	tmp := filepath.Join(dir, File+".tmp")
+	tmp := filepath.Join(dir, file+".tmp")
 	// VACUUM INTO refuses an existing file; one is left when a copy failed or the server died during one.
 	if err := os.Remove(tmp); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("remove %s: %w", tmp, err)
@@ -45,11 +48,47 @@ func Copy(ctx context.Context, db *sql.DB, dir string) error {
 	if err := flush(tmp); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(dir, File)); err != nil {
+	if err := os.Rename(tmp, filepath.Join(dir, file)); err != nil {
 		return err
 	}
 	if err := flush(dir); err != nil {
 		return fmt.Errorf("copy in place, but not flushed: %w", err)
+	}
+	return nil
+}
+
+// prePrefix starts the names of the copies from before a migration.
+const prePrefix = "flow.pre-"
+
+// BeforeMigration is store.Open's hook: it copies the database to dir under the first pending migration's name, the way
+// back to the release before, and keeps the newest keep of these copies.
+func BeforeMigration(dir string, keep int) func(ctx context.Context, db *sql.DB, pending []string) error {
+	return func(ctx context.Context, db *sql.DB, pending []string) error {
+		file := prePrefix + strings.TrimSuffix(pending[0], ".sql") + ".db"
+		if err := copyTo(ctx, db, dir, file); err != nil {
+			return err
+		}
+		return prune(dir, file, keep)
+	}
+}
+
+// prune removes the copies from before a migration beyond the newest keep. The one just written always stays: after
+// an older database was put back, copies of later migrations would push it out.
+func prune(dir, written string, keep int) error {
+	entries, err := os.ReadDir(dir) // by name, which is migration order: the numbers are zero-padded
+	if err != nil {
+		return err
+	}
+	var others []string
+	for _, e := range entries {
+		if n := e.Name(); n != written && strings.HasPrefix(n, prePrefix) && strings.HasSuffix(n, ".db") {
+			others = append(others, n)
+		}
+	}
+	for _, n := range others[:max(0, len(others)-(keep-1))] {
+		if err := os.Remove(filepath.Join(dir, n)); err != nil {
+			return err
+		}
 	}
 	return nil
 }

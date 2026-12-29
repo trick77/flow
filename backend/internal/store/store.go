@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"strconv"
+	"strings"
 
 	_ "github.com/ncruces/go-sqlite3/driver" // registers "sqlite3", with the SQLite build it bundles
 	kitmigrate "github.com/trick77/ship/kit/migrate"
@@ -29,8 +31,11 @@ func Migrations() fs.FS {
 }
 
 // Open opens the database at path, migrated to the current schema. A write transaction takes its lock at BEGIN
-// (_txlock=immediate), never upgrading into SQLITE_BUSY halfway.
-func Open(ctx context.Context, path string) (*sql.DB, error) {
+// (_txlock=immediate), never upgrading into SQLITE_BUSY halfway. before (nil for none) runs when a database already in
+// use has migrations pending, before the first of them; its error leaves the schema as it was. A schema newer than the
+// binary is refused.
+func Open(ctx context.Context, path string,
+	before func(ctx context.Context, db *sql.DB, pending []string) error) (*sql.DB, error) {
 	db, err := sql.Open("sqlite3", sqlitex.DSN(path, "_txlock=immediate"))
 	if err != nil {
 		return nil, err
@@ -39,11 +44,88 @@ func Open(ctx context.Context, path string) (*sql.DB, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	if _, err := kitmigrate.Up(ctx, db, Migrations(), kitmigrate.Options{Dialect: kitmigrate.SQLite}); err != nil {
+	if err := migrate(ctx, db, before); err != nil {
 		_ = db.Close()
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	return db, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB,
+	before func(ctx context.Context, db *sql.DB, pending []string) error) error {
+	opts := kitmigrate.Options{Dialect: kitmigrate.SQLite}
+	applied, err := appliedNames(ctx, db)
+	if err != nil {
+		return err
+	}
+	if err := checkNewer(applied); err != nil {
+		return err
+	}
+	if before != nil && len(applied) > 0 {
+		pending, err := kitmigrate.Pending(ctx, db, Migrations(), opts)
+		if err != nil {
+			return err
+		}
+		if len(pending) > 0 {
+			if err := before(ctx, db, pending); err != nil {
+				return fmt.Errorf("before %s: %w", pending[0], err)
+			}
+		}
+	}
+	_, err = kitmigrate.Up(ctx, db, Migrations(), opts)
+	return err
+}
+
+// appliedNames lists the migrations the database records, none for a fresh one.
+func appliedNames(ctx context.Context, db *sql.DB) ([]string, error) {
+	var exists bool
+	if err := db.QueryRowContext(ctx, kitmigrate.SQLite.TableExists, kitmigrate.Table).Scan(&exists); err != nil {
+		return nil, fmt.Errorf("look up %s: %w", kitmigrate.Table, err)
+	}
+	if !exists {
+		return nil, nil
+	}
+	rows, err := db.QueryContext(ctx, `SELECT name FROM `+kitmigrate.Table+` ORDER BY name`)
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", kitmigrate.Table, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			return nil, err
+		}
+		names = append(names, n)
+	}
+	return names, rows.Err()
+}
+
+// checkNewer refuses a database a newer binary migrated: kit's runner skips names it does not know, and this binary
+// would run on a schema it was not written for. An unknown name below the newest embedded one passes: migrations were
+// renumbered.
+func checkNewer(applied []string) error {
+	files, err := kitmigrate.Files(Migrations())
+	if err != nil {
+		return err
+	}
+	known := make(map[string]bool, len(files))
+	var newest int64
+	for _, f := range files {
+		known[f.Name] = true
+		newest = max(newest, f.Version)
+	}
+	for _, name := range applied {
+		if known[name] {
+			continue
+		}
+		digits, _, _ := strings.Cut(name, "_")
+		if v, err := strconv.ParseInt(digits, 10, 64); err == nil && v >= newest {
+			return fmt.Errorf("the database has migration %s, which this version of Flow does not know: "+
+				"start the newer version, or put back the copy made before its update", name)
+		}
+	}
+	return nil
 }
 
 // checkLegacySandboxes refuses a database whose move to the one sandbox never finished: per-project rows, which

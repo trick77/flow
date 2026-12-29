@@ -205,7 +205,7 @@ func serve(logs *logstore.Store) (err error) {
 	// API tokens live in the database: without one tokens stays nil and the guard refuses every bearer request.
 	var tokens auth.Tokens
 	if cfg.IncusURL != "" {
-		db, err := store.Open(base, cfg.DBPath)
+		db, err := store.Open(base, cfg.DBPath, dbbackup.BeforeMigration(dbbackup.Dir(cfg.DBPath), 3))
 		if err != nil {
 			return err
 		}

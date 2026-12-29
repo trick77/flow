@@ -679,7 +679,7 @@ func TestMigrationAppliesOnTopOf0001(t *testing.T) {
 	}
 	_ = db.Close()
 
-	db, err = store.Open(t.Context(), path)
+	db, err = store.Open(t.Context(), path, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
