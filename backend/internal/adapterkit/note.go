@@ -2,7 +2,8 @@ package adapterkit
 
 // FlowNote tells an agent about the flow MCP server, the same whatever the provider. Its third sentence: nothing
 // outside the sandbox opens its loopback, so a dev server or a written file is reached only through the address
-// preview returns. The scratch sentence: a file that belongs in no repository (a mock, a screenshot) goes to
+// preview returns; as a named link, because Flow's UI titles a preview by the link's text. The scratch
+// sentence: a file that belongs in no repository (a mock, a screenshot) goes to
 // layout.SessionScratch, which flowd makes for every session and preview serves; in a worktree it is untracked, and
 // a push gate that tests the tree refuses the push until it is moved away. The one on what lies beside .sessions:
 // archived sessions' threads are text files (layout.HistoryDir) in the directory that holds .sessions, a grep away,
@@ -14,7 +15,7 @@ package adapterkit
 // ends with it as a question (internal/decisions, closingQuestion); a card always does.
 const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
 	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
-	"`preview` and share its address. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
+	"`preview` and share its address as a Markdown link named for what it shows. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
 	"parent directory: an untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past " +
 	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +
 	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow." +
