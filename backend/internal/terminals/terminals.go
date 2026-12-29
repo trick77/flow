@@ -21,9 +21,11 @@ import (
 	"github.com/trick77/flow/internal/terminals/wsterm"
 )
 
-// SessionStore is what terminals read of sessions.
+// SessionStore is what terminals need of the sessions' store.
 type SessionStore interface {
 	Get(ctx context.Context, id string) (sessions.Session, error)
+	// CreateDone ends a session's pending create (sessions.Store.CreateDone).
+	CreateDone(ctx context.Context, id string) error
 }
 
 // ProjectStore is what terminals read of projects.
@@ -39,7 +41,8 @@ type API struct {
 	Projects  ProjectStore
 	Sandboxes sessions.Sandboxes
 	// Lock is the sessions service's per-session lock (sessions.Service.Lock), held from the archived check to the
-	// terminal's start so an archive cannot pass in between; nil locks nothing.
+	// terminal's start so neither an archive nor the removal of a half-made session can pass in between; nil locks
+	// nothing.
 	Lock func(sessionID string) func()
 	// Touch marks a session active (sessions.Service.Touch): called on attaching its terminal and, at most every
 	// touchEvery, on the owner's input, so typing keeps the host and with it the terminal from the idle stop. Output
@@ -186,6 +189,14 @@ func (a *API) CreateTerminal(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			httpapi.WriteError(w, apitypes.OrSandboxUnavailable(err))
 			return
+		}
+		if se.CreatePending {
+			// The session is in use from here on: with its create pending the idle pass would remove it, files included.
+			if err := a.Sessions.CreateDone(ctx, se.ID); err != nil {
+				httpapi.WriteError(w, err)
+				return
+			}
+			se.CreatePending = false
 		}
 		st, err := api.EnsureTerminal(ctx, spec)
 		if errors.Is(err, flowdproto.ErrUnavailable) && attempt == 0 {
