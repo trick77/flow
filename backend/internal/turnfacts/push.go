@@ -13,20 +13,23 @@ import (
 // GitHub's rebase merge writes new SHAs, and the fetch after it drops the branch's remote-tracking ref, so a merged
 // branch would read as unpushed work and the guard would refuse every later merge of the session. Gated is true when
 // ship.yaml is in HEAD's tree (the repository has a gate): read from HEAD, not the working tree, so an uncommitted
-// deletion does not flip it. Branch is the one checked out, empty when HEAD is detached.
+// deletion does not flip it. Ran is true when a passing, clean gate run on HEAD is on record (GateRan), read only when
+// Gated. Branch is the one checked out, empty when HEAD is detached.
 type PushState struct {
 	Head   string
 	Branch string
 	Pushed string
 	Hook   bool
 	Gated  bool
+	Ran    bool
 	Ahead  int
 }
 
 // Push reads the PushState of the worktree at dir. A push only moves the remote-tracking ref once the remote took
-// it, and the repo's pre-push hook (the gate) runs before: the ref at HEAD with a hook in place says the gate passed
-// on HEAD, whatever the agent's tool row showed. The hook is looked up where git runs it (git rev-parse --git-path
-// hooks/pre-push follows core.hooksPath), and only an executable file counts: a configured path proves nothing.
+// it, and the repo's pre-push hook (the gate) runs before, whatever the agent's tool row showed. But the hook may be
+// younger than the push: in a repository with ship's gate only Ran says it passed on HEAD. The hook is looked up where
+// git runs it (git rev-parse --git-path hooks/pre-push follows core.hooksPath), and only an executable file counts: a
+// configured path proves nothing.
 func Push(ctx context.Context, dir, base string) (PushState, error) {
 	s, err := heads(ctx, dir)
 	if err != nil {
@@ -45,6 +48,11 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 			return PushState{}, err
 		}
 		out.Gated = blob != ""
+	}
+	if out.Gated {
+		if out.Ran, err = GateRan(ctx, dir, s.Head); err != nil {
+			return PushState{}, err
+		}
 	}
 	if s.Head == "" {
 		out.Ahead = 0

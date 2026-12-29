@@ -107,6 +107,21 @@ func (r *rig) hook(body string) {
 // open is pull request n of a worktree of its own, pushed and gated, with files changed.
 func (r *rig) open(n int, files map[string]string) string {
 	r.t.Helper()
+	dir := r.openUngated(n, files)
+	r.gated(dir)
+	return dir
+}
+
+// gated puts a passing gate run on the worktree's HEAD on record.
+func (r *rig) gated(dir string) {
+	r.t.Helper()
+	marks := r.git(dir, "rev-parse", "--path-format=absolute", "--git-path", "flow/gated")
+	r.write(marks, r.git(dir, "rev-parse", "HEAD"), "")
+}
+
+// openUngated is open without a gate run on record.
+func (r *rig) openUngated(n int, files map[string]string) string {
+	r.t.Helper()
 	branch := fmt.Sprintf("pr%d", n)
 	dir := filepath.Join(r.root, branch)
 	r.git(r.clone, "worktree", "add", "-q", "-b", branch, dir, "origin/master")
@@ -319,6 +334,30 @@ func TestLand_unpushedCommits(t *testing.T) {
 	}
 }
 
+// The hook being there now says nothing about a HEAD pushed before it was.
+func TestLand_pushedBeforeTheHook(t *testing.T) {
+	r := newRig(t)
+	hook := filepath.Join(r.clone, ".git", "hooks", "pre-push")
+	if err := os.Rename(hook, hook+".off"); err != nil {
+		t.Fatal(err)
+	}
+	dir := r.openUngated(1, map[string]string{"a.txt": "mine\n"})
+	if err := os.Rename(hook+".off", hook); err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, r.land(dir, 1), "no gate run is on record")
+	if len(r.merges()) != 0 {
+		t.Fatalf("merged %v", r.merges())
+	}
+	r.gated(dir)
+	if err := r.land(dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.gates(); len(g) != 0 || !slices.Equal(r.merges(), []int{1}) {
+		t.Fatalf("gates %v, merges %v", g, r.merges())
+	}
+}
+
 // Two sessions on the same file: the second waits, tells its place, and each goes through the gate once at most.
 func TestLand_sameFilesOneAfterAnother(t *testing.T) {
 	r := newRig(t)
@@ -467,6 +506,7 @@ func TestLand_refuses(t *testing.T) {
 	r.git(r.clone, "fetch", "-q", "origin")
 	wantErr(t, r.land(dir, 1), "commits this branch never had")
 	r.git(dir, "merge", "-q", "--ff-only", "origin/pr1")
+	r.gated(dir)
 	if err := r.land(dir, 1); err != nil {
 		t.Fatal(err)
 	}

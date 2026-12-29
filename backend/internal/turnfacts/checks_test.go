@@ -11,6 +11,46 @@ import (
 	"github.com/trick77/flow/internal/event"
 )
 
+// A HEAD counts as gated by a passing, clean run on it alone, and still does once the host took the record.
+func TestGateRan(t *testing.T) {
+	main := repo(t)
+	write(t, main, "ship.yaml", []byte("gate: {}\n"))
+	commit(t, main, "one")
+	wt := filepath.Join(t.TempDir(), "wt")
+	git(t, main, "worktree", "add", "-q", "-b", "feature", wt)
+	sha := head(t, wt)
+	runs := filepath.Join(strings.TrimSpace(git(t, wt, "rev-parse", "--absolute-git-dir")), "ship", "runs")
+	if err := os.MkdirAll(runs, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		name, record string
+		ran          bool
+	}{
+		{"failed", `{"head":"` + sha + `","started":"2026-12-12T10:00:00Z","result":"fail"}`, false},
+		{"dirty", `{"head":"` + sha + `","dirty":true,"started":"2026-12-12T10:00:00Z","result":"pass"}`, false},
+		{"another HEAD", `{"head":"` + strings.Repeat("a", len(sha)) + `","started":"2026-12-12T10:00:00Z","result":"pass"}`, false},
+		{"passed", `{"head":"` + sha + `","started":"2026-12-12T10:00:00Z","result":"pass"}`, true},
+	} {
+		if err := os.WriteFile(filepath.Join(runs, string(rune('1'+i))+".json"), []byte(c.record), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := push(t, wt).Ran; got != c.ran {
+			t.Errorf("%s, on record: %v", c.name, got)
+		}
+		taken, err := CheckRuns(context.Background(), wt, "o/r")
+		if err != nil || len(taken) != 1 {
+			t.Fatalf("%s: taken %+v %v", c.name, taken, err)
+		}
+		if err := RemoveCheckRuns(taken); err != nil {
+			t.Fatal(err)
+		}
+		if got := push(t, wt).Ran; got != c.ran {
+			t.Errorf("%s, taken: %v", c.name, got)
+		}
+	}
+}
+
 // ship's records in a linked worktree's git dir read oldest first; a broken one comes back empty, a file ship is
 // still writing (dot name) is left alone, and removal deletes exactly the ones read.
 func TestCheckRuns(t *testing.T) {

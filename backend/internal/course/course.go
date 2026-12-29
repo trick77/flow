@@ -60,11 +60,11 @@ type checkRead struct {
 
 // Git is what the host read from one worktree's git when it asked: HEAD, the commit its branch's remote-tracking
 // ref points at (empty: never pushed), whether a pre-push hook is installed (the gate), whether the repository has a
-// gate (ship.yaml in HEAD), and the commits on HEAD its base does not have. Only a worktree with commits of its own
-// is merged, so only those count for the gate; read at check time, so a turn's commits count before its
-// commits.added (logged at the turn's end). Dir is where it lies, Branch what it has checked out ("": detached): a
-// bare push there sends that branch. Risk is what the host found in its diff (nil: not read), only handed on to Work:
-// no step, stamp or guard reads it.
+// gate (ship.yaml in HEAD) and whether a passing run of it on HEAD is on record (Ran, told only where it has one), and
+// the commits on HEAD its base does not have. Only a worktree with commits of its own is merged, so only those count
+// for the gate; read at check time, so a turn's commits count before its commits.added (logged at the turn's end). Dir
+// is where it lies, Branch what it has checked out ("": detached): a bare push there sends that branch. Risk is what
+// the host found in its diff (nil: not read), only handed on to Work: no step, stamp or guard reads it.
 type Git struct {
 	Repo   string
 	Dir    string
@@ -73,6 +73,7 @@ type Git struct {
 	Pushed string
 	Hook   bool
 	Gated  bool
+	Ran    bool
 	Ahead  int
 	Risk   *event.CourseRisk
 }
@@ -490,7 +491,8 @@ func (f *Fold) SawGit(git []Git, began time.Time) {
 		return
 	}
 	// The gate passed on a new HEAD: at the end of the push call just read after, when one was; otherwise it was
-	// pushed outside this session's own calls (before the course, a unit, by hand) and has no time.
+	// pushed outside this session's own calls (before the course, a unit, by hand), or its run came after the push, and
+	// it has no time.
 	end := began
 	if f.pushRead {
 		end = f.pushEnd
@@ -2351,18 +2353,19 @@ func (f *Fold) settled(out []event.CourseStep) []event.CourseStep {
 }
 
 // gateStep reads the gate from git, over the worktrees with commits of their own (none: as the log left it): missing
-// when one of them has a gate (ship.yaml in HEAD) but no pre-push hook, whatever the others' hooks did; off without a
-// hook in any of them, done when every one's remote-tracking ref is HEAD, stale when one was pushed at another
-// commit, pending before its first push.
+// when one of them has a gate (ship.yaml in HEAD) but no pre-push hook, or was pushed at HEAD with no passing gate run
+// on record for it (the hook came after the push), whatever the others' hooks did; off without a hook in any of them,
+// done when every one's remote-tracking ref is HEAD, stale when one was pushed at another commit, pending before its
+// first push.
 func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	git = ahead(git)
 	if len(git) == 0 {
 		return cs
 	}
-	hook, hookless, stale, pending := false, false, "", false
+	hook, ungated, stale, pending := false, false, "", false
 	for _, g := range git {
 		hook = hook || g.Hook
-		hookless = hookless || g.Gated && !g.Hook
+		ungated = ungated || g.Gated && (!g.Hook || g.Pushed == g.Head && !g.Ran)
 		switch {
 		case g.Pushed == "":
 			pending = true
@@ -2372,7 +2375,7 @@ func gateStep(cs event.CourseStep, git []Git) event.CourseStep {
 	}
 	cs.Round = 1
 	switch {
-	case hookless:
+	case ungated:
 		cs.State, cs.Commit = event.CourseStateMissing, ""
 	case !hook:
 		cs.State, cs.Commit = event.CourseStateOff, ""

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/course"
+	"github.com/trick77/flow/internal/turnfacts"
 )
 
 const usage = `usage: flowd land <pull request number> [--rebase|--squash|--merge]
@@ -186,6 +187,12 @@ func (l *lander) land(ctx context.Context, pr int, method string) error {
 		}
 		both := shared(mine, theirs)
 		if head == p.Head && len(both) == 0 {
+			// A push of this landing went through the hook ready saw.
+			if gates == 0 {
+				if err := l.ran(ctx, head); err != nil {
+					return err
+				}
+			}
 			return l.merge(ctx, p, method)
 		}
 		if gates == maxGates {
@@ -304,10 +311,28 @@ func (l *lander) had(ctx context.Context, p pull) bool {
 	return err == nil && slices.Contains(strings.Fields(was), p.Head)
 }
 
+// hasGate reports whether HEAD has a gate to run (ship.yaml).
+func (l *lander) hasGate(ctx context.Context) bool {
+	_, err := l.git(ctx, "cat-file", "-e", "HEAD:ship.yaml")
+	return err == nil
+}
+
+// ran refuses a head to merge without a push that no gate run is on record for: the hook may be younger than its push.
+func (l *lander) ran(ctx context.Context, head string) error {
+	if !l.hasGate(ctx) {
+		return nil
+	}
+	ok, err := turnfacts.GateRan(ctx, l.dir, head)
+	if err == nil && !ok {
+		err = errors.New(turnfacts.NoGateRun(head[:min(7, len(head))]))
+	}
+	return err
+}
+
 // gated refuses a repository that has a gate (ship.yaml) but no hook to run it: the push would pass unchecked.
 func (l *lander) gated(ctx context.Context) error {
-	if _, err := l.git(ctx, "cat-file", "-e", "HEAD:ship.yaml"); err != nil {
-		return nil //nolint:nilerr // no ship.yaml: no gate to run
+	if !l.hasGate(ctx) {
+		return nil
 	}
 	hook, err := l.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
 	if err != nil {
