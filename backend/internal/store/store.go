@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ncruces/go-sqlite3"
 	_ "github.com/ncruces/go-sqlite3/driver" // registers "sqlite3", with the SQLite build it bundles
 	kitmigrate "github.com/trick77/ship/kit/migrate"
 	"github.com/trick77/ship/kit/sqlitex"
@@ -49,6 +50,15 @@ func Open(ctx context.Context, path string,
 		return nil, fmt.Errorf("migrate %s: %w", path, err)
 	}
 	return db, nil
+}
+
+// Interrupted reports whether err is a call given up because its context ended, no defect of the database. The driver
+// interrupts a statement only when the call's context is done, and reports that under its own code instead of the
+// context's error, also wrapped in the "invalid _pragma" error of a connection being opened. A
+// context.DeadlineExceeded is not one, a call that ran out of time is worth an error; the driver's code does not tell
+// a deadline that struck mid-statement from a cancel, so that one counts.
+func Interrupted(err error) bool {
+	return errors.Is(err, context.Canceled) || errors.Is(err, sqlite3.INTERRUPT)
 }
 
 func migrate(ctx context.Context, db *sql.DB,
