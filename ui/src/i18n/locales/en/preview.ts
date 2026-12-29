@@ -5,9 +5,22 @@ export const preview = {
   buttonHint: "Open the session's dev servers in a new tab",
   // The button's hint with one thing to open (a port or a file's label).
   openOne: "Open {{target}} in a new tab",
+  // The same where it is an image, which opens in Flow.
+  viewOne: "View {{target}}",
   // A port is an identifier: passed raw, never grouped.
   port: ":{{port}}",
   listLabel: "Open in a new tab",
+  // The list's sections, with files in it: the ports, the course's mock
+  // pages, the files the newest answer named. An older answer is a row of its
+  // time (earlierAnswer without one) and what it holds.
+  devServers: "Dev servers",
+  mockPages: "Mock pages",
+  latestAnswer: "Latest answer",
+  earlierAnswer: "Earlier answer",
+  groupImages_one: "{{n}} image",
+  groupImages_other: "{{n}} images",
+  groupFiles_one: "{{n}} file",
+  groupFiles_other: "{{n}} files",
   open: "Open in new tab",
   shared: "shared",
   // Read out with the badge: the listener belongs to no session.

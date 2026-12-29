@@ -88,12 +88,15 @@ export function ImageTile({
   image,
   epoch,
   more = 0,
+  role,
   onOpen,
 }: {
   sessionId: string;
   image: ViewerImage;
   epoch: number;
   more?: number;
+  // role: as an entry of a menu, its arrow keys reach it.
+  role?: "menuitem";
   // onOpen gets the tile, for the viewer to give the focus back to.
   onOpen: (tile: HTMLButtonElement) => void;
 }) {
@@ -103,6 +106,7 @@ export function ImageTile({
     <button
       type="button"
       className="pv-th"
+      role={role}
       title={to}
       aria-label={
         more > 0
