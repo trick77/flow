@@ -2,6 +2,7 @@ package preview
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -41,12 +42,12 @@ func (r *rig) flowdFiles(t *testing.T, h http.HandlerFunc) *httptest.Server {
 	return srv
 }
 
-// image reads the image at path (as in a preview address). The context names a server, as in production: there the
-// reverse proxy panics when a copy fails.
+// image reads the image at path (as in a preview address), with the version the UI adds and the route ignores. The
+// context names a server, as in production: there the reverse proxy panics when a copy fails.
 func (r *rig) image(path string, hdr map[string]string) *httptest.ResponseRecorder {
 	ctx := context.WithValue(context.Background(), http.ServerContextKey, &http.Server{ReadHeaderTimeout: time.Minute})
 	req := httptest.NewRequestWithContext(ctx, "GET",
-		"/api/sessions/"+idA+"/preview-image?path="+url.QueryEscape(path), nil)
+		"/api/sessions/"+idA+"/preview-image?path="+url.QueryEscape(path)+"&v=2026-12-04T10%3A00%3A00Z", nil)
 	req.SetPathValue("sessionId", idA)
 	for k, v := range hdr {
 		req.Header.Set(k, v)
@@ -84,7 +85,7 @@ func TestReadPreviewImage(t *testing.T) {
 		want := http.Header{
 			"Content-Type":            {tc.contentType},
 			"Content-Length":          {"7"},
-			"Last-Modified":           {imageModified.Format(http.TimeFormat)},
+			"Etag":                    {fmt.Sprintf(`"%d-7"`, imageModified.Unix())},
 			"Cache-Control":           {"private, no-cache"},
 			"X-Content-Type-Options":  {"nosniff"},
 			"Content-Security-Policy": {"default-src 'none'; sandbox"},
@@ -164,15 +165,36 @@ func TestReadPreviewImage_refusals(t *testing.T) {
 	}
 }
 
-// An unchanged image costs no body.
-func TestReadPreviewImage_notModified(t *testing.T) {
+// An unchanged image costs no body; one replaced comes anew, whatever its time.
+func TestReadPreviewImage_revalidated(t *testing.T) {
 	r := newRig(t)
-	r.flowdFiles(t, serveFile)
-	w := r.image("/a.png", map[string]string{"If-Modified-Since": imageModified.Format(http.TimeFormat),
-		"If-None-Match": `"other"`})
-	if w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" ||
-		w.Header().Get("Cache-Control") != "private, no-cache" {
-		t.Errorf("%d %v %s", w.Code, w.Header(), w.Body)
+	modified, body := imageModified, "picture"
+	r.flowdFiles(t, func(w http.ResponseWriter, req *http.Request) {
+		http.ServeContent(w, req, "", modified, strings.NewReader(body))
+	})
+	etag := r.image("/a.png", nil).Header().Get("ETag")
+	since := imageModified.Format(http.TimeFormat)
+	for _, known := range []string{etag, `"other", W/` + etag} {
+		w := r.image("/a.png", map[string]string{"If-None-Match": known, "If-Modified-Since": since})
+		if w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" ||
+			w.Header().Get("ETag") != etag || w.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Errorf("If-None-Match %s: %d %v %s", known, w.Code, w.Header(), w.Body)
+		}
+	}
+	for name, file := range map[string]struct {
+		modified time.Time
+		body     string
+	}{
+		"older":           {imageModified.Add(-time.Hour), "another"},
+		"the same second": {imageModified, "another picture"},
+	} {
+		modified, body = file.modified, file.body
+		for _, hdr := range []map[string]string{{"If-None-Match": etag, "If-Modified-Since": since},
+			{"If-Modified-Since": since}} {
+			if w := r.image("/a.png", hdr); w.Code != http.StatusOK || w.Body.String() != file.body {
+				t.Errorf("%s, %v: %d %s", name, hdr, w.Code, w.Body)
+			}
+		}
 	}
 }
 

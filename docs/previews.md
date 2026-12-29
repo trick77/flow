@@ -66,11 +66,13 @@ inside Flow through `readPreviewImage`, never an app or HTML.
   `/.scratch/shot-1.png`, `/<worktree>/docs/x.png`), decoded once and cleaned as on the host; flowd's files route
   makes the same checks. Only the five extensions, any case, else `invalid_request`: no SVG, its script could run on
   Flow's origin. The type is fixed by the extension, never flowd's, with `nosniff` and CSP `default-src 'none';
-  sandbox`; no other header of flowd's passes but `Last-Modified` and `Content-Length`. `Cache-Control: private,
-  no-cache`: revalidated by `If-Modified-Since`, so an unchanged picture costs a 304 and an overwritten one comes
-  anew. Over 20 MB (or without a length): `invalid_request`. Any other answer of flowd's (404, a directory's redirect)
-  is `not_found`; a sandbox not warm or a flowd that cannot be reached `sandbox_unavailable`, never started for it. No
-  activity of the session (`Touch`) and not in its request log.
+  sandbox`; no other header of flowd's passes but `Content-Length`. `Cache-Control: private, no-cache` with an `ETag`
+  of the file's time and size: an unchanged picture costs a 304. No `Last-Modified`, and `If-Modified-Since` does not
+  reach flowd: a picture replaced by an older file, or within the same second, would stay the old one. A browser also
+  keeps a picture its page already shows, whatever the headers say, so the UI adds `&v=<when the answer naming it was
+  written>`, which the route ignores. Over 20 MB (or without a length): `invalid_request`. Any other answer of flowd's
+  (404, a directory's redirect) is `not_found`; a sandbox not warm or a flowd that cannot be reached
+  `sandbox_unavailable`, never started for it. No activity of the session (`Touch`) and not in its request log.
 - Ticket: `createPreviewTicket` hands the UI `<preview origin>/__flow/ticket?t=<token>`: 32 random bytes, in memory,
   valid 60 s, one use, bound to that host. Optional `to`: the path (query allowed) the redeem lands on instead of `/`;
   a single leading slash, no `//`, no backslash (a browser may read it as a slash), no control characters, at most
