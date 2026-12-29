@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // queue is the landings of one clone in the order they came: a directory with a numbered ticket file per landing.
@@ -22,6 +23,9 @@ type queue struct{ dir string }
 type entry struct {
 	PR    int      `json:"pr"`
 	Files []string `json:"files"`
+	PID   int      `json:"pid,omitempty"`
+	// Since is when its turn came, zero while it waits: a long wait is no sign that it hangs.
+	Since time.Time `json:"since,omitzero"`
 }
 
 // ticket is this process's place.
@@ -89,6 +93,24 @@ func (q queue) enter(e entry) (*ticket, error) {
 		return nil, fmt.Errorf("landing queue: %w", err)
 	}
 	return t, nil
+}
+
+// starts writes down that the landing's turn came.
+func (t *ticket) starts(now time.Time) error {
+	t.e.Since = now
+	b, err := json.Marshal(t.e)
+	if err != nil {
+		return err
+	}
+	// In place, the flock hangs on this file; the entry only grew, so nothing of the old one is left behind it.
+	err = t.q.locked(func() error {
+		_, err := t.f.WriteAt(b, 0)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("landing queue: %w", err)
+	}
+	return nil
 }
 
 // leave gives the place up.
