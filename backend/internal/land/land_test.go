@@ -225,10 +225,10 @@ func newFakeFlowd() *fakeFlowd {
 	return &fakeFlowd{places: make(chan int, 16), pushes: make(chan string, 16), ends: make(chan string, 16)}
 }
 
-func (f *fakeFlowd) queued(n int) { f.places <- n }
-func (f *fakeFlowd) started()     { f.places <- 0 }
-func (f *fakeFlowd) failed()      { f.ends <- "failed" }
-func (f *fakeFlowd) merged()      { f.ends <- "merged" }
+func (f *fakeFlowd) queued(n int)           { f.places <- n }
+func (f *fakeFlowd) started()               { f.places <- 0 }
+func (f *fakeFlowd) failed(context.Context) { f.ends <- "failed" }
+func (f *fakeFlowd) merged(context.Context) { f.ends <- "merged" }
 func (f *fakeFlowd) admit(_ context.Context, repo string) func() {
 	f.pushes <- repo
 	return func() {}

@@ -143,16 +143,11 @@ func (s *Supervisor) serveAdmit(ctx context.Context, conn net.Conn, req flowdpro
 		return
 	default:
 	}
-	// Before the answer: the command asks for its call as it starts, and its notes must not overtake this one.
+	// Before the answer: the command asks for its call as it starts.
 	defer s.landings.add(session, unit, req, t.Drop)()
-	tells := req.ToolID != "" && confirms(req.Command)
-	if tells && notes.since.IsZero() {
-		s.landUpdate(ctx, session, event.GateUpdate{State: event.GateStateStarted, ToolID: req.ToolID, Landing: true,
-			Confirms: true})
-	}
 	writeAdmitAnswer(conn, flowdproto.AdmitAnswer{Admitted: true, WaitedMs: t.Waited.Milliseconds(),
 		Heavy: t.Heavy()})
-	notes.started(t.Waited, tells)
+	notes.started(t.Waited)
 	select {
 	case <-gone:
 		if finished {
@@ -216,15 +211,13 @@ func (n *gateNotes) queued(position int) {
 	n.put(event.GateUpdate{State: event.GateStateQueued, Position: position, ToolID: n.toolID})
 }
 
-// started tells the end of a wait (waited, else the time since the call was first held) and ends the notes. confirms:
-// the call lands a pull request and will tell its merge.
-func (n *gateNotes) started(waited time.Duration, confirms bool) {
+// started tells the end of a wait (waited, else the time since the call was first held) and ends the notes.
+func (n *gateNotes) started(waited time.Duration) {
 	if !n.closed && !n.since.IsZero() {
 		if waited <= 0 {
 			waited = time.Since(n.since)
 		}
-		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds(),
-			Confirms: confirms})
+		n.put(event.GateUpdate{State: event.GateStateStarted, ToolID: n.toolID, WaitedMs: waited.Milliseconds()})
 	}
 	n.end()
 }

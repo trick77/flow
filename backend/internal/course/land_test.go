@@ -108,6 +108,19 @@ func TestLand_confirms(t *testing.T) {
 		"foreground": {func(l *log) { l.shellStarted("m", landCmd) },
 			[]event.GateStarted{{ToolID: "m", Landing: true, Confirms: true}},
 			func(l *log) { l.launch("m", "") }, event.CourseStateDone},
+		// flowd land 7 || (sleep 60; flowd land 7): the last word counts.
+		"failed, then merged": {background, []event.GateStarted{{ToolID: "m", Landing: true, Confirms: true},
+			{ToolID: "m", Landing: true, Failed: true}, {ToolID: "m", Landing: true, Confirms: true},
+			{ToolID: "m", Landing: true, Merged: true}}, ended, event.CourseStateDone},
+		"merged, then failed": {background, []event.GateStarted{{ToolID: "m", Landing: true, Confirms: true},
+			{ToolID: "m", Landing: true, Merged: true}, {ToolID: "m", Landing: true, Confirms: true},
+			{ToolID: "m", Landing: true, Failed: true}}, ended, event.CourseStatePending},
+		"failed, then merged, in the foreground": {func(l *log) { l.shellStarted("m", landCmd) },
+			[]event.GateStarted{{ToolID: "m", Landing: true, Failed: true}, {ToolID: "m", Landing: true, Merged: true}},
+			func(l *log) {
+				l.add(event.KindToolFinished, event.ToolFinished{ToolID: "m", Status: event.ToolStatusOk,
+					Output: LandNotMerged + "\nmerged #7 (d4)"})
+			}, event.CourseStateDone},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := builtLog(t).review("r", "Result:\n[]")
