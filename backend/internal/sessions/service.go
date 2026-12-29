@@ -255,19 +255,13 @@ type Service struct {
 	locks   map[string]*sessionLock
 	// lastActive is each session's last activity (Touch), in memory only: a Flow restart restarts every clock.
 	lastActive map[string]time.Time
-	// scheduled is, per session, whether its host has work scheduled (the last schedule.updated was not empty) and
-	// when that snapshot was written, in memory only. A session missing has not been looked at since Flow started:
-	// recoverScheduled reads its log.
-	scheduled map[string]schedState
-	// stoppedSeq is, per session, the log's last seq when Flow last stopped its host: a snapshot at or before it came
-	// from a host that is gone, however late the mirror reads it.
-	stoppedSeq map[string]int64
 	// releaseChecked is, per session, the flowd release its host was last found not outdated against (current, or
 	// not running): a running host never changes its release, so it is not asked again until it starts or stops.
 	releaseChecked map[string]string
-	// recoverRetry is, per session, the backoff of a recovery read that failed; recoverBusy the reads under way.
-	recoverRetry map[string]*recoverBackoff
-	recoverBusy  map[string]bool
+	// state is, per session, what the service's parts share of it (state.go).
+	state map[string]*sessionState
+	// recoverBusy holds the sessions whose recovery read (recoverScheduled) is under way.
+	recoverBusy map[string]bool
 	// worktreesUnsure holds the sessions a remove step ran for (an archive, a failed create's undo) whose row stayed
 	// unarchived or undeleted: their worktrees may be gone, and flowd cuts a missing one from a fresh fetch, so their
 	// next start is no resume (resumes). Dropped once an EnsureSession worked (a start, closeLostTurn), or the session
@@ -286,14 +280,8 @@ type Service struct {
 	// freezing holds the revisions on their way to their build (sendRevision), between its look under the revision's
 	// lock and the stamp: frozen already for refuseFrozen.
 	freezing map[string]bool
-	// settleOwed holds the revisions sent whose settle waits for a status that does not block it (settleSent); in
-	// memory only. Dropped with the session's follower.
-	settleOwed map[string]bool
 	// flushing: FlushTitles began, no title call starts any more (guarded by mu, as titling.Go is).
 	flushing bool
-	// renames holds, per session, the helper title whose branch rename waits for the running turn's end
-	// (renameWhenIdle); in memory only. Dropped with the session's follower.
-	renames map[string]string
 	// inflight holds the control requests whose handler runs, by request id: a message of one may be on its way to its
 	// session with nothing in that session's log yet (deciding). An entry goes when its handler returns.
 	inflight map[string]bool
@@ -1038,8 +1026,8 @@ type recoverBackoff struct {
 func (s *Service) schedule(id string) (schedState, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, ok := s.scheduled[id]
-	return st, ok
+	st := s.peekState(id)
+	return st.scheduled, st.scheduleKnown
 }
 
 // clearScheduled records that the session's host has nothing scheduled now: a new host (none yet), a host that ended
@@ -1053,15 +1041,13 @@ func (s *Service) clearScheduled(ctx context.Context, id string) {
 // mirror only reads it late.
 func (s *Service) applySchedule(ctx context.Context, id string, st schedState, seq int64) {
 	s.mu.Lock()
-	if st.pending && seq > 0 && seq <= s.stoppedSeq[id] {
+	cur := s.peekState(id)
+	if st.pending && seq > 0 && seq <= cur.stoppedSeq {
 		s.mu.Unlock()
 		return
 	}
-	was := s.scheduled[id].pending
-	if s.scheduled == nil {
-		s.scheduled = map[string]schedState{}
-	}
-	s.scheduled[id] = st
+	was := cur.scheduled.pending
+	s.stateOf(id).setSchedule(st)
 	s.mu.Unlock()
 	if was != st.pending {
 		s.Publish(ctx, id)
@@ -1073,10 +1059,8 @@ func (s *Service) applySchedule(ctx context.Context, id string, st schedState, s
 func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string) {
 	if st, err := api.Session(ctx, id); err == nil {
 		s.mu.Lock()
-		if s.stoppedSeq == nil {
-			s.stoppedSeq = map[string]int64{}
-		}
-		s.stoppedSeq[id] = max(s.stoppedSeq[id], st.LastSeq)
+		cur := s.stateOf(id)
+		cur.stoppedSeq = max(cur.stoppedSeq, st.LastSeq)
 		s.mu.Unlock()
 	} else if !errors.Is(err, flowdproto.ErrNotFound) {
 		s.Log.Warn("reading the log's end after a host stop", "session", id, logging.Err(err))
@@ -1090,42 +1074,16 @@ func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string
 func (s *Service) knownNew(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.scheduled[id]; ok {
-		return
+	if !s.peekState(id).scheduleKnown {
+		s.stateOf(id).setSchedule(schedState{at: s.now()})
 	}
-	if s.scheduled == nil {
-		s.scheduled = map[string]schedState{}
-	}
-	s.scheduled[id] = schedState{at: s.now()}
-}
-
-// forgetSession drops what Flow keeps in memory for a session that is archived, gone or never mirrored again: its
-// follower's end, a failed create's undo (whose host start and first message filled some of it before any follower).
-// Read from the log again should it come back.
-func (s *Service) forgetSession(id string) {
-	if s.Meter != nil {
-		s.Meter.Forget(id)
-	}
-	s.mu.Lock()
-	delete(s.renames, id) // no branch to rename
-	delete(s.settleOwed, id)
-	delete(s.scheduled, id)
-	delete(s.stoppedSeq, id)
-	delete(s.recoverRetry, id)
-	delete(s.lastActive, id)
-	delete(s.releaseChecked, id)
-	s.mu.Unlock()
-	s.words.doingEnd(id) // its running turn's words, and a call waiting for its minute
-	s.toolSetsMu.Lock()
-	delete(s.toolSets, id)
-	s.toolSetsMu.Unlock()
 }
 
 // isScheduled is what the sidebar shows of the session's scheduled work: false for one not looked at yet.
 func (s *Service) isScheduled(id string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.scheduled[id].pending
+	return s.peekState(id).scheduled.pending
 }
 
 // goRecover starts recoverScheduled for a session whose scheduled work is unknown, beside the caller: not while one
@@ -1136,7 +1094,7 @@ func (s *Service) goRecover(ctx context.Context, api flowdproto.API, id string) 
 	if s.recoverBusy[id] {
 		return
 	}
-	if b := s.recoverRetry[id]; b != nil && s.now().Before(b.next) {
+	if b := s.peekState(id).recoverRetry; b != nil && s.now().Before(b.next) {
 		return
 	}
 	if s.recoverBusy == nil {
@@ -1163,17 +1121,11 @@ func (s *Service) recoverScheduled(ctx context.Context, api flowdproto.API, id s
 	if _, known := s.schedule(id); known || ctx.Err() != nil {
 		return
 	}
+	defer s.forgetIfGone(ctx, id) // archived during the read
 	st, err := api.Session(ctx, id)
 	switch {
 	case errors.Is(err, flowdproto.ErrNotFound) || err == nil && st.Unit != flowdproto.UnitActive:
-		s.mu.Lock()
-		if _, ok := s.scheduled[id]; !ok {
-			if s.scheduled == nil {
-				s.scheduled = map[string]schedState{}
-			}
-			s.scheduled[id] = schedState{at: s.now()}
-		}
-		s.mu.Unlock()
+		s.knownNew(id)
 	case err == nil:
 		err = s.readSchedule(ctx, api, id)
 	}
@@ -1181,21 +1133,20 @@ func (s *Service) recoverScheduled(ctx context.Context, api flowdproto.API, id s
 		return
 	}
 	s.mu.Lock()
-	b := s.recoverRetry[id]
+	b := s.peekState(id).recoverRetry
 	if err == nil {
-		delete(s.recoverRetry, id)
+		if b != nil {
+			s.stateOf(id).recoverRetry = nil
+		}
 		s.mu.Unlock()
 		if b != nil {
 			s.Log.Info("scheduled work recovered", "session", id)
 		}
 		return
 	}
-	if s.recoverRetry == nil {
-		s.recoverRetry = map[string]*recoverBackoff{}
-	}
 	if b == nil {
 		b = &recoverBackoff{wait: recoverRetryFirst}
-		s.recoverRetry[id] = b
+		s.stateOf(id).recoverRetry = b
 	} else {
 		b.wait = min(b.wait*2, recoverRetryMax)
 	}
@@ -1230,14 +1181,11 @@ func (s *Service) readSchedule(ctx context.Context, api flowdproto.API, id strin
 		return fmt.Errorf("reading the schedule from the log: %w", ctx.Err())
 	}
 	s.mu.Lock()
-	if _, ok := s.scheduled[id]; ok {
+	if s.peekState(id).scheduleKnown {
 		s.mu.Unlock()
 		return nil
 	}
-	if s.scheduled == nil {
-		s.scheduled = map[string]schedState{}
-	}
-	s.scheduled[id] = st
+	s.stateOf(id).setSchedule(st)
 	s.mu.Unlock()
 	if st.pending { // the sidebar showed none while it was unknown
 		s.Publish(ctx, id)

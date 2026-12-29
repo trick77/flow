@@ -140,10 +140,17 @@ func (s *Service) dropChecked(id string) {
 // to backgroundKeep. A sandbox that does not run is never started for it.
 // A host an older flowd release started stops sooner, after upgradeStopAfter, and also while IdleStopAfter is 0
 // (upgradeStopOne). The count of hosts stopped; a session that failed is logged and tried again by the next pass.
+// Each pass, also one with no sandbox running, ends with forgetting what is still held of sessions archived or deleted
+// (forgetMissing): the paths that end one do so themselves, this is for what one of them missed.
 func (s *Service) IdleStop(ctx context.Context) (int, error) {
+	held := s.heldIDs() // before the list: forgetMissing
 	list, err := s.Store.List(ctx, ListFilter{})
-	if err != nil || len(list) == 0 {
+	if err != nil {
 		return 0, err
+	}
+	defer s.forgetMissing(held, list)
+	if len(list) == 0 {
+		return 0, nil
 	}
 	api, err := s.Sandboxes.Warm(ctx)
 	// ErrMayRun: being brought up, or not yet warm; the next pass looks again, with no warning every minute.
@@ -369,8 +376,8 @@ func (s *Service) hostWork(se Session) bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, known := s.scheduled[se.ID]
-	return !known && (recent || s.recoverRetry[se.ID] == nil)
+	st := s.peekState(se.ID)
+	return !st.scheduleKnown && (recent || st.recoverRetry == nil)
 }
 
 // idleStopOne stops one idle host under the session's lock, asking the row and the clock again: an archive or a

@@ -278,7 +278,7 @@ func TestScheduled_recoveredAtStart(t *testing.T) {
 	r.svc.Sandboxes = &fakeSandboxesAPI{api: readBack{API: r.sb.api,
 		log: []event.Event{scheduleEvent(t, 5, 0), scheduleEvent(t, 9, 2)}}}
 	r.svc.mu.Lock()
-	r.svc.scheduled = nil // a restart: nothing in memory
+	r.svc.state = nil // a restart: nothing in memory
 	r.svc.mu.Unlock()
 	updates, unsub, _ := r.hub.Subscribe("")
 	defer unsub()
@@ -306,7 +306,7 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 	r, now := idleRig(t)
 	id := newSession(t, r)
 	r.svc.mu.Lock()
-	r.svc.scheduled = nil
+	r.svc.state = nil
 	r.svc.mu.Unlock()
 	*now = now.Add(2 * time.Hour)
 	reads := 0
@@ -334,7 +334,7 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 		pass()
 	}
 	r.svc.mu.Lock()
-	wait := r.svc.recoverRetry[id].wait
+	wait := r.svc.state[id].recoverRetry.wait
 	r.svc.mu.Unlock()
 	if wait != recoverRetryMax || hostUnit(t, r, id) != flowdproto.UnitActive {
 		t.Errorf("backoff %v, want bounded at %v; unit %s", wait, recoverRetryMax, hostUnit(t, r, id))
@@ -420,9 +420,8 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 		}
 		r.svc.mu.Lock()
 		_, clock := r.svc.lastActive["half"]
-		_, sched := r.svc.scheduled["half"]
-		_, seq := r.svc.stoppedSeq["half"]
-		if clock || sched || seq || r.svc.follows["half"] != nil || r.svc.worktreesUnsure["half"] {
+		sched, seq := r.svc.state["half"] != nil, r.svc.peekState("half").stoppedSeq
+		if clock || sched || seq != 0 || r.svc.follows["half"] != nil || r.svc.worktreesUnsure["half"] {
 			t.Errorf("left in memory: clock %v, scheduled %v, stoppedSeq %v, follower %v", clock, sched, seq,
 				r.svc.follows["half"] != nil)
 		}

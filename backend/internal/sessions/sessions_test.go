@@ -288,8 +288,8 @@ func TestCloseLostTurns(t *testing.T) {
 	}
 	// Recorded as every stop of Flow's: a schedule that host logged died with it.
 	r.svc.mu.Lock()
-	_, stopped := r.svc.stoppedSeq[ids["cut"]]
-	sched, known := r.svc.scheduled[ids["cut"]]
+	cut := r.svc.peekState(ids["cut"])
+	stopped, sched, known := cut.stoppedSeq > 0, cut.scheduled, cut.scheduleKnown
 	r.svc.mu.Unlock()
 	if !stopped || !known || sched.pending {
 		t.Errorf("stop not recorded: stoppedSeq %v, scheduled %+v (known %v)", stopped, sched, known)
@@ -387,8 +387,8 @@ func TestCreate_failedMessageLeavesNothingInMemory(t *testing.T) {
 	}
 	r.svc.mu.Lock()
 	defer r.svc.mu.Unlock()
-	if len(r.svc.scheduled) != 0 || len(r.svc.stoppedSeq) != 0 || len(r.svc.lastActive) != 0 {
-		t.Errorf("scheduled %v, stoppedSeq %v, lastActive %v", r.svc.scheduled, r.svc.stoppedSeq, r.svc.lastActive)
+	if len(r.svc.state) != 0 || len(r.svc.lastActive) != 0 {
+		t.Errorf("state %v, lastActive %v", r.svc.state, r.svc.lastActive)
 	}
 }
 
