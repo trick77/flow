@@ -39,6 +39,10 @@ const (
 // Port is flowd's listen port on the sandbox's bridge address.
 const Port = 7433
 
+// StreamHeartbeat is the interval of flowd's keepalive comments on the SSE routes; Flow takes a stream silent for a
+// few of them as broken.
+const StreamHeartbeat = 15 * time.Second
+
 // HeaderProtocol carries the sender's protocol version on every request and response.
 const HeaderProtocol = "Flow-Protocol"
 
