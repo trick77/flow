@@ -67,8 +67,8 @@ func TestServeLand(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			cg := &atomic.Value{}
 			cg.Store(c.cgroup)
-			notes := make(chan event.Command, 16)
-			_, sock, _ := admitSupervisorNotes(t, cg, notes)
+			s, sock, _ := admitSupervisor(t, cg)
+			notes := noticeHost(t, s, "sa")
 			ask := func(n flowdproto.LandNote) flowdproto.LandCall {
 				t.Helper()
 				n.Op = flowdproto.SocketOpLand
@@ -87,22 +87,31 @@ func TestServeLand(t *testing.T) {
 			if a := admitAnswer(t, call); !a.Admitted || a.Heavy {
 				t.Fatalf("a landing waits for its turn as a light command: %+v", a)
 			}
+			// told is called behind the answer: the host must have the note by then.
 			told := func(want event.GateUpdate) {
 				t.Helper()
-				got := waittest.Recv(t, "the note", notes)
+				if len(notes) == 0 {
+					t.Fatalf("answered before the host had %+v", want)
+				}
+				got := (<-notes).Command
 				var u event.GateUpdate
 				if err := json.Unmarshal(got.Data, &u); err != nil || got.Session != "sa" || u != want {
 					t.Fatalf("note %+v for %s (%v), want %+v", u, got.Session, err, want)
 				}
 			}
-			told(event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Confirms: true})
+			// Only a landing that found its call can tell its merge: the admission alone promises none.
+			if a := ask(flowdproto.LandNote{PR: 8}); a != (flowdproto.LandCall{}) {
+				t.Fatalf("nobody lands 8, got %+v", a)
+			}
+			if len(notes) != 0 {
+				t.Fatalf("told before a landing found its call: %s", (<-notes).Command.Data)
+			}
+			confirms := event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Confirms: true}
 			mine := flowdproto.LandCall{Session: "sa", ToolID: "t1"}
 			if a := ask(flowdproto.LandNote{PR: 7}); a != mine {
 				t.Fatalf("the call of 7 is %+v", a)
 			}
-			if a := ask(flowdproto.LandNote{PR: 8}); a != (flowdproto.LandCall{}) {
-				t.Fatalf("nobody lands 8, got %+v", a)
-			}
+			told(confirms)
 			tell := func(n flowdproto.LandNote, want event.GateUpdate) {
 				t.Helper()
 				n.Session, n.ToolID = "sa", "t1"
@@ -123,7 +132,11 @@ func TestServeLand(t *testing.T) {
 			// The call ended for flowd (it restarted): the landing still knows which one it is.
 			_ = call.Close()
 			waittest.For(t, "the call forgotten", func() bool {
-				return ask(flowdproto.LandNote{PR: 7}) == flowdproto.LandCall{}
+				if ask(flowdproto.LandNote{PR: 7}) == (flowdproto.LandCall{}) {
+					return true
+				}
+				told(confirms)
+				return false
 			})
 			tell(flowdproto.LandNote{WaitedMs: 1500},
 				event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 1500, Landing: true})
@@ -132,8 +145,23 @@ func TestServeLand(t *testing.T) {
 			tell(flowdproto.LandNote{Merged: true},
 				event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Merged: true})
 			if len(notes) != 0 {
-				t.Errorf("more notes: %+v", <-notes)
+				t.Errorf("more notes: %s", (<-notes).Command.Data)
 			}
 		})
+	}
+}
+
+// A landing tells its merge again until the session's host has it: flowd's answer says so.
+func TestServeLand_hostAway(t *testing.T) {
+	cg := &atomic.Value{}
+	cg.Store("0::/system.slice/flow-session-sa.service\n")
+	s, sock, _ := admitSupervisor(t, cg)
+	merged, _ := json.Marshal(flowdproto.LandNote{Op: flowdproto.SocketOpLand, Session: "sa", ToolID: "t1", Merged: true})
+	if a := answerLine(t, askRaw(t, sock, merged)); a != "{}\n" {
+		t.Fatalf("no host, answered %s", a)
+	}
+	noticeHost(t, s, "sa")
+	if a := answerLine(t, askRaw(t, sock, merged)); a != `{"session":"sa","toolId":"t1"}`+"\n" {
+		t.Fatalf("the host has it, answered %s", a)
 	}
 }

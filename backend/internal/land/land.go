@@ -77,8 +77,8 @@ type hub interface {
 type daemon interface {
 	queued(place int)
 	started()
-	failed()
-	merged()
+	failed(ctx context.Context)
+	merged(ctx context.Context)
 	admit(ctx context.Context, repo string) (release func())
 }
 
@@ -111,9 +111,9 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 	l.flowd = newCall(pr, repo)
 	switch {
 	case err != nil:
-		return l.notMerged(2, fmt.Errorf("%w\n%s", err, usage))
+		return l.notMerged(ctx, 2, fmt.Errorf("%w\n%s", err, usage))
 	case derr != nil:
-		return l.notMerged(1, derr)
+		return l.notMerged(ctx, 1, derr)
 	}
 	return l.run(ctx, pr, method)
 }
@@ -121,15 +121,15 @@ func Run(ctx context.Context, args []string, out io.Writer) int {
 // run lands the pull request and tells flowd how it ended; the command's exit status.
 func (l *lander) run(ctx context.Context, pr int, method string) int {
 	if err := l.land(ctx, pr, method); err != nil {
-		return l.notMerged(1, err)
+		return l.notMerged(ctx, 1, err)
 	}
-	l.flowd.merged()
+	l.flowd.merged(ctx)
 	return 0
 }
 
 // notMerged ends a landing that merged nothing because of err; status.
-func (l *lander) notMerged(status int, err error) int {
-	l.flowd.failed()
+func (l *lander) notMerged(ctx context.Context, status int, err error) int {
+	l.flowd.failed(ctx)
 	// The marker comes last: a pipe through tail hides the exit status and may cut what stands before it.
 	_, _ = fmt.Fprintf(l.out, "%v\n%s\n", err, course.LandNotMerged)
 	return status

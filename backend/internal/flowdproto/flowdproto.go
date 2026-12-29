@@ -745,7 +745,8 @@ type LandNote struct {
 	Merged   bool   `json:"merged,omitempty"`
 }
 
-// LandCall is the shell call a landing runs in; empty when flowd knows none.
+// LandCall is the shell call a landing runs in; empty when flowd knows none, or when the session's host did not take
+// the note.
 type LandCall struct {
 	Session string `json:"session,omitempty"`
 	ToolID  string `json:"toolId,omitempty"`

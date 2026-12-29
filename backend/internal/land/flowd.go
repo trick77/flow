@@ -13,8 +13,14 @@ import (
 )
 
 const (
-	// noteTimeout bounds one exchange with flowd.
-	noteTimeout = 5 * time.Second
+	// noteTimeout bounds one exchange with flowd. Longer than flowd gives the session's host for a note (5 s): its
+	// answer says whether the host took it, and which call this is comes only behind such a note.
+	noteTimeout = 10 * time.Second
+	// endBound is how long a landing goes on telling its end: a flowd that restarts (an update of Flow) is back within
+	// seconds. Not much longer: a provider ends a foreground call after minutes, and the merge would be lost with it.
+	endBound = 30 * time.Second
+	// endPause is the wait between two tries.
+	endPause = 500 * time.Millisecond
 	// maxAnswer bounds one answer line of flowd's.
 	maxAnswer = 4 << 10
 )
@@ -45,17 +51,32 @@ func (c *call) queued(place int) {
 func (c *call) started() { c.tell(flowdproto.LandNote{WaitedMs: time.Since(c.since).Milliseconds()}) }
 
 // failed tells that nothing was merged: in the background, behind a pipe, nothing else would.
-func (c *call) failed() { c.tell(flowdproto.LandNote{Failed: true}) }
+func (c *call) failed(ctx context.Context) { c.tellEnd(ctx, flowdproto.LandNote{Failed: true}) }
 
 // merged tells that the pull request was merged: in the background only this word makes it a merge.
-func (c *call) merged() { c.tell(flowdproto.LandNote{Merged: true}) }
+func (c *call) merged(ctx context.Context) { c.tellEnd(ctx, flowdproto.LandNote{Merged: true}) }
 
-func (c *call) tell(n flowdproto.LandNote) {
+// tellEnd tells the landing's end until the session's host has it: no try begins after endBound, none but the first
+// once ctx ended.
+func (c *call) tellEnd(ctx context.Context, n flowdproto.LandNote) {
 	if c.id.ToolID == "" {
 		return
 	}
+	deadline := time.Now().Add(endBound)
+	for !c.tell(n) {
+		if sleep(ctx, endPause) != nil || !time.Now().Before(deadline) {
+			return
+		}
+	}
+}
+
+// tell reports whether the session's host took the note. An older flowd says so whether it did or not.
+func (c *call) tell(n flowdproto.LandNote) bool {
+	if c.id.ToolID == "" {
+		return false
+	}
 	n.Session, n.ToolID = c.id.Session, c.id.ToolID
-	c.ask(n)
+	return c.ask(n).ToolID != ""
 }
 
 func (c *call) ask(n flowdproto.LandNote) flowdproto.LandCall {

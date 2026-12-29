@@ -993,7 +993,10 @@ func (f *Fold) apply(e event.Event) {
 	case *event.GateStarted:
 		if p.Landing && (p.Failed || p.Merged) || p.Confirms {
 			n := f.landNotes[p.ToolID]
-			n.failed, n.merged, n.confirms = n.failed || p.Failed, n.merged || p.Merged, n.confirms || p.Confirms
+			if p.Failed || p.Merged {
+				n.failed, n.merged = !p.Merged, p.Merged
+			}
+			n.confirms = n.confirms || p.Confirms
 			f.landNotes[p.ToolID] = n
 		}
 	case *event.CommitsAdded:
@@ -1983,7 +1986,7 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 
 // landNote is what the log told of the flowd land a shell call runs, beside the call's own end.
 type landNote struct {
-	failed, merged bool // its word at its end
+	failed, merged bool // its word at its end, the last one's when the call ran several
 	confirms       bool // it tells its merge; false in a log from before it did
 }
 
@@ -2047,7 +2050,9 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	if launch != nil {
 		f.landUnread(p.ToolID)
 	}
-	notMerged := f.landNotes[p.ToolID].failed || strings.Contains(p.Output, LandNotMerged)
+	// The output may hold the marker of an earlier try than the one that merged.
+	land := f.landNotes[p.ToolID]
+	notMerged := land.failed || !land.merged && strings.Contains(p.Output, LandNotMerged)
 	delete(f.landNotes, p.ToolID)
 	if !ok || p.Status != event.ToolStatusOk {
 		return

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -45,13 +47,6 @@ func (l *landings) add(session, unit string, req flowdproto.AdmitRequest, waits 
 		defer l.mu.Unlock()
 		l.calls = slices.DeleteFunc(l.calls, func(x *landingCall) bool { return x == c })
 	}
-}
-
-// confirms reports whether command runs a flowd land that can tell its merge on its call's row. One whose pull request
-// the command line does not name (flowd land "$PR") finds no call (begin): it never tells.
-func confirms(command string) bool {
-	m, _ := course.Merging(command, nil)
-	return m.Land && m.PR > 0
 }
 
 // begin is the call that lands pr of repo in unit, the one begun last. The OpenCode unit is every such session's, so
@@ -91,7 +86,14 @@ func (s *Supervisor) serveLand(ctx context.Context, conn net.Conn, line []byte) 
 		if kind, _ := unitOfCgroup(cgroup); kind == unitOpenCode {
 			unit = layout.OpenCodeUnit // it names no session yet: it asks for it
 		}
-		writeAdmitAnswer(conn, s.landings.begin(unit, n.Repo, n.PR))
+		c := s.landings.begin(unit, n.Repo, n.PR)
+		if c.ToolID != "" {
+			// Only now is it sure that the landing can tell its merge: one that finds no call (flowd restarted since,
+			// flowd land "$PR") never does. Before the answer: its own notes must not overtake this one.
+			s.landUpdate(ctx, c.Session, event.GateUpdate{State: event.GateStateStarted, ToolID: c.ToolID, Landing: true,
+				Confirms: true})
+		}
+		writeAdmitAnswer(conn, c)
 		return
 	}
 	if session == "" || session != n.Session {
@@ -103,14 +105,26 @@ func (s *Supervisor) serveLand(ctx context.Context, conn net.Conn, line []byte) 
 	if n.Position > 0 {
 		u = event.GateUpdate{State: event.GateStateQueued, ToolID: n.ToolID, Position: n.Position, Landing: true}
 	}
-	s.landUpdate(ctx, session, u) // before the answer: the command's next note must not overtake this one
+	// Before the answer: the command's next note must not overtake this one, and it tells its end again until taken.
+	if !s.landUpdate(ctx, session, u) {
+		writeAdmitAnswer(conn, flowdproto.LandCall{})
+		return
+	}
 	writeAdmitAnswer(conn, flowdproto.LandCall{Session: session, ToolID: n.ToolID})
 }
 
-// landUpdate hands a landing's update to the session's host and returns once the host has it, or did not take it.
-func (s *Supervisor) landUpdate(ctx context.Context, session string, u event.GateUpdate) {
+// landUpdate hands a landing's update to the session's host; taken: the host said that it has it.
+func (s *Supervisor) landUpdate(ctx context.Context, session string, u event.GateUpdate) (taken bool) {
 	id := "land-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.FormatUint(gateNoteSeq.Add(1), 36)
-	if c, err := event.NewCommand(id, session, event.CmdGateUpdate, u); err == nil {
-		s.gateNote(ctx, c)
+	c, err := event.NewCommand(id, session, event.CmdGateUpdate, u)
+	if err != nil {
+		return false
 	}
+	ctx, cancel := context.WithTimeout(ctx, gateNoteTimeout)
+	defer cancel()
+	if _, err := s.Command(ctx, c); err != nil {
+		s.o.Log.Debug("a landing's gate.update not delivered", "session", session, logging.Err(err))
+		return false
+	}
+	return true
 }
