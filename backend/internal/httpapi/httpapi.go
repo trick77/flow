@@ -63,7 +63,7 @@ func New(o Options) http.Handler {
 
 	mux := http.NewServeMux()
 	httpx.Health(mux, nil)
-	mux.Handle("/api/", guarded)
+	mux.Handle("/api/", withContext(guarded))
 	mux.Handle("/", o.Static)
 	root := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isPreview(hostname(r.Host)) {

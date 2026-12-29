@@ -238,28 +238,16 @@ func TestWriteError(t *testing.T) {
 	}
 }
 
-// A call its client gave up is no error in the log, a failing database is.
-func TestWriteError_logLevel(t *testing.T) {
+// With the request unknown nothing says who gave an interrupted call up: it stays an error.
+func TestWriteError_unknownRequest(t *testing.T) {
 	def := slog.Default()
 	t.Cleanup(func() { slog.SetDefault(def) })
-	for _, c := range []struct {
-		err        error
-		level, msg string
-	}{
-		{fmt.Errorf("list: %w", sqlite3.INTERRUPT), "INFO", "call interrupted"},
-		{errors.New("disk full"), "ERROR", "unhandled"},
-	} {
-		var out bytes.Buffer
-		slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
-		rec := httptest.NewRecorder()
-		WriteError(rec, c.err)
-		if rec.Code != http.StatusInternalServerError || errorCode(t, rec) != apitypes.ErrorCodeInternal {
-			t.Errorf("%v: answer %d %s", c.err, rec.Code, rec.Body)
-		}
-		var line struct{ Level, Msg string }
-		// Unmarshal refuses a second line.
-		if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Level != c.level || line.Msg != c.msg {
-			t.Errorf("%v: logged %q (%v), want one line %s %q", c.err, out.String(), err, c.level, c.msg)
-		}
+	var out bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&out, nil)))
+	WriteError(httptest.NewRecorder(), fmt.Errorf("list: %w", sqlite3.INTERRUPT))
+	var line struct{ Level, Msg string }
+	// Unmarshal refuses a second line.
+	if err := json.Unmarshal(out.Bytes(), &line); err != nil || line.Level != "ERROR" || line.Msg != "unhandled" {
+		t.Errorf("logged %q (%v), want one line ERROR unhandled", out.String(), err)
 	}
 }

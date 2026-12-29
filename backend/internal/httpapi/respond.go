@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -28,18 +29,23 @@ const MaxBody = 1 << 20
 func WriteJSON(w http.ResponseWriter, status int, v any) { httpx.WriteJSON(w, status, v) }
 
 // WriteError answers err as an apitypes.Error: its code and status when it is one (wrapped or not), internal
-// otherwise. The detail of an internal error is logged, never sent. An interrupted call is no error of Flow's: its
-// answer is marked, and the access line reads 499 instead of the 500 sent when the request's context was cancelled (the
-// client left, or the server is shutting down). With the client still there (a deadline that struck mid-statement) it
-// stays a 500 at error.
+// otherwise. The detail of an internal error is logged, never sent. A call interrupted because the request's context
+// was cancelled (the client left, or the server is shutting down) is no error of Flow's: logged at info, its answer
+// marked, so the access line reads 499 instead of the 500 sent. Everything else is unhandled at error: an interrupted
+// call with the client still there (a deadline that struck mid-statement) and one whose request is unknown (no answer
+// around w) too. Both lines carry the request id when the request is known.
 func WriteError(w http.ResponseWriter, err error) {
 	var e *apitypes.Error
 	if !errors.As(err, &e) {
-		if store.Interrupted(err) {
-			slog.Info("call interrupted", logging.Err(err))
+		ctx := requestContext(w)
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		if store.Interrupted(err) && errors.Is(ctx.Err(), context.Canceled) {
+			slog.InfoContext(ctx, "call interrupted", logging.Err(err))
 			httpx.MarkInterrupted(w)
 		} else {
-			slog.Error("unhandled", logging.Err(err))
+			slog.ErrorContext(ctx, "unhandled", logging.Err(err))
 		}
 		e = apitypes.Fail(apitypes.ErrorCodeInternal, "")
 	}
