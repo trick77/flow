@@ -232,7 +232,7 @@ func TestArchive_dropsTheIdleClock(t *testing.T) {
 		r.svc.mu.Lock()
 		defer r.svc.mu.Unlock()
 		_, follows := r.svc.follows[id]
-		_, clock := r.svc.lastActive[id]
+		_, clock := r.svc.stopper().activeAt(id)
 		return !follows && !clock
 	})
 }

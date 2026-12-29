@@ -313,7 +313,7 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 	api := failingLog{API: r.sb.api, reads: &reads}
 	pass := func() bool {
 		t.Helper()
-		stopped, err := r.svc.idleStopOne(t.Context(), api, id)
+		stopped, err := r.svc.stopper().idleStopOne(t.Context(), api, id)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -419,7 +419,7 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 			t.Error("the mirrored first message left the create pending")
 		}
 		r.svc.mu.Lock()
-		_, clock := r.svc.lastActive["half"]
+		_, clock := r.svc.stopper().activeAt("half")
 		sched, seq := r.svc.state["half"] != nil, r.svc.peekState("half").stoppedSeq
 		if clock || sched || seq != 0 || r.svc.follows["half"] != nil || r.svc.worktreesUnsure["half"] {
 			t.Errorf("left in memory: clock %v, scheduled %v, stoppedSeq %v, follower %v", clock, sched, seq,

@@ -63,7 +63,7 @@ type perSession interface {
 // frees its own entries (TestState_everyMapHasAHolder names each and why).
 func (s *Service) holders() []perSession {
 	hs := []perSession{
-		clockHolder{heldMap(&s.mu, &s.lastActive), heldMap(&s.mu, &s.releaseChecked)},
+		&s.idle,
 		heldMap(&s.mu, &s.state),
 		wordsHolder{heldMap(&s.words.mu, &s.words.byID), &s.words},
 		heldMap(&s.toolSetsMu, &s.toolSets),
@@ -156,21 +156,6 @@ func (h mapHolder[V]) IDs() []string {
 	defer h.mu.Unlock()
 	return slices.Collect(maps.Keys(*h.m))
 }
-
-// clockHolder is the idle rule's state: the clock and the release a host was checked against.
-type clockHolder struct{ clock, checked perSession }
-
-// Forget implements perSession.
-func (h clockHolder) Forget(id string) {
-	h.clock.Forget(id)
-	h.checked.Forget(id)
-}
-
-// Holds implements perSession.
-func (h clockHolder) Holds(id string) bool { return h.clock.Holds(id) || h.checked.Holds(id) }
-
-// IDs implements perSession.
-func (h clockHolder) IDs() []string { return append(h.clock.IDs(), h.checked.IDs()...) }
 
 // wordsHolder is the running turns' words; its Forget also stops a call waiting for its minute.
 type wordsHolder struct {

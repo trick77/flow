@@ -387,8 +387,10 @@ func TestCreate_failedMessageLeavesNothingInMemory(t *testing.T) {
 	}
 	r.svc.mu.Lock()
 	defer r.svc.mu.Unlock()
-	if len(r.svc.state) != 0 || len(r.svc.lastActive) != 0 {
-		t.Errorf("state %v, lastActive %v", r.svc.state, r.svc.lastActive)
+	r.svc.idle.mu.Lock()
+	defer r.svc.idle.mu.Unlock()
+	if len(r.svc.state) != 0 || len(r.svc.idle.lastActive) != 0 {
+		t.Errorf("state %v, lastActive %v", r.svc.state, r.svc.idle.lastActive)
 	}
 }
 
@@ -407,10 +409,10 @@ func TestTouch_unfollowedKeepsNoClock(t *testing.T) {
 	if _, err := r.svc.Command(ctx, "nope", "c1", event.CmdMessageSend, event.MessageSend{Text: "hi"}); err == nil {
 		t.Fatal("a command to no session went out")
 	}
-	r.svc.mu.Lock()
-	defer r.svc.mu.Unlock()
-	if len(r.svc.lastActive) != 0 {
-		t.Errorf("lastActive %v", r.svc.lastActive)
+	r.svc.idle.mu.Lock()
+	defer r.svc.idle.mu.Unlock()
+	if len(r.svc.idle.lastActive) != 0 {
+		t.Errorf("lastActive %v", r.svc.idle.lastActive)
 	}
 }
 
