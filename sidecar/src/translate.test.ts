@@ -808,6 +808,81 @@ describe("subagents", () => {
     expect(out[5].data).toEqual({ toolId: "toolu_N", elapsedMs: 500 });
   });
 
+  describe("a live background task's calls at the turn end", () => {
+    // setup: toolu_B runs under toolu_A, whose task t1 is live; the launching
+    // call has its result when the task runs in the background.
+    const setup = (background: boolean) => {
+      const clock = { now: 0 };
+      const tr = translator({ now: () => clock.now });
+      const send = (m: SDKMessage) =>
+        valid(tr.translate(m, turn()).drafts).map((d) => {
+          const data = d.data as Record<string, unknown>;
+          return [d.kind, data.toolId ?? data.name, data.status];
+        });
+      const task = (subtype: string, over: Record<string, unknown> = {}) =>
+        send({
+          type: "system",
+          subtype,
+          task_id: "t1",
+          uuid: U,
+          session_id: SID,
+          ...over,
+        } as unknown as SDKMessage);
+      const call = (id: string, name: string, parent?: string) =>
+        send(
+          assistant(
+            `msg_${id}`,
+            [{ type: "tool_use", id, name, input: {} }],
+            parent,
+          ),
+        );
+      call("toolu_A", "Agent");
+      task("task_started", { tool_use_id: "toolu_A", description: "d" });
+      if (background) send(toolResult("toolu_A", "launched"));
+      call("toolu_B", "Bash", "toolu_A");
+      return { tr, clock, send, task, call };
+    };
+    const interrupted = (id: string) => ["tool.finished", id, "interrupted"];
+
+    it("a result leaves a live background task's calls open", () => {
+      const s = setup(true);
+      // A subagent of the task's own, its launching call still open.
+      s.call("toolu_N", "Agent", "toolu_A");
+      s.call("toolu_C", "Bash", "toolu_N");
+      expect(s.send(result()).map((d) => d[0])).toEqual(["turn.ended"]);
+      s.clock.now = 700;
+      const { drafts } = s.tr.translate(toolResult("toolu_B", "ok"));
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatchObject({
+        kind: "tool.finished",
+        parentTool: "toolu_A",
+        data: { toolId: "toolu_B", status: "ok", durationMs: 700 },
+      });
+    });
+
+    it("a result closes a foreground subagent's calls", () => {
+      const s = setup(false);
+      expect(s.send(result())).toEqual([
+        interrupted("toolu_A"),
+        interrupted("toolu_B"),
+        ["turn.ended", undefined, undefined],
+      ]);
+    });
+
+    it.each([
+      ["task_notification", { status: "stopped", summary: "" }],
+      ["task_updated", { patch: { status: "killed" } }],
+    ])("the task's end by %s closes them first", (subtype, over) => {
+      const s = setup(true);
+      s.send(result());
+      expect(s.task(subtype, over)).toEqual([
+        interrupted("toolu_B"),
+        ["provider.passthrough", `system/${subtype}`, undefined],
+      ]);
+      expect(s.tr.endQuery()).toEqual([]);
+    });
+  });
+
   it("lets a held task_progress out once its interval is over", () => {
     let now = 0;
     const tr = translator({ now: () => now });
