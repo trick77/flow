@@ -8,9 +8,8 @@ import (
 	"errors"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
-
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -29,7 +28,7 @@ func NotRunning(err error) bool {
 }
 
 // Changes subscribes to hub's app events, for Wait; nil (the timer alone) without a hub or a place on it.
-func Changes(hub *sse.Hub[apitypes.AppEvent]) (<-chan apitypes.AppEvent, func()) {
+func Changes(hub *apphub.Hub[apitypes.AppEvent]) (<-chan apitypes.AppEvent, func()) {
 	if hub != nil {
 		if ch, unsubscribe, ok := hub.Subscribe(""); ok {
 			return ch, unsubscribe

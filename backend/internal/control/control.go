@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
-	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/sandboxwait"
 )
@@ -33,7 +33,7 @@ type Service struct {
 	// Warm is the sandbox's flowd, asked anew at every dial. It never starts a stopped sandbox.
 	Warm func(ctx context.Context) (flowdproto.API, error)
 	// Hub tells of sandbox changes (sandbox.updated): they wake a Run waiting on a sandbox that does not run.
-	Hub *sse.Hub[apitypes.AppEvent]
+	Hub *apphub.Hub[apitypes.AppEvent]
 	Log *slog.Logger
 	// Retry is the wait before the stream is dialled again, doubling up to MaxRetry (sandboxwait.FollowWaits'
 	// defaults).

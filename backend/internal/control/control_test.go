@@ -13,10 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -320,7 +320,7 @@ func (b *brokenOnce) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRe
 // A stream that broke is dialled again, and a sandbox that did not run is asked at once when it changes, long before
 // the retry.
 func TestRun_dialsAgain(t *testing.T) {
-	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
+	hub := apphub.New[apitypes.AppEvent](apphub.Options{})
 	defer hub.Close()
 	api := &brokenOnce{Fake: flowdfake.New()}
 	h := newHeld()

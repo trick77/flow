@@ -18,10 +18,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
@@ -166,7 +166,7 @@ type rig struct {
 	sb   *sandboxes
 	srv  *httptest.Server
 	id   string
-	hub  *sse.Hub[apitypes.AppEvent]
+	hub  *apphub.Hub[apitypes.AppEvent]
 }
 
 func newRig(t *testing.T) *rig {
@@ -176,7 +176,7 @@ func newRig(t *testing.T) *rig {
 	_ = ps.Create(t.Context(), projects.Project{ID: "p1", Name: "demo"}, []projects.Repo{{ID: "r1", FullName: "a/b", DefaultBranch: "main"}})
 	fake := &flaky{Fake: flowdfake.New()}
 	fake.Script = flowdfake.Replay(demo(t))
-	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
+	hub := apphub.New[apitypes.AppEvent](apphub.Options{})
 	t.Cleanup(hub.Close)
 	sb := &sandboxes{api: fake}
 	svc := &sessions.Service{Store: sessions.SQL{DB: db}, Projects: ps, Sandboxes: sb, Hub: hub,
@@ -453,6 +453,42 @@ func TestAppEvents(t *testing.T) {
 	if got.Event != "app" || !strings.Contains(got.Data, r.id) {
 		t.Errorf("frame %+v", got)
 	}
+}
+
+// stalledWriter is a browser that reads nothing: the first write reports itself on writing and, like every later one,
+// waits for release to close.
+type stalledWriter struct {
+	*httptest.ResponseRecorder
+	once             sync.Once
+	writing, release chan struct{}
+}
+
+func (w *stalledWriter) Write(b []byte) (int, error) {
+	w.once.Do(func() { close(w.writing) })
+	<-w.release
+	return w.ResponseRecorder.Write(b)
+}
+
+func (w *stalledWriter) WriteString(s string) (int, error) { return w.Write([]byte(s)) }
+
+// A browser that missed an app event has its stream ended: it reloads its lists only when a stream opens.
+func TestAppEvents_overflowEndsTheStream(t *testing.T) {
+	hub := apphub.New[apitypes.AppEvent](apphub.Options{Buffer: 1})
+	defer hub.Close()
+	w := &stalledWriter{ResponseRecorder: httptest.NewRecorder(), writing: make(chan struct{}),
+		release: make(chan struct{})}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/events", nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		(&API{Hub: hub}).StreamAppEvents(w, req)
+	}()
+	waittest.Done(t, "the stream's first write", w.writing)
+	for range 3 {
+		hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionUpdated, SessionID: "s1"})
+	}
+	close(w.release)
+	waittest.Done(t, "the end of the stream that missed events", done)
 }
 
 // A token reader gets the session log redacted, still valid JSON; the owner's cookie request gets it as recorded.

@@ -14,9 +14,9 @@ import (
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
-	"github.com/trick77/ship/kit/sse"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/httpapi"
@@ -27,7 +27,7 @@ import (
 // Stream relays one session's (or chat's) event log. Zero fields take their defaults.
 type Stream struct {
 	// Hub tells of sandbox changes (sandbox.updated): they wake a stream waiting on a sandbox that does not run.
-	Hub *sse.Hub[apitypes.AppEvent]
+	Hub *apphub.Hub[apitypes.AppEvent]
 	// Warm is the sandbox's flowd for the log, asked anew at every dial. It never starts a stopped sandbox.
 	Warm func(ctx context.Context) (flowdproto.API, error)
 	// Gone reports whether flowd's missing log will never come back (a session archived, a chat removed): the

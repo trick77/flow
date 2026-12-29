@@ -8,9 +8,8 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/trick77/ship/kit/sse"
-
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -52,7 +51,7 @@ func TestWait_timerAlone(t *testing.T) {
 // Only a sandbox.updated that comes after the Drain ends a Wait early.
 func TestWait_change(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
+		hub := apphub.New[apitypes.AppEvent](apphub.Options{})
 		defer hub.Close()
 		ch, unsubscribe := Changes(hub)
 		defer unsubscribe()

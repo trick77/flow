@@ -22,11 +22,11 @@ import (
 	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/run"
-	"github.com/trick77/ship/kit/sse"
 	"github.com/trick77/ship/kit/version"
 
 	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/auth"
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/chattools"
@@ -196,7 +196,7 @@ func serve(logs *logstore.Store) (err error) {
 		slog.Info("OIDC sign-in", "issuer", cfg.OIDC.Issuer, "public_url", cfg.OIDC.PublicURL)
 		opts.Guard, opts.Areas.Auth = oidc, oidc
 	}
-	hub := sse.NewHub[apitypes.AppEvent](sse.HubOptions{})
+	hub := apphub.New[apitypes.AppEvent](apphub.Options{})
 	defer hub.Close()
 	// Without a database the ring still answers; the stored log stays empty.
 	opts.Areas.Logs = &logstore.API{Store: logs}
@@ -639,7 +639,7 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 // notifications. previews builds the preview service (nil while previews are off) once the sessions and the sandbox
 // manager exist, before any of their hooks is set or can run. bg holds the loops wire starts that end with ctx but
 // may write the database after it (the GitHub renewal): the caller waits for it before db.Close.
-func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apitypes.AppEvent], eg *egressParts,
+func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *apphub.Hub[apitypes.AppEvent], eg *egressParts,
 	obs *decisions.Observer, areas *httpapi.Areas, bg *sync.WaitGroup,
 	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *control.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service,
@@ -1039,7 +1039,7 @@ func attachNotes(ctx context.Context, n notifier, svc *sessions.Service, m *sand
 
 // githubService is the GitHub App area: the device flow and the user token, renewed by its Run loop and pushed to
 // the warm sandbox on every change (creds.Changed); unavailable without BACKEND_GITHUB_CLIENT_ID.
-func githubService(cfg config.Config, creds *credentials.Service, hub *sse.Hub[apitypes.AppEvent]) *github.Service {
+func githubService(cfg config.Config, creds *credentials.Service, hub *apphub.Hub[apitypes.AppEvent]) *github.Service {
 	gh := &github.Service{Store: creds.Store, Sealer: creds.Sealer, Log: areaLog("github"),
 		Changed:   func() { creds.Changed() },
 		Publish:   func() { hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindConnectionsUpdated}) },
@@ -1109,7 +1109,7 @@ func handler(cfg config.Config, opts httpapi.Options) http.Handler {
 // sandboxManager is the sandboxes area: the one sandbox on its fixed address, its memory limit the host's RAM less
 // the configured reserve.
 func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, runtime sandbox.Runtime,
-	sealer credentials.Sealer, hub *sse.Hub[apitypes.AppEvent]) *sandboxes.Manager {
+	sealer credentials.Sealer, hub *apphub.Hub[apitypes.AppEvent]) *sandboxes.Manager {
 	// Packed once per Flow process: the same files give the same bytes, and so the same release.
 	bundle := sync.OnceValues(func() ([]byte, error) {
 		t0 := time.Now()
@@ -1154,7 +1154,7 @@ const changeLookupTimeout = 10 * time.Second
 // change at a time: changes come from several goroutines (an operation's start in one, another's end in the next),
 // and two that read in one order and published in the other would leave the older state (busy or not) shown until
 // the next change, maybe a whole bring-up later. A read that hangs gives up after changeLookupTimeout. publish must
-// not block (sse.Hub.Publish drops for a full subscriber).
+// not block (apphub.Hub.Publish never waits for a full subscriber).
 func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publish func(apitypes.AppEvent)) func() {
 	var mu sync.Mutex
 	return func() {
@@ -1174,7 +1174,7 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 // sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger and
 // the checks area's gate runs on the same database, and obs when it has a decision model to ask.
 func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
-	hub *sse.Hub[apitypes.AppEvent], obs *decisions.Observer) *sessions.Service {
+	hub *apphub.Hub[apitypes.AppEvent], obs *decisions.Observer) *sessions.Service {
 	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
 	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}}
 	if obs.Asker != nil {
@@ -1186,7 +1186,7 @@ func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes
 
 // controlService decides flowd's control requests with the areas' handlers: the sessions' and the Flow chat's tools.
 // Its log lines stay under the sessions area.
-func controlService(warm func(context.Context) (flowdproto.API, error), hub *sse.Hub[apitypes.AppEvent],
+func controlService(warm func(context.Context) (flowdproto.API, error), hub *apphub.Hub[apitypes.AppEvent],
 	svc *sessions.Service, tools *chattools.Service) (*control.Service, error) {
 	ctl := &control.Service{Warm: warm, Hub: hub, Log: areaLog("sessions")}
 	for _, handlers := range []map[flowdproto.ControlKind]control.Handler{svc.ControlHandlers(), tools.ControlHandlers()} {
