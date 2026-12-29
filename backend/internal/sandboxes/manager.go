@@ -1375,6 +1375,27 @@ func (m *Manager) Warm(ctx context.Context) (flowdproto.API, error) {
 	return m.ensure(ctx, false, false)
 }
 
+// WarmEnv is Warm for a flowd that holds the environment: one that restarted on its own (a crash, systemd) lost it
+// while the cached connection still works, so it gets the set again. No lock: flowd ignores an older revision.
+func (m *Manager) WarmEnv(ctx context.Context) (flowdproto.API, error) {
+	api, err := m.Warm(ctx)
+	if err != nil {
+		return nil, err
+	}
+	h, err := m.hello(ctx, api, false, false)
+	if err != nil {
+		return nil, fmt.Errorf("greeting flowd: %w", err)
+	}
+	if h.EnvRevision != 0 {
+		return api, nil
+	}
+	if err := m.pushEnv(ctx, api); err != nil {
+		return nil, fmt.Errorf("environment push: %w", err)
+	}
+	m.Log.Info("environment pushed after a flowd restart", "sandbox", InstanceName)
+	return api, nil
+}
+
 // Stop stops the sandbox; its filesystem stays. An instance that does not exist (a bring-up failed before creating
 // it, or deleted outside Flow) is stopped already.
 func (m *Manager) Stop(ctx context.Context) error {

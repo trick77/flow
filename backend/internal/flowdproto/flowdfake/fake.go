@@ -288,6 +288,13 @@ func (f *Fake) PutEnv(_ context.Context, e flowdproto.Env) error {
 	return nil
 }
 
+// Restart drops the applied Env, as a flowd restart does: Hello reports revision 0 until the next push.
+func (f *Fake) Restart() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.env = flowdproto.Env{}
+}
+
 // EnvPushes is the number of PutEnv calls so far.
 func (f *Fake) EnvPushes() int {
 	f.mu.Lock()

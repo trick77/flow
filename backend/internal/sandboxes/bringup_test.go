@@ -166,6 +166,35 @@ func TestPushEnv(t *testing.T) {
 	}
 }
 
+// A flowd that restarted behind the cached connection holds no set: WarmEnv pushes it again, once.
+func TestWarmEnv_pushesAfterAFlowdRestart(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	rev := int64(0)
+	r.m.Env = func(context.Context) (flowdproto.Env, error) {
+		rev++
+		return flowdproto.Env{Revision: rev}, nil
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake.Restart()
+	api, err := r.m.WarmEnv(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h, err := api.Hello(ctx); err != nil || h.EnvRevision == 0 {
+		t.Errorf("after the restart: env revision %d, %v", h.EnvRevision, err)
+	}
+	pushes := r.d.fake.EnvPushes()
+	if _, err := r.m.WarmEnv(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.d.fake.EnvPushes(); n != pushes {
+		t.Errorf("a flowd that holds the set: pushes %d → %d", pushes, n)
+	}
+}
+
 // Warmed (which finishes archives made while the sandbox was stopped) hears of every bring-up that greeted flowd,
 // with that flowd, and not of a call served from the cached connection.
 func TestWarmed_afterEveryBringUp(t *testing.T) {
