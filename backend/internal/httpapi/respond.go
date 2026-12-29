@@ -28,14 +28,16 @@ const MaxBody = 1 << 20
 func WriteJSON(w http.ResponseWriter, status int, v any) { httpx.WriteJSON(w, status, v) }
 
 // WriteError answers err as an apitypes.Error: its code and status when it is one (wrapped or not), internal
-// otherwise. The detail of an internal error is logged, never sent. An interrupted call is whoever cancelled it giving
-// up, no error of Flow's; the access line says whether a client was still there (a 5xx to one that left is logged as
-// 499).
+// otherwise. The detail of an internal error is logged, never sent. An interrupted call is no error of Flow's: its
+// answer is marked, and the access line reads 499 instead of the 500 sent when the request's context was cancelled (the
+// client left, or the server is shutting down). With the client still there (a deadline that struck mid-statement) it
+// stays a 500 at error.
 func WriteError(w http.ResponseWriter, err error) {
 	var e *apitypes.Error
 	if !errors.As(err, &e) {
 		if store.Interrupted(err) {
 			slog.Info("call interrupted", logging.Err(err))
+			httpx.MarkInterrupted(w)
 		} else {
 			slog.Error("unhandled", logging.Err(err))
 		}

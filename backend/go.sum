@@ -20,8 +20,8 @@ github.com/ncruces/go-sqlite3-wasm/v6 v6.9.35500 h1:USXks6JNl/MeS/gIK03F3Vt5ThGu
 github.com/ncruces/go-sqlite3-wasm/v6 v6.9.35500/go.mod h1:9A+O36oo8SNuTjHoF0dlFVyDHo6OsWHIV4xqedDlfr8=
 github.com/ncruces/julianday v1.0.0 h1:fH0OKwa7NWvniGQtxdJRxAgkBMolni2BjDHaWTxqt7M=
 github.com/ncruces/julianday v1.0.0/go.mod h1:Dusn2KvZrrovOMJuOt0TNXL6tB7U2E8kvza5fFc9G7g=
-github.com/trick77/ship/kit v0.28.4 h1:q0wmQ3754JIddLz/PUseaq6iRxoMnHQH1Vh1x87mbbI=
-github.com/trick77/ship/kit v0.28.4/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
+github.com/trick77/ship/kit v0.28.5 h1:UdFeE0BtX7MK12CoXlPkXbofpxKhfPhESf7mManRw6s=
+github.com/trick77/ship/kit v0.28.5/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
 github.com/trick77/ship/kit/auth v0.4.10 h1:GBMeo7DFNhPNS+EIbvu4x3naw4gTLaA+slccdINm/ro=
 github.com/trick77/ship/kit/auth v0.4.10/go.mod h1:2WOCcm9KTWaPlqVA5TiGaduaRwQTsOLNbMubaVJn9Tk=
 github.com/trick77/toolkit v0.22.2 h1:YxO4GkXgVPp/fOc2SPdHeHMCZ4ZCxt0katxKElv588o=
