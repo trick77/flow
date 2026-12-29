@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatDate, formatTime } from "../i18n/format";
@@ -107,7 +107,16 @@ export function ChatPanel({
   const { t } = useTranslation("chat");
   const input = useRef<HTMLTextAreaElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const lastTop = useRef(0);
+
+  const follow = useCallback(() => {
+    const el = body.current;
+    if (!el) return;
+    if (stick.current) el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
+  }, []);
 
   // Opening the panel puts the question in reach at once.
   useEffect(() => {
@@ -127,18 +136,28 @@ export function ChatPanel({
   // the answer streams, unless the owner scrolled up.
   useEffect(() => {
     stick.current = true;
-    const el = body.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [chat.view, chat.chatId]);
+    follow();
+  }, [chat.view, chat.chatId, follow]);
   useEffect(() => {
-    const el = body.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
+    follow();
   });
+  // Streamed text grows by its own state, without a render of this component.
+  useEffect(() => {
+    if (!content.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(follow);
+    ro.observe(content.current);
+    return () => ro.disconnect();
+  }, [follow]);
 
   const onScroll = () => {
     const el = body.current;
     if (!el) return;
-    stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+    // Only a scroll up lets go: the event of a scroll made by follow can come
+    // after the content has grown again.
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 24)
+      stick.current = true;
+    else if (el.scrollTop < lastTop.current) stick.current = false;
+    lastTop.current = el.scrollTop;
   };
 
   const running = chat.running;
@@ -188,13 +207,15 @@ export function ChatPanel({
         </button>
       </div>
       <div className="fc-body" ref={body} onScroll={onScroll}>
-        {chat.view === "recent" ? (
-          <RecentList />
-        ) : chat.chatId === null && !chat.pending ? (
-          <EmptyView />
-        ) : (
-          <ChatTimeline />
-        )}
+        <div ref={content}>
+          {chat.view === "recent" ? (
+            <RecentList />
+          ) : chat.chatId === null && !chat.pending ? (
+            <EmptyView />
+          ) : (
+            <ChatTimeline />
+          )}
+        </div>
       </div>
       {chat.view !== "recent" && (
         <div className="fc-foot">

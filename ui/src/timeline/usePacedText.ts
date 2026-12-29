@@ -62,8 +62,10 @@ export function usePacedText(text: string, live: boolean | undefined): string {
     const dueAt = (now: number) => p.due + Math.max(0, now - p.since) * p.rate;
     if (p.idle || p.text !== text) {
       const now = performance.now();
+      // Never slower while a backlog is open: each delta would start the
+      // catch-up time again.
       const rate = Math.max(
-        BASE_RATE,
+        p.idle ? BASE_RATE : p.rate,
         (text.length - visible.length) / CATCH_UP_MS,
       );
       // The time up to here counts at the old rate: at a lump's it would show
