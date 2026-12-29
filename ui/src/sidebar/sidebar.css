@@ -21,6 +21,13 @@
   --launcher-max: min(70vh, 560px);
   overscroll-behavior: contain;
 }
+/* The popup does not clip: on iOS the project list does not scroll under a
+   finger while the popup clips its content, fades in scaled and the search
+   field takes the focus on open. Found on a device: any one of the three
+   gone and it scrolls. Playwright's WebKit does not show it. */
+.launcher.pop-find {
+  overflow: visible;
+}
 .launcher.tools-launcher {
   top: calc(100% + 4px);
   left: 10px;
@@ -29,12 +36,12 @@
   max-height: var(--launcher-max);
   transform-origin: top center;
 }
-/* The projects scroll, the scratch entry stays in sight below them. The
-   list has a height limit of its own: on an iPad a drag moved the page
-   instead of the list, so its overflow must not hang on two nested flex
-   boxes shrinking to the popup's max-height alone. 99px: the search row
-   (38), the scratch entry on two lines with its margin (55), the popup's
-   padding and borders (6). */
+/* The projects scroll, the scratch entry stays in sight below them. Nothing
+   clips, so the flex chain keeps the content inside the popup's max-height:
+   the list takes what the search row and the scratch entry leave. Its own
+   max-height is an upper bound only. 99px: the search row (38), the scratch
+   entry on two lines with its margin (55), the popup's padding and borders
+   (6). */
 .launcher-list {
   display: flex;
   flex-direction: column;
