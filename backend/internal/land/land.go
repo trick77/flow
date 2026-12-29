@@ -42,8 +42,15 @@ const (
 	// netTries, netWait: a fetch fails when another session's moves the same ref of the shared clone meanwhile.
 	netTries = 4
 	netWait  = time.Second
-	// killWait: a git or gh told to stop gets this long.
+	// killWait: a git or gh told to stop gets this long, killPoll is how often a stopped push is looked at meanwhile.
 	killWait = 10 * time.Second
+	killPoll = 50 * time.Millisecond
+	// netTimeout: a git or gh that takes longer hangs.
+	netTimeout = 2 * time.Minute
+	// gateTimeout: a gate takes minutes, under load too; one that takes longer hangs.
+	gateTimeout = 30 * time.Minute
+	// staleAfter: a landing that has had its turn for longer than its gate may take is told to those behind it.
+	staleAfter = 45 * time.Minute
 )
 
 // pull is a pull request as GitHub has it.
@@ -79,13 +86,22 @@ type lander struct {
 	flowd daemon
 	out   io.Writer
 	sleep func(ctx context.Context, d time.Duration) error
+
+	netTimeout  time.Duration // one git or gh call, each try of its own
+	gateTimeout time.Duration // the push with its gate, from its admission on
+	killWait    time.Duration // from the push's SIGTERM to its SIGKILL
+}
+
+func newLander(dir string, out io.Writer) *lander {
+	return &lander{dir: dir, hub: ghCLI{dir, netTimeout}, out: out, sleep: sleep,
+		netTimeout: netTimeout, gateTimeout: gateTimeout, killWait: killWait}
 }
 
 // Run is the command; its exit status.
 func Run(ctx context.Context, args []string, out io.Writer) int {
 	pr, method, err := parse(args)
 	dir, derr := os.Getwd()
-	l := &lander{dir: dir, hub: ghCLI{dir}, out: out, sleep: sleep}
+	l := newLander(dir, out)
 	repo := ""
 	if common, err := l.commonDir(ctx); err == nil {
 		repo = repoName(common)
@@ -163,12 +179,15 @@ func (l *lander) land(ctx context.Context, pr int, method string) error {
 	if err != nil {
 		return err
 	}
-	t, err := queue{filepath.Join(common, "flow-land")}.enter(entry{PR: pr, Files: mine})
+	t, err := queue{filepath.Join(common, "flow-land")}.enter(entry{PR: pr, Files: mine, PID: os.Getpid()})
 	if err != nil {
 		return err
 	}
 	defer t.leave()
 	if err := l.wait(ctx, t); err != nil {
+		return err
+	}
+	if err := t.starts(time.Now()); err != nil {
 		return err
 	}
 	for gates := 0; ; gates++ {
@@ -349,6 +368,7 @@ func (l *lander) gated(ctx context.Context) error {
 // wait returns once no landing ahead shares something with this one.
 func (l *lander) wait(ctx context.Context, t *ticket) error {
 	last := ""
+	told := 0 // the landing last told to be old
 	for {
 		ahead, err := t.ahead()
 		if err != nil {
@@ -370,6 +390,12 @@ func (l *lander) wait(ctx context.Context, t *ticket) error {
 			l.flowd.queued(len(ahead))
 			l.say("#%d waits at place %d, behind %s (same files)", t.e.PR, len(ahead), s)
 		}
+		// A ticket of an older flowd has no Since.
+		if h := ahead[0]; !h.Since.IsZero() && h.PID != told && time.Since(h.Since) > staleAfter {
+			told = h.PID
+			l.say("#%d has been landing for %d min (pid %d); if it hangs, stop it: its place frees itself",
+				h.PR, time.Since(h.Since)/time.Minute, h.PID)
+		}
 		if err := l.sleep(ctx, poll); err != nil {
 			return err
 		}
@@ -388,6 +414,7 @@ func repoName(common string) string {
 func (l *lander) push(ctx context.Context, p pull, head, repo string) (string, error) {
 	base := "origin/" + p.Base
 	defer l.flowd.admit(ctx, repo)()
+	deadline := time.Now().Add(l.gateTimeout)
 	// It may have been held for minutes.
 	if err := l.fetch(ctx, p.Base); err != nil {
 		return "", err
@@ -411,12 +438,55 @@ func (l *lander) push(ctx context.Context, p pull, head, repo string) (string, e
 	}
 	l.say("pushing %.8s through the gate", head)
 	ref := "refs/heads/" + p.Branch
-	c := command(ctx, l.dir, "git", "push", "--force-with-lease="+ref+":"+p.Head, "origin", "HEAD:"+ref)
-	c.Stdout, c.Stderr = l.out, l.out
-	if err := c.Run(); err != nil {
-		return "", fmt.Errorf("the push did not pass (gate output above): %w", err)
+	if err := l.gate(ctx, deadline, "push", "--force-with-lease="+ref+":"+p.Head, "origin", "HEAD:"+ref); err != nil {
+		return "", err
 	}
 	return head, nil
+}
+
+// gate runs the git push that runs the gate, in a process group of its own: git's end does not end its hook, so a
+// push that is stopped is stopped as the group.
+func (l *lander) gate(ctx context.Context, deadline time.Time, push ...string) error {
+	bound, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	c := command(bound, l.dir, "git", push...)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.WaitDelay = l.killWait
+	c.Stdout, c.Stderr = l.out, l.out
+	var kill time.Time // zero: not told to stop
+	c.Cancel = func() error {
+		kill = time.Now().Add(l.killWait)
+		if err := syscall.Kill(-c.Process.Pid, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		} else if err != nil {
+			return err
+		}
+		return nil
+	}
+	err := c.Run()
+	if err == nil {
+		return nil
+	}
+	if !kill.IsZero() {
+		group := -c.Process.Pid
+		for syscall.Kill(group, 0) == nil && time.Now().Before(kill) {
+			_ = l.sleep(context.WithoutCancel(ctx), killPoll)
+		}
+		_ = syscall.Kill(group, syscall.SIGKILL)
+	}
+	if ctx.Err() == nil && bound.Err() != nil {
+		return fmt.Errorf("the gate did not end within %s (stopped): run `make check` to see what hangs, then land again",
+			minutes(l.gateTimeout))
+	}
+	return fmt.Errorf("the push did not pass (gate output above): %w", err)
+}
+
+// minutes is d for a message: "30 min", what is no whole number of them as Go writes it.
+func minutes(d time.Duration) string {
+	if d < time.Minute || d%time.Minute != 0 {
+		return d.String()
+	}
+	return fmt.Sprintf("%d min", d/time.Minute)
 }
 
 func (l *lander) merge(ctx context.Context, p pull, method string) error {
@@ -554,12 +624,18 @@ func command(ctx context.Context, dir, name string, args ...string) *exec.Cmd {
 	return c
 }
 
-// output runs a command; its standard output without the last line's end, its error with what it said.
-func output(ctx context.Context, dir, name string, args ...string) (string, error) {
+// output runs a command for at most timeout; its standard output without the last line's end, its error with what it
+// said.
+func output(ctx context.Context, timeout time.Duration, dir, name string, args ...string) (string, error) {
+	bound, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	var out, errs strings.Builder
-	c := command(ctx, dir, name, args...)
+	c := command(bound, dir, name, args...)
 	c.Stdout, c.Stderr = &out, &errs
 	if err := c.Run(); err != nil {
+		if ctx.Err() == nil && bound.Err() != nil {
+			err = fmt.Errorf("did not end within %s (stopped)", minutes(timeout))
+		}
 		said := strings.TrimSpace(errs.String() + "\n" + out.String())
 		return "", fmt.Errorf("%s %s: %w: %s", name, args[0], err, said)
 	}
@@ -567,5 +643,5 @@ func output(ctx context.Context, dir, name string, args ...string) (string, erro
 }
 
 func (l *lander) git(ctx context.Context, args ...string) (string, error) {
-	return output(ctx, l.dir, "git", args...)
+	return output(ctx, l.netTimeout, l.dir, "git", args...)
 }

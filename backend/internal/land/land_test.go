@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -248,8 +249,10 @@ func (o *output1) String() string {
 // lander is a landing from the worktree dir whose waits are short.
 func (r *rig) lander(dir string) (*lander, *fakeFlowd, *output1) {
 	f, out := newFakeFlowd(), &output1{}
-	return &lander{dir: dir, hub: r, flowd: f, out: out,
-		sleep: func(ctx context.Context, _ time.Duration) error { return sleep(ctx, time.Millisecond) }}, f, out
+	l := newLander(dir, out)
+	l.hub, l.flowd = r, f
+	l.sleep = func(ctx context.Context, _ time.Duration) error { return sleep(ctx, time.Millisecond) }
+	return l, f, out
 }
 
 func (r *rig) land(dir string, pr int) error {
@@ -384,6 +387,11 @@ if [ "$b" = pr1 ]; then touch "` + entered + `"; until [ -e "` + leave + `" ]; d
 	if p := waittest.Recv(t, "the second's place", f2.places); p != 1 {
 		t.Fatalf("place %d", p)
 	}
+	for n, turn := range map[int]bool{1: true, 2: false} {
+		if e, _, err := r.queue().read(n); err != nil || e.PID != os.Getpid() || e.Since.IsZero() == turn {
+			t.Errorf("ticket %d: %+v %v, its turn came: %v", n, e, err, turn)
+		}
+	}
 	// One that shares nothing passes both.
 	if err := r.land(apart, 3); err != nil {
 		t.Fatal(err)
@@ -477,6 +485,55 @@ func TestLand_failuresFreeThePlace(t *testing.T) {
 	}
 	if len(r.merges()) != 0 {
 		t.Fatalf("merged %v", r.merges())
+	}
+}
+
+// A gate that hangs and ignores SIGTERM ends with its landing, and the next one merges.
+func TestLand_hungGateFreesThePlace(t *testing.T) {
+	r := newRig(t)
+	hung := r.open(1, map[string]string{"a.txt": "mine\n"})
+	next := r.open(2, map[string]string{"a.txt": "next\n"})
+	r.write(hung, "a.txt", "mine again\n")
+	r.commit(hung, "more")
+	fifo := filepath.Join(r.root, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Open for both ends: it blocks in read, and as long as it lives the FIFO has a reader.
+	r.hook(`trap '' TERM; exec 3<>"` + fifo + `"; read -r _ <&3`)
+	reader := func() (int, error) { return syscall.Open(fifo, syscall.O_WRONLY|syscall.O_NONBLOCK, 0) }
+	t.Cleanup(func() {
+		if fd, err := reader(); err == nil { // a failed test left it: let it go
+			_, _ = syscall.Write(fd, []byte("\n"))
+			_ = syscall.Close(fd)
+		}
+	})
+
+	l, _, _ := r.lander(hung)
+	l.gateTimeout, l.killWait = time.Second, 100*time.Millisecond
+	// A file, as the command has it: git's end is then the push's, whatever its hook still does.
+	out, err := os.Create(filepath.Join(r.root, "out"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = out.Close() }()
+	l.out = out
+	done := make(chan error, 1)
+	go func() { done <- l.land(waittest.Context(t), 1, "--rebase") }()
+	wantErr(t, waittest.Recv(t, "the hung landing", done),
+		"the gate did not end within 1s (stopped): run `make check` to see what hangs, then land again")
+	waittest.For(t, "the hook's end", func() bool {
+		fd, err := reader()
+		if err == nil {
+			_ = syscall.Close(fd)
+		}
+		return errors.Is(err, syscall.ENXIO)
+	})
+	if err := r.land(next, 2); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(r.merges(), []int{2}) {
+		t.Fatalf("merges %v", r.merges())
 	}
 }
 
@@ -588,6 +645,45 @@ func TestLand_worktreeMovedWhileWaiting(t *testing.T) {
 			wantErr(t, waittest.Recv(t, "the landing", done), "the worktree moved")
 			if g := r.gates(); len(g) != 0 || len(r.merges()) != 0 {
 				t.Fatalf("gates %v, merges %v", g, r.merges())
+			}
+		})
+	}
+}
+
+// A landing that has had its turn for long is told to those behind it, once; one that waits itself or whose ticket an
+// older flowd wrote is not.
+func TestLand_tellsAnOldLandingAhead(t *testing.T) {
+	old := time.Now().Add(-47 * time.Minute)
+	for name, c := range map[string]struct {
+		ahead entry
+		want  int
+	}{
+		"old":      {entry{PID: 4242, Since: old}, 1},
+		"young":    {entry{PID: 4242, Since: time.Now()}, 0},
+		"no Since": {entry{}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+			c.ahead.PR, c.ahead.Files = 9, []string{"a.txt"}
+			ahead, err := r.queue().enter(c.ahead)
+			if err != nil {
+				t.Fatal(err)
+			}
+			l, _, out := r.lander(dir)
+			polls := 0
+			l.sleep = func(context.Context, time.Duration) error {
+				if polls++; polls == 3 {
+					ahead.leave()
+				}
+				return nil
+			}
+			if err := l.land(waittest.Context(t), 1, "--rebase"); err != nil {
+				t.Fatal(err)
+			}
+			const line = "#9 has been landing for 47 min (pid 4242); if it hangs, stop it: its place frees itself\n"
+			if n := strings.Count(out.String(), line); n != c.want || strings.Count(out.String(), "has been landing") != n {
+				t.Errorf("told %d times, want %d:\n%s", n, c.want, out)
 			}
 		})
 	}
