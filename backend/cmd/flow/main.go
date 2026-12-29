@@ -751,7 +751,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, hub *sse.Hub[apity
 	}
 	// The ideas a proposal resolves and the owner's apply creates or closes; the service keeps no state.
 	ideaSvc := &ideas.Service{Store: ideas.SQL{DB: db}}
-	ctl, err := controlService(manager.Warm, hub, svc, &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI,
+	ctl, err := controlService(manager.WarmEnv, hub, svc, &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI,
 		Sandbox: manager, Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI,
 		Schedules: schedulesAPI, Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore, Ideas: ideaSvc,
 		Proposals: chats.SQL{DB: db}})
