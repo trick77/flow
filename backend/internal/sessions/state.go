@@ -67,6 +67,7 @@ func (s *Service) holders() []perSession {
 		heldMap(&s.mu, &s.state),
 		wordsHolder{heldMap(&s.words.mu, &s.words.byID), &s.words},
 		heldMap(&s.toolSetsMu, &s.toolSets),
+		&s.pulls,
 	}
 	if s.Meter != nil {
 		hs = append(hs, meterHolder{s.Meter})

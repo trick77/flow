@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/projects"
 )
 
 // A pull request open on GitHub waits for the owner's merge. The course alone cannot say so: it learns of a merge from
@@ -103,7 +105,80 @@ func (a pullSays) equal(b pullSays) bool {
 	return slices.Equal(a.open, b.open) && a.merge == b.merge && a.release == b.release
 }
 
-// pullWatch is what RunPulls keeps, in memory only: a restart reads anew.
+// pullStore is what the pull poller reads of the sessions (Store holds it).
+type pullStore interface {
+	List(ctx context.Context, f ListFilter) ([]Session, error)
+}
+
+// pullRepos is what the pull poller reads of the projects (projects.Store holds it).
+type pullRepos interface {
+	Repo(ctx context.Context, id string) (projects.Repo, error)
+}
+
+// pullHooks are the questions GitHub answers (Service.PullState, Service.RunPast).
+type pullHooks struct {
+	state func(ctx context.Context, repo string, number int) (waits, closed bool, err error)
+	past  func(ctx context.Context, run string, failed time.Time) (past, done bool, err error)
+}
+
+// set reports whether both are there: one missing, nothing is asked.
+func (h pullHooks) set() bool { return h.state != nil && h.past != nil }
+
+// pullPoller asks GitHub about the pull requests and release runs of the sessions at rest. Everything but its state is
+// set once, on first use (Service.poller).
+type pullPoller struct {
+	wired sync.Once
+	// hooks reads the service's fields at each call: they may be set after the poller was wired.
+	hooks func() pullHooks
+	store pullStore
+	repos pullRepos
+	log   *slog.Logger
+	now   func() time.Time
+	// workplace is the branch and the worktrees a session works in (Service.workplace).
+	workplace func(ctx context.Context, se Session) (branch string, wts []Worktree, err error)
+	// publish tells the browsers a session changed. Its summary asks setPulls: never called with mu held.
+	publish func(ctx context.Context, id string)
+
+	// running holds the loop GoPulls started (WaitPulls waits for it).
+	running sync.WaitGroup
+
+	pullWatch
+}
+
+// poller is the service's pull poller, wired from the service's fields on first use.
+func (s *Service) poller() *pullPoller {
+	w := &s.pulls
+	w.wired.Do(func() {
+		w.hooks = func() pullHooks { return pullHooks{s.PullState, s.RunPast} }
+		w.store, w.repos, w.log, w.now = s.Store, s.Projects, s.Log, s.now
+		w.workplace, w.publish = s.workplace, s.Publish
+	})
+	return w
+}
+
+// pullsAgain is the poller's again.
+func (s *Service) pullsAgain(id string) { s.poller().again(id) }
+
+// setPulls sets what the summary of a session at rest says from GitHub.
+func (s *Service) setPulls(sum *apitypes.SessionSummary) { s.poller().setPulls(sum) }
+
+// readPulls is the poller's readPulls.
+func (s *Service) readPulls(ctx context.Context) error { return s.poller().readPulls(ctx) }
+
+// pullKeeps is the poller's keeps.
+func (s *Service) pullKeeps() []string { return s.poller().keeps() }
+
+// RunPulls asks GitHub at once, every pullEvery and at each turn's end, until ctx ends.
+func (s *Service) RunPulls(ctx context.Context) { s.poller().run(ctx) }
+
+// GoPulls runs RunPulls in the background, held for WaitPulls.
+func (s *Service) GoPulls(ctx context.Context) { s.pulls.running.Go(func() { s.RunPulls(ctx) }) }
+
+// WaitPulls waits for the RunPulls that GoPulls started to return (after its ctx ended).
+func (s *Service) WaitPulls() { s.pulls.running.Wait() }
+
+// pullWatch is what the poller keeps, in memory only: a restart reads anew. As a perSession it forgets a session until
+// the next round, which asks only about those not archived; read is by question and kept by the rounds alone.
 type pullWatch struct {
 	// round lets one read of them all run at a time.
 	round sync.Mutex
@@ -116,6 +191,33 @@ type pullWatch struct {
 	// shown is, per session, what was last announced: an answer that went stale changes that too.
 	shown map[string]pullSays
 	kick  chan struct{}
+}
+
+// Forget implements perSession.
+func (w *pullWatch) Forget(id string) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.asked, id)
+	delete(w.fresh, id)
+	delete(w.shown, id)
+}
+
+// Holds implements perSession.
+func (w *pullWatch) Holds(id string) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_, asked := w.asked[id]
+	_, fresh := w.fresh[id]
+	_, shown := w.shown[id]
+	return asked || fresh || shown
+}
+
+// IDs implements perSession.
+func (w *pullWatch) IDs() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Concat(slices.Collect(maps.Keys(w.asked)), slices.Collect(maps.Keys(w.fresh)),
+		slices.Collect(maps.Keys(w.shown)))
 }
 
 // kicked is the channel that wakes RunPulls.
@@ -153,41 +255,41 @@ func (w *pullWatch) saysOf(a pullAsks, now time.Time) pullSays {
 	return out
 }
 
-// pullsAgain forgets which pull requests of a session are open and has GitHub asked at once: its turn ended and may
+// again forgets which pull requests of a session are open and has GitHub asked at once: its turn ended and may
 // have merged. What GitHub went past before stays so: forgotten too, each turn's end would call the owner for a moment.
-func (s *Service) pullsAgain(id string) {
-	now := s.now()
-	s.pulls.mu.Lock()
-	if a, ok := s.pulls.asked[id]; ok {
+func (w *pullPoller) again(id string) {
+	now := w.now()
+	w.mu.Lock()
+	if a, ok := w.asked[id]; ok {
 		a.pulls = nil
-		s.pulls.asked[id], s.pulls.shown[id] = a, s.pulls.saysOf(a, now)
+		w.asked[id], w.shown[id] = a, w.saysOf(a, now)
 	}
-	if s.pulls.fresh == nil {
-		s.pulls.fresh = map[string]bool{}
+	if w.fresh == nil {
+		w.fresh = map[string]bool{}
 	}
-	s.pulls.fresh[id] = true
-	s.pulls.mu.Unlock()
+	w.fresh[id] = true
+	w.mu.Unlock()
 	select {
-	case s.pulls.kicked() <- struct{}{}:
+	case w.kicked() <- struct{}{}:
 	default:
 	}
 }
 
-// setPulls sets what the summary of a session at rest says from GitHub.
-func (s *Service) setPulls(sum *apitypes.SessionSummary) {
+// setPulls is Service.setPulls.
+func (w *pullPoller) setPulls(sum *apitypes.SessionSummary) {
 	if sum.Status != apitypes.SessionStatusDone || sum.Course == nil || sum.ArchivedAt != nil {
 		return
 	}
-	says := s.pulls.says(sum.ID, s.now())
+	says := w.says(sum.ID, w.now())
 	// The course may know of a merge before GitHub is asked again.
 	sum.OpenPulls = slices.DeleteFunc(says.open, func(p apitypes.OpenPull) bool {
 		return slices.ContainsFunc(cyclePulls(*sum.Course), func(c apitypes.CoursePull) bool {
 			return c.MergedAt != nil && c.Number == p.Number && (c.Repo == "" || c.Repo == p.Repo)
 		})
 	})
-	s.pulls.mu.Lock()
-	stuck := s.pulls.asked[sum.ID].stuck
-	s.pulls.mu.Unlock()
+	w.mu.Lock()
+	stuck := w.asked[sum.ID].stuck
+	w.mu.Unlock()
 	if (says.merge || says.release) && stuck == stuckSteps(*sum.Course) {
 		sum.Overtaken = &apitypes.Overtaken{Merge: says.merge, Release: says.release}
 	}
@@ -202,7 +304,7 @@ func cyclePulls(c apitypes.Course) []apitypes.CoursePull {
 }
 
 // asksOf is what to ask GitHub about a session.
-func (s *Service) asksOf(ctx context.Context, se Session) (pullAsks, error) {
+func (w *pullPoller) asksOf(ctx context.Context, se Session) (pullAsks, error) {
 	var out pullAsks
 	if se.Course == "" || se.ParentID != nil || se.SettledAt != nil || se.Status != string(event.SessionStatusDone) {
 		return out, nil
@@ -211,7 +313,7 @@ func (s *Service) asksOf(ctx context.Context, se Session) (pullAsks, error) {
 	if json.Unmarshal([]byte(se.Course), &c) != nil {
 		return out, nil //nolint:nilerr // a course Flow cannot read has nothing to ask about
 	}
-	cycle, err := s.cycleRefs(ctx, se, c)
+	cycle, err := w.cycleRefs(ctx, se, c)
 	if err != nil {
 		return out, err
 	}
@@ -233,13 +335,13 @@ type cycleRef struct {
 }
 
 // cycleRefs is the cycle's pull requests the session has not merged; one whose repository is not known is left out.
-func (s *Service) cycleRefs(ctx context.Context, se Session, c apitypes.Course) ([]cycleRef, error) {
+func (w *pullPoller) cycleRefs(ctx context.Context, se Session, c apitypes.Course) ([]cycleRef, error) {
 	var out []cycleRef
 	for _, p := range cyclePulls(c) {
 		if p.MergedAt != nil {
 			continue
 		}
-		repo, err := s.pullRepo(ctx, se, c, p)
+		repo, err := w.pullRepo(ctx, se, c, p)
 		if err != nil {
 			return nil, err
 		}
@@ -253,7 +355,8 @@ func (s *Service) cycleRefs(ctx context.Context, se Session, c apitypes.Course) 
 // pullRepo is a pull request's repository, "" when not known. What the session created says it: the course puts one
 // of a repository it does not hold in the first one's place. A course from before it kept those names none with one
 // worktree, whose repository it is then.
-func (s *Service) pullRepo(ctx context.Context, se Session, c apitypes.Course, p apitypes.CoursePull) (string, error) {
+func (w *pullPoller) pullRepo(ctx context.Context, se Session, c apitypes.Course, p apitypes.CoursePull) (
+	string, error) {
 	if len(c.Opened) > 0 {
 		repo := ""
 		for _, o := range c.Opened {
@@ -266,11 +369,11 @@ func (s *Service) pullRepo(ctx context.Context, se Session, c apitypes.Course, p
 	if p.Repo != "" {
 		return p.Repo, nil
 	}
-	_, wts, err := s.workplace(ctx, se)
+	_, wts, err := w.workplace(ctx, se)
 	if err != nil || len(wts) != 1 {
 		return "", err
 	}
-	r, err := s.Projects.Repo(ctx, wts[0].RepoID)
+	r, err := w.repos.Repo(ctx, wts[0].RepoID)
 	return r.FullName, err
 }
 
@@ -310,17 +413,17 @@ func failedRuns(c apitypes.Course) []pullAsk {
 }
 
 // askGitHub puts one question and is its answer; before is the last one, which holds on while GitHub gives none.
-func (s *Service) askGitHub(ctx context.Context, q pullAsk, before pullRead) pullRead {
+func (w *pullPoller) askGitHub(ctx context.Context, q pullAsk, before pullRead) pullRead {
 	var r pullRead
 	var err error
 	if q.run != "" {
-		r.yes, r.done, err = s.RunPast(ctx, q.run, q.failed)
+		r.yes, r.done, err = w.hooks().past(ctx, q.run, q.failed)
 	} else {
-		r.yes, r.done, err = s.PullState(ctx, q.pull.Repo, q.pull.Number)
+		r.yes, r.done, err = w.hooks().state(ctx, q.pull.Repo, q.pull.Number)
 	}
-	now := s.now()
+	now := w.now()
 	if err != nil {
-		s.Log.Debug("asking GitHub", "repo", q.pull.Repo, "number", q.pull.Number, "workflow_run", q.run, logging.Err(err))
+		w.log.Debug("asking GitHub", "repo", q.pull.Repo, "number", q.pull.Number, "workflow_run", q.run, logging.Err(err))
 		before.next = now.Add(pullRetry)
 		if before.failing.IsZero() {
 			before.failing = now
@@ -333,17 +436,17 @@ func (s *Service) askGitHub(ctx context.Context, q pullAsk, before pullRead) pul
 }
 
 // readPulls asks GitHub what is due about every session at rest and announces those it says something else of.
-func (s *Service) readPulls(ctx context.Context) error {
-	if s.PullState == nil || s.RunPast == nil {
+func (w *pullPoller) readPulls(ctx context.Context) error {
+	if !w.hooks().set() {
 		return nil
 	}
-	s.pulls.round.Lock()
-	defer s.pulls.round.Unlock()
-	s.pulls.mu.Lock()
-	fresh, last, held := s.pulls.fresh, s.pulls.read, maps.Clone(s.pulls.asked)
-	s.pulls.fresh = nil
-	s.pulls.mu.Unlock()
-	list, err := s.Store.List(ctx, ListFilter{})
+	w.round.Lock()
+	defer w.round.Unlock()
+	w.mu.Lock()
+	fresh, last, held := w.fresh, w.read, maps.Clone(w.asked)
+	w.fresh = nil
+	w.mu.Unlock()
+	list, err := w.store.List(ctx, ListFilter{})
 	if err != nil {
 		return err
 	}
@@ -352,7 +455,7 @@ func (s *Service) readPulls(ctx context.Context) error {
 	read := map[pullAsk]pullRead{}
 	for _, se := range list {
 		if a, ok := held[se.ID]; ok && se.SettledAt == nil && se.Status != string(event.SessionStatusDone) {
-			// In a turn: nothing to ask, but its end shows what GitHub went past before (pullsAgain).
+			// In a turn: nothing to ask, but its end shows what GitHub went past before (again).
 			asked[se.ID] = a
 			for _, q := range a.questions() {
 				if last[q].done {
@@ -361,7 +464,7 @@ func (s *Service) readPulls(ctx context.Context) error {
 			}
 			continue
 		}
-		a, err := s.asksOf(ctx, se)
+		a, err := w.asksOf(ctx, se)
 		if err != nil {
 			return err
 		}
@@ -379,70 +482,64 @@ func (s *Service) readPulls(ctx context.Context) error {
 		if again && !before.done {
 			before = pullRead{failing: before.failing}
 		}
-		if !again && (before.done || s.now().Before(before.next)) {
+		if !again && (before.done || w.now().Before(before.next)) {
 			read[q] = before
 			continue
 		}
-		read[q] = s.askGitHub(ctx, q, before)
+		read[q] = w.askGitHub(ctx, q, before)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 	}
-	now := s.now()
-	s.pulls.mu.Lock()
-	before := s.pulls.shown
-	s.pulls.asked, s.pulls.read, s.pulls.shown = asked, read, map[string]pullSays{}
-	s.pulls.mu.Unlock()
+	now := w.now()
+	w.mu.Lock()
+	before := w.shown
+	w.asked, w.read, w.shown = asked, read, map[string]pullSays{}
+	w.mu.Unlock()
 	for _, se := range list {
-		says := s.pulls.says(se.ID, now)
+		says := w.says(se.ID, now)
 		if !says.equal(pullSays{}) {
-			s.pulls.mu.Lock()
-			s.pulls.shown[se.ID] = says
-			s.pulls.mu.Unlock()
+			w.mu.Lock()
+			w.shown[se.ID] = says
+			w.mu.Unlock()
 		}
 		if !says.equal(before[se.ID]) {
-			s.Publish(ctx, se.ID)
+			w.publish(ctx, se.ID)
 		}
 	}
 	return nil
 }
 
-// RunPulls asks GitHub at once, every pullEvery and at each turn's end, until ctx ends.
-func (s *Service) RunPulls(ctx context.Context) {
-	if s.PullState == nil || s.RunPast == nil {
+// run is RunPulls' loop.
+func (w *pullPoller) run(ctx context.Context) {
+	if !w.hooks().set() {
 		return
 	}
 	t := time.NewTicker(pullEvery)
 	defer t.Stop()
 	for {
-		if err := s.readPulls(ctx); err != nil && ctx.Err() == nil {
-			s.Log.Warn("reading the open pull requests", logging.Err(err))
+		if err := w.readPulls(ctx); err != nil && ctx.Err() == nil {
+			w.log.Warn("reading the open pull requests", logging.Err(err))
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-		case <-s.pulls.kicked():
+		case <-w.kicked():
 		}
 	}
 }
 
-// GoPulls runs RunPulls in the background, held for WaitPulls.
-func (s *Service) GoPulls(ctx context.Context) { s.pulling.Go(func() { s.RunPulls(ctx) }) }
-
-// WaitPulls waits for the RunPulls that GoPulls started to return (after its ctx ended).
-func (s *Service) WaitPulls() { s.pulling.Wait() }
-
-// pullKeeps is the sessions the idle rule leaves in the main list: a pull request of theirs is open, or GitHub has
+// keeps is the sessions the idle rule leaves in the main list: a pull request of theirs is open, or GitHub has
 // given no answer about one for less than pullDoubt.
-func (s *Service) pullKeeps() []string {
-	now := s.now()
-	s.pulls.mu.Lock()
-	defer s.pulls.mu.Unlock()
+func (w *pullPoller) keeps() []string {
+	now := w.now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	var ids []string
-	for id, a := range s.pulls.asked {
-		if len(s.pulls.saysOf(a, now).open) > 0 || slices.ContainsFunc(a.pulls, func(p apitypes.OpenPull) bool {
-			r := s.pulls.read[pullAsk{pull: p}]
+	for id, a := range w.asked {
+		if len(w.saysOf(a, now).open) > 0 || slices.ContainsFunc(a.pulls, func(p apitypes.OpenPull) bool {
+			r := w.read[pullAsk{pull: p}]
 			return !r.done && !r.failing.IsZero() && now.Sub(r.failing) <= pullDoubt
 		}) {
 			ids = append(ids, id)

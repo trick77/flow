@@ -38,6 +38,7 @@ func fillHolders(s *Service, id string) {
 	s.toolSetsMu.Lock()
 	s.toolSets = map[string]string{id: "Bash|"}
 	s.toolSetsMu.Unlock()
+	s.pullsAgain(id)
 }
 
 // The archive of a lead stops its ended worker's host once more, after the worker's follower forgot it: nothing of the
@@ -174,9 +175,6 @@ var selfFreed = map[string]string{
 	"replyBackoff":    "each pass keeps only what is still due (replyPass)",
 	"revisionBackoff": "by revision still to send, each pass keeps only those (deliverRevisions)",
 	"recapWork.fails": "kept past the archive for the final recap pass, dropped by age (recapStateTTL)",
-	"pulls.asked":     "rebuilt each round",
-	"pulls.fresh":     "rebuilt each round",
-	"pulls.shown":     "rebuilt each round",
 }
 
 // stringMaps are the paths of v's maps keyed by a plain string, those in struct values of this package included.
