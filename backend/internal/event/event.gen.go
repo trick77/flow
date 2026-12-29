@@ -1158,6 +1158,11 @@ type GateStarted struct {
 	Landing bool `json:"landing,omitempty"`
 	// With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it).
 	Failed bool `json:"failed,omitempty"`
+	// With landing: it ended and merged its pull request.
+	Merged bool `json:"merged,omitempty"`
+	// The admitted call runs a flowd land that tells its merge (merged): in the background, without that word it
+	// merged nothing. Absent in a log from before it was written.
+	Confirms bool `json:"confirms,omitempty"`
 }
 
 // NoticeLevel is part of the contract.
@@ -1338,6 +1343,8 @@ type GateUpdate struct {
 	WaitedMs int64     `json:"waitedMs,omitempty"`
 	Landing  bool      `json:"landing,omitempty"`
 	Failed   bool      `json:"failed,omitempty"`
+	Merged   bool      `json:"merged,omitempty"`
+	Confirms bool      `json:"confirms,omitempty"`
 }
 
 // ChildStart is part of the contract.

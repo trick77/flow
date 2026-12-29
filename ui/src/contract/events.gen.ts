@@ -929,6 +929,13 @@ export interface GateStarted {
   landing?: boolean;
   /** With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it). */
   failed?: boolean;
+  /** With landing: it ended and merged its pull request. */
+  merged?: boolean;
+  /**
+   * The admitted call runs a flowd land that tells its merge (merged): in the background, without that
+   * word it merged nothing. Absent in a log from before it was written.
+   */
+  confirms?: boolean;
 }
 
 export type NoticeLevel = "info" | "warning" | "error";
@@ -1076,6 +1083,8 @@ export interface GateUpdate {
   waitedMs?: number;
   landing?: boolean;
   failed?: boolean;
+  merged?: boolean;
+  confirms?: boolean;
 }
 
 export interface ChildStart {

@@ -841,7 +841,9 @@
         "toolId": { "type": "string" },
         "waitedMs": { "type": "integer", "format": "int64", "description": "How long the call was held." },
         "landing": { "type": "boolean", "description": "The wait was for its turn to land." },
-        "failed": { "type": "boolean", "description": "With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it)." }
+        "failed": { "type": "boolean", "description": "With landing: it ended and merged nothing, whatever status its call ends with (a pipe hides it)." },
+        "merged": { "type": "boolean", "description": "With landing: it ended and merged its pull request." },
+        "confirms": { "type": "boolean", "description": "The admitted call runs a flowd land that tells its merge (merged): in the background, without that word it merged nothing. Absent in a log from before it was written." }
       }
     },
     "NoticeLevel": { "type": "string", "enum": ["info", "warning", "error"] },
@@ -966,7 +968,9 @@
         "position": { "type": "integer" },
         "waitedMs": { "type": "integer", "format": "int64" },
         "landing": { "type": "boolean" },
-        "failed": { "type": "boolean" }
+        "failed": { "type": "boolean" },
+        "merged": { "type": "boolean" },
+        "confirms": { "type": "boolean" }
       }
     },
     "ChildStart": {

@@ -47,6 +47,13 @@ func (l *landings) add(session, unit string, req flowdproto.AdmitRequest, waits 
 	}
 }
 
+// confirms reports whether command runs a flowd land that can tell its merge on its call's row. One whose pull request
+// the command line does not name (flowd land "$PR") finds no call (begin): it never tells.
+func confirms(command string) bool {
+	m, _ := course.Merging(command, nil)
+	return m.Land && m.PR > 0
+}
+
 // begin is the call that lands pr of repo in unit, the one begun last. The OpenCode unit is every such session's, so
 // several may land that number, each of its own repository. A call's repo is where it started, not where a cd in it
 // leads: a lone candidate is the call whatever its repo, one of several only with the right one.
@@ -91,13 +98,19 @@ func (s *Supervisor) serveLand(ctx context.Context, conn net.Conn, line []byte) 
 		writeAdmitAnswer(conn, flowdproto.LandCall{})
 		return
 	}
-	u := event.GateUpdate{State: event.GateStateStarted, ToolID: n.ToolID, WaitedMs: n.WaitedMs, Landing: true, Failed: n.Failed}
+	u := event.GateUpdate{State: event.GateStateStarted, ToolID: n.ToolID, WaitedMs: n.WaitedMs, Landing: true,
+		Failed: n.Failed, Merged: n.Merged}
 	if n.Position > 0 {
 		u = event.GateUpdate{State: event.GateStateQueued, ToolID: n.ToolID, Position: n.Position, Landing: true}
 	}
+	s.landUpdate(ctx, session, u) // before the answer: the command's next note must not overtake this one
+	writeAdmitAnswer(conn, flowdproto.LandCall{Session: session, ToolID: n.ToolID})
+}
+
+// landUpdate hands a landing's update to the session's host and returns once the host has it, or did not take it.
+func (s *Supervisor) landUpdate(ctx context.Context, session string, u event.GateUpdate) {
 	id := "land-" + strconv.FormatInt(time.Now().UnixNano(), 36) + "-" + strconv.FormatUint(gateNoteSeq.Add(1), 36)
 	if c, err := event.NewCommand(id, session, event.CmdGateUpdate, u); err == nil {
-		s.gateNote(ctx, c) // before the answer: the command's next note must not overtake this one
+		s.gateNote(ctx, c)
 	}
-	writeAdmitAnswer(conn, flowdproto.LandCall{Session: session, ToolID: n.ToolID})
 }

@@ -353,7 +353,7 @@ type Fold struct {
 	self        map[string]bool
 	mergedHeads map[string]string
 	landed      map[string]*landing // merges by flowd land whose HEAD is still to be learnt, per repository
-	landFailed  map[string]bool     // calls whose flowd land said that it merged nothing
+	landNotes   map[string]landNote // calls whose flowd land told of itself, until they end
 	checked     map[string]string
 	lastCwd     string
 	cwdLost     bool              // the last call moved the shell where the log cannot tell
@@ -580,7 +580,7 @@ func New() *Fold {
 		ownRuns: map[string]bool{}, images: map[string]string{},
 		bash: map[string]string{}, heads: map[string]string{}, overrides: map[string]bool{},
 		pushing: map[string]time.Time{}, backs: map[way]int{}, refusals: map[string]refusal{},
-		mergedHeads: map[string]string{}, landed: map[string]*landing{}, landFailed: map[string]bool{}, checked: map[string]string{}, pushRepos: map[string]string{},
+		mergedHeads: map[string]string{}, landed: map[string]*landing{}, landNotes: map[string]landNote{}, checked: map[string]string{}, pushRepos: map[string]string{},
 		pushMarks: map[string]mark{}, pins: map[string]pin{}, defs: map[string]string{}, gates: map[string]gateRun{}}
 	for _, id := range event.CourseStepIdValues {
 		f.steps[id] = &step{state: event.CourseStatePending}
@@ -991,8 +991,10 @@ func (f *Fold) apply(e event.Event) {
 			f.unitEnded(at)
 		}
 	case *event.GateStarted:
-		if p.Landing && p.Failed {
-			f.landFailed[p.ToolID] = true
+		if p.Landing && (p.Failed || p.Merged) || p.Confirms {
+			n := f.landNotes[p.ToolID]
+			n.failed, n.merged, n.confirms = n.failed || p.Failed, n.merged || p.Merged, n.confirms || p.Confirms
+			f.landNotes[p.ToolID] = n
 		}
 	case *event.CommitsAdded:
 		if l := f.landed[p.Repo]; l != nil {
@@ -1971,8 +1973,26 @@ func (f *Fold) toolFinished(at time.Time, p *event.ToolFinished) {
 		f.unitEnded(at)
 	default:
 		if end := f.shellReturned(at, p); end != nil {
+			if end != p {
+				f.landUnread(p.ToolID) // in the background, and its task ended before the launch returned
+			}
 			f.shellEnded(at, end, nil)
 		}
+	}
+}
+
+// landNote is what the log told of the flowd land a shell call runs, beside the call's own end.
+type landNote struct {
+	failed, merged bool // its word at its end
+	confirms       bool // it tells its merge; false in a log from before it did
+}
+
+// landUnread takes a call that ran in the background: nothing read what its command said, and its status may be a
+// pipe's. A landing that confirms its merge and did not merged nothing.
+func (f *Fold) landUnread(tool string) {
+	if n := f.landNotes[tool]; n.confirms && !n.merged {
+		n.failed = true
+		f.landNotes[tool] = n
 	}
 }
 
@@ -2024,8 +2044,11 @@ func (f *Fold) shellEnded(at time.Time, p *event.ToolFinished, launch *shell) {
 	if ok && MovesGit(cmd) {
 		f.gitMoved = true
 	}
-	notMerged := f.landFailed[p.ToolID] || strings.Contains(p.Output, LandNotMerged)
-	delete(f.landFailed, p.ToolID)
+	if launch != nil {
+		f.landUnread(p.ToolID)
+	}
+	notMerged := f.landNotes[p.ToolID].failed || strings.Contains(p.Output, LandNotMerged)
+	delete(f.landNotes, p.ToolID)
 	if !ok || p.Status != event.ToolStatusOk {
 		return
 	}

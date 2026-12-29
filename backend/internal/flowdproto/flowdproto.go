@@ -732,7 +732,7 @@ const SocketOpLand = "land"
 
 // LandNote is that request. With PR alone it asks which shell call this landing is: the admitted command that lands
 // that pull request, in the clone Repo when several do. With the call it tells its place in the landing queue, or, Position 0, that it waits no more; Failed: it
-// ended and merged nothing.
+// ended and merged nothing; Merged: it ended and merged.
 type LandNote struct {
 	Op       string `json:"op"`
 	PR       int    `json:"pr,omitempty"`
@@ -742,6 +742,7 @@ type LandNote struct {
 	Position int    `json:"position,omitempty"`
 	WaitedMs int64  `json:"waitedMs,omitempty"`
 	Failed   bool   `json:"failed,omitempty"`
+	Merged   bool   `json:"merged,omitempty"`
 }
 
 // LandCall is the shell call a landing runs in; empty when flowd knows none.

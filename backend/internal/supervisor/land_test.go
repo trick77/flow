@@ -87,6 +87,15 @@ func TestServeLand(t *testing.T) {
 			if a := admitAnswer(t, call); !a.Admitted || a.Heavy {
 				t.Fatalf("a landing waits for its turn as a light command: %+v", a)
 			}
+			told := func(want event.GateUpdate) {
+				t.Helper()
+				got := waittest.Recv(t, "the note", notes)
+				var u event.GateUpdate
+				if err := json.Unmarshal(got.Data, &u); err != nil || got.Session != "sa" || u != want {
+					t.Fatalf("note %+v for %s (%v), want %+v", u, got.Session, err, want)
+				}
+			}
+			told(event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Confirms: true})
 			mine := flowdproto.LandCall{Session: "sa", ToolID: "t1"}
 			if a := ask(flowdproto.LandNote{PR: 7}); a != mine {
 				t.Fatalf("the call of 7 is %+v", a)
@@ -100,11 +109,7 @@ func TestServeLand(t *testing.T) {
 				if a := ask(n); a != mine {
 					t.Fatalf("answer %+v", a)
 				}
-				got := waittest.Recv(t, "the note", notes)
-				var u event.GateUpdate
-				if err := json.Unmarshal(got.Data, &u); err != nil || got.Session != "sa" || u != want {
-					t.Fatalf("note %+v for %s (%v), want %+v", u, got.Session, err, want)
-				}
+				told(want)
 			}
 			tell(flowdproto.LandNote{Position: 2},
 				event.GateUpdate{State: event.GateStateQueued, ToolID: "t1", Position: 2, Landing: true})
@@ -124,6 +129,8 @@ func TestServeLand(t *testing.T) {
 				event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", WaitedMs: 1500, Landing: true})
 			tell(flowdproto.LandNote{Failed: true},
 				event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Failed: true})
+			tell(flowdproto.LandNote{Merged: true},
+				event.GateUpdate{State: event.GateStateStarted, ToolID: "t1", Landing: true, Merged: true})
 			if len(notes) != 0 {
 				t.Errorf("more notes: %+v", <-notes)
 			}
