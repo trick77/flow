@@ -113,6 +113,8 @@ excludes() {
 	done
 	# The copy Flow is writing right now: half a database.
 	printf -- '- %s\n' "$COMPOSE_DIR/data/backup/flow.db.tmp"
+	# The copies from before a migration: for going back on this host, each a whole database.
+	printf -- '- %s\n' "$COMPOSE_DIR/data/backup/flow.pre-*"
 	printf -- '+ %s\n' "$COMPOSE_DIR/data/backup"
 	printf -- '+ %s\n' "$COMPOSE_DIR/.env"
 }

@@ -1,7 +1,9 @@
 package store
 
 import (
+	"context"
 	"database/sql"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"path/filepath"
@@ -23,7 +25,7 @@ func open(t *testing.T) string {
 // TestSchemaDoc keeps docs/schema.md in step with the migrations and the model.go row types. A file database, not
 // :memory:: the pool would hand each connection its own empty database.
 func TestSchemaDoc(t *testing.T) {
-	db, err := Open(t.Context(), open(t))
+	db, err := Open(t.Context(), open(t), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +47,11 @@ func TestSchemaDoc(t *testing.T) {
 
 func TestOpen_migratesOnceAndSeedsTheProfile(t *testing.T) {
 	path := open(t)
-	db, err := Open(t.Context(), path)
+	// Neither open has anything to save: the first database is empty, the second is current.
+	before := func(_ context.Context, _ *sql.DB, pending []string) error {
+		return fmt.Errorf("called with %d pending", len(pending))
+	}
+	db, err := Open(t.Context(), path, before)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,11 +68,37 @@ func TestOpen_migratesOnceAndSeedsTheProfile(t *testing.T) {
 	}
 	_ = db.Close()
 	// A second open finds nothing pending.
-	db, err = Open(t.Context(), path)
+	db, err = Open(t.Context(), path, before)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_ = db.Close()
+}
+
+// A migration of a newer binary stops an older one; an unknown name from before a renumbering does not.
+func TestOpen_refusesANewerSchema(t *testing.T) {
+	path := open(t)
+	record := func(name string) {
+		t.Helper()
+		db, err := Open(t.Context(), path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = db.Close() }()
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO schema_migrations (name) VALUES (?)`, name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("0002_renumbered.sql")
+	record("9999_future.sql") // opens with the renumbered one recorded
+	db, err := Open(t.Context(), path, nil)
+	if err == nil {
+		_ = db.Close()
+		t.Fatal("Open accepted a database with a newer schema")
+	}
+	if !strings.Contains(err.Error(), "9999_future.sql") {
+		t.Errorf("error %q does not name the migration", err)
+	}
 }
 
 func TestValues(t *testing.T) {
@@ -131,7 +163,7 @@ func TestOpen_refusesPerProjectSandboxRows(t *testing.T) {
 			}
 			_ = db.Close()
 
-			got, err := Open(t.Context(), path)
+			got, err := Open(t.Context(), path, nil)
 			if err == nil {
 				_ = got.Close()
 				t.Fatal("Open accepted a database with per-project sandboxes")
