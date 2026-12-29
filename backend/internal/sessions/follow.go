@@ -432,6 +432,17 @@ func (s *Service) mirrorStream(ctx, stream context.Context, api flowdproto.API, 
 				}
 				// Steered or not: any message of the owner's after the one the session was created with.
 				m.OwnerWrote = um.Origin == event.MessageOriginUser && um.MessageID != se.ClientID
+				// The create's own message, whoever it is from, or one the owner sent since: the session is in use.
+				// Before the apply, which moves the row past this event: one that fails replays it.
+				if se.CreatePending && (um.Origin == event.MessageOriginUser || um.MessageID == se.ClientID) {
+					if err := s.Store.CreateDone(ctx, se.ID); err != nil {
+						if ctx.Err() == nil {
+							s.partLog("mirror").Error("ending the session's create", "session", se.ID, logging.Err(err))
+						}
+						return false
+					}
+					se.CreatePending = false
+				}
 			}
 		case event.KindTurnStarted:
 			m.TurnStarted, publish, turnOpen = true, true, true

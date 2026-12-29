@@ -445,12 +445,13 @@ const backgroundKeep = 24 * time.Hour
 const SweepEvery = 10 * time.Minute
 
 // RunIdle applies the idle stop (only its upgrade rule while IdleStopAfter is 0) at once and then every IdleTick
-// until ctx ends, retries pending cleanups and due log drops at most every SweepEvery (sweepPending), and sends the
-// approved revisions not sent yet (deliverRevisions).
+// until ctx ends, removes the half-made sessions nobody retried (dropHalfMade), retries pending cleanups and due log
+// drops at most every SweepEvery (sweepPending), and sends the approved revisions not sent yet (deliverRevisions).
 func (s *Service) RunIdle(ctx context.Context) {
 	t := time.NewTicker(cmp.Or(s.IdleTick, DefaultIdleTick))
 	defer t.Stop()
 	for {
+		s.dropHalfMade(ctx) // first: the idle stop would start a clock and a log read for one about to go
 		if _, err := s.IdleStop(ctx); err != nil && ctx.Err() == nil {
 			s.Log.Warn("stop idle session hosts", logging.Err(err))
 		}
@@ -462,6 +463,77 @@ func (s *Service) RunIdle(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// createPendingKeep is how long a session whose create was cut off before its first message waits for the create's
+// retry (finishCreate) before it is removed.
+const createPendingKeep = 15 * time.Minute
+
+// dropHalfMade removes every session whose create was cut off before its first message and that nobody retried for
+// createPendingKeep, as a failed create's. Only while the sandbox is warm: it is not started for it, and only flowd
+// can tell that no message lies in the log unmirrored.
+func (s *Service) dropHalfMade(ctx context.Context) {
+	list, err := s.Store.HalfMade(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			s.Log.Warn("half-made sessions to remove", logging.Err(err))
+		}
+		return
+	}
+	for _, se := range list {
+		if ctx.Err() != nil {
+			return
+		}
+		if s.now().Sub(se.CreatedAt) < createPendingKeep {
+			continue
+		}
+		api, err := s.Sandboxes.Warm(ctx)
+		if sandboxwait.NotRunning(err) {
+			return
+		}
+		if err == nil {
+			err = s.dropHalfMadeOne(ctx, api, se)
+		}
+		if err != nil {
+			s.Log.Warn("removing a half-made session", "session", se.ID, logging.Err(err))
+		}
+	}
+}
+
+// dropHalfMadeOne removes se unless it is in use after all: asked again under the create's lock, which a retry holds
+// from its look at the row to its answer, and the session's, as a message may be on its way.
+func (s *Service) dropHalfMadeOne(ctx context.Context, api flowdproto.API, se Session) error {
+	defer s.Lock("create-" + se.ClientID)()
+	defer s.Lock(se.ID)()
+	se, err := s.Store.Get(ctx, se.ID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	reading := s.recoverBusy[se.ID] // it would leave what it read behind
+	s.mu.Unlock()
+	if over(se) || !halfMade(se) || reading || s.isSending(se.ID) {
+		return nil
+	}
+	st, err := api.Session(ctx, se.ID)
+	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	if err == nil && st.LastSeq > se.LastSeq {
+		return nil // the mirror is behind: the first message may be in what it has not read
+	}
+	s.Log.Info("removing a session whose create was cut off", "session", se.ID, "created", se.CreatedAt)
+	_, err = s.undoCreate(ctx, se, nil)
+	return err
+}
+
+// halfMade reports whether the session's create is pending and nothing else has used the session since: no message of
+// the owner's on its way, no turn, nothing queued.
+func halfMade(se Session) bool {
+	return se.CreatePending && !se.OwnerWrote && se.TurnStartedAt == nil && se.TurnEndSeq == 0 && len(se.QueuedIDs) == 0
 }
 
 // sweepPending runs Sweep when SweepEvery passed since its last look, an archived session's cleanup is pending or

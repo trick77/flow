@@ -154,7 +154,8 @@ type Worker[T any] struct {
 // StartPending starts the sessions of pending targets, in the store's order, while fewer than Parallel targets hold
 // a slot (slotsHeld). Every target it takes ends running or failed, so the loop ends; a create cut off by shutdown
 // leaves its target pending for the next start of Flow, whose create answers the session this one may have made (the
-// message's clientId).
+// message's clientId), sending the first message if this one did not get to it. Until then the pending target keeps
+// such a session from being removed as half-made (sessions.Store.HalfMade).
 func (w Worker[T]) StartPending(ctx context.Context) error {
 	for ctx.Err() == nil {
 		held, err := w.slotsHeld(ctx)

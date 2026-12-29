@@ -7,6 +7,7 @@ import (
 	"iter"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -14,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/store"
 )
 
 // idleRig is a rig whose clock the test moves, with the idle stop on at an hour.
@@ -337,6 +339,94 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 	if wait != recoverRetryMax || hostUnit(t, r, id) != flowdproto.UnitActive {
 		t.Errorf("backoff %v, want bounded at %v; unit %s", wait, recoverRetryMax, hostUnit(t, r, id))
 	}
+}
+
+// A create cut off before its first message, which nobody retries, is removed once createPendingKeep passed, with all
+// Flow keeps of it in memory. One a pending target will retry stays, and so does one whose message did go out.
+func TestIdle_removesHalfMadeCreate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.svc.Retry = time.Minute // flowd knows no log of two of them: their followers dial for the whole time
+		scheduleRows(t, r, "sc1", "t1")
+		db := r.svc.Store.(SQL).DB
+		exec := func(q string, args ...any) {
+			t.Helper()
+			if _, err := db.ExecContext(t.Context(), q, args...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		exec(`UPDATE schedule_run_targets SET status = 'pending' WHERE id = 't1'`)
+		target := "t1"
+		cutOffCreate(t, r, "half", "c-1", nil)
+		cutOffCreate(t, r, "waits", ScheduleClientID(target), &target)
+		sent := cutOffCreate(t, r, "sent", "c-2", nil)
+		// The database stamps the wall clock, not the bubble's.
+		exec(`UPDATE sessions SET created_at = ?`, store.Format(time.Now()))
+		spec, err := r.svc.Spec(t.Context(), sent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.sb.api.EnsureSession(t.Context(), spec); err != nil {
+			t.Fatal(err)
+		}
+		// From the session that handed it over: a first message is not always the owner's.
+		c, err := event.NewCommand("c-2", "sent", event.CmdMessageSend, event.MessageSend{MessageID: "c-2", Text: "go",
+			Origin: event.MessageOriginHandoff, FromSession: "other"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.sb.api.Command(t.Context(), c); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer func() {
+			cancel()
+			r.svc.WaitIdle()
+			r.svc.WaitFollowers()
+		}()
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		r.svc.GoIdle(ctx)
+		there := func() map[string]bool {
+			t.Helper()
+			synctest.Wait()
+			list, err := r.svc.Store.List(t.Context(), ListFilter{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out := map[string]bool{}
+			for _, se := range list {
+				out[se.ID] = true
+			}
+			return out
+		}
+		time.Sleep(createPendingKeep - time.Second)
+		if got := there(); len(got) != 3 {
+			t.Fatalf("before the time is up: %v", got)
+		}
+		time.Sleep(DefaultIdleTick)
+		if got := there(); got["half"] || !got["waits"] || !got["sent"] {
+			t.Fatalf("after it: %v, want waits and sent", got)
+		}
+		if row(t, r, "sent").CreatePending {
+			t.Error("the mirrored first message left the create pending")
+		}
+		r.svc.mu.Lock()
+		_, clock := r.svc.lastActive["half"]
+		_, sched := r.svc.scheduled["half"]
+		_, seq := r.svc.stoppedSeq["half"]
+		if clock || sched || seq || r.svc.follows["half"] != nil || r.svc.worktreesUnsure["half"] {
+			t.Errorf("left in memory: clock %v, scheduled %v, stoppedSeq %v, follower %v", clock, sched, seq,
+				r.svc.follows["half"] != nil)
+		}
+		r.svc.mu.Unlock()
+		exec(`UPDATE schedule_run_targets SET status = 'failed' WHERE id = 't1'`)
+		time.Sleep(DefaultIdleTick)
+		if there()["waits"] {
+			t.Error("one whose target is over stays")
+		}
+	})
 }
 
 // RunIdle ends with ctx, the rule on or off (off it still sweeps); GoIdle is held for WaitIdle.

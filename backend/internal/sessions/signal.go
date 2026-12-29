@@ -32,7 +32,8 @@ func (s *Service) SignalModel() string { return apitypes.ModelOpus }
 // CreateForSignal makes the session of a signal's target, as the owner's create would with the one repository the
 // signal names, the target's title as its title and the prompt as first message: the id of the session. A stopped
 // sandbox is started for it, as for any create (Host). It is idempotent by the target: a second call answers the
-// session the first one made. A failure leaves no session behind (create's undo).
+// session the first one made, and sends the prompt when the first was cut off before it did (finishCreate). A failure
+// leaves no session behind (undoCreate).
 func (s *Service) CreateForSignal(ctx context.Context, in SignalStart) (string, error) {
 	created, err := s.createFor(ctx, apitypes.SessionCreate{ProjectID: in.ProjectID, RepoIds: []string{in.RepoID},
 		Provider: apitypes.ProviderClaude, Model: s.SignalModel(), Mode: apitypes.PermissionModeAuto, Title: in.Title,

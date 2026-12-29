@@ -674,12 +674,21 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	}
 	// A create with a first message is idempotent by its clientId: a retry after a lost response (or a second
 	// identical request at the same moment, which waits here for the first) answers the session the first made, never
-	// a second one running the same message. One whose first call failed was taken back out (undo): it is made anew.
+	// a second one running the same message. One whose first call failed was taken back out (undoCreate): it is made
+	// anew. One whose first call was cut off (Flow ended) before the message went out is finished here (answerCreate).
+	var first event.MessageSend
 	if in.Message != nil {
+		first = event.MessageSend{MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: event.MessageOriginUser}
+		switch {
+		case parent != nil:
+			first.Origin, first.FromSession = event.MessageOriginParentSession, parent.ID
+		case target.handoff != "":
+			first.Origin, first.FromSession = event.MessageOriginHandoff, target.handoff
+		}
 		defer s.Lock("create-" + in.Message.ClientID)()
 		se, err := s.Store.ByClientID(ctx, in.Message.ClientID)
 		if err == nil {
-			return s.Describe(ctx, se)
+			return s.answerCreate(ctx, se, first, in.HoldMessage)
 		}
 		if !errors.Is(err, ErrNotFound) {
 			return apitypes.Session{}, err
@@ -802,15 +811,10 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	// which stays the fallback.
 	se.TitlePending = source == "derived" && in.Message != nil && !bare && !named && s.Titles != nil
 	if in.Message != nil {
-		se.ClientID = in.Message.ClientID
-	}
-	origin, from := event.MessageOriginUser, ""
-	if target.handoff != "" {
-		origin, from = event.MessageOriginHandoff, target.handoff
+		se.ClientID, se.CreatePending = in.Message.ClientID, !in.HoldMessage
 	}
 	if parent != nil {
 		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
-		origin, from = event.MessageOriginParentSession, parent.ID
 		if parent.WorksIn {
 			se.WorksIn, se.ReviewRole = &parent.ID, parent.ReviewRole
 		}
@@ -843,7 +847,9 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 		if errors.Is(err, ErrClientIDTaken) {
 			// Made by another process between the look above and this insert: that one is the answer.
 			if other, gerr := s.Store.ByClientID(ctx, se.ClientID); gerr == nil {
-				return s.Describe(ctx, other)
+				unlockLink() // finishCreate takes the spec session's lock
+				unlockLink = func() {}
+				return s.answerCreate(ctx, other, first, in.HoldMessage)
 			}
 			return apitypes.Session{}, err
 		}
@@ -863,65 +869,101 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if se.SpecID != nil {
 		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
 	}
-	// Until the session is usable a failure takes it back out: in the sandbox first (host unit, worktrees, the
-	// directory's claim; EnsureSession may have got that far before failing), through the no-start path so a
-	// stopped sandbox stays stopped, then the row. A retry then neither finds a half-made session nor its leftovers.
-	undo := func(err error) (apitypes.Session, error) {
-		ctx := context.WithoutCancel(ctx)
-		// A row the delete below leaves keeps its recorded bases while the remove took the worktrees: no resume.
-		s.setWorktreesUnsure(se.ID, true)
-		if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
-			if serr := s.stop(ctx, api, se.ID, true); serr != nil {
-				s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, logging.Err(serr))
-			}
-		}
-		if derr := s.Store.Delete(ctx, se.ID); derr != nil {
-			s.Log.Error("removing a failed session", "session", se.ID, logging.Err(derr))
-		} else {
-			s.setWorktreesUnsure(se.ID, false) // the row is gone
-			if se.SpecID != nil {
-				s.unsettleUnbuilt(ctx, *se.SpecID)
-				s.Publish(ctx, *se.SpecID) // no longer built
-			}
-		}
-		// No follower ever ran for it: what the host's start and stop and the first message left in memory goes here.
-		s.forgetSession(se.ID)
-		// Gone like an archived one: the previews area drops what a request in the meantime left of it.
-		if s.Archived != nil {
-			s.Archived(se.ID)
-		}
-		return apitypes.Session{}, err
+	return s.finishCreate(ctx, se, first)
+}
+
+// answerCreate answers a create repeated with the clientId of se's first message: se as it is, or, when the create
+// that made it was cut off before that message went out, what is left of it done now (finishCreate). held: the create
+// holds its message back, which is the browser's to send.
+func (s *Service) answerCreate(ctx context.Context, se Session, first event.MessageSend, held bool) (apitypes.Session, error) {
+	if !se.CreatePending || held || over(se) {
+		return s.Describe(ctx, se)
 	}
+	s.Log.Info("finishing a create that was cut off", "session", se.ID)
+	return s.finishCreate(ctx, se, first)
+}
+
+// finishCreate is a create from its row on: the host's start, the first message (while the row's create is pending; a
+// held one is the browser's to send, once its attachments are in the new session's sandbox) and the follower. Run
+// again for a create that was cut off in between, it sends the message once: the host takes a command id only once.
+// Until the session is usable a failure takes it back out (undoCreate). Callers hold the create's lock.
+func (s *Service) finishCreate(ctx context.Context, se Session, first event.MessageSend) (apitypes.Session, error) {
 	// From the host's start to the answer, the gap between it and the first message included: Quiet must not see the new
 	// session idle over it.
 	defer s.markSend()()
 	if _, err := s.Host(ctx, se.ID); err != nil {
-		return undo(err)
+		return s.undoCreate(ctx, se, err)
 	}
 	s.knownNew(se.ID) // a new session's first host has nothing scheduled
-	// A held message is the browser's to send, once its attachments are in the new session's sandbox.
-	if in.Message != nil && !in.HoldMessage {
-		if _, err := s.Command(ctx, se.ID, in.Message.ClientID, event.CmdMessageSend, event.MessageSend{
-			MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: origin, FromSession: from}); err != nil {
-			return undo(err)
+	if se.CreatePending {
+		if _, err := s.Command(ctx, se.ID, first.MessageID, event.CmdMessageSend, first); err != nil {
+			return s.undoCreate(ctx, se, err)
+		}
+		// The message is out, so no failure: the follower clears it too, once it mirrors the message.
+		if err := s.Store.CreateDone(context.WithoutCancel(ctx), se.ID); err != nil {
+			s.Log.Warn("ending a session's create", "session", se.ID, logging.Err(err))
 		}
 	}
 	s.Follow(se.ID)
 	if se.TitlePending {
-		s.retitle(se.ID, se.ProjectID, in.Message.Text)
+		s.retitle(se.ID, se.ProjectID, first.Text)
 	}
 	if se.SpecID != nil {
 		s.stopFrozen(ctx, *se.SpecID)
 		// The owner's build: the spec goes to the Done shelf, its host down already.
-		if parent == nil {
+		if se.ParentID == nil {
 			s.settleBuilt(ctx, *se.SpecID)
 		}
 	}
-	se, err = s.Store.Get(ctx, se.ID)
+	se, err := s.Store.Get(ctx, se.ID)
 	if err != nil {
 		return apitypes.Session{}, err
 	}
 	return s.Describe(ctx, se)
+}
+
+// undoCreate takes a session whose create failed with err, or was cut off and never retried, back out and returns err:
+// in the sandbox first (host unit, worktrees, the directory's claim; EnsureSession may have got that far before
+// failing), through the no-start path so a stopped sandbox stays stopped, then the row. A retry then neither finds a
+// half-made session nor its leftovers. One in use after all (halfMade) stays.
+func (s *Service) undoCreate(ctx context.Context, se Session, err error) (apitypes.Session, error) {
+	ctx = context.WithoutCancel(ctx)
+	if se.CreatePending {
+		// A session left by a create that was cut off is in the list: its follower may have mirrored the first message
+		// since se was read, or somebody wrote to it.
+		if cur, gerr := s.Store.Get(ctx, se.ID); gerr == nil && !halfMade(cur) {
+			s.Follow(se.ID)
+			return apitypes.Session{}, err
+		}
+	}
+	// A row the delete below leaves keeps its recorded bases while the remove took the worktrees: no resume.
+	s.setWorktreesUnsure(se.ID, true)
+	if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
+		if serr := s.stop(ctx, api, se.ID, true); serr != nil {
+			s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, logging.Err(serr))
+		}
+	}
+	if derr := s.Store.Delete(ctx, se.ID); derr != nil {
+		s.Log.Error("removing a failed session", "session", se.ID, logging.Err(derr))
+	} else {
+		s.setWorktreesUnsure(se.ID, false) // the row is gone
+		s.unfollow(se.ID)                  // one a cut-off create left is followed since Flow's start
+		if s.Hub != nil {
+			s.Hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionRemoved, SessionID: se.ID})
+		}
+		if se.SpecID != nil {
+			s.unsettleUnbuilt(ctx, *se.SpecID)
+			s.Publish(ctx, *se.SpecID) // no longer built
+		}
+	}
+	// What the host's start and stop and the first message left in memory goes here: a new session has no follower yet.
+	// One that runs does it again as it ends.
+	s.forgetSession(se.ID)
+	// Gone like an archived one: the previews area drops what a request in the meantime left of it.
+	if s.Archived != nil {
+		s.Archived(se.ID)
+	}
+	return apitypes.Session{}, err
 }
 
 // branchInUse reports whether the session's row shows a turn (or one a sandbox stop cut off, closed at the sandbox's

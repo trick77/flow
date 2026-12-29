@@ -108,6 +108,11 @@ type Store interface {
 	RevisionSent(ctx context.Context, id string, at time.Time) error
 	// Create inserts the session and its worktrees; ErrClientIDTaken when a session holds its ClientID.
 	Create(ctx context.Context, s Session, worktrees []Worktree) error
+	// CreateDone clears create_pending: the first message of the session's create went out.
+	CreateDone(ctx context.Context, id string) error
+	// HalfMade lists the sessions neither archived nor ended whose create is pending (create_pending), without those
+	// a pending schedule or signal target started: its next start retries the create. Oldest first.
+	HalfMade(ctx context.Context) ([]Session, error)
 	// Update writes only the patch's fields, so it cannot undo a mirror written meanwhile. Settled true on a session
 	// that is busy, or has a busy child, writes nothing and is ErrBusy, in the statement's own guard.
 	Update(ctx context.Context, id string, p Patch) error
@@ -190,8 +195,8 @@ type Store interface {
 	LogsDue(ctx context.Context, limit int) ([]Session, error)
 	// LogDropped marks an archived session's log directory removed (log_dropped 1).
 	LogDropped(ctx context.Context, id string) error
-	// Delete removes a session and its worktree rows: only for a creation that failed before the session was
-	// usable.
+	// Delete removes a session and its worktree rows: only for a creation that failed, or was cut off, before the
+	// session was usable.
 	Delete(ctx context.Context, id string) error
 	// RecapDue lists the live sessions with a finished turn that no recap entry covers yet (turn_end_seq >
 	// recap_seq), either no turn running and their last activity not after quietBefore, or their pending stamp not

@@ -22,7 +22,7 @@ var _ Store = SQL{}
 const cols = `id, project_id, parent_id, name, title, title_source, title_pending, provider, claude_auth, provider_session_id, model,
 	effort, role, composition, kind, spec_approved_at, spec_id, from_spec, revision_of, revision_sent_at, works_in, review_role, mode, mode_cap, branch, status, status_at, status_seq, reported_seq, unseen, seen_seq, last_seq, turn_end_seq, owner_ask_seq, turn_interrupted, recap, recap_seq,
 	recap_at, recap_pending_at, recap_closed, last_text, turn_prompt, waiting_for, background_tasks, queued_ids, course, turn_started_at, last_activity_at, archived_at, ended_at, cleanup_pending, log_dropped,
-	pinned, settled_at, unsettled_at, reopened_at, client_id, schedule_target_id, signal_target_id, owner_wrote, created_at, updated_at,
+	pinned, settled_at, unsettled_at, reopened_at, client_id, schedule_target_id, signal_target_id, owner_wrote, create_pending, created_at, updated_at,
 	(SELECT t.schedule_id FROM schedule_run_targets t WHERE t.id = sessions.schedule_target_id),
 	(SELECT t.id FROM signal_targets t WHERE t.id = sessions.signal_target_id),
 	(SELECT b.id FROM sessions b WHERE b.spec_id = sessions.id
@@ -37,7 +37,7 @@ func scan(sc interface{ Scan(...any) error }) (Session, error) {
 		&s.ProviderSessionID, &s.Model, &s.Effort, &s.Role, &s.Composition, &s.Kind, &specApproved, &specID, &s.FromSpec,
 		&revisionOf, &revisionSent, &worksIn, &s.ReviewRole, &s.Mode, &s.ModeCap, &s.Branch, &s.Status, &statusAt,
 		&s.StatusSeq, &s.ReportedSeq, &s.Unseen, &s.SeenSeq, &s.LastSeq, &s.TurnEndSeq, &s.OwnerAskSeq, &s.TurnInterrupted, &s.Recap, &s.RecapSeq, &recapAt, &recapPending, &s.RecapClosed, &s.LastText,
-		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &reopened, &clientID, &target, &signalTarget, &s.OwnerWrote, &created, &updated, &schedule, &signal,
+		&s.TurnPrompt, &s.WaitingFor, &s.BackgroundTasks, &queued, &s.Course, &turn, &activity, &archived, &ended, &s.CleanupPending, &s.LogDropped, &s.Pinned, &settled, &unsettled, &reopened, &clientID, &target, &signalTarget, &s.OwnerWrote, &s.CreatePending, &created, &updated, &schedule, &signal,
 		&builtBy)
 	if queued.Valid && json.Unmarshal([]byte(queued.String), &s.QueuedIDs) != nil {
 		s.QueuedIDs = nil // not known: read from the log again
@@ -256,6 +256,35 @@ func (s SQL) ByClientID(ctx context.Context, clientID string) (Session, error) {
 	return se, notFound(err, "session of client id "+clientID)
 }
 
+// CreateDone implements Store. updated_at stays: nothing a browser shows changes.
+func (s SQL) CreateDone(ctx context.Context, id string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE sessions SET create_pending = 0 WHERE id = ? AND create_pending = 1`, id)
+	return err
+}
+
+// HalfMade implements Store, oldest first.
+func (s SQL) HalfMade(ctx context.Context) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE create_pending = 1
+		AND archived_at IS NULL AND ended_at IS NULL
+		AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t
+			WHERE t.id = sessions.schedule_target_id AND t.status = 'pending')
+		AND NOT EXISTS (SELECT 1 FROM signal_targets t WHERE t.id = sessions.signal_target_id AND t.status = 'pending')
+		ORDER BY created_at, id`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Session
+	for rows.Next() {
+		se, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, se)
+	}
+	return out, rows.Err()
+}
+
 // PlanCheckAt implements Store: the earliest review session that works in this one, archived and ended ones
 // included.
 func (s SQL) PlanCheckAt(ctx context.Context, sessionID string) (time.Time, bool, error) {
@@ -313,13 +342,13 @@ func (s SQL) Create(ctx context.Context, se Session, worktrees []Worktree) error
 		provider, claude_auth, provider_session_id, model, effort, role, composition, kind, spec_approved_at, spec_id, from_spec,
 		revision_of, revision_sent_at, works_in,
 		review_role, mode, mode_cap, branch, status, pinned, settled_at, unsettled_at, client_id, schedule_target_id,
-		signal_target_id, queued_ids)
-		VALUES (?, ?,?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
+		signal_target_id, create_pending, queued_ids)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
 		se.ID, se.ProjectID, se.ParentID, se.Name, se.Title, se.TitleSource, se.TitlePending, se.Provider, se.ClaudeAuth,
 		se.ProviderSessionID, se.Model, se.Effort, se.Role, se.Composition, se.Kind, nullTime(se.SpecApprovedAt), se.SpecID,
 		se.FromSpec, se.RevisionOf, nullTime(se.RevisionSentAt), se.WorksIn, se.ReviewRole, se.Mode, se.ModeCap, se.Branch,
 		se.Status, se.Pinned, nullTime(se.SettledAt), nullTime(se.UnsettledAt), clientID, se.ScheduleTargetID,
-		se.SignalTargetID)
+		se.SignalTargetID, se.CreatePending)
 	if err != nil {
 		if strings.Contains(err.Error(), "sessions.client_id") {
 			return fmt.Errorf("%w: %w", ErrClientIDTaken, err)
