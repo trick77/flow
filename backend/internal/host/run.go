@@ -17,8 +17,9 @@ import (
 	"github.com/trick77/flow/internal/layout"
 )
 
-// Run is flowd host: one session's host until ctx ends or a host.shutdown. flowd starts it as the unit
-// layout.HostUnit with --session; the other flags exist for tests and manual runs.
+// Run is flowd host: one session's host until ctx ends, a host.shutdown, or its log takes no more events, which it
+// returns as an error. flowd starts it as the unit layout.HostUnit with --session; the other flags exist for tests and
+// manual runs.
 func Run(ctx context.Context, args []string, version string, log *slog.Logger) error {
 	fs := flag.NewFlagSet("host", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -120,5 +121,8 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 	err2 := <-errc
 	_ = os.Remove(*socket)
 	log.Info("host stopping", "session", *session)
+	if err := h.Err(); err != nil {
+		return err // also of a command that came once Pump was done
+	}
 	return errors.Join(err, err2)
 }

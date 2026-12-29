@@ -38,6 +38,9 @@ var ErrUnknownKind = errors.New("event: unknown kind")
 // ErrNewerVersion is an event whose major version is above Version. Readers skip such events.
 var ErrNewerVersion = errors.New("event: newer major version")
 
+// ErrTooLong is an event whose line would reach MaxLine: this one cannot be written, the next one can.
+var ErrTooLong = errors.New("event: over the line limit")
+
 var (
 	eventInfo   = map[EventKind]EventKindInfo{}
 	commandInfo = map[CommandKind]CommandKindInfo{}
@@ -121,7 +124,7 @@ func (e Event) Line() ([]byte, error) {
 		return nil, err
 	}
 	if len(b) >= MaxLine {
-		return nil, fmt.Errorf("event %s: %d bytes, over the %d line limit", e.Kind, len(b), MaxLine)
+		return nil, fmt.Errorf("%w: %s, %d bytes of %d", ErrTooLong, e.Kind, len(b), MaxLine)
 	}
 	return append(b, '\n'), nil
 }
