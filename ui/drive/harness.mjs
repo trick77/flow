@@ -1,5 +1,5 @@
 // Drives the real UI without a backend: this tree on a Vite dev server, the
-// API stubbed (data.ts), one headless Chromium. For the acceptance check, a
+// API stubbed (data.ts), one headless browser. For the acceptance check, a
 // look at a change, and the README's recordings (readme/record.mjs).
 // drive/example.mjs shows the use.
 //
@@ -8,7 +8,7 @@
 /* global document, Event, EventTarget, localStorage, location, MessageEvent, process, queueMicrotask, sessionStorage, structuredClone, URL, window */
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { resolve } from "node:path";
-import { chromium } from "playwright";
+import { chromium, webkit } from "playwright";
 import { createServer } from "vite";
 
 import { base, NOW, session } from "./data.ts";
@@ -16,8 +16,9 @@ import { base, NOW, session } from "./data.ts";
 const root = resolve(import.meta.dirname, "..");
 
 // start brings up the server and the browser; shots is the directory shot()
-// writes to. Always stop(), also after a failure.
-export async function start({ shots } = {}) {
+// writes to; engine "webkit" shows Safari's layout (not iOS's touch scrolling).
+// Always stop(), also after a failure.
+export async function start({ shots, engine = "chromium" } = {}) {
   if (shots) mkdirSync(shots, { recursive: true });
   // A port and a cache of its own: several runs share the machine, and two of
   // one tree would rewrite each other's prebuilt modules.
@@ -36,7 +37,7 @@ export async function start({ shots } = {}) {
   };
   try {
     await server.listen();
-    browser = await chromium.launch();
+    browser = await { chromium, webkit }[engine].launch();
   } catch (err) {
     await stop();
     throw err;
