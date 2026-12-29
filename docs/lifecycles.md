@@ -207,6 +207,19 @@ may start the sandbox or not; `failed` is recorded only when it was not warm bef
 or move its instance, or it is cut off from its bridge or on another address. Archive and
 whatever starts the session's host or terminal hold one per-session lock, so a send in flight cannot recreate them
 after an archive. A stopped host restarts on the next message with resume and logs `session.resumed`.
+A host whose log takes no event (a full work volume) ends by itself at once, its open turn without an end in the log
+(events.md, "Envelope, ids, ordering"): the next start logs that turn `lost`. flowd refuses a start with less than
+16 MiB free on the work volume, the API's `work_volume_full`.
+
+**Create cut off.** A create with a first message is idempotent by the message's clientId. Its row says
+`create_pending` from the insert until the message went out (or the mirror saw it, or another of the owner's); a
+message the create holds back for its attachments is the browser's to send, so that row never says it. A create that
+fails is taken back out, sandbox and row. One cut off in between (Flow ended) is finished by the same create again:
+host start, then the message, which the host takes only once by its id. That holds for the owner's, a schedule's and
+a signal's create, `create_session`, a handoff and each session of a review round. A row nobody retried for 15 min is
+taken out like a failed create's, looked at every minute, only while the sandbox is warm (flowd is asked whether the
+log holds more than Flow has read), never when the session was used since or its schedule or signal target is still
+`pending`: that target's next start is the retry.
 
 **What an archive ends.** The session's host unit with everything in it (the agent and every process it started);
 every terminal of the session; for OpenCode, after the session is dropped on serve, the processes in
@@ -546,8 +559,8 @@ page keeps the stream's.
 Restart: the sessions live in flowd and run on while Flow is down; nothing of a run is in Flow's memory. The first
 pass reconciles what ended meanwhile and claims at most one run per schedule. A create cut off by the shutdown
 leaves its target `pending`: the next start creates again under the same clientId, which answers the session the
-first call made (if it made one), never a second. The worker stops before the other background work at shutdown:
-its pass starts sessions and sends notes, which the later waits cover.
+first call made (if it made one), its first message sent if it was not ("Create cut off"), never a second. The
+worker stops before the other background work at shutdown: its pass starts sessions and sends notes, which the later waits cover.
 
 **Schedule interval (helper model).** The owner writes when in free text ("once a day, early in the morning"). The
 helper model reads it into a five-field cron template, never into a time: a field the text leaves open is `~`, one
@@ -645,7 +658,8 @@ keeps the project's name and its release and deploy switch as they were at the s
 and its session. Its session is the owner's create with the one repository the signal names (never every repository
 of the project), `opus` (its newest release, see processes.md, Claude models), mode `auto`,
 title `Radar: <repo> <vuln id>[ +n]` (further distinct ids counted), first message the prompt below, and the first
-message's clientId `signal-<target id>`: a create cut off by a crash answers the session the first call made. Only
+message's clientId `signal-<target id>`: a create cut off by a crash is finished by the next one, in the session the
+first call made ("Create cut off"). Only
 these sessions load the MCP server the signal settings name (entered under Settings → MCP servers, active in no
 project — there its tools would sit in sessions that have no radar findings): `get_vulnerability`, `list_findings`,
 `list_products` tell the agent what Radar knows. Only these sessions may start a plan-reviewer round

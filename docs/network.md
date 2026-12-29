@@ -274,7 +274,9 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   the host's threads needs /1.0/resources; without it, no reserve (no limit). Both limits are set at create and
   again before every start, so a changed setting reaches a stopped sandbox (a CPU count of 0 moves it to the
   reserve's set); the CPU and process limits (below) also live at every bring-up of a running instance, memory not (a lower
-  memory limit live would OOM-kill running work). Per session unit (the host and everything its agent runs):
+  memory limit live would OOM-kill running work). Per session unit (the host and, for Claude, everything its agent
+  runs; an OpenCode agent's work runs in the one `flow-opencode.service` all OpenCode sessions share, which
+  Flow gives no limit of its own: the sandbox's alone cap it):
   `BACKEND_SESSION_MEMORY_MIB` (default the sandbox's host-derived limit less 1 GiB, `config/limits.go`, resolved
   at each bring-up from the host RAM it reads, so a host with other RAM counts from the next bring-up without a
   restart of Flow; sessions start only after a bring-up; owner decision: one session may use nearly all of the
@@ -296,7 +298,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   Incus 6.0.4: without it the instance's `pids.max` is `max` and a loop in an inner container reached 10'678
   processes in 12 s, still growing; set through Flow's restricted certificate it took effect at once.
   The per-session cap does not protect the sandbox: with sessions of every project in one sandbox, several together
-  can reach the sandbox limit. So `flowd.service` gets `OOMScoreAdjust=-900` (session and terminal units keep the
+  can reach the sandbox limit, and what OpenCode sessions run in their shared unit can on its own. So `flowd.service`
+  gets `OOMScoreAdjust=-900` (session and terminal units keep the
   default; sessions run as their own units, so nothing inherits it): the kernel's OOM killer takes a session's
   processes, not the supervisor, and a hit kills one session's work, not all of them. `flow-opencode.service` keeps
   the default: the OpenCode agent's shell commands (builds, tests) are its children and would inherit a lower score,

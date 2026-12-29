@@ -468,8 +468,14 @@ Flow brings no backup of its own; the host's file backup reads its data, made co
 `<pool>` is `/var/lib/incus/storage-pools/<BACKEND_INCUS_POOL>`. Not backed up: the sandbox's root filesystem and
 its Docker data (a rebuild makes them again), `/etc/flow-host` (host-setup makes it again; Flow then needs
 `docker compose up -d`). Snapshots need the pool on btrfs (`POOL_PATH`, "Sizing a dedicated host"); a dir pool's
-volumes can only be read live, and the hook refuses one. The copy is a second full database in `./data`, a third
-while one is written: on a dir pool it shares `/` with everything else (the known gap above).
+volumes can only be read live, and the hook refuses one. The copy is a second full database in `./data`, one more
+while one is written, up to three more from before migrations: on a dir pool they share `/` with everything else (the
+known gap above).
+
+Before a start migrates the database, Flow copies it to `./data/backup/flow.pre-<migration>.db`, named after the first
+pending migration, also with `BACKEND_BACKUP_HOURS=0`: the way back to the release before (the hourly copy is replaced
+soon after the update). A copy that fails stops the start, the schema unchanged. The newest 3 stay, the one just
+written always. They are for this host only: the hook's selection lines leave them out of the file backup.
 
 With duply, in the profile's `pre` and `post`:
 
@@ -489,7 +495,9 @@ another duplicity runs (it may be reading them). `pre` warns when the database c
 (Flow down).
 
 Restore, with Flow and the sandbox stopped (`docker compose down`; the sandbox first, in Settings):
-- Database: the copy becomes `data/flow.db`, `flow.db-wal` and `flow.db-shm` go, owner 65532.
+- Database: the copy becomes `data/flow.db`, `flow.db-wal` and `flow.db-shm` go, owner 65532. To go back to the
+  release before an update take that update's `flow.pre-<migration>.db`, then start the older image; what Flow stored
+  since the update is lost.
 - Volumes: the snapshot's tree back into `<pool>/custom/flow_flow-work` and `…/flow_flow-home` (`rsync -aHAX
   --delete`), owners as backed up: files carry host uid 1065532, the agent's in the sandbox (shared idmap,
   docs/transport.md, "Sandbox layout").
@@ -511,6 +519,11 @@ those nothing runs from after each bring-up and, with Docker's old images and bu
 container logs through Docker's `local` driver (compose.yaml), which rotates them. After a change to `deploy/`, run
 `deploy/host-setup.sh` again (it completes what is missing) and `deploy/sandbox-image.sh` for new base images, or
 wait for the daily timer (section 2).
+
+A release with new migrations copies the database first ("Backup"). There is no way back by image alone: a Flow older
+than the database's schema refuses to start and names the migration it does not know; start the newer one again, or
+put back the copy from before the update.
+
 An installation older than 0.1.26 updates to 0.1.28 first (that release moves the per-project sandboxes into the one
 sandbox), then further. A later release finding per-project sandboxes not yet moved refuses to start and says so.
 

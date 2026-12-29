@@ -80,7 +80,7 @@ const shutdownTimeout = 15 * time.Second
 const titleFlushTimeout = 5 * time.Second
 
 // sandboxWaitTimeout bounds the shutdown's wait for the sandbox manager's background work: a bring-up runs for
-// minutes past a cancel, and compose's stop gives the whole shutdown 10 s.
+// minutes past a cancel, and compose's stop gives the whole shutdown 45 s (stop_grace_period).
 const sandboxWaitTimeout = 3 * time.Second
 
 // pushWaitTimeout bounds the wait for push deliveries under way at shutdown, before the database closes.
