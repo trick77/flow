@@ -73,19 +73,29 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
-/* The timeline's preview card (a .card): a row per port, the file
-   buttons below. */
+/* The timeline's preview card (a .card): the images' thumbnails, the file
+   buttons, a row per port. */
+.pv-card {
+  container: pvcard / inline-size;
+}
 .pv-card-b {
   display: flex;
   flex-direction: column;
   gap: 8px;
   padding: 10px 14px 12px;
 }
+.card-h + .pv-card-b {
+  padding-top: 0;
+}
 .pv-card-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 10px;
+}
+.pv-card-b > * + .pv-card-row {
+  padding-top: 8px;
+  border-top: 1px solid var(--color-border-faint);
 }
 .pv-card-url {
   flex: 1 1 12rem;
@@ -125,4 +135,286 @@
   color: var(--color-ink-warm);
   font-size: 0.75rem;
   line-height: 1rem;
+}
+/* An image as a thumbnail, whole in its frame, over its title and filename. */
+.pv-thumbs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 10px;
+}
+@container pvcard (max-width: 480px) {
+  .pv-thumbs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.pv-th {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border-radius: 8px;
+  text-align: left;
+}
+.pv-th:focus-visible {
+  border-radius: 8px;
+}
+.pv-th-img {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bubble);
+  transition: border-color 0.12s;
+}
+.pv-th:hover .pv-th-img,
+.pv-th:focus-visible .pv-th-img {
+  border-color: var(--color-ink-icon);
+}
+.pv-th-img img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.pv-th-more {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--color-bubble) 72%, transparent);
+  color: var(--color-ink-bright);
+  font-size: 1.25rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+/* The count alone, not over the placeholder's words. */
+.pv-miss + .pv-th-more {
+  background: var(--color-bubble);
+}
+.pv-th-cap,
+.pv-th-file {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-th-cap {
+  margin-top: 6px;
+  color: var(--color-ink-warm);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+.pv-th-cap.mono {
+  color: var(--color-ink-dim);
+  font-size: 0.6875rem;
+}
+.pv-th-file {
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  line-height: 1rem;
+}
+/* An image that did not load. */
+.pv-miss {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--color-muted);
+}
+.pv-th-img .pv-miss {
+  height: 100%;
+  padding: 4px 8px;
+}
+.pv-miss svg.i {
+  width: 20px;
+  height: 20px;
+}
+.pv-miss-t {
+  font-size: 0.6875rem;
+  line-height: 1rem;
+  text-align: center;
+}
+/* The image viewer, over the whole page but under the notices (58): a tab
+   the browser blocked says so there. */
+.pv-vw-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 57;
+  background: color-mix(in srgb, var(--color-sel) 94%, transparent);
+  -webkit-backdrop-filter: blur(var(--blur-scrim));
+  backdrop-filter: blur(var(--blur-scrim));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pv-vw-scrim {
+    animation: scrim-in var(--dur-fast) var(--ease-settle);
+  }
+}
+/* Clicks beside the bar, the buttons and the image fall through to the
+   scrim, which closes. */
+.pv-vw {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  outline: none;
+  pointer-events: none;
+}
+.pv-vw-bar,
+.pv-vw-nav,
+.pv-vw-img img,
+.pv-vw-miss {
+  pointer-events: auto;
+}
+.pv-vw-bar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 10px 0 16px;
+  font-size: 0.875rem;
+}
+.pv-vw-bar .btn svg.i,
+.pv-vw-miss .btn svg.i {
+  width: 13px;
+  height: 13px;
+}
+.pv-vw-names {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.pv-vw-cap,
+.pv-vw-file {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pv-vw-cap {
+  color: var(--color-ink-bright);
+  font-weight: 500;
+}
+.pv-vw-cap.mono {
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.pv-vw-file {
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+}
+.pv-vw-n {
+  flex: 0 0 auto;
+  color: var(--color-ink-dim);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pv-vw-stage {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-height: 0;
+  padding: 0 8px 28px;
+}
+/* Its one cell has a size of its own: the image shrinks into it, and is not
+   blown up beyond its own. */
+.pv-vw-img {
+  display: grid;
+  flex: 1 1 0;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+  min-width: 0;
+  height: 100%;
+}
+.pv-vw-img img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+.pv-vw-nav {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+}
+.pv-vw-nav:focus-visible {
+  border-radius: 50%;
+}
+.pv-vw-nav:not(:disabled):hover {
+  background: var(--color-border-side);
+}
+.pv-vw-nav:disabled {
+  opacity: 0.4;
+}
+.pv-vw-nav .chev {
+  margin-left: 5px;
+  padding: 0.24rem;
+  border-width: 0 2px 2px 0;
+  transform: rotate(135deg);
+}
+.pv-vw-nav.next .chev {
+  margin-right: 5px;
+  margin-left: 0;
+  transform: rotate(-45deg);
+}
+.pv-vw-miss {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  max-width: min(100%, 420px);
+  padding: 32px 28px 24px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-ui);
+  background: var(--color-card);
+}
+.pv-vw-miss .pv-miss svg.i {
+  width: 32px;
+  height: 32px;
+}
+.pv-vw-miss .pv-miss-t {
+  font-size: 0.8125rem;
+}
+.pv-vw-keys {
+  position: absolute;
+  right: 0;
+  bottom: 8px;
+  left: 0;
+  margin: 0;
+  color: var(--color-faint);
+  font-size: 0.6875rem;
+  text-align: center;
+}
+/* Phones: the filename under the title, no word of keys. */
+@media (max-width: 600px) {
+  .pv-vw-names {
+    flex-direction: column;
+    gap: 0;
+  }
+  .pv-vw-cap {
+    line-height: 1.125rem;
+  }
+  .pv-vw-stage {
+    gap: 6px;
+    padding: 0 6px 16px;
+  }
+  .pv-vw-nav {
+    width: 32px;
+    height: 32px;
+  }
+  .pv-vw-keys {
+    display: none;
+  }
 }

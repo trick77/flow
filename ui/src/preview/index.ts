@@ -1,5 +1,6 @@
 // Previews: the session header's Preview button and its list; every preview
-// opens in a new browser tab through a one-use ticket. Strings: preview
+// opens in a new browser tab through a one-use ticket, the session's images
+// in a viewer over the page. Strings: preview
 // namespace. Owner: preview area (docs/ownership.md).
 export {
   PreviewAskNotice,
@@ -11,6 +12,7 @@ export {
   type PreviewFile,
   type PreviewTargets,
 } from "./PreviewButton";
+export { ImageTile, type ViewerImage } from "./ImageViewer";
 export { previewSlot, useOpenPreview } from "./useOpenPreview";
 export {
   PreviewProvider,

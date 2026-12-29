@@ -28,4 +28,15 @@ export const preview = {
   needsSandbox: "This preview needs the sandbox running.",
   needsSandboxFor: "{{target}}: this preview needs the sandbox running.",
   retry: "Try again",
+  // An image's tile and the viewer it opens. The last tile of many counts
+  // the images not shown, read out as moreImages.
+  moreCount: "+{{n}}",
+  moreImages_one: "Show {{n}} more image",
+  moreImages_other: "Show {{n}} more images",
+  imageFailed: "Image not available",
+  viewerCount: "{{n}} / {{total}}",
+  viewerPrevious: "Previous image",
+  viewerNext: "Next image",
+  viewerClose: "Close",
+  viewerKeys: "Left / Right: previous / next · Esc: close",
 };

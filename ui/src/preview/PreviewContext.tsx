@@ -7,6 +7,7 @@ import {
   type ReactNode,
 } from "react";
 
+import { ImageViewer, type ViewerImage } from "./ImageViewer";
 import { shortId } from "./previewLink";
 import { usePreviews, type PreviewsState } from "./usePreviews";
 
@@ -47,6 +48,16 @@ export interface PreviewSession {
   // watchPorts: a card with a port is on screen, the ports are read often
   // until the returned function is called.
   watchPorts: () => () => void;
+  // openViewer shows images large over the page, the one at index first;
+  // opener: what the focus goes back to, the Preview button once it is gone.
+  openViewer: (
+    images: readonly ViewerImage[],
+    index: number,
+    opener?: HTMLElement | null,
+  ) => void;
+  // imageEpoch changes whenever the sandbox turned warm: an image that did
+  // not load is worth another try.
+  imageEpoch: number;
 }
 
 const Ctx = createContext<PreviewSession | null>(null);
@@ -81,6 +92,18 @@ interface Waiting {
   noticed: boolean;
   dismissed: boolean;
 }
+
+// Viewer is the open image viewer: where it was opened from (opener), and the
+// session view that stands in (view).
+interface Viewer {
+  images: readonly ViewerImage[];
+  index: number;
+  opener: HTMLElement | null;
+  view: Element | null;
+}
+
+// The header's Preview button; on phones its list is in the More menu.
+const PREVIEW_BUTTON = ".pv-btn, .more-wrap > .icon-btn";
 
 // PreviewProvider polls the session's ports once (while enabled) for every
 // preview part under it: often while the list is open or a card with a port
@@ -164,6 +187,43 @@ export function PreviewProvider({
       setWatchers((n) => n - 1);
     };
   }, []);
+
+  const [imageEpoch, setImageEpoch] = useState(0);
+  const [seenEnabled, setSeenEnabled] = useState(enabled);
+  if (enabled !== seenEnabled) {
+    setSeenEnabled(enabled);
+    if (enabled) setImageEpoch((n) => n + 1);
+  }
+
+  const [viewer, setViewer] = useState<Viewer | null>(null);
+  const [viewerOf, setViewerOf] = useState(sessionId);
+  if (viewerOf !== sessionId) {
+    setViewerOf(sessionId);
+    setViewer(null);
+  }
+  const openViewer = useCallback<PreviewSession["openViewer"]>(
+    (images, index, opener = null) => {
+      if (images.length === 0) return;
+      const from = opener ?? document.activeElement;
+      setViewer({
+        images,
+        index: Math.min(images.length - 1, Math.max(0, index)),
+        opener,
+        view: from?.closest(".session-view") ?? null,
+      });
+    },
+    [],
+  );
+  const closeViewer = () => {
+    if (!viewer) return;
+    // Before the viewer goes: it leaves a focus outside it alone.
+    const back = viewer.opener?.isConnected
+      ? viewer.opener
+      : (viewer.view ?? document).querySelector<HTMLElement>(PREVIEW_BUTTON);
+    back?.focus({ preventScroll: true });
+    setViewer(null);
+  };
+
   const value = useMemo(
     () => ({
       sessionId,
@@ -182,6 +242,8 @@ export function PreviewProvider({
           : null,
       dismissNotice,
       watchPorts,
+      openViewer,
+      imageEpoch,
     }),
     [
       sessionId,
@@ -195,9 +257,26 @@ export function PreviewProvider({
       waiting,
       dismissNotice,
       watchPorts,
+      openViewer,
+      imageEpoch,
     ],
   );
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+  return (
+    <Ctx.Provider value={value}>
+      {children}
+      {viewer && (
+        <ImageViewer
+          sessionId={sessionId}
+          images={viewer.images}
+          start={viewer.index}
+          epoch={imageEpoch}
+          view={viewer.view}
+          onClose={closeViewer}
+          onGone={() => setViewer(null)}
+        />
+      )}
+    </Ctx.Provider>
+  );
 }
 
 // PortStatus is what a card knows of a port: listening, stopped (a read
