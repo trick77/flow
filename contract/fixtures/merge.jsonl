@@ -95,5 +95,12 @@
 {"case":"after a text heredoc","command":"cat > f <<'EOF'\ndon't\nEOF\ngh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"after a commit message in a heredoc","command":"git commit -m \"$(cat <<'EOF'\nx\nEOF\n)\" && gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"a second command beside the message's heredoc","command":"git commit -m \"$(cat <<'EOF'\nx\nEOF\ngh pr merge 5)\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a quoted commit message's line","command":"cd .. && git add -A && git commit -q -m \"flowd: a landing counts once told\n\nflowd land told only its failure (once); a lost note read as a merge.\" && git log --oneline -5 | cat","defaults":["master"],"out":null}
+{"case":"a single-quoted commit message's line","command":"git commit -qm 'x\ngh pr merge 5'","defaults":["master"],"out":null}
+{"case":"after a quoted commit message","command":"git commit -m \"x\ny\" && gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a substitution in a quoted commit message","command":"git commit -m \"x\n$(gh pr merge 5)\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a shell's script that commits first","command":"bash -c \"git commit -m x\ngh pr merge 5\"","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a quoted commit message piped to a shell","command":"git commit -m \"x; gh pr merge 5 --rebase\" | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a commit message in a heredoc piped to a shell","command":"git commit -m \"$(cat <<'EOF'\nx;\ngh pr merge 5\nEOF\n)\" 2>&1 | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"a here string","command":"cat <<<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"behind a delimiter that is code itself","command":"cat <<\"cat <<'E'\"\nx\ncat <<'E'\ngh pr merge 5\nE","defaults":["master"],"out":{"prMerge":true,"pr":5}}
