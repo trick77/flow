@@ -17,20 +17,33 @@
   height: 13px;
   color: var(--color-faint);
 }
+.launcher {
+  --launcher-max: min(70vh, 560px);
+  overscroll-behavior: contain;
+}
 .launcher.tools-launcher {
   top: calc(100% + 4px);
   left: 10px;
   right: 10px;
   width: auto;
-  max-height: min(70vh, 560px);
+  max-height: var(--launcher-max);
   transform-origin: top center;
 }
-/* The projects scroll, the scratch entry stays in sight below them. */
+/* The projects scroll, the scratch entry stays in sight below them. The
+   list has a height limit of its own: on an iPad a drag moved the page
+   instead of the list, so its overflow must not hang on two nested flex
+   boxes shrinking to the popup's max-height alone. 99px: the search row
+   (38), the scratch entry on two lines with its margin (55), the popup's
+   padding and borders (6). */
 .launcher-list {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-height: 0;
+}
+.launcher .pop-list:not(.launcher-foot) {
+  max-height: calc(var(--launcher-max) - 99px);
+  overscroll-behavior: contain;
 }
 .launcher .launcher-foot {
   flex: 0 0 auto;
@@ -51,7 +64,7 @@
   top: 0;
   left: calc(100% + 6px);
   width: 300px;
-  max-height: min(70vh, 560px);
+  max-height: var(--launcher-max);
   transform-origin: top left;
 }
 .sidebar:has(.rail-launcher) {
