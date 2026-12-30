@@ -71,13 +71,18 @@ const (
 	subagentCall  = "call_00_ET_UAIeisjMnm8TIGdf8z3i1726"
 	subagentShell = "call_00_ET_6Wr9WcoODrWaDWDD9cws1687"
 	subagentRead  = "call_01_ET_kLQTQrAWyktezfL3PgaS9778"
-	// wokenTurn is the recorded subagent whose own background shell's result wakes it for a second round. The session
-	// is subagentSID too; wokenChild, wokenCall and wokenShell are the subagent, the call and that shell.
-	wokenTurn  = "../../../contract/fixtures/opencode/subagent-woken.sse"
-	wokenInbox = "msg_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"
-	wokenChild = "ses_d5ec3eb20ffeSkO8tI78yXZ1YP"
-	wokenCall  = "call_2"
-	wokenShell = "sh_2a13c17e9001MOwl9s3pKvsFfp"
+	// wokenTurn is the recorded subagent whose own background shell's result wakes it for a second round, its result held
+	// back until then; persistentTurn is the same with a shell started as persistent, which holds nothing back. The
+	// session is subagentSID in both, the prompt wokenInbox and the subagent's call wokenCall; the others are the
+	// subagents and those shells.
+	wokenTurn       = "../../../contract/fixtures/opencode/subagent-woken.sse"
+	persistentTurn  = "../../../contract/fixtures/opencode/subagent-persistent.sse"
+	wokenInbox      = "msg_0193a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a62"
+	wokenCall       = "call_1"
+	wokenChild      = "ses_d39e2fbf3ffeIwL172LBh7ulQ1"
+	wokenShell      = "sh_2c61d0445001F5JM6onw7OGArp"
+	persistentChild = "ses_d39e29c6fffedkrBmV9readLCJ"
+	persistentShell = "sh_2c61d63e4001n5AMYXZsHaohk4"
 )
 
 // syncBuffer is the journal: what the adapter logs.
@@ -246,11 +251,21 @@ type fakeServe struct {
 	pendingAsked          []string
 	pendingStatus         int
 	// jobs is what the job list answers, each element in the server's shape; jobsStatus refuses that read and
-	// jobCancelStatusFor a job's cancel. jobCancels are the job ids the cancels named, refused ones included.
+	// jobCancelStatusFor a job's cancel. jobCancels are the job ids the cancels named, refused ones included, and
+	// quietCancels those of the quiet ones, which are not among them. jobsFor, when set, answers the n-th read (from
+	// zero) instead of jobs, and jobReads counts the reads.
 	jobs               []map[string]any
+	jobsFor            func(n int) []map[string]any
+	jobReads           int
 	jobsStatus         int
 	jobCancelStatusFor func(id string) int
 	jobCancels         []string
+	quietCancels       []string
+	// pid is the process id GET /api/info names; infoStatusFor refuses the n-th read, from zero, the way a server that
+	// stops or starts does, with the pid in the refusal.
+	pid           int
+	infoStatusFor func(n int) int
+	infoReads     int
 	// jobsDelay holds the job list's answer back that long, or until the caller gives up.
 	jobsDelay time.Duration
 
@@ -437,7 +452,7 @@ func newFake(t *testing.T) *fakeServe {
 	close(gate)
 	f := &fakeServe{t: t, sid: "ses_" + sid, streams: map[*fakeStream]struct{}{}, gate: gate, active: true,
 		seen: map[string]bool{}, delivered: map[string]bool{}, frames: readFixture(t), mcpC: make(chan struct{}, 64),
-		mcpListC: make(chan struct{}, 64)}
+		mcpListC: make(chan struct{}, 64), pid: 4711}
 	f.srv = httptest.NewServer(f)
 	t.Cleanup(f.srv.Close)
 	return f
@@ -549,6 +564,8 @@ func (f *fakeServe) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/api/event":
 		f.events(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/info":
+		f.info(w)
 	case r.Method == http.MethodGet && r.URL.Path == "/api/experimental/job":
 		f.jobList(w, r)
 	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/experimental/job/") &&
@@ -1191,6 +1208,10 @@ func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.order = append(f.order, "jobs")
 	status, jobs, delay := f.jobsStatus, f.jobs, f.jobsDelay
+	if f.jobsFor != nil {
+		jobs = f.jobsFor(f.jobReads)
+	}
+	f.jobReads++
 	f.mu.Unlock()
 	if q := r.URL.Query(); q.Get("sessionID") != f.sid || q.Get("descendants") != "true" {
 		f.t.Errorf("job list %s, want this session's with its descendants", r.URL.RawQuery)
@@ -1213,12 +1234,35 @@ func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": jobs})
 }
 
-// jobCancel answers a job's cancel ("jobcancel" in the request order) with 204, or the status the test set for it.
+// info answers the server's own facts: its process id.
+func (f *fakeServe) info(w http.ResponseWriter) {
+	f.mu.Lock()
+	status, pid := 0, f.pid
+	if f.infoStatusFor != nil {
+		status = f.infoStatusFor(f.infoReads)
+	}
+	f.infoReads++
+	f.mu.Unlock()
+	if status != 0 {
+		w.WriteHeader(status)
+		_, _ = fmt.Fprintf(w, `{"code":"service_starting","pid":%d}`, pid)
+		return
+	}
+	_, _ = fmt.Fprintf(w, `{"version":"2.7.0","pid":%d,"hostname":"sandbox"}`, pid)
+}
+
+// jobCancel answers a job's cancel ("jobcancel" in the request order, "quietcancel" for a quiet one) with 204, or the
+// status the test set for it.
 func (f *fakeServe) jobCancel(w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/experimental/job/"), "/cancel")
 	f.mu.Lock()
-	f.order = append(f.order, "jobcancel")
-	f.jobCancels = append(f.jobCancels, id)
+	if r.URL.Query().Get("quiet") == "true" {
+		f.order = append(f.order, "quietcancel")
+		f.quietCancels = append(f.quietCancels, id)
+	} else {
+		f.order = append(f.order, "jobcancel")
+		f.jobCancels = append(f.jobCancels, id)
+	}
 	status := 0
 	if f.jobCancelStatusFor != nil {
 		status = f.jobCancelStatusFor(id)
@@ -1232,6 +1276,20 @@ func (f *fakeServe) jobCancelIDs() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.jobCancels)
+}
+
+// quietCancelIDs are the job ids the quiet cancels named, in order.
+func (f *fakeServe) quietCancelIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.quietCancels)
+}
+
+// jobReadCount is how often the job list was read.
+func (f *fakeServe) jobReadCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.jobReads
 }
 
 // cancel answers the inbox DELETE: the queued prompt is dropped, or already gone.
@@ -3845,6 +3903,20 @@ func runningJob(f *fakeServe, id string) map[string]any {
 		"command": "sleep 300; echo finished"}
 }
 
+// subagentJob is a job as the job list serves a subagent at work, its row told from another of the same subagent by its
+// start time.
+func subagentJob(f *fakeServe, child string, started int64) map[string]any {
+	return map[string]any{"kind": "subagent", "id": child, "sessionID": f.sid, "status": "running", "title": "probe",
+		"time": map[string]any{"started": started}, "childSessionID": child}
+}
+
+// childShellJob is the job of a subagent's own running background shell.
+func childShellJob(f *fakeServe, child, job, shell string) map[string]any {
+	j := runningJob(f, job)
+	j["sessionID"], j["shellID"] = child, shell
+	return j
+}
+
 // backgroundStop sends the owner's stop of the background work.
 func (r *rig) backgroundStop(id string) {
 	r.t.Helper()
@@ -4288,53 +4360,109 @@ func TestSubagentReplay(t *testing.T) {
 	}
 }
 
-// The recorded subagent its own shell's result woke: both rounds run under the one call, each a run of its row, and the
-// shell between them is one task that ends with the result.
+// The recorded subagents their own shell's result woke: both rounds run under the one call, and the shell between them
+// is one task that ends with the result. Held back until the shell is done, the result comes once and the subagent's
+// row is one run of it, in one turn; with a persistent shell each round is a run and a turn of its own.
 func TestSubagentWokenReplay(t *testing.T) {
 	t.Parallel()
-	frames := readFrames(t, wokenTurn)
-	f := newFake(t)
-	f.onPrompt = func(_ int, prompt string) {
-		f.replayAll(frames, subagentSID, wokenInbox, prompt)
-	}
-	r := newRig(t, opts{serve: f})
-	r.send("m1", "use a subagent")
-	// The owner's turn, and one per round, each ended by the parent's report run.
-	evs := r.waitKind(event.KindTurnEnded, 3)
 	type report struct {
 		kind         event.EventKind
 		task, status any
 	}
-	var got []report
-	for _, e := range evs {
-		if e.Kind != event.KindTaskStarted && e.Kind != event.KindTaskEnded {
-			continue
-		}
-		raw := jobReports(t, []event.Event{e}, e.Kind)[0].raw
-		got = append(got, report{e.Kind, raw["id"], raw["status"]})
-		if e.ParentTool != wokenCall {
-			t.Errorf("%s of %v: parent %q, want the subagent's call", e.Kind, raw["id"], e.ParentTool)
-		}
+	type block struct {
+		id, parent string
+		turn       int
 	}
-	want := []report{
-		{event.KindTaskStarted, wokenChild, nil},
-		{event.KindTaskStarted, wokenShell, nil},
-		{event.KindTaskEnded, wokenChild, "completed"},
-		{event.KindTaskEnded, wokenShell, "completed"},
-		{event.KindTaskStarted, wokenChild, nil},
-		{event.KindTaskEnded, wokenChild, "completed"},
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("task reports %v, want %v", got, want)
-	}
-	starts, turns := turnStarts(t, evs)
-	if len(turns) != 3 || starts[1].Origin != event.TurnOriginProvider || starts[2].Origin != event.TurnOriginProvider {
-		t.Fatalf("turn.started %+v, want the owner's, then one of the provider's per round", starts)
-	}
-	for i, block := range []string{"msg_2a13c1852001TraYWZ47Gfp14Q:0", "msg_2a13c463400175ESXv6a1kRxs4:0"} {
-		if parent, turn, _ := parentOf(evs, block); parent != wokenCall || turn != turns[i+1] {
-			t.Errorf("round %d's text: parent %q turn %q, want the call in the turn %s", i+1, parent, turn, turns[i+1])
-		}
+	for _, tc := range []struct {
+		name, file, child, shell string
+		// listed says which of the two jobs the n-th read of the job list holds. The replay's frames come at once, so
+		// it goes by the reads the adapter makes: 0 a life's start, 1 the owner's turn's end, 2 the first round's end,
+		// then the persistent recording's first report run's end, then the second round's end.
+		listed func(n int) (child, shell bool)
+		want   []report
+		turns  int
+		blocks []block
+	}{
+		{
+			// The server holds the first round's result back while the shell runs: one report, for both rounds.
+			name: "held", file: wokenTurn, child: wokenChild, shell: wokenShell,
+			listed: func(n int) (bool, bool) { return n == 1 || n == 2, n == 2 },
+			want: []report{
+				{event.KindTaskStarted, wokenChild, nil},
+				{event.KindTaskStarted, wokenShell, nil},
+				{event.KindTaskEnded, wokenShell, "completed"},
+				{event.KindTaskEnded, wokenChild, "completed"},
+			},
+			turns: 2,
+			blocks: []block{{"msg_2c61d04f9001iJNbVQjrbcky8d:0", wokenCall, 1}, {"msg_2c61d3040001gxE0MK273ANcQE:0", wokenCall, 1},
+				{"msg_2c61d30720016PPocoCgnMNXT3:0", "", 1}},
+		},
+		{
+			// A persistent shell holds nothing back: a report per round, each a run of the subagent's row.
+			name: "persistent", file: persistentTurn, child: persistentChild, shell: persistentShell,
+			listed: func(n int) (bool, bool) { return n == 1, n == 2 || n == 3 },
+			want: []report{
+				{event.KindTaskStarted, persistentChild, nil},
+				{event.KindTaskStarted, persistentShell, nil},
+				{event.KindTaskEnded, persistentChild, "completed"},
+				{event.KindTaskEnded, persistentShell, "completed"},
+				{event.KindTaskStarted, persistentChild, nil},
+				{event.KindTaskEnded, persistentChild, "completed"},
+			},
+			turns: 3,
+			blocks: []block{{"msg_2c61d6461001Pfm3RRPHbwYH4N:0", wokenCall, 1}, {"msg_2c61d649a001CYGjD97mI94xHe:0", "", 1},
+				{"msg_2c61d8fc3001BB2DOQ0QAIvCeb:0", wokenCall, 2}, {"msg_2c61d8ff2001BDg0vApXssT7pm:0", "", 2}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			frames := readFrames(t, tc.file)
+			f := newFake(t)
+			f.jobsFor = func(n int) (jobs []map[string]any) {
+				child, shell := tc.listed(n)
+				if child {
+					jobs = append(jobs, subagentJob(f, tc.child, 1))
+				}
+				if shell {
+					jobs = append(jobs, childShellJob(f, tc.child, tc.shell, tc.shell))
+				}
+				return jobs
+			}
+			f.onPrompt = func(_ int, prompt string) {
+				f.replayAll(frames, subagentSID, wokenInbox, prompt)
+			}
+			r := newRig(t, opts{serve: f})
+			r.send("m1", "use a subagent")
+			evs := r.waitKind(event.KindTurnEnded, tc.turns)
+			var got []report
+			for _, e := range evs {
+				if e.Kind != event.KindTaskStarted && e.Kind != event.KindTaskEnded {
+					continue
+				}
+				raw := jobReports(t, []event.Event{e}, e.Kind)[0].raw
+				got = append(got, report{e.Kind, raw["id"], raw["status"]})
+				if e.ParentTool != wokenCall {
+					t.Errorf("%s of %v: parent %q, want the subagent's call", e.Kind, raw["id"], e.ParentTool)
+				}
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("task reports %v, want %v", got, tc.want)
+			}
+			starts, turns := turnStarts(t, evs)
+			if len(turns) != tc.turns {
+				t.Fatalf("turn.started %+v, want %d", starts, tc.turns)
+			}
+			for _, s := range starts[1:] {
+				if s.Origin != event.TurnOriginProvider {
+					t.Errorf("turn.started %+v, want the provider's after the owner's", s)
+				}
+			}
+			for _, b := range tc.blocks {
+				if parent, turn, _ := parentOf(evs, b.id); parent != b.parent || turn != turns[b.turn] {
+					t.Errorf("text %s: parent %q turn %q, want %q in the turn %s", b.id, parent, turn, b.parent, turns[b.turn])
+				}
+			}
+		})
 	}
 }
 
@@ -4531,6 +4659,7 @@ func TestSubagentBreakChildRuns(t *testing.T) {
 	if n := blockCount(evs, "msg_c2:0"); n != 1 {
 		t.Errorf("text msg_c2:0 logged %d times, want once", n)
 	}
+	f.setJobs()
 	childEnds(f, child, "msg_res")
 	reportRun(f, "msg_res", "msg_rep", "the report")
 	evs = r.waitKind(event.KindTurnEnded, 2)
@@ -5389,8 +5518,8 @@ func TestStreamBreakReconcilesIdleChild(t *testing.T) {
 }
 
 // A child that ended its run waits on nobody: a stream break reads its pending lists only when the active list holds
-// it (woken by its own shell's result, which the job list does not show) or cannot be read. Before, every child the run
-// had ever seen cost two calls on the loop at each reconnect.
+// it (woken by the result of a persistent shell of its own, which the job list does not show) or cannot be read. Before,
+// every child the run had ever seen cost two calls on the loop at each reconnect.
 func TestStreamBreakSkipsPendingOfEndedChild(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

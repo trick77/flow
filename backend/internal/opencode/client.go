@@ -677,6 +677,9 @@ func (c *Client) Running(ctx context.Context, sessionID string) (bool, error) {
 
 // Job is one background job of a session as the job list serves it: a shell command that outlived its timeout
 // (kind shell) or a subagent (kind subagent). Status is running while it runs; a job that ended is no longer listed.
+//
+// Measured, opencode serve 2.7.0: a job a server restart killed stays listed as running for good, and a later round of
+// the same subagent adds a second row under the same id. Only the start time tells the two apart.
 type Job struct {
 	Kind      string `json:"kind"`
 	ID        string `json:"id"`
@@ -685,6 +688,10 @@ type Job struct {
 	Title     string `json:"title"`
 	// ShellID is a shell job's shell.
 	ShellID string `json:"shellID,omitempty"`
+	Time    struct {
+		// Started is in milliseconds since the epoch.
+		Started int64 `json:"started"`
+	} `json:"time"`
 }
 
 // Jobs returns the session's background jobs, its subagent sessions' included. The job API sits under
@@ -740,11 +747,39 @@ func (c *Client) ShellOutput(ctx context.Context, directory, shellID string, cur
 // job the server no longer has ended meanwhile, so a 404 is no error. Experimental like Jobs: Flow pins the server's
 // version.
 func (c *Client) CancelJob(ctx context.Context, id string) error {
-	err := c.call(ctx, http.MethodPost, "/api/experimental/job/"+url.PathEscape(id)+"/cancel", nil, nil)
+	return c.cancelJob(ctx, id, "")
+}
+
+// CancelJobQuiet stops a background job without a result item: nobody is woken for it. Measured, opencode serve 2.7.0:
+// on a subagent whose result is held back it ends the subagent and its shells, with nothing for the parent; on a
+// subagent's shell it ends the shell and wakes nobody, but releases a result held back for that shell alone. On a
+// subagent whose round runs it is not quiet: the round ends interrupted and the parent runs for a cancelled result.
+func (c *Client) CancelJobQuiet(ctx context.Context, id string) error {
+	return c.cancelJob(ctx, id, "?quiet=true")
+}
+
+func (c *Client) cancelJob(ctx context.Context, id, query string) error {
+	err := c.call(ctx, http.MethodPost, "/api/experimental/job/"+url.PathEscape(id)+"/cancel"+query, nil, nil)
 	if IsNotFound(err) {
 		return nil
 	}
 	return err
+}
+
+// ServerPID is the server's process id. Measured, opencode serve 2.7.0: it is the one thing the server tells that says
+// it restarted (the stream id of server.connected is new on every connection). A server that stops or starts answers
+// 503 with a body that names a pid too, which is an error here.
+func (c *Client) ServerPID(ctx context.Context) (int, error) {
+	var out struct {
+		PID int `json:"pid"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/api/info", nil, &out); err != nil {
+		return 0, err
+	}
+	if out.PID == 0 {
+		return 0, errors.New("opencode: the server's info names no pid")
+	}
+	return out.PID, nil
 }
 
 // ModelLimits returns the context limit of every model the server offers, by "<providerID>/<modelID>" (the form a
