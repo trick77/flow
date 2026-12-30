@@ -42,7 +42,12 @@ const SettingsLayer = claude.BaseSettings + "\n"
 // letting the later layer replace the list (ConfigPluginSource.scan flatMaps each document's plugins; measured on
 // flow-dev: a plugin in the global config and one in OPENCODE_CONFIG both load, each with its own options), so the
 // owner's plugins stay. `skills` names layout.ImageSkills too, last: of two skills of one name OpenCode takes the
-// later directory's (measured, 2.6.7), so the image's wins as it does in Claude Code. `providers` sets apiPrices (below). docs/transport.md, "Sandbox layout".
+// later directory's (measured, 2.6.7), so the image's wins as it does in Claude Code. `providers` sets apiPrices (below).
+// `permissions` denies serve's own API for the subagent sessions created before Flow's session rules did: reused through
+// `sessionID`, they keep the rules of their creation. New sessions carry the deny as a session rule (apiDeny in
+// opencode/modes.go), which also wins over a project config that allows it. Measured, opencode serve 2.7.0: an old child
+// session with no rules of its own got 200 from GET /api/session, with this entry "Permission denied: opencode_api".
+// docs/transport.md, "Sandbox layout".
 var OpenCodeConfig = openCodeConfig()
 
 func openCodeConfig() string {
@@ -64,6 +69,11 @@ func openCodeConfig() string {
 		Package string            `json:"package"`
 		Options map[string]string `json:"options"`
 	}
+	type permission struct {
+		Action   string `json:"action"`
+		Resource string `json:"resource"`
+		Effect   string `json:"effect"`
+	}
 	providers := map[string]provider{}
 	for _, p := range apiPrices {
 		models := map[string]model{}
@@ -75,13 +85,14 @@ func openCodeConfig() string {
 		}
 	}
 	b, err := json.Marshal(struct {
-		Share      string              `json:"share"`
-		Autoupdate bool                `json:"autoupdate"`
-		Plugins    []plugin            `json:"plugins"`
-		Skills     []string            `json:"skills"`
-		Providers  map[string]provider `json:"providers"`
+		Share       string              `json:"share"`
+		Autoupdate  bool                `json:"autoupdate"`
+		Plugins     []plugin            `json:"plugins"`
+		Skills      []string            `json:"skills"`
+		Providers   map[string]provider `json:"providers"`
+		Permissions []permission        `json:"permissions"`
 	}{"disabled", false, []plugin{{openCodePluginDir, map[string]string{"socket": layout.FlowdSocket}}},
-		[]string{layout.ClaudeSkills, layout.ImageSkills}, providers})
+		[]string{layout.ClaudeSkills, layout.ImageSkills}, providers, []permission{{"opencode_api", "*", "deny"}}})
 	if err != nil {
 		panic(err)
 	}

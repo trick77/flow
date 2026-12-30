@@ -57,7 +57,7 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   (`internal/host/claude`) and `opencode` the OpenCode adapter (`internal/opencode`), which drives the sandbox's
   `opencode serve` at `127.0.0.1:4096` with the password flowd puts into the host unit's EnvironmentFile
   (`OPENCODE_PASSWORD`); the unit's `OPENCODE_CONFIG=/etc/flow/opencode.json` merges Flow's config over the owner's
-  (no public share links, no self-update, the admission plugin). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
+  (no public share links, no self-update, the admission plugin, serve's own API denied). Before flowd starts such a host it makes sure the unit is up, waiting up to 15 s for a
   start under way, and answers `provider_unavailable` when no provider key is stored, the code Flow passes to the
   browser as it is. One start is the exception: resume reason `sandbox_start` only closes a turn a sandbox stop cut
   off, so it waits for `opencode serve` not at all, since no agent runs in it. The host forwards `host.shutdown` to
@@ -588,6 +588,9 @@ lifecycles.md, Session flags). Its review sessions are reached
   rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
   is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
   Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
+  Every list also denies `opencode_api`: since OpenCode 2.7.0 a Code Mode script can call `opencode serve`'s own API,
+  and one serve runs every OpenCode session of the sandbox (`modes.go`, `apiDeny`); Flow's OpenCode config
+  denies it too, for subagent sessions older than the rule.
   OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
   and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
   Subagents). An OpenCode model takes the
