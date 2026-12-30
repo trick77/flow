@@ -14,6 +14,23 @@ import (
 // liveEnv set to 1 lets TestOpenDecisionLive call the real model.
 const liveEnv = "BACKEND_DECISIONS_LIVE"
 
+// liveClient is the server's own decision model (BACKEND_DECISION_MODEL and llmwire's key for it); without liveEnv the
+// test is skipped.
+func liveClient(t *testing.T) *decide.Client {
+	t.Helper()
+	if os.Getenv(liveEnv) != "1" {
+		t.Skip(liveEnv + " is not 1")
+	}
+	client, err := decide.New(os.Getenv("BACKEND_DECISION_MODEL"), nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if client == nil {
+		t.Fatal("BACKEND_DECISION_MODEL unset")
+	}
+	return client
+}
+
 // replyCase is a final reply and whether the agent waits for the owner after it.
 type replyCase struct {
 	name string
@@ -104,17 +121,7 @@ func TestRead(t *testing.T) {
 // and a gate must not hang on the network or on a probability.
 func TestOpenDecisionLive(t *testing.T) {
 	t.Parallel()
-	if os.Getenv(liveEnv) != "1" {
-		t.Skip(liveEnv + " is not 1")
-	}
-	key := os.Getenv(decide.KeyEnv)
-	if key == "" {
-		t.Fatal(decide.KeyEnv + " unset")
-	}
-	client, err := decide.New(key, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := liveClient(t)
 	for _, c := range replyCases(t) {
 		if !closingQuestion(c.text) {
 			continue

@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/trick77/flow/internal/decide"
 )
 
 // lookup reads vars.
@@ -15,12 +13,30 @@ func lookup(vars map[string]string) func(string) string {
 	return func(name string) string { return vars[name] }
 }
 
-// The decision model's key switches it on; without one, or with a blank one, the server starts without the model.
-func TestLoad_decisionKeyOptional(t *testing.T) {
-	for v, want := range map[string]bool{"": false, "  ": false, "fixture-key": true} {
-		cfg, err := Load(lookup(oidcVars(map[string]string{decide.KeyEnv: v})))
-		if err != nil || cfg.DecisionModel != want {
-			t.Errorf("key %q: on %t, %v; want %t", v, cfg.DecisionModel, err, want)
+// The model switches the decision model on, not the key. A half-made setting fails the start, and an unknown model is
+// never echoed, as for the helper.
+func TestLoad_decisionModel(t *testing.T) {
+	const model, key = "BACKEND_DECISION_MODEL", "LLMWIRE_OPENAI_API_KEY"
+	for name, tc := range map[string]struct {
+		vars        map[string]string
+		want, fault string
+	}{
+		"key only":      {vars: map[string]string{key: "fixture-key"}},
+		"model and key": {vars: map[string]string{model: "gpt-6-luna", key: "fixture-key"}, want: "gpt-6-luna"},
+		"no key":        {vars: map[string]string{model: "gpt-6-luna", key: ""}, fault: "needs " + key},
+		"chat model":    {vars: map[string]string{model: "glm-5.3-flash", key: "fixture-key"}, fault: "gpt-6-luna"},
+		"unknown":       {vars: map[string]string{model: "pasted-key-sentinel"}, fault: "gpt-6-luna"},
+	} {
+		cfg, err := Load(lookup(oidcVars(tc.vars)))
+		if tc.fault == "" {
+			if err != nil || cfg.DecisionModel != tc.want {
+				t.Errorf("%s: %q, %v", name, cfg.DecisionModel, err)
+			}
+			continue
+		}
+		if err == nil || !strings.HasPrefix(err.Error(), model+": ") || !strings.Contains(err.Error(), tc.fault) ||
+			strings.Contains(err.Error(), "sentinel") {
+			t.Errorf("%s: %v", name, err)
 		}
 	}
 }

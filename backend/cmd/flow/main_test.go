@@ -65,19 +65,20 @@ func TestNewEgress_describer(t *testing.T) {
 }
 
 // The running server's session service feeds the metering ledger, the checks area's gate runs on Flow's database and
-// with the decision model's key the decisions' observer. Without the key the observer is there for the rows of earlier
+// with a decision model the decisions' observer. Without one the observer is there for the rows of earlier
 // runs, but takes no events.
 func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	db := testDB(t)
 	sb := sandboxesStub{}
 	var ms sessions.Meters
-	for _, on := range []bool{true, false} {
-		obs, err := decisionObserver(db, on)
+	for _, model := range []string{"gpt-6-luna", ""} {
+		on := model != ""
+		obs, err := decisionObserver(db, model, envMap(map[string]string{"LLMWIRE_OPENAI_API_KEY": "unused"}))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if st, ok := obs.Store.(decisions.SQL); !ok || st.DB != db {
-			t.Errorf("key %t: decisions store %T, not the server's database", on, obs.Store)
+			t.Errorf("model %t: decisions store %T, not the server's database", on, obs.Store)
 		}
 		svc := sessionService(db, projects.SQL{DB: db}, sb, nil, obs)
 		want := 2
@@ -86,7 +87,7 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 		}
 		var ok bool
 		if ms, ok = svc.Meter.(sessions.Meters); !ok || len(ms) != want {
-			t.Fatalf("key %t: Meter = %T %v, want %d meters", on, svc.Meter, svc.Meter, want)
+			t.Fatalf("model %t: Meter = %T %v, want %d meters", on, svc.Meter, svc.Meter, want)
 		}
 		if on && ms[2] != sessions.Meter(obs) {
 			t.Errorf("Meter[2] = %T, want the decisions' observer", ms[2])
@@ -404,7 +405,7 @@ func TestAttachNotes_asks(t *testing.T) {
 func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db, false)
+	obs, err := decisionObserver(db, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +435,7 @@ func TestScheduleService_publishesFromTheStart(t *testing.T) {
 func TestSignalService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db, false)
+	obs, err := decisionObserver(db, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

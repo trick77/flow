@@ -173,7 +173,7 @@ func serve(logs *logstore.Store) (err error) {
 	if cfg.Helper.Model == "" {
 		logHelperOff(slog.Default())
 	}
-	if !cfg.DecisionModel {
+	if cfg.DecisionModel == "" {
 		logDecisionsOff(slog.Default())
 	}
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
@@ -232,7 +232,7 @@ func serve(logs *logstore.Store) (err error) {
 		}
 		opts.Areas.Egress = eg.api
 		var p *preview.Service
-		obs, err := decisionObserver(db, cfg.DecisionModel)
+		obs, err := decisionObserver(db, cfg.DecisionModel, os.LookupEnv)
 		if err != nil {
 			return err
 		}
@@ -494,9 +494,9 @@ func logHelperOff(log *slog.Logger) {
 	log.Info("helper model off: BACKEND_HELPER_MODEL unset, session titles are the first message's first line")
 }
 
-// logDecisionsOff says at start that the decision model has no key; logged with or without Incus.
+// logDecisionsOff says at start that no decision model is configured; logged with or without Incus.
 func logDecisionsOff(log *slog.Logger) {
-	log.Info("decision model off: its key is unset, no session shows \"asks you\"", "key_env", decide.KeyEnv)
+	log.Info("decision model off: BACKEND_DECISION_MODEL unset, no session shows \"asks you\"")
 }
 
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
@@ -523,7 +523,7 @@ func attachHelper(svc *sessions.Service, sched *schedules.Service, hosts *egress
 	if hosts != nil {
 		hosts.SetDescribe(titles.DescribeHosts)
 	}
-	logHelperOn(log, titles)
+	logModelOn(log, "helper model on", titles.Model, titles.Provider, titles.KeyEnv)
 	return nil
 }
 
@@ -590,14 +590,14 @@ func signalReport(sig *signals.Service) func(ctx context.Context, sessionID, out
 	}
 }
 
-// logHelperOn names the attached helper's model, its provider and the variable llmwire read the key from (none for a
-// provider that takes no key); never the key.
-func logHelperOn(log *slog.Logger, s *helper.Service) {
-	attrs := []any{"model", s.Model, "provider", s.Provider}
-	if s.KeyEnv != "" {
-		attrs = append(attrs, "key_env", s.KeyEnv)
+// logModelOn names a model in use, its provider and the variable llmwire read the key from (none for a provider that
+// takes no key); never the key.
+func logModelOn(log *slog.Logger, msg, model, provider, keyEnv string) {
+	attrs := []any{"model", model, "provider", provider}
+	if keyEnv != "" {
+		attrs = append(attrs, "key_env", keyEnv)
 	}
-	log.Info("helper model on", attrs...)
+	log.Info(msg, attrs...)
 }
 
 // sealKey is BACKEND_SEAL_KEY, or in dev mode without one a key made for this run only: every secret stored
@@ -1201,10 +1201,10 @@ func controlService(warm func(context.Context) (flowdproto.API, error), hub *app
 }
 
 // decisionObserver reads every session's events beside the metering ledger and asks the decision model whether a
-// turn's final reply leaves a decision to the owner (internal/decisions); its calls are metered as helper calls. on:
-// the model's key is set (config.Config.DecisionModel). Without it the observer has no Asker and only looks after the
-// rows an earlier run left.
-func decisionObserver(db *sql.DB, on bool) (*decisions.Observer, error) {
+// turn's final reply leaves a decision to the owner (internal/decisions); its calls are metered as helper calls.
+// Without a model (config.Config.DecisionModel) the observer has no Asker and only looks after the rows an earlier run
+// left. llmwire reads its variables through lookup, as in attachHelper.
+func decisionObserver(db *sql.DB, model string, lookup func(string) (string, bool)) (*decisions.Observer, error) {
 	log := areaLog("decisions")
 	rows := sessions.SQL{DB: db}
 	obs := &decisions.Observer{Store: decisions.SQL{DB: db}, Log: log,
@@ -1215,14 +1215,15 @@ func decisionObserver(db *sql.DB, on bool) (*decisions.Observer, error) {
 			}
 			return decisions.Info{Kind: se.Kind, Worker: se.ParentID != nil}, nil
 		}}
-	if !on {
+	client, err := decide.New(model, lookup, &metering.Recorder{Store: metering.SQL{DB: db}}, log)
+	if err != nil {
+		return nil, fmt.Errorf("BACKEND_DECISION_MODEL: %w", err)
+	}
+	if client == nil { // a nil *decide.Client would be an Asker that is not nil
 		return obs, nil
 	}
-	client, err := decide.New(os.Getenv(decide.KeyEnv), &metering.Recorder{Store: metering.SQL{DB: db}}, log)
-	if err != nil {
-		return nil, err
-	}
 	obs.Asker = client
+	logModelOn(log, "decision model on", client.Model, client.Provider, client.KeyEnv)
 	return obs, nil
 }
 

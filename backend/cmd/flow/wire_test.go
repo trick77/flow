@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sync"
@@ -77,8 +78,9 @@ func isSet(v reflect.Value) bool {
 // it set more hooks. What it started ends with the test, before the database closes.
 func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 	t.Helper()
-	// The helper model's key: only its presence is read, nothing here calls the model.
+	// The two models' keys: only their presence is read, nothing here calls a model.
 	t.Setenv("LLMWIRE_ZAI_API_KEY", "unused")
+	t.Setenv("LLMWIRE_OPENAI_API_KEY", "unused")
 	dir := t.TempDir()
 	cfg := testConfig()
 	cfg.Addr, cfg.AuthMode = "127.0.0.1:8080", config.AuthDev
@@ -89,7 +91,7 @@ func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 	cfg.Egress = config.Egress{On: true, Listen: netip.MustParseAddrPort("127.0.0.1:3128")}
 	cfg.PreviewDomain = "localhost" // no name of Flow's own to look up
 	cfg.Helper.Model = "glm-5.3-flash"
-	cfg.DecisionModel = true
+	cfg.DecisionModel = "gpt-6-luna"
 
 	db := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())
@@ -105,7 +107,7 @@ func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 		t.Fatal(err)
 	}
 	t.Cleanup(eg.svc.Close)
-	obs, err := decisionObserver(db, cfg.DecisionModel)
+	obs, err := decisionObserver(db, cfg.DecisionModel, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}

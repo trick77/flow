@@ -289,10 +289,10 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 The course's transitions are the agent's: it decides from its role text whether a step is done, what comes next, when
 to ask the owner and when to go back; Flow only stamps what it saw and refuses the merge. Most planning transitions
 are facts since the spec session (the owner's approval, the reviewer's `OBJECTIONS:` block). A decision model reads
-one thing, asked as `open_decision`: does the agent wait for the owner after the reply a turn ended with. It is OpenAI's
-Decisions API (`POST /v1/decisions`, `gpt-6-luna`, one yes/no question per call, answered with the probability of a
-yes; `internal/decide`). Optional: without `LLMWIRE_OPENAI_API_KEY` no question is asked and no session gets
-`asksOwner`; the log says so once, at start.
+one thing, asked as `open_decision`: does the agent wait for the owner after the reply a turn ended with. It is
+`BACKEND_DECISION_MODEL`, asked through llmwire (one yes/no question per call, answered with the probability of a yes;
+`internal/decide`). Optional: without a model no question is asked and no session gets `asksOwner`; the log says so
+once, at start. Every threshold and wording here is measured with `gpt-6-luna` only.
 
 A probability of 0.85 or more writes the turn's end to `sessions.owner_ask_seq`, and the summary says
 `asksOwner` while that is still the last turn's end, so the sidebar and the factory view call the owner for a question
@@ -316,8 +316,8 @@ reported done with leftovers listed, a "your decision" among them too: asked as 
 such list called the owner, and a deployed build waited for good on a side question from its spec session. The course
 cannot answer it instead: after a deploy the owner asks on in the same session, and those replies ask back. The
 wording is checked against `internal/decisions/testdata/replies` (`yes-*`, `no-*`; `no-closing-*` never reach the model;
-a wrong reading seen live becomes a case) by the real model, never in the gate, in `backend/` with the key set:
-`BACKEND_DECISIONS_LIVE=1 go test ./internal/decisions/ -run TestOpenDecisionLive -v`. Green cases are not enough for
+a wrong reading seen live becomes a case) by the real model, never in the gate, in `backend/` with its key set:
+`BACKEND_DECISIONS_LIVE=1 BACKEND_DECISION_MODEL=gpt-6-luna go test ./internal/decisions/ -run TestOpenDecisionLive -v`. Green cases are not enough for
 a new wording: read the saved replies again too. Two wordings passed or nearly passed the cases and called the owner
 for a push still in its gate, or for plain leftovers.
 

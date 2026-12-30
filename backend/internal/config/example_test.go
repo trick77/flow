@@ -16,14 +16,16 @@ const exampleFile = "../../../deploy/flow.env.example"
 // notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself.
 var notLoaded = []string{"BACKEND_LOG_LEVEL"}
 
-// notDefaults are commented lines that show how to turn a feature on, not a default: the helper model.
-var notDefaults = []string{"BACKEND_HELPER_MODEL"}
+// notDefaults are commented lines that show how to turn a feature on, not a default: the helper model and the
+// decision model.
+var notDefaults = []string{"BACKEND_HELPER_MODEL", "BACKEND_DECISION_MODEL"}
 
-// helperOn turns the helper model on, so Load has llmwire read the provider key the example lists too.
-var helperOn = map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": "fixture-key"}
+// modelsOn turns both models on, so Load has llmwire read the provider keys the example lists too.
+var modelsOn = map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": "fixture-key",
+	"BACKEND_DECISION_MODEL": "gpt-6-luna", "LLMWIRE_OPENAI_API_KEY": "fixture-key"}
 
 // A setting line: NAME=value, commented or not, or a comment "# NAME: value" for one compose.yaml sets. Flow's
-// BACKEND_ names, and llmwire's own LLMWIRE_ ones the helper model needs: listed lines must be read either way, but
+// BACKEND_ names, and llmwire's own LLMWIRE_ ones the two models need: listed lines must be read either way, but
 // only BACKEND_ ones must all be listed (llmwire reads more of its own, a gateway's, that are not Flow's to list).
 var exampleLine = regexp.MustCompile(`^(#\s*)?((?:BACKEND|LLMWIRE)_[A-Z0-9_]+)(=|: )(.*)$`)
 
@@ -58,7 +60,7 @@ func readExample(t *testing.T) []exampleSetting {
 // the owner's template.
 func TestExample_listsEverySetting(t *testing.T) {
 	read := map[string]bool{}
-	for _, vars := range []map[string]string{oidcVars(nil), oidcVars(helperOn)} {
+	for _, vars := range []map[string]string{oidcVars(nil), oidcVars(modelsOn)} {
 		if _, err := Load(func(name string) string { read[name] = true; return vars[name] }); err != nil {
 			t.Fatal(err)
 		}

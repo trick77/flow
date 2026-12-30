@@ -318,12 +318,17 @@ owner turns notifications on for a device. It needs egress to those hosts on 443
 
 ## Decision model
 
-Optional. `LLMWIRE_OPENAI_API_KEY` lets OpenAI's Decisions API (`gpt-6-luna`) read two texts, redacted:
+Optional. A decision model through llmwire, named in `BACKEND_DECISION_MODEL`, reads two texts, redacted:
 - the final reply of a turn that ends with a question (up to 6000 characters): a session whose reply leaves a decision
   to you shows "asks you", and its push says that it has a question;
 - the sentence a scheduled run reports: a run that left something undone says "Left open".
 
-Without the key neither happens, and the start-up log says `decision model off`.
+The model is `gpt-6-luna` (OpenAI, `LLMWIRE_OPENAI_API_KEY`), the only one the thresholds are measured with; run
+another one llmwire knows (`microsoft-decision-1.1`, gateway only) through the live tests first (course.md, "Course
+decisions"). Host, key and the LiteLLM route are llmwire's, as for the helper model, and so are the refusals at start:
+an unknown model, one that is no decision model, a missing key. The start-up log says `decision model on` with model,
+provider and the key's variable. Without a model nothing is read, and it says `decision model off`; a key alone does
+not turn it on.
 
 ## Previews
 
