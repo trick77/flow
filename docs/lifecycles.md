@@ -30,8 +30,8 @@ log; after a Flow restart it reads a candidate's log once (its last snapshot, no
 deciding. A host that ends (stopped, lost, the sandbox stopped) has nothing scheduled any more.
 Running background tasks keep an active host the same way (the row's `background_tasks`, the last
 `session.background` count, > 0): a dev server, watcher or build lives in the agent process and dies with it. The
-count is the adapter's task table's; on OpenCode it includes a subagent's own background shell, which the
-background stop does not cancel (`noStop`). Bounded
+count is the adapter's task table's; on OpenCode it includes a subagent's own background shell, which has no
+stop of its own (`noStop`): a stop cancels the shells of a subagent it stops and leaves an idle subagent's. Bounded
 at 24 h without activity, so a count never brought back to 0 pins no host for ever. The count dropping to 0 is
 activity, so the session's own period starts again then.
 The sandbox stays up; a sandbox that does not run is never started for the rule. The stop is the host's graceful

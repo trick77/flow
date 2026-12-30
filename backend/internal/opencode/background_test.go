@@ -2,9 +2,11 @@ package opencode_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -263,6 +265,15 @@ func endsOf(t *testing.T, evs []event.Event, task string) []jobReport {
 func shellEntry(exit int) map[string]any {
 	return map[string]any{"id": "msg_shell", "type": "synthetic", "metadata": map[string]any{"source": "shell",
 		"shellID": "sh_child", "jobID": "sh_child", "state": "completed", "exit": exit}}
+}
+
+// grandChild is a subagent of the subagent's own.
+const grandChild = "ses_grand"
+
+// grandEntry is the subagent's record entry with its own subagent's result.
+func grandEntry() map[string]any {
+	return map[string]any{"id": "msg_grand", "type": "synthetic",
+		"metadata": map[string]any{"source": "subagent", "childID": grandChild, "state": "completed"}}
 }
 
 // breakWith ends the shell while the stream is down: the jobs still listed and the subagent's record, whose newest
@@ -672,16 +683,18 @@ func TestSubagentShellsWakeTwoRounds(t *testing.T) {
 
 // A subagent that ran at the break ended its round there, was woken by its shell's result and ended that round too:
 // both rounds are shown and counted, and its row ends once, with the last round's outcome. The same when its round's
-// delivery was not seen, so no trigger is known to read from.
+// delivery was not seen, so no trigger is known to read from, and when a subagent of its own woke it.
 func TestSubagentRoundsInBreak(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name            string
 		delivered, runs bool
+		wake            map[string]any
 	}{
-		{"delivery seen", true, false},
-		{"delivery not seen", false, false},
-		{"last round still runs", true, true},
+		{"delivery seen", true, false, shellEntry(0)},
+		{"delivery not seen", false, false, shellEntry(0)},
+		{"delivery not seen, woken by its subagent", false, false, grandEntry()},
+		{"last round still runs", true, true, shellEntry(0)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -699,7 +712,7 @@ func TestSubagentRoundsInBreak(t *testing.T) {
 			})
 			childStep(f, shellChild, "msg_c1", "started a shell", 100, 10)
 			coverText(t, r, "msg_c1:0")
-			newest := []map[string]any{recordStep("msg_c3", "the shell is done", 300, 30), shellEntry(0),
+			newest := []map[string]any{recordStep("msg_c3", "it is done", 300, 30), tc.wake,
 				idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "waiting for it", 200, 20)}
 			// Woken by its shell, a persistent one, the subagent is in the active list alone.
 			f.setChildActive(tc.runs)
@@ -1056,8 +1069,8 @@ func TestSubagentHeldStopFails(t *testing.T) {
 	reportComes(t, r)
 }
 
-// The owner's stop of a running subagent ends its background shell too, by the shell's job: left alone, its result
-// would wake the stopped subagent.
+// The owner's stop of a running subagent ends its background shell too, by the shell's job, and so does the stop a change
+// to plan makes: left alone, its result would wake the stopped subagent.
 func TestSubagentStopEndsItsShell(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1066,6 +1079,7 @@ func TestSubagentStopEndsItsShell(t *testing.T) {
 	}{
 		{"turn", func(r *rig) { r.plainStop("i1") }},
 		{"row", func(r *rig) { r.taskStop("i1", shellChild) }},
+		{"change to plan", func(r *rig) { r.settings("c1", event.SettingsSet{Mode: event.PermissionModePlan}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1117,8 +1131,7 @@ func TestSubagentHeldDeleted(t *testing.T) {
 func TestSubagentHeldBreak(t *testing.T) {
 	t.Parallel()
 	// The subagent's own subagent woke it for a second round.
-	woken := []map[string]any{recordStep("msg_c2", "round two", 200, 20), {"id": "msg_grand", "type": "synthetic",
-		"metadata": map[string]any{"source": "subagent", "childID": "ses_grand", "state": "completed"}}}
+	woken := []map[string]any{recordStep("msg_c2", "round two", 200, 20), grandEntry()}
 	reconnected := func(t *testing.T, r *rig) {
 		t.Helper()
 		waitFor(t, "the new stream", func() bool { return r.f.connectedCount() == 2 })
@@ -1131,6 +1144,33 @@ func TestSubagentHeldBreak(t *testing.T) {
 		waitFor(t, "the subagent caught up", func() bool { return childReads(r.f) > reads })
 		reconnected(t, r)
 		stillHeld(t, r, "msg_mark")
+		reportComes(t, r)
+	})
+	t.Run("ended in the break, the end frame late", func(t *testing.T) {
+		t.Parallel()
+		r := shellRunsRig(t, opts{reportTimeout: 50 * time.Millisecond})
+		r.f.closeStreams()
+		reconnected(t, r)
+		r.f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
+		stillHeld(t, r, "msg_mark")
+		reportComes(t, r)
+	})
+	t.Run("ended in the break, the record unreadable", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		refusal := refuseChildRecord(t, f)
+		r := shellRunsRig(t, opts{serve: f, reportTimeout: 50 * time.Millisecond})
+		f.mu.Lock()
+		f.shellChildRecord(idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "its last words", 200, 20))
+		f.mu.Unlock()
+		refusal.on.Store(true)
+		f.closeStreams()
+		// The second refused read comes after the first conclusion without the record.
+		waitFor(t, "the record read again", func() bool { return refusal.served.Load() >= 2 })
+		reconnected(t, r)
+		stillHeld(t, r, "msg_mark")
+		refusal.on.Store(false)
+		r.waitLog("the hidden step", func(evs []event.Event) bool { return blockCount(evs, "msg_c2:0") == 1 })
 		reportComes(t, r)
 	})
 	t.Run("woken", func(t *testing.T) {
@@ -1181,19 +1221,22 @@ func TestSubagentHeldBreak(t *testing.T) {
 
 // The server restarted while the report was held: its work is gone and no report comes, though the job list goes on
 // naming the subagent and its shell as running. Both end stopped and the turn ends, also when the server's pid is only
-// readable later. A later call's round of the same subagent ends as any other: the old row does not hold it.
+// readable later, or the job list only once they ended. A later call's round of the same subagent ends as any other: the old row does not hold it.
 func TestSubagentHeldServerRestarts(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		late bool
-	}{{"at the reconnect", false}, {"pid read late", true}} {
+		// jobs is the status the job list's reads answer with around the restart.
+		jobs int
+	}{{"at the reconnect", false, 0}, {"pid read late", true, 0}, {"job list unreadable", false, http.StatusInternalServerError}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			r := heldRig(t, opts{reportTimeout: 50 * time.Millisecond})
 			f := r.f
 			f.mu.Lock()
 			f.pid++
+			f.jobsStatus = tc.jobs
 			if first := f.infoReads; tc.late {
 				f.infoStatusFor = func(n int) int {
 					if n < first+2 {
@@ -1211,6 +1254,7 @@ func TestSubagentHeldServerRestarts(t *testing.T) {
 				}
 			}
 			f.mu.Lock()
+			f.jobsStatus = 0
 			f.onPrompt = func(_ int, prompt string) {
 				f.push(delivered(f, prompt))
 				subagentStart(f, "call_sub2", shellChild, false)
@@ -1235,38 +1279,211 @@ func TestSubagentHeldServerRestarts(t *testing.T) {
 	}
 }
 
-// The job list could not be read when the restart was found, so its dead rows are not known as such: the shell that
-// ended with its subagent is not started again by a later turn's read that still names it.
-func TestSubagentHeldServerRestartsListUnreadable(t *testing.T) {
+// The pid of a restarted server is readable only after work started on it: what was held before the break ends stopped,
+// while the new server's held subagent keeps its row, also over another round, as its job is no dead one.
+func TestSubagentServerRestartFoundLate(t *testing.T) {
 	t.Parallel()
-	r := heldRig(t, opts{reportTimeout: 50 * time.Millisecond})
-	f := r.f
+	f := newFake(t)
+	r := heldRig(t, opts{serve: f, reportTimeout: time.Hour})
+	var known atomic.Bool
 	f.mu.Lock()
 	f.pid++
-	f.jobsStatus = http.StatusInternalServerError
+	f.infoStatusFor = func(int) int {
+		if known.Load() {
+			return 0
+		}
+		return http.StatusServiceUnavailable
+	}
 	f.mu.Unlock()
 	f.closeStreams()
-	evs := r.waitKind(event.KindTurnEnded, 2)
+	waitFor(t, "the new stream", func() bool { return f.connectedCount() == 2 })
+	f.setJobs(subagentJob(f, shellChild, 1), childShellJob(f, shellChild, "job_sh", "sh_child"),
+		subagentJob(f, otherChild, time.Now().Add(time.Hour).UnixMilli()))
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+	launch(f, "call_other", otherChild)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": otherChild}))
+	childText(f, otherChild, "msg_o1", "held")
+	r.waitLog("the new subagent held", func(evs []event.Event) bool { return blockCount(evs, "msg_o1:0") == 1 })
+	known.Store(true)
+	r.waitLog("the old one's end", func(evs []event.Event) bool { return len(endsOf(t, evs, shellChild)) == 1 })
+	f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": otherChild}))
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": otherChild}))
+	childText(f, otherChild, "msg_o2", "held again")
+	evs := r.waitLog("the new subagent held again", func(evs []event.Event) bool { return blockCount(evs, "msg_o2:0") == 1 })
+	if ends := endsOf(t, evs, otherChild); len(ends) != 0 {
+		t.Errorf("the new subagent's task.ended %+v while its report is held", ends)
+	}
 	if ends := endsOf(t, evs, shellChild); len(ends) != 1 || ends[0].raw["status"] != "stopped" {
-		t.Errorf("the subagent's task.ended %+v, want one, stopped", ends)
+		t.Errorf("the old subagent's task.ended %+v, want one, stopped", ends)
 	}
-	f.mu.Lock()
-	f.jobsStatus = 0
-	f.onPrompt = func(_ int, prompt string) {
-		f.push(delivered(f, prompt))
-		// A shell call: this turn's end reads the job list.
-		f.push(jsonFrame("session.tool.progress", map[string]any{"sessionID": f.sid, "id": "call_bash",
-			"metadata": map[string]any{"shellID": "sh_foreground"}}))
-		f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+}
+
+// grandRig is a subagent at work whose own subagent works too, both known by their frames and listed as jobs. Each
+// interrupt of one of them ends its round.
+func grandRig(t *testing.T) *rig {
+	t.Helper()
+	f := newFake(t)
+	f.active = false
+	f.onChildInterrupt = func(session string) {
+		f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": session, "reason": "user"}))
 	}
-	reads := f.jobReads
-	f.mu.Unlock()
-	r.send("m2", "go on")
-	evs = r.waitKind(event.KindTurnEnded, 3)
-	if f.jobReadCount() == reads {
-		t.Fatal("the turn's end did not read the job list")
+	r := subagentRigWith(t, opts{serve: f, reportTimeout: time.Hour}, func(f *fakeServe) {
+		grand := subagentJob(f, grandChild, 2)
+		grand["sessionID"] = shellChild
+		f.setJobs(subagentJob(f, shellChild, 1), grand, childShellJob(f, grandChild, "job_grand", "sh_grand"))
+		launch(f, "call_sub", shellChild)
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": grandChild, "parentID": shellChild}))
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": grandChild}))
+	})
+	childText(f, shellChild, "msg_c1", "child at work")
+	coverText(t, r, "msg_c1:0")
+	return r
+}
+
+// The owner's stop reaches the subagent's own subagent and its shell, before the subagent: their results would wake it
+// again. A result that comes after its round ended all the same wakes it: that round is stopped as well, and neither of
+// its two reports is shown.
+func TestSubagentStopEndsItsSubagent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		stop func(r *rig)
+		want []string
+	}{
+		{"turn", func(r *rig) { r.plainStop("i1") },
+			[]string{"jobs", "quietcancel", "quietcancel", "interrupt " + shellChild}},
+		// Its interrupt first: the answer says whether there is anything to stop.
+		{"row", func(r *rig) { r.taskStop("i1", shellChild) },
+			[]string{"interrupt " + shellChild, "jobs", "quietcancel", "quietcancel"}},
+		{"change to plan", func(r *rig) { r.settings("c1", event.SettingsSet{Mode: event.PermissionModePlan}) },
+			[]string{"agent", "permissions", "permissions " + shellChild, "permissions " + grandChild,
+				"jobs", "quietcancel", "quietcancel", "interrupt " + shellChild}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := grandRig(t)
+			f := r.f
+			n := len(f.requests())
+			f.mu.Lock()
+			f.interruptReplyFor = func(int) bool { return true }
+			f.mu.Unlock()
+			tc.stop(r)
+			r.waitLog("the subagent's end", func(evs []event.Event) bool { return len(endsOf(t, evs, shellChild)) == 1 })
+			if got := f.orderSince(n); len(got) < len(tc.want) || !slices.Equal(got[:len(tc.want)], tc.want) {
+				t.Errorf("requests %v, want %v first", got, tc.want)
+			}
+			if got := f.quietCancelIDs(); !slices.Equal(got, []string{grandChild, "job_grand"}) {
+				t.Errorf("cancelled quietly %v, want the subagent's subagent, then its shell", got)
+			}
+			f.setJobs()
+			f.push(childResult(f, shellChild, "msg_res1", "cancelled"))
+			muteWakeUp(t, f, "msg_res1")
+			f.push(strings.Replace(childResult(f, grandChild, "msg_grand", "cancelled"), f.sid, shellChild, 1))
+			f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": shellChild}))
+			waitFor(t, "the stop of the woken subagent", func() bool { return len(f.childInterrupts()) == 2 })
+			f.push(childResult(f, shellChild, "msg_res2", "cancelled"))
+			muteWakeUp(t, f, "msg_res2")
+			r.send("m2", "next")
+			evs := r.waitLog("the next message's turn", func(evs []event.Event) bool {
+				starts, _ := turnStarts(t, evs)
+				return len(starts) > 0 && starts[len(starts)-1].MessageID == "m2"
+			})
+			if starts, _ := turnStarts(t, evs); len(starts) != 3 {
+				t.Errorf("turn.started %+v, want no turn for the stopped subagent's reports", starts)
+			}
+		})
 	}
-	if starts := jobReports(t, evs, event.KindTaskStarted); len(starts) != 2 {
-		t.Errorf("task.started %+v, want the dead shell's row not started again", starts)
+}
+
+// A host that goes away takes the subagent's own subagent and its shell along too, with nobody left to stop what they wake.
+func TestSubagentHostStopsItsSubagent(t *testing.T) {
+	t.Parallel()
+	r := grandRig(t)
+	r.stop()
+	if got := r.f.quietCancelIDs(); !slices.Equal(got, []string{grandChild, "job_grand"}) {
+		t.Errorf("cancelled quietly %v, want the subagent's subagent, then its shell", got)
 	}
+}
+
+// A subagent only seen running, whose call this life does not know, is stopped with the turn as well.
+func TestSubagentUnmappedStopped(t *testing.T) {
+	t.Parallel()
+	r := subagentRig(t, func(f *fakeServe) {
+		launch(f, "call_sub", shellChild)
+		f.push(jsonFrame("session.created", map[string]any{"sessionID": otherChild, "parentID": f.sid}))
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": otherChild}))
+	})
+	childText(r.f, shellChild, "msg_c1", "child at work")
+	coverText(t, r, "msg_c1:0")
+	r.plainStop("i1")
+	waitFor(t, "both stopped", func() bool { return len(r.f.childInterrupts()) == 2 })
+	if got := r.f.childInterrupts(); !slices.Equal(got, []string{shellChild, otherChild}) {
+		t.Errorf("interrupted %v, want both subagents", got)
+	}
+}
+
+// A shell the subagent moved to the background in a stream break was never reported: the owner's stop finds it in the job
+// list. A list that cannot be read may hide one, so the owner hears that the stop may not have taken.
+func TestSubagentStopReadsJobList(t *testing.T) {
+	t.Parallel()
+	for _, readable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("readable %t", readable), func(t *testing.T) {
+			t.Parallel()
+			r := runningChildRig(t)
+			f := r.f
+			f.setChildActive(true)
+			f.closeStreams()
+			waitFor(t, "the new stream", func() bool { return f.connectedCount() == 2 })
+			childText(f, shellChild, "msg_c2", "still at work")
+			coverText(t, r, "msg_c2:0")
+			f.setJobs(subagentJob(f, shellChild, 1), childShellJob(f, shellChild, "job_sh", "sh_child"))
+			if !readable {
+				f.mu.Lock()
+				f.jobsStatus = http.StatusInternalServerError
+				f.mu.Unlock()
+				r.plainStop("i1")
+				r.waitNotice("interrupt_failed")
+				return
+			}
+			r.plainStop("i1")
+			waitFor(t, "the subagent's stop", func() bool { return len(f.childInterrupts()) == 1 })
+			if got := f.quietCancelIDs(); !slices.Equal(got, []string{"job_sh"}) {
+				t.Errorf("cancelled quietly %v, want the shell the list holds", got)
+			}
+		})
+	}
+}
+
+// A held subagent that did not take the plan rules would run its next round under the old ones: a change to plan stops
+// it, and the owner hears of a stop that fails. One that took them stays held.
+func TestSubagentHeldPlan(t *testing.T) {
+	t.Parallel()
+	plan := event.SettingsSet{Mode: event.PermissionModePlan}
+	refuse := func(string) int { return http.StatusInternalServerError }
+	t.Run("rules taken", func(t *testing.T) {
+		t.Parallel()
+		r := heldRig(t, opts{reportTimeout: time.Hour})
+		r.settings("c1", plan)
+		waitFor(t, "the rules", func() bool { return len(r.f.childRuleLists(shellChild)) == 1 })
+		stillHeld(t, r, "msg_mark")
+	})
+	t.Run("rules refused", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		f.childRulesStatus = map[string]int{shellChild: http.StatusInternalServerError}
+		r := heldRig(t, opts{serve: f, reportTimeout: time.Hour})
+		r.settings("c1", plan)
+		stoppedWithShell(t, r, r.waitKind(event.KindTurnEnded, 2))
+	})
+	t.Run("rules and stop refused", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		f.childRulesStatus = map[string]int{shellChild: http.StatusInternalServerError}
+		f.jobCancelStatusFor = refuse
+		r := heldRig(t, opts{serve: f, reportTimeout: time.Hour})
+		r.settings("c1", plan)
+		r.waitNotice("interrupt_failed")
+		stillHeld(t, r, "msg_mark")
+	})
 }
