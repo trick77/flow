@@ -335,9 +335,13 @@ type run struct {
 	// which lost every held child's work (checkServer); pidRetryC reads it again after a read that failed.
 	serverPID int
 	pidRetryC <-chan time.Time
-	// staleJobs are the rows the job list went on holding as running when the server was found restarted: what they
-	// name is dead, and no read of the list counts them (jobs).
-	staleJobs map[jobRow]bool
+	// connectedAt is when the open stream said server.connected, in milliseconds since the epoch, and workBefore the
+	// children at work then that have not run since: what a restart found only later (pidRetryC) may still have taken.
+	// restartedAt is the connectedAt of the last stream whose server was found restarted: a job started before it is dead,
+	// though the list goes on holding it as running (jobs).
+	connectedAt int64
+	workBefore  map[string]bool
+	restartedAt int64
 	// stoppedShells are the subagents' shells whose tasks ended here because a stop or a restart killed them, not by the
 	// list or a result: the list may name one a moment longer, and must not start its task again (jobDrafts).
 	stoppedShells map[string]bool
@@ -370,6 +374,10 @@ type run struct {
 	// such a child's frames open no cover turn. A child mapped to a new call loses its mark (subagentCall). A held child
 	// that was stopped keeps its mark though mostly no item comes (stopHeld).
 	stoppedChildren map[string]bool
+	// cutOff are the subagents a stop cancelled below the ones it stopped, by their ids, each with the session that
+	// started it: its cancelled result may wake that session, which was stopped as well (stopWoken). Kept until that
+	// session is mapped to a new call or either is deleted.
+	cutOff map[string]string
 	// childAnchors is the inbox item each subagent session was last seen delivered: its round's trigger, the entry the
 	// child's record is found by after a stream break (catchUpChildren). childrenUnseen: the stream broke while children
 	// worked, or a shell's result found in a record woke one (childWoken), so their frames since are read from their
@@ -473,12 +481,6 @@ type run struct {
 	// server (settleUnseenSteers). inboxSwept: this life took back what an earlier one left steered (sweepInbox).
 	steersUnseen bool
 	inboxSwept   bool
-}
-
-// jobRow names one row of the job list: a job id alone may name two (Job).
-type jobRow struct {
-	id      string
-	started int64
 }
 
 // subagent is one child session's work as this session shows it: call is the tool call of this session that started
@@ -1705,6 +1707,10 @@ func (r *run) frame(env Envelope) {
 	if env.Type == "server.connected" {
 		r.connected = true
 		r.delay = r.a.cfg.Reconnect
+		r.connectedAt, r.workBefore = time.Now().UnixMilli(), map[string]bool{}
+		for _, id := range r.atWork() {
+			r.workBefore[id] = true
+		}
 		r.mcp.registerMCP()
 		r.mcp.registerRemote()
 		// One budget for the whole chain below: a server that takes the calls and answers none would otherwise hold the
@@ -2070,10 +2076,10 @@ func (r *run) runs(id string) {
 	delete(r.idle, id)
 }
 
-// jobs reads the session's job list without the rows a server restart left behind (staleJobs). The caller bounds it.
+// jobs reads the session's job list without the rows a server restart left behind (checkServer). The caller bounds it.
 func (r *run) jobs(ctx context.Context) ([]Job, error) {
 	jobs, err := r.a.cfg.Client.Jobs(ctx, r.sid)
-	return slices.DeleteFunc(jobs, func(j Job) bool { return r.staleJobs[jobRow{j.ID, j.Time.Started}] }), err
+	return slices.DeleteFunc(jobs, func(j Job) bool { return j.Time.Started < r.restartedAt }), err
 }
 
 // boundedJobs is jobs within JobListTimeout.
@@ -2089,10 +2095,13 @@ func (r *run) boundedJobs(ctx context.Context) ([]Job, error) {
 //
 // Measured, opencode serve 2.7.0 (a plain stop or a kill): no frame says anything about a held child, its command is
 // dead afterwards, nothing resumes and no result ever comes, while the job list goes on holding both as running for
-// good, whatever cancels them. So the rows it holds now are remembered as stale: a later round of such a child adds a
-// row of its own, and only that one may hold it again. A list that cannot be read leaves none to remember.
+// good, whatever cancels them. So no row started before this stream counts from here on (restartedAt): a later round of
+// such a child adds a row of its own, and only that one may hold it again. The start time tells them apart, not a read
+// of the list now, which may fail. Nothing starts a job on the new server before its first stream here, and both clocks
+// are one: the server runs on this machine.
 //
 // A server that stops or starts answers 503: that decides nothing, and the pid is read again after the reconnect wait.
+// By then the new server may work already, so only what is held since before the stream (workBefore) ends.
 func (r *run) checkServer(ctx context.Context) {
 	pctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	pid, err := r.a.cfg.Client.ServerPID(pctx)
@@ -2102,27 +2111,18 @@ func (r *run) checkServer(ctx context.Context) {
 		r.pidRetryC = time.After(r.a.cfg.Reconnect)
 		return
 	}
-	before := r.serverPID
-	r.serverPID = pid
+	before, old := r.serverPID, r.workBefore
+	r.serverPID, r.workBefore = pid, nil
 	if before == 0 || before == pid {
 		return
 	}
 	r.a.cfg.Log.Warn("opencode server restarted", "held", len(r.held))
-	jobs, err := r.boundedJobs(ctx)
-	if err != nil {
-		r.a.cfg.Log.Warn("opencode background jobs not listed after a server restart", logging.Err(err))
-	}
-	for _, j := range jobs {
-		if j.Status != "running" {
-			continue
-		}
-		if r.staleJobs == nil {
-			r.staleJobs = map[jobRow]bool{}
-		}
-		r.staleJobs[jobRow{j.ID, j.Time.Started}] = true
-	}
+	r.restartedAt = r.connectedAt
 	now := time.Now().UnixMilli()
 	for _, id := range slices.Sorted(maps.Keys(r.held)) {
+		if !old[id] {
+			continue
+		}
 		for _, shell := range r.shellsOf(id) {
 			r.shellStopped(shell)
 		}
@@ -2302,6 +2302,8 @@ func (r *run) childDeleted(id string, now int64) {
 	delete(r.childAnchors, id)
 	delete(r.childItems, id)
 	delete(r.stoppedChildren, id)
+	delete(r.workBefore, id)
+	maps.DeleteFunc(r.cutOff, func(child, owner string) bool { return child == id || owner == id })
 }
 
 // subagentCall ties a subagent's session to the call of this session that started it: the call's progress and success
@@ -2348,6 +2350,8 @@ func (r *run) mapChild(child, call string, input json.RawMessage) {
 	}
 	// A child stopped earlier works again for this call: its next result is the agent's to act on.
 	delete(r.stoppedChildren, child)
+	maps.DeleteFunc(r.cutOff, func(_, owner string) bool { return owner == child })
+	delete(r.workBefore, child)
 	r.startJobRow(child)
 }
 
@@ -2493,6 +2497,7 @@ func (r *run) coverChild(env Envelope) {
 	}
 	if env.Type == "session.execution.started" {
 		r.runs(id)
+		delete(r.workBefore, id)
 		r.stopReport()
 	}
 	switch {
@@ -2539,8 +2544,12 @@ func (r *run) childEnded(ctx context.Context, env Envelope) {
 // childDone is the end of a subagent's round, from its end frame or its record. A completed one is the subagent's end
 // only when the server reports it to the parent now: with background work of its own still running, the result is held
 // back and the subagent stays at work (holdChild). A failed or an interrupted round is reported at once (measured,
-// opencode serve 2.7.0), whatever still runs.
+// opencode serve 2.7.0), whatever still runs. A completed end of a child held already is the one the hold began with: a
+// catch-up may take it from the record while its frame still waits on the new stream, and it changes nothing.
 func (r *run) childDone(ctx context.Context, id string, status event.TaskEndStatus, now int64) {
+	if status == event.TaskEndStatusCompleted && r.held[id] {
+		return
+	}
 	if status == event.TaskEndStatusCompleted && r.running[id] && r.subs[id] != nil && r.holdChild(ctx, id) {
 		return
 	}
@@ -2571,14 +2580,19 @@ func (r *run) holdChild(ctx context.Context, id string) bool {
 	r.markIdle(id)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode background jobs not listed at a subagent's end", "session", id, logging.Err(err))
-		r.childrenUnseen = true
-		if r.childRetryC == nil {
-			r.childRetryC = time.After(r.a.cfg.Reconnect)
-		}
+		r.childrenDue()
 		return true
 	}
 	r.stopLateHold(ctx, id)
 	return true
+}
+
+// childrenDue has the children's catch-up run again after the reconnect wait (catchUpChildren).
+func (r *run) childrenDue() {
+	r.childrenUnseen = true
+	if r.childRetryC == nil {
+		r.childRetryC = time.After(r.a.cfg.Reconnect)
+	}
 }
 
 // stopLateHold stops a held child the owner stopped as its round ended: the interrupt found nothing running, which
@@ -2800,9 +2814,9 @@ func withParent(ds []event.EventDraft, call string) []event.EventDraft {
 // whether it still runs: a child whose record ends, or that the list no longer holds, ended in the break: its open calls
 // close, its job row ends with the record's outcome, and the last-child rule applies (childDone, which asks whether its
 // result is held back). A list that cannot be read takes a record without an end as a child still running. A record that
-// cannot be read is logged and brings no rows; its end, if any, comes from the list. A running child no call maps has no
-// rows to show: the list alone says whether it still runs, and one it no longer holds leaves the running set, so it
-// holds up no last-child rule.
+// cannot be read is logged and brings no rows; its end, if any, comes from the lists, and a child they hold is read
+// again. A running child no call maps has no rows to show: the list alone says whether it still runs, and one it no
+// longer holds leaves the running set, so it holds up no last-child rule.
 //
 // Not the job list, for one that ran: measured, opencode serve 2.7.0, it misses a subagent the result of a shell
 // started as persistent woke, and goes on holding one a server restart cut off, in whatever round. A wake starts the
@@ -2863,8 +2877,7 @@ func (r *run) catchUpChildren(ctx context.Context) {
 	// With the lists read, every child was answered for; without the active one, a child its record did not end is still
 	// open, and without the job list a held one is.
 	if listErr != nil && r.busy() || jobsErr != nil && len(r.held) > 0 {
-		r.childrenUnseen = true
-		r.childRetryC = time.After(r.a.cfg.Reconnect)
+		r.childrenDue()
 	}
 }
 
@@ -2878,11 +2891,14 @@ func (r *run) heldCaughtUp(ctx context.Context, id string, executes, owed bool) 
 		r.runs(id)
 		return r.catchUpChild(ctx, id, false, true)
 	}
-	ended, outcome, ok := r.childRows(ctx, id)
+	ended, outcome, read, ok := r.childRows(ctx, id)
 	if !ok {
 		return false
 	}
 	if owed {
+		if !read {
+			r.childrenDue()
+		}
 		r.stopLateHold(ctx, id)
 		return true
 	}
@@ -2898,9 +2914,9 @@ func (r *run) heldCaughtUp(ctx context.Context, id string, executes, owed bool) 
 }
 
 // childRows reads a mapped subagent's record and emits the rows and steps a break hid; ended and outcome say how its
-// last round stands (resyncChild). A record that cannot be read is logged and brings nothing. ok is false once the host
-// stopped.
-func (r *run) childRows(ctx context.Context, id string) (ended bool, outcome string, ok bool) {
+// last round stands (resyncChild). A record that cannot be read (read is false) is logged and brings nothing. ok is
+// false once the host stopped.
+func (r *run) childRows(ctx context.Context, id string) (ended bool, outcome string, read, ok bool) {
 	s := r.subs[id]
 	msgs, err := r.childRecord(ctx, id)
 	if err != nil {
@@ -2908,21 +2924,23 @@ func (r *run) childRows(ctx context.Context, id string) (ended bool, outcome str
 	}
 	drafts, ended, outcome := s.tr.resyncChild(msgs)
 	r.countChild(&s.tr.steps)
-	return ended, outcome, r.emitAll(withParent(withoutThinking(drafts), s.call))
+	return ended, outcome, err == nil, r.emitAll(withParent(withoutThinking(drafts), s.call))
 }
 
 // catchUpChild reads one mapped subagent's record and emits what the break hid (catchUpChildren); gone says the active
 // list does not hold the child, executes that it does. The record may hold several rounds, the last of which says how
 // the child stands (resyncChild). A child whose record ends, or that is gone, ended in the break, unless the list holds
 // it: then the end is an earlier round's, the child was woken again in the break, and its newest execution is read on
-// from there (nextRound). False once the host stopped.
+// from there (nextRound). A gone child whose record cannot be read may as well be held, which the job list alone says
+// (holdChild); its record then stays due. False once the host stopped.
 func (r *run) catchUpChild(ctx context.Context, id string, gone, executes bool) bool {
 	s := r.subs[id]
 	if executes {
+		delete(r.workBefore, id)
 		// A round whose start frame the break took runs the task again, as that frame would have (childWoken).
 		r.startJobRow(id)
 	}
-	ended, outcome, ok := r.childRows(ctx, id)
+	ended, outcome, read, ok := r.childRows(ctx, id)
 	if !ok {
 		return false
 	}
@@ -2930,6 +2948,10 @@ func (r *run) catchUpChild(ctx context.Context, id string, gone, executes bool) 
 		return r.nextRound(ctx, id, s)
 	}
 	if !ended && !gone {
+		return true
+	}
+	if !read && r.holdChild(ctx, id) {
+		r.childrenDue()
 		return true
 	}
 	status := childStatus(outcome)
@@ -2968,9 +2990,9 @@ func (r *run) nextRound(ctx context.Context, id string, s *subagent) bool {
 
 // childRecord is a subagent's record since the trigger of its oldest unread round, oldest first. Without a known
 // trigger, or one the list no longer reaches, it is everything since the subagent's call: its newest execution, running
-// or ended in the break, and the ones before it as long as the later one was woken by a job's result, which only the
-// subagent's own work brings; the round a call starts has the call's prompt first. That is the whole list for a child
-// in its first call, and what of it is shown already adds nothing.
+// or ended in the break, and the ones before it as long as the later one was woken by a job's or a subagent's result,
+// which only the subagent's own work brings; the round a call starts has the call's prompt first. That is the whole
+// list for a child in its first call, and what of it is shown already adds nothing.
 func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	if anchor := r.childAnchors[id]; anchor != "" {
 		msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, id, anchor)
@@ -2982,7 +3004,7 @@ func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	var newer *Message
 	msgs, _, err := r.a.cfg.Client.walk(ctx, id, func(m Message) bool {
 		stop := m.Type == "idle" && newer != nil &&
-			(newer.Type != "synthetic" || (newer.Metadata.JobID == "" && newer.Metadata.ShellID == ""))
+			(newer.Type != "synthetic" || cmp.Or(newer.Metadata.JobID, newer.Metadata.ShellID, newer.Metadata.ChildID) == "")
 		newer = &m
 		return stop
 	})
@@ -3143,24 +3165,21 @@ func (r *run) muteRun(ctx context.Context) {
 // cancelled ones, so the run each one's result wakes is stopped (inboxFrame, muteRun). A list or cancel that fails is
 // reported as a stop that did not take; the jobs cancelled before it stay remembered, and the others are still tried.
 //
-// The subagents at work are stopped too: the mapped ones first, with their shells (stopChildren), then any other the
-// list holds by its job, each remembered so its result is muted like a cancelled job's. The list holds the children's
-// own jobs too; only this session's are cancelled here.
+// The subagents at work are stopped too: those known as such first, with what they started (stopWork), then any other
+// the list holds by its job, each remembered so its result is muted like a cancelled job's, and what it started
+// (cancelBelow). The list holds the children's own jobs too; an idle child's are left to it.
 func (r *run) stopJobs() {
-	failed := !r.stopChildren()
-	jobs, err := r.jobs(r.ctx)
+	jobs, err := r.boundedJobs(r.ctx)
+	held, running := r.atWorkNow()
+	failed := !r.stopWork(held, running, jobs, subagentNotStopped)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode background jobs not listed", logging.Err(err))
 		r.stopFailed()
 		return
 	}
+	var children []string
 	for _, j := range jobs {
-		if j.Status != "running" || (j.Kind == "subagent" && r.stoppedChildren[j.ID]) {
-			continue
-		}
-		if j.SessionID != "" && j.SessionID != r.sid {
-			// A subagent's own job (its background shell): the stop of a child at work ended it already (stopChildren),
-			// and one of an idle child's is left to that child.
+		if j.Status != "running" || (j.Kind == "subagent" && r.stoppedChildren[j.ID]) || !r.ownJob(j) {
 			continue
 		}
 		if err := r.a.cfg.Client.CancelJob(r.ctx, j.ID); err != nil {
@@ -3170,6 +3189,7 @@ func (r *run) stopJobs() {
 		}
 		if j.Kind == "subagent" {
 			r.markStopped(j.ID)
+			children = append(children, j.ID)
 			continue
 		}
 		if r.cancelledJobs == nil {
@@ -3177,19 +3197,19 @@ func (r *run) stopJobs() {
 		}
 		r.cancelledJobs[j.ID] = true
 	}
-	if failed {
+	if !r.stopBelow(children, jobs) || failed {
 		r.stopFailed()
 	}
 }
 
 // stopJob stops the one background job of this session whose task is id (listedTask), as stopJobs stops each: a mapped
-// subagent that runs by its own session and with its shells, without asking the job list, which does not hold one the
-// result of a persistent shell woke; a held one by its job (stopHeld); any other only when the job list holds it
-// running, a subagent by its job. Every subagent is remembered as stopped; any other job is remembered as cancelled
-// before the cancel, so its result is muted however soon it comes. A job not running is nothing to stop. Nor is a
-// subagent whose interrupt stopped nothing and that the list does not hold: it ended and its end is not seen yet, so its
-// report is still the agent's to act on; one the list holds is held, its round's end not seen yet. A list or a stop that
-// fails is reported as a stop that did not take.
+// subagent that runs by its own session, whatever the job list holds, which misses one the result of a persistent shell
+// woke, and with what it started (stopBelow); a held one by its job (stopHeld); any other only when the job list holds
+// it running, a subagent by its job and with what it started. Every subagent is remembered as stopped; any other job is
+// remembered as cancelled before the cancel, so its result is muted however soon it comes. A job not running is nothing
+// to stop. Nor is a subagent whose interrupt stopped nothing and that the list does not hold: it ended and its end is
+// not seen yet, so its report is still the agent's to act on; one the list holds is held, its round's end not seen yet.
+// A list or a stop that fails is reported as a stop that did not take.
 func (r *run) stopJob(id string) {
 	if r.held[id] {
 		r.stopHeldRow(id)
@@ -3204,15 +3224,15 @@ func (r *run) stopJob(id string) {
 		}
 		if stopped {
 			r.markStopped(id)
-			if !r.stopShells(id) {
+		}
+		jobs, listed := r.stopList(r.ctx, []string{id})
+		switch {
+		case stopped:
+			// After the interrupt, whose answer says whether there is anything to stop.
+			if below := r.stopBelow([]string{id}, jobs); !below || !listed {
 				r.stopFailed()
 			}
-			return
-		}
-		jobs, err := r.boundedJobs(r.ctx)
-		switch {
-		case err != nil:
-			r.a.cfg.Log.Warn("opencode background jobs not listed for a subagent's stop", "session", id, logging.Err(err))
+		case !listed:
 			r.stopFailed()
 		case holds(jobs, id):
 			r.stopHeldRow(id)
@@ -3242,6 +3262,9 @@ func (r *run) stopJob(id string) {
 			return
 		}
 		r.markStopped(j.ID)
+		if !r.stopBelow([]string{j.ID}, jobs) {
+			r.stopFailed()
+		}
 	default:
 		if r.cancelledJobs == nil {
 			r.cancelledJobs = map[string]bool{}
@@ -3255,36 +3278,182 @@ func (r *run) stopJob(id string) {
 	}
 }
 
-// stopChildren stops every mapped subagent at work: one that runs is interrupted by its own session, as a stop of the
-// parent's does not reach a child's execution, and its shells are cancelled (stopShells); a held one goes by its job
-// (stopHeld). Each child the server took the call for is remembered as stopped (markStopped), so the run its result
-// wakes is stopped before the model is called. A call that fails is logged and leaves the child at work and unmarked;
-// the others are still tried, and false says one failed.
+// stopChildren stops every subagent at work with what it started (stopWork); false when one, or something it started,
+// may run on.
 func (r *run) stopChildren() bool {
+	held, running := r.atWorkNow()
+	jobs, listed := r.stopList(r.ctx, running)
+	return r.stopWork(held, running, jobs, subagentNotStopped) && listed
+}
+
+// subagentNotStopped is the log line of a subagent whose interrupt failed.
+const subagentNotStopped = "opencode subagent not stopped"
+
+// atWorkNow are the held and the running subagents (atWork), each sorted.
+func (r *run) atWorkNow() (held, running []string) {
+	return slices.Sorted(maps.Keys(r.held)), slices.Sorted(maps.Keys(r.running))
+}
+
+// stopList reads the job list for a stop of the running subagents, once for all of them, and not at all for none; false
+// when it cannot be read.
+func (r *run) stopList(ctx context.Context, running []string) ([]Job, bool) {
+	if len(running) == 0 {
+		return nil, true
+	}
+	jobs, err := r.boundedJobs(ctx)
+	if err != nil {
+		r.a.cfg.Log.Warn("opencode background jobs not listed for a subagent's stop", logging.Err(err))
+	}
+	return jobs, err == nil
+}
+
+// stopWork stops the given subagents: a held one by its job (stopHeld), which takes everything below it along, then the
+// running ones, mapped to a call or not (stopRunning). jobs is the job list, nil when it cannot be read; failed is the
+// log line of an interrupt that fails. False says a call failed; the others are still tried.
+func (r *run) stopWork(held, running []string, jobs []Job, failed string) bool {
 	ok := true
-	for _, id := range r.atWork() {
-		if r.subs[id] == nil {
+	for _, id := range held {
+		ok = r.stopHeld(id) && ok
+	}
+	below, _ := workBelow(jobs, held)
+	running = slices.DeleteFunc(running, func(id string) bool {
+		return slices.ContainsFunc(below, func(j Job) bool { return j.ID == id })
+	})
+	shells, stopped := r.stopRunning(r.ctx, running, jobs, failed)
+	for _, shell := range shells {
+		r.shellStopped(shell)
+	}
+	return ok && stopped
+}
+
+// stopRunning cancels what the running subagents started (cancelBelow) and interrupts each by its own session, as a
+// stop of the parent's does not reach a child's execution. Each child the server took the call for is remembered as
+// stopped (markStopped), so the run its result wakes is stopped before the model is called. An interrupt that fails is
+// logged with failed and leaves the child at work and unmarked. shells are the tasks of the cancelled shells, whose
+// rows are the caller's to end.
+//
+// What they started goes first. Measured, opencode serve 2.7.0: an interrupt leaves a child's shells and subagents at
+// work, and the quiet cancel of a running one is not quiet, the session that started it gets a cancelled result.
+// Enqueued before the child's round ended, that item stays undelivered and wakes nobody (4 of 4); after an interrupted
+// round it wakes the child again (4 of 4), whose second report wakes the parent. That can still happen (stopWoken).
+func (r *run) stopRunning(ctx context.Context, ids []string, jobs []Job, failed string) (shells []string, ok bool) {
+	shells, cut, ok := r.cancelBelow(ctx, ids, jobs)
+	for _, id := range ids {
+		if cut[id] {
+			// Started by another of them.
 			continue
 		}
-		if r.held[id] {
-			ok = r.stopHeld(id) && ok
-			continue
-		}
-		if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent not stopped", "session", id, logging.Err(err))
+		if _, err := r.a.cfg.Client.Interrupt(ctx, id); err != nil && !IsNotFound(err) {
+			r.a.cfg.Log.Warn(failed, "session", id, logging.Err(err))
 			ok = false
 			continue
 		}
 		r.markStopped(id)
-		ok = r.stopShells(id) && ok
+	}
+	return shells, ok
+}
+
+// workBelow are the running jobs the list holds below the sessions: the subagents they started, those these started,
+// and the shells of all of them.
+func workBelow(jobs []Job, sessions []string) (subagents, shells []Job) {
+	below, taken := map[string]bool{}, map[string]bool{}
+	for _, id := range sessions {
+		below[id] = true
+	}
+	for grown := true; grown; {
+		grown = false
+		for _, j := range jobs {
+			if j.Kind == "subagent" && j.Status == "running" && below[j.SessionID] && !taken[j.ID] {
+				subagents = append(subagents, j)
+				below[j.ID], taken[j.ID], grown = true, true, true
+			}
+		}
+	}
+	for _, j := range jobs {
+		if j.Kind == "shell" && j.Status == "running" && below[j.SessionID] {
+			shells = append(shells, j)
+		}
+	}
+	return subagents, shells
+}
+
+// cancelBelow cancels, quietly, everything the stopped subagents started that runs on: what the job list holds
+// (workBelow), and the shells reported as theirs, should the list miss them or be unreadable. Measured, opencode serve
+// 2.7.0: a shell outlives its subagent's interrupt, and its result would wake the subagent again; cancelled quietly, it
+// wakes nobody. The subagents go before the shells: a held one takes its shells along in silence, while a shell
+// cancelled under it would send its report. cut are the subagents cancelled (cutOff), shells the tasks of the shells. A
+// call that fails is logged, and false says one did.
+func (r *run) cancelBelow(ctx context.Context, sessions []string, jobs []Job) (shells []string, cut map[string]bool, ok bool) {
+	cut, ok = map[string]bool{}, true
+	cancel := func(j Job) bool {
+		err := r.a.cfg.Client.CancelJobQuiet(ctx, j.ID)
+		if err != nil {
+			r.a.cfg.Log.Warn("opencode stopped subagent's job not cancelled", "session", j.SessionID, "job", j.ID,
+				"kind", j.Kind, logging.Err(err))
+			ok = false
+		}
+		return err == nil
+	}
+	subagents, listed := workBelow(jobs, sessions)
+	for _, j := range subagents {
+		if !cancel(j) {
+			continue
+		}
+		cut[j.ID] = true
+		if r.cutOff == nil {
+			r.cutOff = map[string]string{}
+		}
+		r.cutOff[j.ID] = j.SessionID
+	}
+	tried := map[string]bool{}
+	for _, j := range listed {
+		task := r.listedTask(j)
+		tried[task] = true
+		if cancel(j) {
+			shells = append(shells, task)
+		}
+	}
+	for _, id := range sessions {
+		for _, shell := range r.shellsOf(id) {
+			if !tried[shell] && cancel(Job{Kind: "shell", ID: r.taskJob(shell), SessionID: id}) {
+				shells = append(shells, shell)
+			}
+		}
+	}
+	return shells, cut, ok
+}
+
+// stopBelow is cancelBelow for subagents stopped already, the shells' rows ended.
+func (r *run) stopBelow(sessions []string, jobs []Job) bool {
+	shells, _, ok := r.cancelBelow(r.ctx, sessions, jobs)
+	for _, shell := range shells {
+		r.shellStopped(shell)
 	}
 	return ok
 }
 
+// stopWoken stops a stopped subagent once more when the result of one it had started, cancelled with it (cutOff), was
+// enqueued after its own round ended: the item wakes it, and its result item, which used up the stopped mark, is
+// followed by a second one. Measured, opencode serve 2.7.0: an interrupt sent at the item finds that round running and
+// ends it before the model answers. One not seen ended yet takes nothing in.
+func (r *run) stopWoken(id, from string) {
+	if r.cutOff[from] != id || r.running[id] {
+		return
+	}
+	if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
+		r.a.cfg.Log.Warn(subagentNotStopped, "session", id, logging.Err(err))
+		r.stopFailed()
+	}
+	if r.cutOff[id] == "" {
+		// Marked though the interrupt failed: the owner stopped it, so its report is still not the agent's to act on.
+		r.markStopped(id)
+	}
+}
+
 // stopHeld stops a held child with everything it waits for, by its job. Measured, opencode serve 2.7.0: an interrupt of
-// its session finds nothing running and changes nothing, while the quiet cancel ends the child and its shells, and no
-// frame of an execution, no item for the parent and no run of it follow. So the rows end here, at once. False when the
-// call failed, which leaves the child held.
+// its session finds nothing running and changes nothing, while the quiet cancel ends the child and everything below it,
+// its shells, its subagents and theirs, and no item for the parent or the child and no run of either follow. So the
+// rows end here, at once. False when the call failed, which leaves the child held.
 //
 // The child is marked stopped before the call: its own work may just have woken it, and a cancel that finds a round
 // running interrupts it and brings the parent a cancelled result, quiet or not. That item is muted by the mark, which
@@ -3323,23 +3492,6 @@ func (r *run) endLeftCover(ctx context.Context) {
 		return
 	}
 	r.endCover(ctx, time.Now().UnixMilli())
-}
-
-// stopShells cancels the reported shells of a child that was interrupted, and ends their rows. Measured, opencode serve
-// 2.7.0: a shell outlives its subagent's interrupt, and its result would wake the subagent again, and through its second
-// report the parent's model; cancelled quietly, it wakes nobody. A call that fails is logged and leaves that shell's row
-// running; false says one failed.
-func (r *run) stopShells(child string) bool {
-	ok := true
-	for _, shell := range r.shellsOf(child) {
-		if err := r.a.cfg.Client.CancelJobQuiet(r.ctx, r.taskJob(shell)); err != nil {
-			r.a.cfg.Log.Warn("opencode subagent's shell not stopped", "session", child, "shell", shell, logging.Err(err))
-			ok = false
-			continue
-		}
-		r.shellStopped(shell)
-	}
-	return ok
 }
 
 // shellStopped ends the row of a subagent's shell that a stop or a server restart killed (stoppedShells).
@@ -3420,7 +3572,11 @@ func (r *run) childJobFrame(env Envelope) {
 		}
 		md := d.Item.Payload.Metadata
 		r.oddItem(inboxID(env.Data), md)
-		if md.ChildID != "" || userShellItem(md) {
+		if md.ChildID != "" {
+			r.stopWoken(env.SessionID, md.ChildID)
+			return
+		}
+		if userShellItem(md) {
 			return
 		}
 		if ended, ok := r.jobEnded(md); ok {
@@ -4850,31 +5006,32 @@ func (r *run) applyMode(old, mode event.PermissionMode) error {
 // keeps the rules it inherited at its creation, and a later call may run an idle child again, so each gets the mode's
 // rules on its own session (the child runs its own agent, which the mode does not change). A call that fails is logged;
 // the mode change stands, as it holds for the session. A change to plan stops the running children as well, mapped or
-// not, their results muted as for a stop: a running child was started under another mode's rules with a task that may
-// write, so it is stopped rather than left to run on. A held child is not: no round of it runs, and the next one runs
-// under the plan rules. Each gets the plan rules before its interrupt, so one whose interrupt fails at least loses the
-// file tools; such a child gets the notice of a stop that did not take.
+// not, with what they started and their results muted as for a stop (stopWork): a running child was started under
+// another mode's rules with a task that may write, so it is stopped rather than left to run on. A held child is not: no
+// round of it runs, and the next one runs under the plan rules, unless it did not take them; then it is stopped too.
+// Each gets the plan rules before its interrupt, so one whose interrupt fails at least loses the file tools; such a
+// child gets the notice of a stop that did not take.
 func (r *run) modeToChildren(mode event.PermissionMode) {
 	rules := r.childRules(mode)
+	var held []string
 	for _, id := range slices.Sorted(maps.Keys(r.children)) {
 		if err := r.a.cfg.Client.SetPermissions(r.ctx, id, rules); err != nil {
 			r.a.cfg.Log.Warn("opencode subagent rules not set", "session", id, "mode", mode, logging.Err(err))
+			if r.held[id] {
+				held = append(held, id)
+			}
 		}
 	}
 	if mode != event.PermissionModePlan {
 		return
 	}
-	failed := false
-	for _, id := range slices.Sorted(maps.Keys(r.running)) {
-		if _, err := r.a.cfg.Client.Interrupt(r.ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Warn("opencode subagent not stopped for plan", "session", id, logging.Err(err))
-			failed = true
-			continue
-		}
-		r.markStopped(id)
-	}
-	if failed {
+	_, running := r.atWorkNow()
+	jobs, listed := r.stopList(r.ctx, running)
+	if !r.stopWork(held, running, jobs, "opencode subagent not stopped for plan") || !listed {
 		r.stopFailed()
+	}
+	if len(held) > 0 {
+		r.endLeftCover(r.ctx)
 	}
 }
 
@@ -5070,7 +5227,7 @@ func (r *run) dropPrompts() {
 // nobody recording it. A turn open or a flag that an earlier execution may still run both mean something may be
 // running. The subagents that run are interrupted on their own sessions as well, turn or not: the parent's interrupt
 // does not reach a child, which would go on working, and its result would wake the parent with nobody recording it. For
-// the same reason their shells and the held subagents are cancelled quietly (stopShells, stopHeld).
+// the same reason what they started (stopRunning) and the held subagents are cancelled quietly.
 //
 // A stopped child's result still reaches the parent: the server enqueues it and starts a parent run for it, which an
 // interrupt sent before it existed does not reach (it answers interrupted: false). So once children were interrupted,
@@ -5085,23 +5242,15 @@ func (r *run) stopTurn() {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.ctx), 5*time.Second)
 	defer cancel()
-	cancelQuiet := func(job string) {
-		if err := r.a.cfg.Client.CancelJobQuiet(ctx, job); err != nil {
-			r.a.cfg.Log.Error("opencode subagent's job not cancelled while stopping", "job", job, logging.Err(err))
+	held, running := r.atWorkNow()
+	for _, id := range held {
+		if err := r.a.cfg.Client.CancelJobQuiet(ctx, id); err != nil {
+			r.a.cfg.Log.Error("opencode held subagent not stopped while stopping", "session", id, logging.Err(err))
 		}
 	}
-	for _, id := range children {
-		if r.held[id] {
-			cancelQuiet(id)
-			continue
-		}
-		if _, err := r.a.cfg.Client.Interrupt(ctx, id); err != nil && !IsNotFound(err) {
-			r.a.cfg.Log.Error("opencode subagent interrupt while stopping", "session", id, logging.Err(err))
-		}
-		for _, shell := range r.shellsOf(id) {
-			cancelQuiet(r.taskJob(shell))
-		}
-	}
+	jobs, _ := r.stopList(ctx, running)
+	// The rows stay as they are: nobody takes a draft any more.
+	r.stopRunning(ctx, running, jobs, "opencode subagent not stopped while stopping")
 	r.turn = nil
 	if len(children) == 0 {
 		if _, err := r.interruptSession(ctx); err != nil {

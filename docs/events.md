@@ -1314,15 +1314,16 @@ permission rules at its creation (a parent's `shell: ask` made the child ask), s
 keeps them afterwards, so a mode change sends the new rules to every child session
 the adapter knows, running or idle, since a later call may run an idle one again (`PATCH /api/session/{child}`; a
 failure is logged, the mode change stands). A change to plan also stops the running children, mapped to a call or
-not, their results muted as on a stop: a running child was started under another mode's rules with a task that may
-write, so it is stopped rather than left to run on; it gets the plan rules before its interrupt, so one whose
-interrupt fails at least loses the file tools, and such a failure gets the `interrupt_failed` notice. A held child is
-not stopped: no round of it runs, and its next one runs under the plan rules. A child can start subagents of its own
-(depth 2 by default, `experimental.subagent_depth`; measured, 2.7.0: a child started one, whose job is listed with the
-child as its `sessionID`). The adapter maps such a grandchild to no call and shows neither its rows nor a job row; its
-prompts are routed like a child's. A later call may reuse a child session: its job row
-starts again, its rows go under the new call. A child's `session.deleted` frame ends a child that still runs or is held
-as one whose job is gone (its open calls close, its row ends `stopped`) and forgets the session.
+not, with what they started and their results muted as on a stop ("Stop" below): a running child was started under
+another mode's rules with a task that may write, so it is stopped rather than left to run on; it gets the plan rules
+before its interrupt, so one whose interrupt fails at least loses the file tools, and such a failure gets the
+`interrupt_failed` notice. A held child is not stopped: no round of it runs, and its next one runs under the plan rules,
+unless it did not take them: then it is stopped as well. A child can start subagents of its own (depth 2 by default,
+`experimental.subagent_depth`; measured, 2.7.0: a child started one, whose job is listed with the child as its
+`sessionID`). The adapter maps such a grandchild to no call and shows neither its rows nor a job row; its prompts are
+routed like a child's. A later call may reuse a child session: its job row starts again, its rows go under the new call.
+A child's `session.deleted` frame ends a child that still runs or is held as one whose job is gone (its open calls
+close, its row ends `stopped`) and forgets the session.
 
 Held reports (measured against opencode serve 2.7.0 on Linux with a local fake model, `subagent-woken.sse`,
 `subagent-persistent.sse`): a child whose round ended `succeeded` while background work of its own is unfinished (a
@@ -1359,64 +1360,69 @@ has ended and no report run starts within `ReportTimeout` (5 s; measured, the ru
 turn ends `completed`. A child's step counts into the turn open when the step ends, else into the next turn the adapter
 opens. A child's prompts go to the owner in the open turn and are answered on the child's path.
 
-Stop: with a turn open, the children at work are stopped first, then the parent. A running child is interrupted on its
-own session (a parent's interrupt answers `interrupted: false` while only its child runs, and the child goes on), then
-its reported shells are cancelled with `?quiet=true`, their rows ending `stopped`: a shell outlives its child's
-interrupt, and its result would wake the child again and bring the parent a second report. A held child takes no
-interrupt (`interrupted: false`, nothing changes); its job is cancelled with `?quiet=true`, which kills its shells and
-reports nothing to the parent (measured, 2.7.0), so its row and its shells' end `stopped` at once. That cancel is not
-quiet on a child its own work just woke: the round ends interrupted and the parent gets a `cancelled` report, which is
-muted like any stopped child's. A child stopped just as its round ended, its end frame not seen yet, is stopped as a
-held one once the job list says it is held. A child whose interrupt or cancel fails gets the `interrupt_failed` notice,
-and a turn opened for the children does not end `interrupted` by the stop's grace while it runs or is held. A stopped
-child's result item would wake the parent's model: it is muted like a cancelled job's (the run it wakes is stopped, not
-announced), also when a stream break hid the item and the run is found running at the reconnect. A turn opened for a
-child, with no parent run, ends `interrupted` once the last child ended; stopped while only held children are left or
-while it waits for a report, it ends at once and that report is muted. A stopped child's call the stop cut off
-(`aborted`, or a shell call's `tool.execution` with the interrupt's message) ends `interrupted`, like the calls of a
-stopped turn; one that failed otherwise is an `error`. The background stop with no turn open stops the children at work,
-their shells included, the same way before it
-cancels the jobs; of those it cancels this session's own only: an idle child's shell (such as one started as persistent) is
-left to that child, whom a cancel's result would wake, and through it the parent's model. The host drops the
-background stop while any turn is open, a turn opened for a child included, but the composer sends it only with no
-turn running: there the stop button sends a plain stop, which stops the children and ends the turn; the session's own
-background shell survives it, and a second press, with no turn open, stops it. A task's own stop (`taskId`) works in
-a turn opened for a child while the parent does not run; on a running child's row it interrupts the child's session
-whatever the job list holds and cancels its shells, on a held child's it cancels the job, and when that was the last
-child at work the turn ends `completed` at once, as no report comes.
-When the host goes away, the running children are interrupted on their own sessions, their shells and the held children
-are cancelled with `?quiet=true`, turn or not, and then the parent is interrupted, again every 400 ms over a bound of
-2 s: the run the server starts for a stopped child's result does not exist yet when the first interrupt arrives, and an
-`interrupted: true` may be the answer for the parent's own run. Only an interrupt that answers `interrupted: false`
-after the job list no longer holds any of the children ends it early.
+Stop: with a turn open, the children at work are stopped first, mapped to a call or not, then the parent. A running
+child is interrupted on its own session (a parent's interrupt answers `interrupted: false` while only its child runs,
+and the child goes on). What it started outlives that interrupt, and its result would wake the child again and bring the
+parent a second report: so its subagents, theirs and the shells of all of them are cancelled first, with `?quiet=true`,
+the shells' rows ending `stopped`. The job list, read once per stop, names them, also a shell a stream break hid; a list
+that cannot be read leaves the reported shells and gets the `interrupt_failed` notice. The cancel of a running
+grandchild is not quiet: its child gets a `cancelled` item, which wakes it only when its round ended before (measured,
+2.7.0: 0 of 4 with the cancel sent before the interrupt, 4 of 4 after it, the order of a row's own stop); that round is
+interrupted too, and its second report muted. A held child takes no interrupt (`interrupted: false`, nothing changes);
+its job is cancelled with `?quiet=true`, which ends its shells, its subagents and theirs and reports nothing to the
+parent (measured, 2.7.0), so its row and its shells' end `stopped` at once. That cancel is not quiet on a child its own
+work just woke: the round ends interrupted and the parent gets a `cancelled` report, which is muted like any stopped
+child's. A child stopped just as its round ended, its end frame not seen yet, is stopped as a held one once the job list
+says it is held. A child whose interrupt or cancel fails gets the `interrupt_failed` notice, and a turn opened for the
+children does not end `interrupted` by the stop's grace while it runs or is held. A stopped child's result item would
+wake the parent's model: it is muted like a cancelled job's (the run it wakes is stopped, not announced), also when a
+stream break hid the item and the run is found running at the reconnect. A turn opened for a child, with no parent run,
+ends `interrupted` once the last child ended; stopped while only held children are left or while it waits for a report,
+it ends at once and that report is muted. A stopped child's call the stop cut off (`aborted`, or a shell call's
+`tool.execution` with the interrupt's message) ends `interrupted`, like the calls of a stopped turn; one that failed
+otherwise is an `error`. The background stop with no turn open stops the children at work, what they started included,
+the same way before it cancels the jobs; of those it cancels this session's own only: an idle child's shell (such as one
+started as persistent) is left to that child, whom a cancel's result would wake, and through it the parent's model. The
+host drops the background stop while any turn is open, a turn opened for a child included, but the composer sends it
+only with no turn running: there the stop button sends a plain stop, which stops the children and ends the turn; the
+session's own background shell survives it, and a second press, with no turn open, stops it. A task's own stop
+(`taskId`) works in a turn opened for a child while the parent does not run; on a running child's row it interrupts the
+child's session whatever the job list holds, then cancels what it started, on a held child's it cancels the job, and
+when that was the last child at work the turn ends `completed` at once, as no report comes. When the host goes away, the
+running children are interrupted on their own sessions, what they started and the held children are cancelled with
+`?quiet=true`, turn or not, and then the parent is interrupted, again every 400 ms over a bound of 2 s: the run the
+server starts for a stopped child's result does not exist yet when the first interrupt arrives, and an
+`interrupted: true` may be the answer for the parent's own run. Only an interrupt that answers `interrupted: false` after the job list
+no longer holds any of the children ends it early.
 
 Stream break: a running child is caught up from its own message list, from the inbox item its round was last
 delivered with, or, with no such item seen, from the prompt of its last subagent call (its whole list in its first
-call); its steps already shown or counted are not again. A break may hide several rounds, each woken by a shell's
-result: all of them are read, and the last one says how the child stands. Whether a child that ran still does is what
-the active list says (`GET /api/session/active`), not the job list. A child it does not hold ended its round: with its
-record's outcome, a completed one held when the job list says so, or `stopped` when the record shows no end. For a
-child that was held both lists decide: in the active list it was woken and is read on; in the job list alone it is
-still held, the rows of a round it ran meanwhile coming from its record; in neither its report went out in the break,
-and its row ends with its last round's outcome (`completed` when the record cannot say). A record whose last round ended
-while the active list holds the child ends an earlier round only (the child was woken again in the break): its newest
-execution is read on, and the child goes on running. When the active list cannot be read and a child's record shows no
-end, or a list a held child needs cannot be read, that child is read again after the reconnect wait until the lists or
-its record answer, or a frame says what became of it. A subagent the result of its
-own shell woke is caught up from that result's entry, the oldest of several ("Background jobs" below), also without a
-break, when a turn's end finds the result; its row starts again when the active list holds it. The pending lists of an
-idle child are read only when the active list holds it, or cannot be read. A subagent call whose
-frames the break took is found in the record: when exactly one such call and exactly one running subagent job no call
-maps exist, the job (its id is the child's session id) is mapped to the call and caught up like any child. A running
-child no call maps that the active list does not hold ended in the break. The report wait stops at a break; the
-reconnect decides. A turn opened for a child and broken before its report run was seen delivered asks on reconnect
-whether the parent runs, also while a child still runs or is held: a report run going on is taken up from its record,
-one that began and ended in the break ends the turn from its record (while another child is still at work, its rows and
-steps go into the turn, which goes on, and a later catch-up looks for a report only after that one), and with nothing
-running and no report it ends `completed` (`interrupted` when stopped). Adapter restart: a child the job list holds,
-running or held, is listed as a job (`task.started` with no parent call) and ends as any listed job; its steps are
-neither shown nor counted. It is a child from there: its prompts are routed (shown in a turn, refused outside one), and
-a prompt it raised before the restart is read from its pending list at the life's start and refused.
+call); its steps already shown or counted are not again. A break may hide several rounds, each woken by the result of a
+shell or a subagent of its own: all of them are read, and the last one says how the child stands. Whether a child that
+ran still does is what the active list says (`GET /api/session/active`), not the job list. A child it does not hold
+ended its round: with its record's outcome, a completed one held when the job list says so, or `stopped` when the record
+shows no end. When that record cannot be read, the job list says whether the child is held, and the record is read again
+after the reconnect wait. For a child that was held both lists decide: in the active list it was woken and is read on;
+in the job list alone it is still held, the rows of a round it ran meanwhile coming from its record; in neither its
+report went out in the break, and its row ends with its last round's outcome (`completed` when the record cannot say). A
+record whose last round ended while the active list holds the child ends an earlier round only (the child was woken
+again in the break): its newest execution is read on, and the child goes on running. When the active list cannot be read
+and a child's record shows no end, or a list a held child needs cannot be read, that child is read again after the
+reconnect wait until the lists or its record answer, or a frame says what became of it. A subagent the result of its own
+shell woke is caught up from that result's entry, the oldest of several ("Background jobs" below), also without a break,
+when a turn's end finds the result; its row starts again when the active list holds it. The pending lists of an idle
+child are read only when the active list holds it, or cannot be read. A subagent call whose frames the break took is
+found in the record: when exactly one such call and exactly one running subagent job no call maps exist, the job (its id
+is the child's session id) is mapped to the call and caught up like any child. A running child no call maps that the
+active list does not hold ended in the break. The report wait stops at a break; the reconnect decides. A turn opened for
+a child and broken before its report run was seen delivered asks on reconnect whether the parent runs, also while a
+child still runs or is held: a report run going on is taken up from its record, one that began and ended in the break
+ends the turn from its record (while another child is still at work, its rows and steps go into the turn, which goes on,
+and a later catch-up looks for a report only after that one), and with nothing running and no report it ends `completed`
+(`interrupted` when stopped). Adapter restart: a child the job list holds, running or held, is listed as a job
+(`task.started` with no parent call) and ends as any listed job; its steps are neither shown nor counted. It is a child
+from there: its prompts are routed (shown in a turn, refused outside one), and a prompt it raised before the restart is
+read from its pending list at the life's start and refused.
 
 Which list holds a subagent, measured against opencode serve 2.7.0 (`subagent-woken.sse`, `subagent-persistent.sse`):
 
@@ -1439,11 +1445,10 @@ of its shell stay listed as `running` for good: a cancel answers 204 and removes
 adds a second row with the same id and another `time.started`. `GET /api/info` carries the server's `pid`, stable in a
 process and new after a restart (`server.connected`'s `stream` is new per connection and says nothing). The adapter
 reads it at every stream start, again after the reconnect wait when the call fails (a server that stops or starts
-answers 503). A changed pid ends every held child and its shells `stopped`, and the rows the job list holds as running
-at that moment are remembered as stale (`id` + `time.started`) and left out of every later read; a child that ran is
-left to the active list, as above. With the same pid it was a stream break. Known limits: a host life that starts after
-a server restart has no earlier pid to compare and reports the dead rows as running; a restart whose job list could not
-be read remembers no stale rows, so a dead row can make a later round of the same child look held.
+answers 503). A changed pid ends every child held since before that stream, and its shells, `stopped`, and a job row
+with a `time.started` before that stream's `server.connected` is left out of every later read; a child that ran is left
+to the active list, as above. With the same pid it was a stream break. Known limit: a host life that starts after a
+server restart has no earlier pid to compare and reports the dead rows as running.
 
 Runs the server starts by itself: a shell command that outlived its timeout comes back as a synthetic inbox item
 (`metadata.source: shell`, `jobID`, `state`, `exit`), and the server starts an execution of the session for it. Its
@@ -1486,11 +1491,11 @@ sessions' included (`kind` `shell` or `subagent`, `id`, `sessionID`, `status` `r
 `POST /api/experimental/job/{id}/cancel` stops one (a 404, the job ended meanwhile, is no error), with `?quiet=true`
 without a result item, so nobody is woken (measured, 2.7.0: a subagent's shell ends and the subagent is not woken, but a
 report held for that shell alone goes out; on a subagent whose round runs it is not quiet). Flow uses the quiet form for
-subagents' shells and held subagents ("Stop" above). Experimental, may change with a server version; Flow pins the
-version, so a change shows as a failing call. The adapter reports jobs through its task table as `task.*` (Background
-tasks), `taskId` the job's id, a shell's its `shellID` (the same on 2.4.5), `parentTool` the call the job went to the
-background from when known (the call's `session.tool.progress` or `session.tool.success` names it in `metadata.shellID`,
-a record's tool part in `state.metadata.shellID`):
+what a stopped subagent started and for held subagents ("Stop" above). Experimental, may change with a server version;
+Flow pins the version, so a change shows as a failing call. The adapter reports jobs through its task table as `task.*`
+(Background tasks), `taskId` the job's id, a shell's its `shellID` (the same on 2.4.5), `parentTool` the call the job
+went to the background from when known (the call's `session.tool.progress` or `session.tool.success` names it in
+`metadata.shellID`, a record's tool part in `state.metadata.shellID`):
 
 - `task.started` (`kind` `shell` with `output`, `agent` for a subagent, `job` for a kind this build does not know;
   always `background`; `title` the job's): a shell the moment its call's `session.tool.success` says it runs on in
