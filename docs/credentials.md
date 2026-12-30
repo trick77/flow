@@ -76,8 +76,9 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   or a stop waits for the running OpenCode turns, for at most 10 minutes; an owed one is a marker file beside the
   two, so a restarted flowd carries it out instead of losing it. The unit runs with
   `OPENCODE_CONFIG=/etc/flow/opencode.json`, which flowd writes at its start (root 0644): `{"share": "disabled",
-  "autoupdate": false}` plus the load admission's plugin (`/etc/flow/opencode-admit`, written beside it), merged over
-  the owner's global config. `skills` names `/srv/flow-home/claude/skills`, the same place as Claude Code's user
+  "autoupdate": false}` plus the load admission's plugin (`/etc/flow/opencode-admit`, written beside it) and a deny
+  of `opencode_api` (serve's own API, `docs/processes.md`), merged over the owner's global config.
+  `skills` names `/srv/flow-home/claude/skills`, the same place as Claude Code's user
   skills (the config sync's link or the owner's own directory there), so an unlink removes them from both agents; a
   running `opencode serve` picks up a link written or removed later without a restart (measured, 2.5.1); after it the
   image's own skills, `/etc/claude-code/.claude/skills`. A public

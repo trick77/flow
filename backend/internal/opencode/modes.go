@@ -18,7 +18,7 @@ func agentFor(mode event.PermissionMode) string {
 
 // rulesFor translates a mode into OpenCode's rules. OpenCode's default allows everything, and auto runs on that default
 // policy with no rules of its own: nothing but a secret asks, and the sandbox is the boundary. plan denies file
-// changes. No mode returns nil: the PATCH needs the list to replace an earlier mode's
+// changes. Every mode denies serve's own API (apiDeny). No mode returns nil: the PATCH needs the list to replace an earlier mode's
 // rules. No mode denies the subagent tool: a child session inherits the parent session's rules (measured, opencode
 // serve 2.4.2: a parent's `shell: ask` made the child ask), so no rule needs a copy for the child, and plan's edit deny
 // holds for a child of plan as well (planRules). A child keeps what it inherited at its creation, so a mode change sends its rules
@@ -44,9 +44,15 @@ func childRulesFor(mode event.PermissionMode) []Rule {
 	return withPlanRule(withSecretAsk(slices.Concat(modeRules(mode), irreversibleDenies())), "deny")
 }
 
-// modeRules are a mode's own rules, before the rules of the flow tools.
+// apiDeny keeps Code Mode off serve's own API (fetch("opencode:///api/…")), which OpenCode 2.7.0 turns on and allows
+// by default. One serve runs every OpenCode session of the sandbox, and the fetch is authenticated for the agent: it
+// would reach every session, and calls made that way pass no rule of Flow's. Measured, opencode serve 2.7.0: without the
+// rule GET /api/session answers 200, with it "Permission denied: opencode_api".
+var apiDeny = Rule{Action: "opencode_api", Resource: "*", Effect: "deny"}
+
+// modeRules are apiDeny and a mode's own rules, before the rules of the flow tools.
 func modeRules(mode event.PermissionMode) []Rule {
-	rules := []Rule{}
+	rules := []Rule{apiDeny}
 	switch mode {
 	case event.PermissionModePlan:
 		// The plan agent decides what it may touch; the edit deny is for its children, which run another agent, and ask

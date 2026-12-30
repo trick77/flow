@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -228,9 +229,14 @@ func TestOpenCodeConfig(t *testing.T) {
 				}
 			}
 		}
+		Permissions []map[string]string
 	}
 	if err := json.Unmarshal([]byte(OpenCodeConfig), &c); err != nil {
 		t.Fatal(err)
+	}
+	deny := []map[string]string{{"action": "opencode_api", "resource": "*", "effect": "deny"}}
+	if !reflect.DeepEqual(c.Permissions, deny) {
+		t.Errorf("permissions %v, want %v", c.Permissions, deny)
 	}
 	for _, p := range []string{"xiaomi-token-plan-sgp", "xiaomi-token-plan-ams", "xiaomi-token-plan-cn"} {
 		cost := c.Providers[p].Models["mimo-v2.6-pro"].Cost
