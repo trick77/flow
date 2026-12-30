@@ -2,9 +2,8 @@ package decide
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,23 +11,21 @@ import (
 	"time"
 
 	"github.com/trick77/toolkit/llmwire"
+	"github.com/trick77/toolkit/llmwire/llmwiretest"
 
 	"github.com/trick77/flow/internal/metering"
 )
 
-type fakeCaller struct {
-	route string
-	body  []byte
-	reply string
-	err   error
-}
+// fakeDecider answers every question with probability 0.5, or fails with err.
+type fakeDecider struct{ err error }
 
-func (f *fakeCaller) RawPost(_ context.Context, route string, body []byte) (json.RawMessage, http.Header, error) {
-	f.route, f.body = route, body
+func (f *fakeDecider) Decide(_ context.Context, req llmwire.DecideRequest) (*llmwire.DecideResponse, []llmwire.Warning,
+	error) {
 	if f.err != nil {
 		return nil, nil, f.err
 	}
-	return json.RawMessage(f.reply), nil, nil
+	p := 0.5
+	return &llmwire.DecideResponse{Model: req.Model, Answers: []llmwire.Answer{{Probability: &p}}}, nil, nil
 }
 
 type rows struct {
@@ -45,68 +42,51 @@ func (r *rows) RecordHelperCall(_ context.Context, c metering.HelperCall) error 
 
 var holds = Question{Name: "open", Instructions: "Does it?"}
 
-func TestBody(t *testing.T) {
-	b, err := Body(holds, "  text with Bearer abcdefghijklmnopqrstuvwxyz0123456789  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		Model     string `json:"model"`
-		Input     string `json:"input"`
-		Questions []struct {
-			Name, Type, Instructions string
-		} `json:"questions"`
-	}
-	if err := json.Unmarshal(b, &got); err != nil {
-		t.Fatal(err)
-	}
-	if got.Model != Model || len(got.Questions) != 1 || got.Questions[0].Type != "predicate" ||
-		got.Questions[0].Name != "open" || got.Questions[0].Instructions != "Does it?" {
-		t.Errorf("body = %s", b)
-	}
-	if strings.Contains(got.Input, "abcdefghijklmnop") || !strings.HasPrefix(got.Input, "text with") {
-		t.Errorf("input not redacted and trimmed: %q", got.Input)
+func TestText(t *testing.T) {
+	got := Text("  text with Bearer abcdefghijklmnopqrstuvwxyz0123456789  ")
+	if strings.Contains(got, "abcdefghijklmnop") || !strings.HasPrefix(got, "text with") {
+		t.Errorf("input not redacted and trimmed: %q", got)
 	}
 	// A long text keeps its start and its end, where a report puts its conclusion.
-	b, _ = Body(holds, "START"+strings.Repeat("ä", InputRunes)+"2 tests still fail")
-	_ = json.Unmarshal(b, &got)
-	if len([]rune(got.Input)) != InputRunes || !strings.HasPrefix(got.Input, "START") ||
-		!strings.HasSuffix(got.Input, "2 tests still fail") || !strings.Contains(got.Input, cutMark) {
-		t.Errorf("long input: %d runes", len([]rune(got.Input)))
+	got = Text("START" + strings.Repeat("ä", InputRunes) + "2 tests still fail")
+	if len([]rune(got)) != InputRunes || !strings.HasPrefix(got, "START") ||
+		!strings.HasSuffix(got, "2 tests still fail") || !strings.Contains(got, cutMark) {
+		t.Errorf("long input: %d runes", len([]rune(got)))
 	}
 }
 
+// Through llmwire's own client: what goes out, and the row with llmwire's tokens and price.
 func TestAsk(t *testing.T) {
-	f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"predicate","probability":0.73}],
-		"usage":{"input_tokens":1000,"input_tokens_details":{"cached_tokens":150,"cache_write_tokens":50},
-		"output_tokens":0,"total_tokens":1000}}`}
+	srv := llmwiretest.NewServer(t)
+	srv.SetAnswer("open", llmwiretest.Predicate(0.73))
 	m := &rows{}
-	c := &Client{Caller: f, Meter: m}
-	a, err := c.Ask(context.Background(), "open_decision", "s1", "p1", holds, "x")
-	if err != nil {
-		t.Fatal(err)
+	c := &Client{Decider: srv.Client(), Provider: "llmwiretest", Model: llmwiretest.DecideModel, Meter: m}
+	a, err := c.Ask(t.Context(), "open_decision", "s1", "p1", holds, " Bearer abcdefghijklmnopqrstuvwxyz0123456789 ")
+	if err != nil || a.Probability != 0.73 || a.Refused {
+		t.Fatalf("answer %+v, %v", a, err)
 	}
-	if f.route != "/decisions" || a.Probability != 0.73 || a.Refused {
-		t.Errorf("route %q, answer %+v", f.route, a)
+	last := srv.Last()
+	input, _ := last.Body["input"].(string)
+	if !slices.Equal(last.Questions(), []string{"open"}) || input == "" || strings.Contains(input, "abcdefghijklmnop") {
+		t.Errorf("request %+v", last.Body)
 	}
 	if len(m.list) != 1 {
 		t.Fatalf("%d rows", len(m.list))
 	}
 	r := m.list[0]
-	if r.Task != "open_decision" || *r.SessionID != "s1" || r.ProjectID != "p1" || r.Provider != Provider ||
-		r.Model != Model || r.Outcome != metering.HelperOK || *r.PromptTokens != 1000 || r.InputTokens != 800 ||
-		*r.CacheReadTokens != 150 || *r.CacheWriteTokens != 50 || r.OutputTokens != 0 {
+	if r.Task != "open_decision" || *r.SessionID != "s1" || r.ProjectID != "p1" || r.Provider != "llmwiretest" ||
+		r.Model != llmwiretest.DecideModel || r.Outcome != metering.HelperOK || r.PromptTokens == nil ||
+		*r.PromptTokens != 10 || r.InputTokens != 10 || r.OutputTokens != 0 || r.CostUSD == nil || *r.CostUSD <= 0 {
 		t.Errorf("row = %+v", r)
-	}
-	if r.CostUSD == nil || *r.CostUSD < 0.0000999 || *r.CostUSD > 0.0001001 {
-		t.Errorf("cost = %v, want 0.0001", r.CostUSD)
 	}
 }
 
 func TestAskRefusal(t *testing.T) {
-	f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"refusal"}],"usage":{"input_tokens":10}}`}
+	srv := llmwiretest.NewServer(t)
+	srv.SetAnswer("open", llmwiretest.Refuse())
 	m := &rows{}
-	a, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x")
+	a, err := (&Client{Decider: srv.Client(), Model: llmwiretest.DecideModel, Meter: m}).Ask(t.Context(), "t", "", "p",
+		holds, "x")
 	if err != nil || !a.Refused {
 		t.Errorf("answer %+v, err %v", a, err)
 	}
@@ -115,28 +95,10 @@ func TestAskRefusal(t *testing.T) {
 	}
 }
 
-func TestAskUnusable(t *testing.T) {
-	for name, reply := range map[string]string{
-		"no json":          `nope`,
-		"other question":   `{"answers":[{"name":"x","type":"predicate","probability":1}]}`,
-		"probability > 1":  `{"answers":[{"name":"open","type":"predicate","probability":1.5}]}`,
-		"probability gone": `{"answers":[{"name":"open","type":"predicate"}]}`,
-	} {
-		m := &rows{}
-		_, err := (&Client{Caller: &fakeCaller{reply: reply}, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x")
-		if !errors.Is(err, ErrUnusable) {
-			t.Errorf("%s: err %v", name, err)
-		}
-		if len(m.list) != 1 || m.list[0].Outcome != metering.HelperError || m.list[0].ErrorClass != "unusable_answer" {
-			t.Errorf("%s: rows %+v", name, m.list)
-		}
-	}
-}
-
 func TestAskFailure(t *testing.T) {
 	m := &rows{}
-	f := &fakeCaller{err: &llmwire.APIError{StatusCode: 503, Class: llmwire.ErrUpstream}}
-	if _, err := (&Client{Caller: f, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x"); err == nil {
+	f := &fakeDecider{err: &llmwire.APIError{StatusCode: 503, Class: llmwire.ErrUpstream}}
+	if _, err := (&Client{Decider: f, Meter: m}).Ask(context.Background(), "t", "", "p", holds, "x"); err == nil {
 		t.Fatal("no error")
 	}
 	if r := m.list[0]; r.Outcome != metering.HelperError || r.ErrorClass != "upstream" || r.CostUSD != nil {
@@ -146,8 +108,8 @@ func TestAskFailure(t *testing.T) {
 	dctx, dcancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
 	defer dcancel()
 	m = &rows{}
-	f = &fakeCaller{err: context.DeadlineExceeded}
-	_, _ = (&Client{Caller: f, Meter: m}).Ask(dctx, "t", "", "p", holds, "x")
+	f = &fakeDecider{err: context.DeadlineExceeded}
+	_, _ = (&Client{Decider: f, Meter: m}).Ask(dctx, "t", "", "p", holds, "x")
 	if len(m.list) != 1 || m.list[0].ErrorClass != "timeout" {
 		t.Errorf("timed out call: rows %+v", m.list)
 	}
@@ -155,8 +117,8 @@ func TestAskFailure(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	m = &rows{}
-	f = &fakeCaller{err: context.Canceled}
-	_, _ = (&Client{Caller: f, Meter: m}).Ask(ctx, "t", "", "p", holds, "x")
+	f = &fakeDecider{err: context.Canceled}
+	_, _ = (&Client{Decider: f, Meter: m}).Ask(ctx, "t", "", "p", holds, "x")
 	if len(m.list) != 0 {
 		t.Errorf("cancelled call metered: %+v", m.list)
 	}
@@ -175,13 +137,29 @@ func (m *stuckMeter) RecordHelperCall(ctx context.Context, _ metering.HelperCall
 func TestAskMeterBounded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		m := &stuckMeter{}
-		f := &fakeCaller{reply: `{"answers":[{"name":"open","type":"predicate","probability":0.5}]}`}
 		start := time.Now()
-		if _, err := (&Client{Caller: f, Meter: m}).Ask(t.Context(), "t", "", "p", holds, "x"); err != nil {
+		if _, err := (&Client{Decider: &fakeDecider{}, Meter: m}).Ask(t.Context(), "t", "", "p", holds, "x"); err != nil {
 			t.Fatal(err)
 		}
 		if !errors.Is(m.err, context.DeadlineExceeded) || time.Since(start) != meterTimeout {
 			t.Errorf("meter ended %v after %v", m.err, time.Since(start))
 		}
 	})
+}
+
+// The provider the rows name is the one that serves the model: the gateway's once llmwire routes it there.
+func TestNew_provider(t *testing.T) {
+	for name, tc := range map[string]struct {
+		vars             map[string]string
+		provider, keyEnv string
+	}{
+		"direct": {map[string]string{"LLMWIRE_OPENAI_API_KEY": "fixture-key"}, "openai", "LLMWIRE_OPENAI_API_KEY"},
+		"gateway": {map[string]string{"LLMWIRE_LITELLM_MODELS": "gpt-6-luna", "LLMWIRE_LITELLM_API_KEY": "fixture-key",
+			"LLMWIRE_LITELLM_BASE_URL": "https://gateway.example.com/v1"}, "litellm", "LLMWIRE_LITELLM_API_KEY"},
+	} {
+		c, err := New("gpt-6-luna", func(n string) (string, bool) { v, ok := tc.vars[n]; return v, ok }, nil, nil)
+		if err != nil || c.Provider != tc.provider || c.KeyEnv != tc.keyEnv || c.Model != "gpt-6-luna" {
+			t.Errorf("%s: client %+v, %v", name, c, err)
+		}
+	}
 }

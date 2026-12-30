@@ -81,17 +81,7 @@ func TestRunLeftOpen(t *testing.T) {
 // of them, one per line as in testdata/runs.txt: the sentences of real runs, which do not belong in the repository.
 func TestRunLeftOpenLive(t *testing.T) {
 	t.Parallel()
-	if os.Getenv(liveEnv) != "1" {
-		t.Skip(liveEnv + " is not 1")
-	}
-	key := os.Getenv(decide.KeyEnv)
-	if key == "" {
-		t.Fatal(decide.KeyEnv + " unset")
-	}
-	client, err := decide.New(key, nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
+	client := liveClient(t)
 	cases := runCases(t, "testdata/runs.txt")
 	if f := os.Getenv(runCasesEnv); f != "" {
 		cases = append(cases, runCases(t, f)...)

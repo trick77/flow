@@ -1,6 +1,6 @@
-// Package config reads the server's configuration from BACKEND_* environment variables. The helper model's host and
-// key are llmwire's own LLMWIRE_* variables: Load has llmwire judge them, it never keeps their values. The decision
-// model's key (LLMWIRE_OPENAI_API_KEY) is optional and switches that model on; Load only notes that it is set.
+// Package config reads the server's configuration from BACKEND_* environment variables. The helper model's and
+// the decision model's host and key are llmwire's own LLMWIRE_* variables: Load has llmwire judge them, it never keeps
+// their values.
 package config
 
 import (
@@ -123,9 +123,9 @@ type Config struct {
 	// Helper is the helper model (internal/helper): session titles. Zero: off, titles stay derived from the first
 	// message.
 	Helper Helper
-	// DecisionModel: the decision model's key is set (decide.KeyEnv). False: no reply is read, so no session shows
+	// DecisionModel is an llmwire profile id (BACKEND_DECISION_MODEL). Empty: no reply is read, so no session shows
 	// that it asks the owner.
-	DecisionModel bool
+	DecisionModel string
 }
 
 // Helper configures the helper model, through llmwire. Flow's setting is only which model; host and key are
@@ -341,7 +341,7 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 	}
 	cfg.Helper = loadHelper(r, getenv)
-	cfg.DecisionModel = loadDecide(getenv)
+	cfg.DecisionModel = loadDecide(r, getenv)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
@@ -362,18 +362,27 @@ func loadHelper(r *env.Reader, getenv func(string) string) Helper {
 		r.Fail("BACKEND_HELPER_MODEL: %v", err)
 		return Helper{}
 	}
-	if _, err := helper.New(model, func(name string) (string, bool) { v := getenv(name); return v, v != "" }, nil,
-		nil); err != nil {
+	if _, err := helper.New(model, present(getenv), nil, nil); err != nil {
 		r.Fail("BACKEND_HELPER_MODEL: %v", err)
 		return Helper{}
 	}
 	return Helper{Model: model}
 }
 
-// loadDecide reports whether the decision model's key is set (internal/decide); a blank one is unset, as compose hands
-// on an empty line of .env. Its value is not kept: cmd/flow reads it once to build the client.
-func loadDecide(getenv func(string) string) bool {
-	return strings.TrimSpace(getenv(decide.KeyEnv)) != ""
+// loadDecide reads the decision model, judged as loadHelper does the helper's: decide.New refuses a model that is
+// unknown or no decision model, and one without its key.
+func loadDecide(r *env.Reader, getenv func(string) string) string {
+	model := r.String("BACKEND_DECISION_MODEL", "")
+	if _, err := decide.New(model, present(getenv), nil, nil); err != nil {
+		r.Fail("BACKEND_DECISION_MODEL: %v", err)
+		return ""
+	}
+	return model
+}
+
+// present is getenv as llmwire looks variables up: an empty one is unset, as compose hands on an empty line of .env.
+func present(getenv func(string) string) func(string) (string, bool) {
+	return func(name string) (string, bool) { v := getenv(name); return v, v != "" }
 }
 
 // loadPreviewDomain reads BACKEND_PREVIEW_DOMAIN, a bare host name of at least two labels (localhost aside),

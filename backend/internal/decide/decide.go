@@ -1,16 +1,14 @@
-// Package decide asks OpenAI's Decisions API (POST /v1/decisions) one yes/no question (a predicate, in its words)
-// about a piece of text: the answer is the probability of a yes. Flow reads the final reply of a turn with it
-// (internal/decisions). Every call is metered as a helper call. Built in Flow first; it moves to llmwire once its shape
-// is known and a second app wants it.
+// Package decide asks a decision model, through llmwire, one yes/no question (a predicate, in its words) about a piece
+// of text: the answer is the probability of a yes. Flow reads the final reply of a turn with it (internal/decisions).
+// Every call is metered as a helper call.
 package decide
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,20 +20,6 @@ import (
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/redact"
 )
-
-// Model is the Decisions API's only model.
-const Model = "gpt-6-luna"
-
-// Provider is llmwire's provider whose host serves the API.
-const Provider = "openai"
-
-// KeyEnv is the key's variable, llmwire's name for the provider's key (LLMWIRE_<PROVIDER>_API_KEY).
-const KeyEnv = "LLMWIRE_OPENAI_API_KEY"
-
-// inputUSDPerToken is the uncached input price, $0.10 per 1M tokens (developers.openai.com/api/docs/guides/decisions,
-// read 2026-12-13); output is free. Cached input is priced at the same rate until its own price is read: the cost
-// is then an upper bound, never under.
-const inputUSDPerToken = 0.10 / 1e6
 
 // meterTimeout bounds the metering write after a call, as helper's does.
 const meterTimeout = 5 * time.Second
@@ -49,7 +33,7 @@ type Question struct {
 	Instructions string
 }
 
-// Answer is the API's answer to a Question: the Probability of a yes. Refused: the model declined, nothing else is
+// Answer is the model's answer to a Question: the Probability of a yes. Refused: the model declined, nothing else is
 // set.
 type Answer struct {
 	Probability float64
@@ -61,68 +45,57 @@ type Meter interface {
 	RecordHelperCall(ctx context.Context, c metering.HelperCall) error
 }
 
-// Caller posts a body to a route of the API host; *llmwire.Client is one.
-type Caller interface {
-	RawPost(ctx context.Context, route string, body []byte) (json.RawMessage, http.Header, error)
+// Decider is the part of *llmwire.Client a question needs; tests put a fake behind it.
+type Decider interface {
+	Decide(ctx context.Context, req llmwire.DecideRequest) (*llmwire.DecideResponse, []llmwire.Warning, error)
 }
 
-// Client asks the Decisions API.
+// Client asks one decision model.
 type Client struct {
-	Caller Caller
+	Decider Decider
+	// Provider and Model name what runs, for the metering rows.
+	Provider, Model string
+	// KeyEnv is the variable llmwire read the key from; empty for a provider that takes none. A name, never the key.
+	KeyEnv string
 	Meter  Meter
 	Log    *slog.Logger
 	// Now is the clock; time.Now by default.
 	Now func() time.Time
 }
 
-// New builds a Client on llmwire's host of Provider with key.
-func New(key string, meter Meter, log *slog.Logger) (*Client, error) {
-	pv, err := llmwire.Default().Provider(Provider)
+// New builds the client for model, or nil without a model (no decision model: nothing is asked). Host and key are
+// llmwire's, read through lookup as helper.New does: nil is the process environment.
+func New(model string, lookup func(string) (string, bool), meter Meter, log *slog.Logger) (*Client, error) {
+	if model == "" {
+		return nil, nil
+	}
+	if err := Check(model); err != nil {
+		return nil, err
+	}
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+	}
+	c, err := llmwire.FromEnv(model, llmwire.Config{Logger: log, Lookup: lookup})
 	if err != nil {
 		return nil, err
 	}
-	if pv.BaseURL == "" {
-		return nil, fmt.Errorf("decide: llmwire ships no host for %s", Provider)
+	// The built client's registry, not Default(): a gateway route changes the provider.
+	p, err := c.Registry().Lookup(model)
+	if err != nil {
+		return nil, err
 	}
-	c := llmwire.New(llmwire.Config{BaseURL: pv.BaseURL, APIKey: key, Logger: log})
-	return &Client{Caller: c, Meter: meter, Log: log}, nil
+	return &Client{Decider: c, Provider: p.Provider, KeyEnv: p.APIKeyEnv(), Model: model, Meter: meter, Log: log}, nil
 }
 
-// ErrUnusable is an answer that carries no answer to the question asked.
-var ErrUnusable = errors.New("decide: unusable answer")
-
-type request struct {
-	Model     string        `json:"model"`
-	Input     string        `json:"input"`
-	Questions []questionDTO `json:"questions"`
-}
-
-type questionDTO struct {
-	Name         string `json:"name"`
-	Type         string `json:"type"`
-	Instructions string `json:"instructions"`
-}
-
-type response struct {
-	Answers []struct {
-		Name        string   `json:"name"`
-		Type        string   `json:"type"`
-		Probability *float64 `json:"probability"`
-	} `json:"answers"`
-	// As the API answered on 2026-12-14: input_tokens, and the cache counts in input_tokens_details.
-	Usage struct {
-		InputTokens       int64 `json:"input_tokens"`
-		InputTokenDetails struct {
-			CachedTokens     int64 `json:"cached_tokens"`
-			CacheWriteTokens int64 `json:"cache_write_tokens"`
-		} `json:"input_tokens_details"`
-	} `json:"usage"`
-}
-
-// Body is the request Ask sends for q about input: input redacted and cut to InputRunes.
-func Body(q Question, input string) ([]byte, error) {
-	d := questionDTO{Name: q.Name, Type: "predicate", Instructions: q.Instructions}
-	return json.Marshal(request{Model: Model, Input: Text(input), Questions: []questionDTO{d}})
+// Check refuses a model llmwire does not know and one that is no decision model. No network.
+func Check(model string) error {
+	r := llmwire.Default()
+	if _, err := r.Lookup(model); err != nil {
+		// Never the value (llmwire's error quotes it): a key pasted into the model's variable would be logged.
+		return fmt.Errorf("unknown decision model; the models it takes: %s", strings.Join(r.DecisionModels(), ", "))
+	}
+	_, err := r.RequireDecision(model)
+	return err
 }
 
 // Text is input as the model reads it: redacted and cut to InputRunes.
@@ -145,35 +118,37 @@ func cut(s string) string {
 	return string(r[:headRunes]) + cutMark + string(r[len(r)-tail:])
 }
 
-// Ask puts q about input to the API, metered as task for the session (sessionID "" for none). err: the call
-// failed or its answer is unusable (ErrUnusable); a refusal is an Answer with Refused, no error.
+// Ask puts q about input to the model, metered as task for the session (sessionID "" for none). err: the call failed
+// or llmwire found its answer unusable, whose tokens it does not report; a refusal is an Answer with Refused, no
+// error.
 func (c *Client) Ask(ctx context.Context, task, sessionID, projectID string, q Question, input string) (Answer, error) {
-	body, err := Body(q, input)
-	if err != nil {
-		return Answer{}, err
-	}
 	start := c.now()
-	raw, _, err := c.Caller.RawPost(ctx, "/decisions", body)
-	row := metering.HelperCall{Task: task, ProjectID: projectID, Provider: Provider, Model: Model, StartedAt: start,
+	resp, _, err := c.Decider.Decide(ctx, llmwire.DecideRequest{Model: c.Model, Input: Text(input),
+		Questions: []llmwire.Question{llmwire.PredicateQuestion(q.Name, q.Instructions)}})
+	row := metering.HelperCall{Task: task, ProjectID: projectID, Provider: c.Provider, Model: c.Model, StartedAt: start,
 		DurationMs: c.now().Sub(start).Milliseconds(), Outcome: metering.HelperOK}
 	if sessionID != "" {
 		row.SessionID = &sessionID
 	}
 	var a Answer
-	if err == nil {
-		var u usage
-		a, u, err = parse(raw, q)
-		row.InputTokens, row.PromptTokens, row.CacheReadTokens, row.CacheWriteTokens = u.uncached(), &u.total,
-			&u.cached, &u.cacheWrite
-		cost := float64(u.total) * inputUSDPerToken
-		row.CostUSD = &cost
-		if err != nil {
-			row.Outcome, row.ErrorClass = metering.HelperError, "unusable_answer"
-		} else if a.Refused {
-			row.ErrorClass = "refusal"
-		}
-	} else {
+	if err != nil {
 		row.Outcome, row.ErrorClass = metering.HelperError, helper.ErrorClass(ctx, err)
+	} else {
+		// One answer per question, a predicate's with its probability unless refused: llmwire fails any other reply.
+		if got := resp.Answers[0]; got.Refused {
+			a.Refused, row.ErrorClass = true, "refusal"
+		} else {
+			a.Probability = *got.Probability
+		}
+		row.PromptTokens = resp.Usage.Input.Total
+		row.InputTokens = llmwire.Tokens(resp.Usage.Input.NoCache)
+		row.OutputTokens = llmwire.Tokens(resp.Usage.Output.Total)
+		row.CacheReadTokens = resp.Usage.Input.CacheRead
+		row.CacheWriteTokens = resp.Usage.Input.CacheWrite
+		if resp.Usage.Cost.Provenance != llmwire.Unpriced {
+			usd := float64(resp.Usage.Cost.NanoUSD) / 1e9
+			row.CostUSD = &usd
+		}
 	}
 	// A call the caller cancelled (a shutdown) is not metered; one past its deadline was sent and is, on a bound of
 	// its own: a write that never returns would hold this worker for good.
@@ -185,33 +160,6 @@ func (c *Client) Ask(ctx context.Context, task, sessionID, projectID string, q Q
 		}
 	}
 	return a, err
-}
-
-type usage struct{ total, cached, cacheWrite int64 }
-
-func (u usage) uncached() int64 { return max(u.total-u.cached-u.cacheWrite, 0) }
-
-// parse reads the answer to q from raw. The usage is read even when the answer is unusable: the call was paid.
-func parse(raw json.RawMessage, q Question) (Answer, usage, error) {
-	var r response
-	if err := json.Unmarshal(raw, &r); err != nil {
-		return Answer{}, usage{}, ErrUnusable
-	}
-	u := usage{total: r.Usage.InputTokens, cached: r.Usage.InputTokenDetails.CachedTokens,
-		cacheWrite: r.Usage.InputTokenDetails.CacheWriteTokens}
-	for _, x := range r.Answers {
-		if x.Name != q.Name {
-			continue
-		}
-		switch {
-		case x.Type == "refusal":
-			return Answer{Refused: true}, u, nil
-		case x.Probability != nil && *x.Probability >= 0 && *x.Probability <= 1:
-			return Answer{Probability: *x.Probability}, u, nil
-		}
-		return Answer{}, u, ErrUnusable
-	}
-	return Answer{}, u, ErrUnusable
 }
 
 func (c *Client) now() time.Time {
