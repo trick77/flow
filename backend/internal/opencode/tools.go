@@ -10,7 +10,8 @@ import (
 )
 
 // opencodeTools maps OpenCode's tool names to Flow's kinds. OpenCode names a tool as the model calls it (lower case,
-// one word); the sidecar holds the same table for Claude's names.
+// one word); the sidecar holds the same table for Claude's names. `webfetch` is no tool of OpenCode 2.7.0, where a fetch
+// runs inside `execute` and gets that call's row; the name stays for sessions recorded before.
 var opencodeTools = map[string]event.ToolKind{
 	"shell":     event.ToolKindBash,
 	"read":      event.ToolKindRead,

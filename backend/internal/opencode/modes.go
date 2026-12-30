@@ -71,7 +71,8 @@ func modeRules(mode event.PermissionMode) []Rule {
 // plan agent has `edit` and `write`, but `write` failed even inside its plan directory ("Cannot use write to modify
 // files outside the Plan directory"), so the rule takes nothing that works. The shell stays, for the plan agent and
 // for the child: the plan agent is held back only by its prompt, and the child, on agent `general`, has no such
-// prompt. Plan is therefore not read-only for a child's shell.
+// prompt. Plan is therefore not read-only for a child's shell. OpenCode 2.7.0 has no `webfetch` tool: a fetch runs as
+// fetch() inside `execute`, under the permission action `webfetch` all the same.
 func planRules() []Rule {
 	return []Rule{{Action: "edit", Resource: "*", Effect: "deny"}}
 }
@@ -107,8 +108,8 @@ func withMCPDenies(rules []Rule, servers []string) []Rule {
 // reviewerRules is rulesFor for a reviewer (Config.Reviewer), in every mode: no tools. Measured, opencode serve 2.4.5:
 // with this rule last the model's request carries no `tools` at all, under the plan agent and under build; without it the
 // plan agent's has `edit`, `glob`, `grep`, `question`, `read`, `shell`, `skill`, `subagent`, `webfetch`, `websearch`,
-// `write` and `execute`. So nothing asks the owner either: the session waiting for the review would wait for the owner
-// too.
+// `write` and `execute` (2.7.0 has no `webfetch` tool, see planRules). So nothing asks the owner either: the session
+// waiting for the review would wait for the owner too.
 func reviewerRules() []Rule {
 	return []Rule{{Action: "*", Resource: "*", Effect: "deny"}}
 }
