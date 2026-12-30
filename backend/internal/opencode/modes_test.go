@@ -24,10 +24,10 @@ func TestRulesFor(t *testing.T) {
 		mode event.PermissionMode
 		want []Rule
 	}{
-		{event.PermissionModePlan, slices.Concat([]Rule{{Action: "edit", Resource: "*", Effect: "deny"}}, irreversible,
-			[]Rule{secretAsk, planAsk})},
-		{event.PermissionModeAuto, slices.Concat(irreversible, []Rule{secretAsk, planDeny})},
-		{"", slices.Concat(irreversible, []Rule{secretAsk, planDeny})},
+		{event.PermissionModePlan, slices.Concat([]Rule{WantAPIDeny, {Action: "edit", Resource: "*", Effect: "deny"}},
+			irreversible, []Rule{secretAsk, planAsk})},
+		{event.PermissionModeAuto, slices.Concat([]Rule{WantAPIDeny}, irreversible, []Rule{secretAsk, planDeny})},
+		{"", slices.Concat([]Rule{WantAPIDeny}, irreversible, []Rule{secretAsk, planDeny})},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
 			got := rulesFor(tc.mode)
@@ -144,6 +144,9 @@ func TestIrreversibleDenies(t *testing.T) {
 		}
 	}
 }
+
+// WantAPIDeny is the deny of serve's own API every list opens with, for the external tests too.
+var WantAPIDeny = Rule{Action: "opencode_api", Resource: "*", Effect: "deny"}
 
 // WantIrreversibleDenies are the irreversible git denies every list must carry, for the external tests too.
 func WantIrreversibleDenies() []Rule {

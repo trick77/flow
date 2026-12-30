@@ -588,6 +588,8 @@ lifecycles.md, Session flags). Its review sessions are reached
   rules of its own, sent on session create and on every change: OpenCode's default policy allows everything, so auto
   is OpenCode's `build` agent as shipped; no classifier, nothing but a secret asks, the sandbox is the boundary.
   Claude's auto keeps its classifier, so the same label asks for risky actions on Claude and never on OpenCode.
+  Every list also denies `opencode_api`: since OpenCode 2.7.0 a Code Mode script can call `opencode serve`'s own API,
+  and one serve runs every OpenCode session of the sandbox (`modes.go`, `apiDeny`).
   OpenCode's subagent tool is not denied in any mode, plan included: a child session inherits the parent's rules,
   and the adapter carries a subagent's background run in a turn the provider starts (`docs/events.md`,
   Subagents). An OpenCode model takes the

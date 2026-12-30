@@ -1925,11 +1925,11 @@ var (
 
 // planRules is what plan sends: file changes denied, nothing else but the irreversible git denies and the flow tools'
 // rules, since the plan agent decides what it touches and its children inherit the deny.
-var planRules = slices.Concat([]opencode.Rule{{Action: "edit", Resource: "*", Effect: "deny"}},
+var planRules = slices.Concat([]opencode.Rule{opencode.WantAPIDeny, {Action: "edit", Resource: "*", Effect: "deny"}},
 	opencode.WantIrreversibleDenies(), []opencode.Rule{secretRule, planAsk})
 
 // autoRules is auto's: the irreversible git denies and the flow tools' rules alone.
-var autoRules = slices.Concat(opencode.WantIrreversibleDenies(), []opencode.Rule{secretRule, planDeny})
+var autoRules = slices.Concat([]opencode.Rule{opencode.WantAPIDeny}, opencode.WantIrreversibleDenies(), []opencode.Rule{secretRule, planDeny})
 
 // findNotice is the first notice with the code, nil without one.
 func findNotice(t *testing.T, evs []event.Event, code string) *event.Notice {
@@ -2677,7 +2677,7 @@ func TestPlanApprovedBeforeRestart(t *testing.T) {
 // implementerRules are an implementer's rules in a mode: the mode's own, the git denies, the irreversible git denies,
 // the flow tools' rules.
 func implementerRules(own ...opencode.Rule) []opencode.Rule {
-	return slices.Concat(own, opencode.WantImplementerDenies(), opencode.WantIrreversibleDenies(),
+	return slices.Concat([]opencode.Rule{opencode.WantAPIDeny}, own, opencode.WantImplementerDenies(), opencode.WantIrreversibleDenies(),
 		[]opencode.Rule{secretRule, planDeny})
 }
 
