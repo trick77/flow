@@ -1,0 +1,449 @@
+/* The shared controls. This file alone sizes them, from the --ctl-* tokens
+   (index.css; fingers get taller ones, phone.css). Every control in a row
+   holds one tier: standard in forms, page actions and filter rows; compact in
+   table and card rows, the header, the composer bar and popovers. */
+
+/* ---------- button ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--ctl-h);
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--ctl-r);
+  color: var(--color-ink-soft);
+  font-size: var(--ctl-fs);
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    border-color 0.12s,
+    color 0.12s,
+    filter var(--dur-fast);
+}
+/* The page's :focus-visible comes later with a radius of its own: focus must
+   not change a control's corners. */
+.btn:focus-visible,
+.input:focus-visible,
+.secret-input:focus-visible {
+  border-radius: var(--ctl-r);
+}
+.btn.sm {
+  height: var(--ctl-h-sm);
+  padding: 0 10px;
+  border-radius: var(--ctl-r-sm);
+  font-size: var(--ctl-fs-sm);
+}
+.btn.lg {
+  height: var(--ctl-h-lg);
+  padding: 0 16px;
+  border-radius: var(--ctl-r);
+  font-size: 0.9375rem;
+}
+.btn:not(:disabled):hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+.btn:not(:disabled):active {
+  filter: brightness(0.9);
+}
+.btn.primary {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: var(--color-ink);
+}
+.btn.primary:not(:disabled):hover {
+  border-color: var(--color-accent-strong);
+  background: var(--color-accent-strong);
+}
+.btn.ghost {
+  border-color: transparent;
+  color: var(--color-muted);
+}
+.btn.danger {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+.btn.danger:not(:disabled):hover {
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+}
+.btn:disabled {
+  opacity: 0.55;
+}
+
+/* ---------- icon button ---------- */
+/* :where() keeps the states light: an area's own hover or open colour
+   (.fc-head, .row-menu-btn) stands earlier in the cascade and must win. */
+.icon-btn {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  flex: 0 0 auto;
+  border-radius: var(--ctl-r-sm);
+  color: var(--color-ink-icon);
+  transition:
+    background-color 0.12s,
+    color 0.12s,
+    filter var(--dur-fast);
+}
+.icon-btn.lg {
+  width: var(--ctl-h);
+  height: var(--ctl-h);
+}
+.icon-btn:where([aria-current="page"], [aria-expanded="true"]) {
+  background: var(--color-active);
+  color: var(--color-ink);
+}
+.icon-btn:where(:not(:disabled)):hover {
+  background: var(--color-raised);
+  color: var(--color-ink);
+}
+.icon-btn:not(:disabled):active {
+  filter: brightness(0.9);
+}
+/* unavailable, not busy: a busy one (aria-busy) keeps its look */
+.icon-btn:disabled:not([aria-busy="true"]) {
+  opacity: 0.4;
+}
+.icon-btn svg.i {
+  width: 18px;
+  height: 18px;
+}
+
+/* The copy button of a code block and of a message. */
+.code-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--ctl-r-sm);
+  background: transparent;
+  color: var(--color-ink-icon);
+  cursor: pointer;
+}
+.u-meta .code-copy,
+.a-meta .code-copy {
+  color: var(--color-muted-2);
+}
+.code-copy svg {
+  width: 15px;
+  height: 15px;
+}
+.code-copy:hover,
+.code-copy:focus-visible {
+  background: var(--color-raised);
+  color: var(--color-ink-btn);
+}
+.code-copy:focus-visible {
+  outline: 2px solid var(--color-select);
+  outline-offset: 1px;
+}
+.code-copy.copied {
+  color: var(--color-success);
+}
+.code-copy.failed {
+  color: var(--color-danger);
+}
+
+/* The composer's send button; with a text it is as wide as that. */
+.send {
+  display: grid;
+  place-items: center;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  margin-left: 4px;
+  border-radius: var(--ctl-r-sm);
+  background: var(--color-accent);
+  color: var(--color-ink-btn);
+  transition:
+    background-color 0.12s,
+    filter var(--dur-fast);
+}
+.send:not(:disabled):hover {
+  background: var(--color-accent-strong);
+}
+.send:not(:disabled):active {
+  filter: brightness(0.9);
+}
+.send:disabled {
+  opacity: 0.5;
+}
+.send svg.i {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.4;
+}
+.send.stop,
+.send.run,
+.send.labeled {
+  font-size: var(--ctl-fs-sm);
+}
+.send.stop {
+  width: auto;
+  padding: 0 10px 0 8px;
+  gap: 6px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--color-track);
+}
+.send.stop:not(:disabled):hover {
+  background: var(--color-track-hover);
+}
+.send.stop svg.i {
+  width: 12px;
+  height: 12px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* ---------- field, select ---------- */
+.input {
+  height: var(--ctl-h);
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--ctl-r);
+  background: var(--color-bg);
+  color: var(--color-ink-bright);
+  font-size: var(--ctl-fs);
+  min-width: 0;
+  width: 100%;
+}
+.input.sm {
+  height: var(--ctl-h-sm);
+  padding: 0 8px;
+  border-radius: var(--ctl-r-sm);
+}
+textarea.input {
+  height: auto;
+  min-height: 84px;
+  padding: 8px 10px;
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--ctl-fs-sm);
+  line-height: 1.5;
+}
+/* Text for a person to read (the standing instructions), not code. */
+textarea.input.prose {
+  min-height: 120px;
+  font-family: var(--font-sans);
+  font-size: var(--ctl-fs);
+}
+.input::placeholder {
+  color: var(--color-muted-2);
+}
+.input:focus {
+  outline: none;
+  border-color: var(--color-accent-strong);
+}
+.input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+.input.mono {
+  font-family: var(--font-mono);
+  font-size: var(--ctl-fs-sm);
+}
+/* The browser's own select sizes and draws itself differently everywhere;
+   the chevron is --color-muted, which a data URI cannot read. */
+select.input {
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239c9a92' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-position: right 9px center;
+  background-repeat: no-repeat;
+  background-size: 12px;
+  cursor: pointer;
+}
+select.input,
+select.input.sm {
+  padding-right: 28px;
+}
+
+/* The secret card's field grows with its text; one line is a control high. */
+.secret-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--ctl-h);
+  padding: 5px 11px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--ctl-r);
+  background: var(--color-raised);
+  color: var(--color-ink-bright);
+  font-family: var(--font-mono);
+  font-size: var(--ctl-fs);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+  resize: none;
+  outline: none;
+}
+.secret-input:focus-visible {
+  border-color: var(--color-accent-strong);
+  outline: none;
+}
+.secret-input.masked {
+  -webkit-text-security: disc;
+  text-security: disc;
+}
+.secret-toggle {
+  flex: none;
+  height: var(--ctl-h);
+  /* Show and Hide take the same room: the field does not jump. */
+  min-width: 64px;
+}
+
+/* ---------- segmented switch ---------- */
+/* .log-seg, .tabs and .rs-tabs are its old names. */
+.seg,
+.log-seg,
+.tabs,
+.rs-tabs {
+  display: inline-flex;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  gap: 2px;
+  height: var(--ctl-h);
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--ctl-r);
+  background: var(--color-bg);
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs) button {
+  height: 100%;
+  padding: 0 12px;
+  border-radius: var(--ctl-r-sm);
+  color: var(--color-muted);
+  font-size: var(--ctl-fs);
+  text-align: center;
+  transition:
+    background-color 0.12s,
+    color 0.12s;
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs) button:hover {
+  color: var(--color-ink-bright);
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs)
+  button:is([aria-checked="true"], [aria-selected="true"]) {
+  background: var(--color-active);
+  color: var(--color-ink-bright);
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs) .seg-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 2px;
+  border-radius: 50%;
+  background: var(--color-sun);
+  vertical-align: 2px;
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs).sm {
+  height: var(--ctl-h-sm);
+}
+:is(.seg, .log-seg, .tabs, .rs-tabs).sm button {
+  padding: 0 10px;
+  font-size: var(--ctl-fs-sm);
+}
+/* Icons, no labels. */
+.seg.seg-icons button {
+  display: grid;
+  place-items: center;
+  width: auto;
+  height: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+}
+/* The sidebar's .seg (sidebar.css) sets a margin meant for the review panel's
+   picker alone; goes when that rule does. */
+.seg:where(:not(.repo-seg)) {
+  margin: 0;
+}
+
+/* ---------- chip, pill ---------- */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-h-sm);
+  padding: 0 8px;
+  flex: 0 0 auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--ctl-r-sm);
+  color: var(--color-muted);
+  font-size: var(--ctl-fs-sm);
+  white-space: nowrap;
+}
+.chip svg.i {
+  width: 13px;
+  height: 13px;
+}
+.chip .mono {
+  font-size: 0.6875rem;
+  color: var(--color-ink-warm);
+}
+
+/* A status, never clickable: no control height. .label-pill, .sch-pill,
+   .sig-pill, .pill-new and the .pill-<tone> names are its old ones. */
+.pill,
+.label-pill,
+.sch-pill,
+.sig-pill,
+.pill-new {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 9999px;
+  font-size: 0.6875rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+.pill.ok,
+.pill-ok {
+  background: var(--color-success-tint);
+  color: var(--color-success);
+}
+.pill.mute,
+.pill-mute {
+  background: var(--color-raised);
+  color: var(--color-muted);
+}
+.pill.err,
+.pill-err,
+.pill.del,
+.pill-del {
+  background: var(--color-danger-tint);
+  color: var(--color-danger);
+}
+.pill.sun,
+.pill-sun {
+  background: var(--color-sun-tint);
+  color: var(--color-sun);
+}
+.pill.cold,
+.pill-cold {
+  background: var(--color-cold-tint);
+  color: var(--color-cold);
+}
+/* Running: a pulsing dot before the word. */
+.pill.run,
+.pill-run {
+  background: var(--color-rain-tint);
+  color: var(--color-rain);
+}
+.pill.run::before,
+.pill-run::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  animation: status-pulse 1.4s ease-in-out infinite;
+}
+.q-answers :is(.pill, .label-pill) {
+  margin-left: 6px;
+  vertical-align: 1px;
+}

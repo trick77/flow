@@ -8,6 +8,8 @@
 @media (max-width: 600px) {
   :root {
     --page-x: 14px;
+    --ctl-h: 36px;
+    --ctl-h-sm: 36px;
   }
 
   .page-in,
@@ -193,10 +195,9 @@
   :is(input, select, textarea):not(.xterm-helper-textarea) {
     font-size: max(1rem, 16px) !important;
   }
-  .btn,
-  .btn.sm,
-  .frozen .btn {
-    min-height: 36px;
+  :root {
+    --ctl-h: 36px;
+    --ctl-h-sm: 36px;
   }
   /* The header's icons take taps in the room between them (.hdr-icons); the
      chat's own, opened from there, stand too close for it. */

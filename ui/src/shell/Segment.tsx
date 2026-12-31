@@ -9,12 +9,14 @@ export function Segment<T extends string | number>({
   options,
   value,
   mark,
+  size,
   onChange,
 }: {
   label: string;
   options: readonly (readonly [T, string])[];
   value: T;
   mark?: { option: T; label: string };
+  size?: "sm";
   onChange: (next: T) => void;
 }) {
   const onKeyDown = (e: ReactKeyboardEvent<HTMLSpanElement>) => {
@@ -35,7 +37,7 @@ export function Segment<T extends string | number>({
   };
   return (
     <span
-      className="log-seg"
+      className={size === "sm" ? "seg sm" : "seg"}
       role="radiogroup"
       aria-label={label}
       onKeyDown={onKeyDown}
