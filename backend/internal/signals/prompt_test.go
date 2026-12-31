@@ -19,14 +19,19 @@ func promptFindings() []Finding {
 }
 
 // The first prompt as it goes out, with and without the project's switch (testdata/prompt_ship.golden and
-// testdata/prompt_noship.golden). After an intended change: SIGNALPROMPT_UPDATE=1 go test ./internal/signals/
-// -run TestPrompt_golden
+// testdata/prompt_noship.golden), and with a compose image among the findings (testdata/prompt_compose.golden).
+// After an intended change: SIGNALPROMPT_UPDATE=1 go test ./internal/signals/ -run TestPrompt_golden
 func TestPrompt_golden(t *testing.T) {
+	compose := append(promptFindings(), Finding{Repo: "trick77/toolkit", VulnID: "GHSA-qw86-6h7w-v3h8", Level: "soon",
+		Triggers: []string{"cvss-high"}, Ecosystem: EcosystemComposeImage, Package: "gotenberg/gotenberg",
+		Version: "9.18.0", FixedIn: "9.19.0", Running: "9.18.0", Image: "gotenberg/gotenberg:9-chromium",
+		URL: "https://radar.example/v/GHSA-qw86-6h7w-v3h8"})
 	for _, tc := range []struct {
-		name string
-		ship bool
-	}{{"ship", true}, {"noship", false}} {
-		got := Prompt(PromptInput{Repo: "trick77/toolkit", Dir: "toolkit", Findings: promptFindings(), Ship: tc.ship})
+		name     string
+		ship     bool
+		findings []Finding
+	}{{"ship", true, promptFindings()}, {"noship", false, promptFindings()}, {"compose", true, compose}} {
+		got := Prompt(PromptInput{Repo: "trick77/toolkit", Dir: "toolkit", Findings: tc.findings, Ship: tc.ship})
 		golden := "testdata/prompt_" + tc.name + ".golden"
 		if os.Getenv("SIGNALPROMPT_UPDATE") != "" {
 			if err := os.MkdirAll("testdata", 0o755); err != nil {

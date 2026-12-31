@@ -694,7 +694,12 @@ without asking." and has the agent release by the repository's conventions, watc
 deploys nothing) and call `deploy` with the released version on every deployable target (`deploy_status` lists them); off, "Release and deploy
 are switched off for this project: stop after the merge and say so in your report." Without that sentence the
 owner's standing rule ("release in private repositories only on the owner's word") would hold a session that must
-not be asked back.
+not be asked back. A finding whose `ecosystem` is `compose-image` names a third-party image of the repository's
+compose files (`package` its repository, `image` the running ref), and the prompt then carries a paragraph between
+the table and the steps: the fix is the tag in every compose file naming the image, taken from the registry (the
+same variant's exact tag carrying `fixed in`), the file's pin form kept (a digest replaced by the new tag's, none
+added: ship's deploy pins third-party images). With no such tag, or a registry that does not answer, nothing is
+changed and the run reports `nothing` naming the tag.
 
 The Signals page shows five steps of progress per target, all read where they happened, none stored but the last:
 plan check (the creation of the earliest plan-reviewer child, `sessions.works_in` and `review_role`), building (the

@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// EcosystemComposeImage is the ecosystem of a finding that names a third-party image the repository's compose files
+// start; its Package is the image's repository, its fix the tag in those files.
+const EcosystemComposeImage = "compose-image"
+
 // PromptInput is what the first message of a signal's session is made of.
 type PromptInput struct {
 	// Repo is owner/name, Dir the repository's directory in the session: the worktree the agent works in.
@@ -19,7 +23,8 @@ type PromptInput struct {
 // report. It is pure text: no clock, no store, no look at what the repository holds. English, as every brief to an
 // agent (the owner's rules say so); the run is unattended and its head says so. The findings are scanner data, kept
 // to their cells: an input check refuses control characters at the push (radar.go), and the cells escape what could
-// still reach out of the table.
+// still reach out of the table. With an EcosystemComposeImage finding among them, a paragraph after the table says how
+// an image's tag is bumped.
 func Prompt(in PromptInput) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Radar reported vulnerabilities in `%s` (directory `%s`); fix them. "+
@@ -31,6 +36,17 @@ func Prompt(in PromptInput) string {
 		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n", cell(f.VulnID), cell(f.Level),
 			cell(strings.Join(f.Triggers, ", ")), cell(f.Ecosystem), cell(f.Package), cell(f.Version),
 			cell(f.FixedIn), cell(f.Running), cell(f.Image), cell(f.URL))
+	}
+	if slices.ContainsFunc(in.Findings, func(f Finding) bool { return f.Ecosystem == EcosystemComposeImage }) {
+		b.WriteString("\nA row whose ecosystem is `" + EcosystemComposeImage + "` names a third-party image the " +
+			"repository's compose files start, not a dependency: `Package` is the image's repository, `Image` the ref " +
+			"the container runs. Its fix is the tag. Take the target tag from the registry, never guess it: the exact " +
+			"tag of the same variant that carries `Fixed in` (for example `9-chromium` → `9.19.0-chromium`). Set it in " +
+			"every compose file that names the image. Keep the file's pin form: a ref that carries a digest there gets " +
+			"the new tag's digest in its place; one without a digest gets none (the deploy pins it). The registry has " +
+			"no such tag, or does not answer: change nothing, open no PR, call `report_run` with `nothing` and one " +
+			"sentence naming the tag that is missing or could not be checked. For such a row \"master already holds " +
+			"`fixed in`\" means: the compose files name a tag at or above that version.\n")
 	}
 	b.WriteString("\n1. Check first whether master already holds `fixed in`. Already in and already released → call " +
 		"`report_run` with `nothing` and stop. Already in but not released → ")
