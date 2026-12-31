@@ -208,7 +208,7 @@ export const settings = {
   tokensLoadFailed: "The tokens could not be loaded.",
   tokensEmpty: "No tokens yet.",
   tokenPrefix: "{{prefix}}…",
-  tokenExpired: "expired",
+  tokenExpired: "Expired",
   tokenNever: "never",
   tokenMeta:
     "Created {{created}} · Last used {{lastUsed}} · Expires {{expires}}",
