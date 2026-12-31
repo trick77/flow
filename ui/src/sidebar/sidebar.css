@@ -186,45 +186,9 @@
   gap: 2px;
 }
 
-/* The grouping switch, and the review panel's repository picker. */
-.seg {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 2px;
-  margin: 10px 0 0;
-  padding: 2px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-}
-.seg button {
-  height: 26px;
-  border-radius: 6px;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-  text-align: center;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.seg button:hover {
-  color: var(--color-ink-bright);
-}
-.seg button[aria-checked="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
-}
-/* The grouping switch in the top bar: two icons, no labels. */
-.seg.seg-icons {
-  display: flex;
-  flex: 0 0 auto;
-  margin: 0 6px 0 0;
-}
-.seg.seg-icons button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 26px;
+/* The grouping switch stands apart from the icon buttons. */
+.sb-top-btns > .seg {
+  margin-right: 6px;
 }
 
 /* A foldable heading: the whole heading is its button (chevron, label,
@@ -352,14 +316,15 @@
    guide line; the line's content keeps clear of it. */
 .kids-btn {
   position: absolute;
-  bottom: 4px;
+  /* Centred on the last line (8px padding, 16px line), however high it is. */
+  bottom: calc(16px - var(--ctl-h-sm) / 2);
   left: 0;
   z-index: 1;
   display: grid;
   place-items: center;
   width: 24px;
-  height: 24px;
-  border-radius: 5px;
+  height: var(--ctl-h-sm);
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted-2);
   transition:
     background-color 0.12s,
@@ -420,11 +385,17 @@
    does not count: the status must show again once the pointer is gone
    (:where: no weight over the current row's background). */
 .row-menu {
+  --mid: 17px;
   position: absolute;
-  top: 4px;
-  right: 4px;
+  /* The icon keeps its place when the button is higher (phone.css). */
+  top: calc(var(--mid) - var(--ctl-h-sm) / 2);
+  right: calc(17px - var(--ctl-h-sm) / 2);
   z-index: 2;
   display: none;
+}
+/* The middle of a child's one line. */
+.srow-wrap.child > .row-menu {
+  --mid: 15px;
 }
 .srow-wrap:hover > .row-menu,
 .srow-wrap:focus-within:not(:where(:has(> .kids-btn:focus:not(:focus-visible))))
@@ -453,10 +424,6 @@
   .srow-wrap.acts-open > .srow .s-stat {
     visibility: hidden;
   }
-}
-.row-menu-btn {
-  width: 26px;
-  height: 26px;
 }
 .row-menu-btn:hover,
 .row-menu-btn[aria-expanded="true"] {
@@ -580,8 +547,7 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 24px;
-  margin-bottom: 2px;
+  height: var(--ctl-h-sm);
   padding: 0;
 }
 .sb-proj-h .fold-btn {
@@ -626,8 +592,6 @@
   line-height: 13px;
 }
 .icon-btn.sb-add {
-  width: 24px;
-  height: 24px;
   color: var(--color-muted-2);
 }
 .icon-btn.sb-add svg.i {

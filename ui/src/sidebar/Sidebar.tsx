@@ -1504,7 +1504,7 @@ function GroupingSwitch({
   };
   return (
     <span
-      className="seg seg-icons"
+      className="seg sm seg-icons"
       role="radiogroup"
       aria-label={t("groupLabel")}
       onKeyDown={onKeyDown}

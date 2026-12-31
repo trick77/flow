@@ -55,12 +55,12 @@
   flex: 0 0 auto;
   display: inline-flex;
   align-items: center;
-  height: 24px;
-  padding: 0 8px;
+  height: var(--ctl-h-sm);
+  padding: 0 10px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 6px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-ink-soft);
-  font-size: 0.6875rem;
+  font-size: var(--ctl-fs-sm);
   white-space: nowrap;
 }
 .pv-opt:hover .pv-act,

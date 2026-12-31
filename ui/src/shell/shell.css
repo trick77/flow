@@ -22,11 +22,6 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-.frozen .btn {
-  height: 28px;
-  padding: 0 12px;
-  font-size: 0.8125rem;
-}
 /* Stop, as the composer's: a filled square in the text's colour. */
 .frozen .frozen-stop {
   gap: 6px;
@@ -56,42 +51,6 @@
   .hdr-icons {
     gap: 10px;
   }
-}
-.icon-btn {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  color: var(--color-ink-icon);
-  transition:
-    background-color 0.12s,
-    color 0.12s,
-    filter var(--dur-fast);
-}
-.icon-btn:not(:disabled):hover {
-  background: var(--color-raised);
-  color: var(--color-ink);
-}
-.icon-btn:not(:disabled):active {
-  filter: brightness(0.9);
-}
-/* unavailable, not busy: a busy one (aria-busy) keeps its look */
-.icon-btn:disabled:not([aria-busy="true"]) {
-  opacity: 0.4;
-}
-.icon-btn[aria-current="page"] {
-  background: var(--color-active);
-  color: var(--color-ink);
-}
-.icon-btn svg.i {
-  width: 18px;
-  height: 18px;
-}
-.icon-btn[aria-expanded="true"] {
-  background: var(--color-active);
-  color: var(--color-ink);
 }
 
 /* New session under the empty start text. */

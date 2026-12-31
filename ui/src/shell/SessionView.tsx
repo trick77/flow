@@ -1963,6 +1963,7 @@ function MainView({
   const viewSwitch = spec
     ? paged && (
         <Segment
+          size="sm"
           label={ts("view")}
           options={[
             ["spec", ts("viewSpec")],
@@ -1981,6 +1982,7 @@ function MainView({
       )
     : orchestrator && (
         <Segment
+          size="sm"
           label={tf("view")}
           options={[
             ["factory", tf("viewFactory")],

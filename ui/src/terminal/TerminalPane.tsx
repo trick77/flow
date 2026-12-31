@@ -167,7 +167,7 @@ export function TerminalPane({
         {ended && (
           <button
             type="button"
-            className="tdr-btn"
+            className="btn sm"
             onClick={() => void sessionRef.current?.open()}
           >
             {t("restart")}
@@ -175,7 +175,7 @@ export function TerminalPane({
         )}
         <button
           type="button"
-          className="tdr-icon"
+          className="icon-btn"
           aria-label={t("close")}
           title={t("close")}
           onClick={onClose}

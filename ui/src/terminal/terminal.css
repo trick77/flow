@@ -18,7 +18,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: calc(var(--ctl-h-sm) + 6px);
   flex: 0 0 auto;
   padding-left: max(14px, env(safe-area-inset-left, 0px));
   padding-right: max(8px, env(safe-area-inset-right, 0px));
@@ -30,7 +30,8 @@
 .tdr-h .ttl {
   color: var(--color-ink-warm);
 }
-.tdr-h svg.i {
+.tdr-h svg.i,
+.tdr-h .icon-btn svg.i {
   width: 14px;
   height: 14px;
 }
@@ -46,54 +47,18 @@
   flex: 1 1 auto;
   min-width: 0;
 }
+/* On a phone it gives way to the buttons beside it. */
 .tdr-note {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--color-sun);
 }
 .tdr-note.ended {
   color: var(--color-muted);
 }
-.tdr-btn {
-  height: 24px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 6px;
-  color: var(--color-ink-btn);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.tdr-btn:hover {
-  background: var(--color-raised);
-}
-.tdr-icon,
-.tdr-toggle {
-  display: grid;
-  place-items: center;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  color: var(--color-ink-icon);
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.tdr-icon {
-  width: 24px;
-  height: 24px;
-}
-.tdr-toggle {
-  width: 28px;
-  height: 28px;
-}
-.tdr-toggle svg.i {
-  width: 18px;
-  height: 18px;
-}
-.tdr-icon:hover,
-.tdr-toggle:hover {
-  background: var(--color-raised);
-  color: var(--color-ink);
-}
-.tdr-toggle[aria-pressed="true"] {
+.icon-btn.tdr-toggle[aria-pressed="true"] {
   background: var(--color-active);
   color: var(--color-ink);
 }

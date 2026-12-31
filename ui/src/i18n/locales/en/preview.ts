@@ -22,7 +22,7 @@ export const preview = {
   groupFiles_one: "{{n}} file",
   groupFiles_other: "{{n}} files",
   open: "Open in new tab",
-  shared: "shared",
+  shared: "Shared",
   // Read out with the badge: the listener belongs to no session.
   sharedHint: "Started outside a session; every session lists it.",
   openFailed: "The preview could not be opened.",
