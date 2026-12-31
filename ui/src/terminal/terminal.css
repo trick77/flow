@@ -35,7 +35,10 @@
   width: 14px;
   height: 14px;
 }
+/* Takes only the room the note leaves: how the shell ended matters more. No
+   shrink ratio: a fraction of a pixel off the note already cuts its text. */
 .tdr-path {
+  flex: 1 1 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -43,12 +46,9 @@
   font-size: 0.6875rem;
   min-width: 0;
 }
-.tdr-spacer {
-  flex: 1 1 auto;
-  min-width: 0;
-}
-/* On a phone it gives way to the buttons beside it. */
+/* With the path gone it gives way to the buttons beside it. */
 .tdr-note {
+  flex-shrink: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

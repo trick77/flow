@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { CoursePass } from "../../api/types.gen";
@@ -6,11 +6,17 @@ import { formatClock, formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import { timeOf } from "../model";
 
-// toNewest opens a switch of passes too wide for its place at the newest one,
-// the one chosen.
-export const toNewest = (el: HTMLElement | null) => {
-  if (el) el.scrollLeft = el.scrollWidth;
-};
+// useNewestInView is the ref of a switch of passes: too wide for its place, it
+// shows its newest pass, the one chosen, also when that begins while the result
+// is open. tabs: how many the switch has, 0 while there is none.
+export function useNewestInView(tabs: number) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && tabs > 0) el.scrollLeft = el.scrollWidth;
+  }, [tabs]);
+  return ref;
+}
 
 // ReviewResult is the code review's result: a tab per pass when it ran more
 // than once (the newest chosen until the owner picks another), under it the
@@ -28,6 +34,7 @@ export function ReviewResult({
   const id = useId();
   // The owner's pick holds while no new pass begins.
   const [pick, setPick] = useState<{ n: number; of: number } | null>(null);
+  const tabsRef = useNewestInView(passes.length);
   if (passes.length === 0) return null;
   const sel =
     pick !== null && pick.of === passes.length ? pick.n : passes.length - 1;
@@ -112,7 +119,7 @@ export function ReviewResult({
   return (
     <>
       <div
-        ref={toNewest}
+        ref={tabsRef}
         className="seg sm rs-passes"
         role="tablist"
         aria-label={t("res.passes")}

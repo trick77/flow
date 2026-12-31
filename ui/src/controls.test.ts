@@ -29,6 +29,7 @@ const CHIPS = [
   "u-att-chip",
   "go-seg",
   "ctx-ring",
+  "q-other",
 ];
 const CHIP_SIZES = /^(height|min-height|font-size|border-radius)$/;
 

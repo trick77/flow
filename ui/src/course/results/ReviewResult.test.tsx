@@ -68,6 +68,20 @@ describe("ReviewResult", () => {
     );
   });
 
+  it("scrolls to a pass that begins while the result is open", () => {
+    // jsdom lays nothing out: the switch is as wide as its tabs are many.
+    const width = vi
+      .spyOn(Element.prototype, "scrollWidth", "get")
+      .mockImplementation(function (this: Element) {
+        return this.childElementCount * 100;
+      });
+    const { rerender } = render(<ReviewResult passes={[first, clean]} />);
+    expect(screen.getByRole("tablist").scrollLeft).toBe(200);
+    rerender(<ReviewResult passes={[first, clean, running]} />);
+    expect(screen.getByRole("tablist").scrollLeft).toBe(300);
+    width.mockRestore();
+  });
+
   it("takes the step's level for a pass without one", () => {
     render(
       <ReviewResult passes={[{ ...clean, level: undefined }]} level="medium" />,

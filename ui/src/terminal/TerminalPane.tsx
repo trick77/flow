@@ -154,10 +154,10 @@ export function TerminalPane({
         <span className="mono tdr-path" title={cwd}>
           {cwd}
         </span>
-        <span className="tdr-spacer" />
         {note !== "" && (
           <span
             className={`tdr-note ${ended ? "ended" : ""}`}
+            title={note}
             role="status"
             aria-live="polite"
           >
