@@ -503,6 +503,61 @@ a.fc-prop-link:hover {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
+/* A session to start: its title, where it works, and the whole prompt, which
+   scrolls in a box of its own so the button stays in reach. */
+.fc-prop-new {
+  padding: 9px 12px 12px;
+  border-top: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+.fc-prop-new .nm {
+  color: var(--color-ink-bright);
+}
+.fc-prop-new dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0 10px;
+}
+.fc-prop-new dt {
+  color: var(--color-muted);
+}
+.fc-prop-new dd {
+  margin: 0;
+  color: var(--color-ink-dim);
+}
+.fc-prop-new .pj {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fc-prop-new .pj .mono-badge {
+  flex: 0 0 auto;
+}
+.fc-prop-new .prompt {
+  max-height: 200px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 10px;
+  border: 1px solid var(--color-code-border);
+  border-radius: 8px;
+  /* A glow at the bottom edge while text is left below it: the box may end on
+     an empty line and look whole. The first layer scrolls with the text and
+     covers the glow at the end. */
+  background:
+    linear-gradient(var(--color-code-bg), var(--color-code-bg)) bottom / 100%
+      28px no-repeat local,
+    linear-gradient(transparent, var(--color-border-strong)) bottom / 100% 28px
+      no-repeat scroll,
+    var(--color-code-bg);
+  color: var(--color-ink-dim);
+  line-height: 1.25rem;
+  white-space: pre-wrap;
+}
+.fc-prop-foot .sum .fc-prop-link {
+  color: var(--color-accent-strong);
+  overflow-wrap: anywhere;
+}
 
 /* Recent chats: in place of the chat, under the same head. */
 .fc-recent {

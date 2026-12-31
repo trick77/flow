@@ -55,7 +55,9 @@ export function UserMessage({
           ? t("fromPeer")
           : item.origin === "handoff"
             ? t("fromHandoff")
-            : null;
+            : item.origin === "chat"
+              ? t("fromChat")
+              : null;
   // A build from a spec may send no text: no bubble, the
   // spec card (or a line saying the building started) stands for it.
   const bare = from === null && item.text === "";
