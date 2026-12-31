@@ -365,6 +365,59 @@ describe("ProjectsPage", () => {
       expect(isOpen("tools")).toBe(false);
     });
 
+    it("opens no row for a deploy only an earlier visit had read", async () => {
+      deploys = { targets: [behind("p1")], failed: [] };
+      const { view } = renderPage([project()]);
+      await pass(0);
+      expect(isOpen("apps")).toBe(true);
+      view.unmount();
+      // Deployed elsewhere since.
+      deploys = { targets: [calm("p1")], failed: [] };
+      renderPage([project()]);
+      expect(row("apps").getByText("1 to deploy")).toBeInTheDocument();
+      await pass(0);
+      expect(row("apps").getByText("1 on ark, 0.3.92")).toBeInTheDocument();
+      expect(isOpen("apps")).toBe(false);
+    });
+
+    it("keeps a row closed whose release the agent would not deploy", async () => {
+      const no = { deployable: false, reason: "outside_stacks" };
+      deploys = { targets: [deployTarget({}, no)], failed: [] };
+      renderPage([project()]);
+      await pass(0);
+      expect(row("apps").getByText("1 cannot be deployed")).toHaveClass(
+        "dep-ink-sun",
+      );
+      expect(isOpen("apps")).toBe(false);
+    });
+
+    it("keeps the open settings on a click on the head, the chevron off over a form or a question", async () => {
+      deploys = { targets: [calm("p1")], failed: [] };
+      serve([noGitHub()]);
+      renderPage([project()]);
+      await pass(0);
+      const click = (name: string) =>
+        fireEvent.click(row("apps").getByRole("button", { name }));
+      const head = () =>
+        fireEvent.click(row("apps").getByRole("heading", { name: "apps" }));
+      click("Edit apps");
+      click("Edit the repositories of apps");
+      await pass(0);
+      fireEvent.change(row("apps").getByLabelText(en.byName), {
+        target: { value: "cli/cli" },
+      });
+      head();
+      expect(row("apps").getByLabelText(en.byName)).toHaveValue("cli/cli");
+      expect(chevron("apps")).toBeDisabled();
+      click(en.reposDone);
+      expect(chevron("apps")).toBeEnabled();
+      click(en.delete);
+      expect(chevron("apps")).toBeDisabled();
+      click(en.cancel);
+      fireEvent.click(chevron("apps"));
+      expect(isOpen("apps")).toBe(true);
+    });
+
     it("opens and closes the targets by the chevron or the head, not by its other buttons", async () => {
       flakyTests = [
         {

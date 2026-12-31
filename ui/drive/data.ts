@@ -25,6 +25,7 @@ import type {
   EgressUnapproved,
   FlakyTest,
   GitHubInstallations,
+  GitHubRepoList,
   Harness,
   Idea,
   LogPage,
@@ -778,6 +779,18 @@ export const settingUp: Sandbox = {
 export const outdated: Sandbox = { ...warm, outdated: true };
 
 const installations: GitHubInstallations = { installations: [] };
+// Enough to fill the repository picker's list and scroll it.
+const gitHubRepos: GitHubRepoList = {
+  items: [
+    ...["todo-api", "shop-web", "notes", "mail-relay", "handbook"],
+    ...Array.from({ length: 20 }, (_, i) => `service-${i + 1}`),
+  ].map((name, i) => ({
+    fullName: `example/${name}`,
+    defaultBranch: "main",
+    private: i % 3 === 0,
+    description: `What ${name} is for`,
+  })),
+};
 
 const hour = (n: number) => ago(n * 60);
 const day = (n: number) => ago(n * 24 * 60).slice(0, 10);
@@ -969,6 +982,7 @@ export const base = (): Record<string, unknown> => ({
   "/api/profile": profile,
   "/api/connections": connections,
   "/api/github/installations": installations,
+  "/api/github/repos": gitHubRepos,
   "/api/tokens": tokens,
   "/api/harnesses": harnesses,
   "/api/mcp/servers": mcp,

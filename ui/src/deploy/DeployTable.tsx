@@ -8,6 +8,7 @@ import {
   DEPLOY_TONES,
   deployKey,
   deployTone,
+  deployTrouble,
   deployView,
   type DeployTone,
 } from "./model";
@@ -37,14 +38,21 @@ function dueText(
   runs: Deploys["runs"],
   tr: TFunction<"deploy">,
 ): string {
-  const n = { failed: 0, down: 0, unhealthy: 0, behind: 0, deploying: 0 };
+  const n = {
+    failed: 0,
+    down: 0,
+    unhealthy: 0,
+    behind: 0,
+    refused: 0,
+    deploying: 0,
+  };
   for (const t of targets) {
-    const run = runs[deployKey(t)];
-    const { kind } = deployView(t, run);
-    if (kind === "failed" || kind === "behind" || kind === "deploying")
-      n[kind]++;
-    else if (deployTone(t, run) === "err")
-      n[t.target.state === "running" ? "unhealthy" : "down"]++;
+    const { kind } = deployView(t, runs[deployKey(t)]);
+    if (kind === "failed" || kind === "deploying") n[kind]++;
+    if (kind === "behind") n[t.target.deployable ? "behind" : "refused"]++;
+    // Both: a service can be down and behind its release.
+    const trouble = deployTrouble(t);
+    if (trouble && (kind === "behind" || kind === "current")) n[trouble]++;
   }
   const said = (count: number) => ({ count, n: formatNumber(count) });
   return [
@@ -52,6 +60,7 @@ function dueText(
     n.down && tr("sumDown", said(n.down)),
     n.unhealthy && tr("sumUnhealthy", said(n.unhealthy)),
     n.behind && tr("sumBehind", said(n.behind)),
+    n.refused && tr("sumRefused", said(n.refused)),
     n.deploying && tr("sumDeploying", said(n.deploying)),
   ]
     .filter(Boolean)
@@ -72,8 +81,10 @@ export function DeploySummary({
   const dots = targets
     .map((t) => {
       const run = deploys.runs[deployKey(t)];
-      const { runs, state } = deployText(t, run, tr);
-      return { t, tone: deployTone(t, run), runs, state };
+      const { runs, state, trouble } = deployText(t, run, tr);
+      // The dot's words say why it is red.
+      const label = trouble ? `${trouble}. ${state}` : state;
+      return { t, tone: deployTone(t, run), runs, state: label };
     })
     .sort(
       (a, b) => DEPLOY_TONES.indexOf(a.tone) - DEPLOY_TONES.indexOf(b.tone),

@@ -119,6 +119,8 @@ export interface Deploys {
   // null until read, by this view or an earlier one; a failed read keeps what
   // was read before, of one server (listed.failed) as of all.
   listed: DeployTargets | null;
+  // own: this view has read the list itself, listed is not just remembered.
+  own: boolean;
   failed: boolean;
   runs: Readonly<Record<string, DeployRunState>>;
   start: (t: DeployProjectTarget) => void;
@@ -157,6 +159,8 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
   const following = useRef(new Set<string>());
   // The list this view has read itself, and the targets clicked before that.
   const own = useRef<string | undefined>(undefined);
+  // own for the render.
+  const [ownKey, setOwnKey] = useState<string>();
   const asked = useRef(new Map<string, DeployProjectTarget>());
 
   useEffect(() => {
@@ -296,6 +300,7 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
         const now = merged(targetReads.get(listKey), list);
         setListed(known() ? targetReads.put(listKey, now) : now);
         own.current = listKey;
+        setOwnKey(listKey);
         for (const [key, was] of asked.current) {
           const t = list.targets.find((x) => deployKey(x) === key);
           // One its server says nothing of is tried: the start tells why not.
@@ -339,11 +344,12 @@ export function useDeploys(projectId?: string, enabled = true): Deploys {
     };
   }, [projectId, listKey, enabled, rev, anyFailed, follow, put, send]);
 
+  const isOwn = ownKey === listKey;
   return useMemo(
     () =>
       enabled
-        ? { listed, failed, runs, start }
-        : { listed: null, failed: false, runs: {}, start },
-    [enabled, listed, failed, runs, start],
+        ? { listed, own: isOwn, failed, runs, start }
+        : { listed: null, own: false, failed: false, runs: {}, start },
+    [enabled, listed, isOwn, failed, runs, start],
   );
 }

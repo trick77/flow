@@ -157,7 +157,7 @@
 
 /* Stacked where the projects' list is (.plist, pages.css): the service and
    what runs on one line, the state under it, the button last. */
-@container plist (max-width: 728px) {
+@container plist (max-width: 860px) {
   .dep-table,
   .dep-table tbody {
     display: block;
