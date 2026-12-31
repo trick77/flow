@@ -121,7 +121,7 @@ type Service struct {
 	// Proposals keeps propose_action's proposals; Ideas resolves its idea ids.
 	Proposals Proposals
 	Ideas     Ideas
-	// Now is the clock of idleDays, time.Now by default.
+	// Now is the clock of idleDays and settledDays, time.Now by default.
 	Now       func() time.Time
 	Chats     Chats
 	System    System
