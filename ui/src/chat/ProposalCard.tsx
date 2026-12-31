@@ -21,9 +21,10 @@ import {
   type ChatProposalResult,
   type ErrorCode,
 } from "../api/types.gen";
-import { formatNumber } from "../i18n/format";
+import { formatDate, formatNumber } from "../i18n/format";
 import { Icon, ProjectBadge } from "../shell";
 import { pathForRoute } from "../shell/route";
+import { useMinuteClock } from "../sidebar/RelativeTime";
 import type { ActivityRow, ToolRow } from "../timeline/fold";
 import { useChatState } from "./ChatProvider";
 
@@ -139,6 +140,23 @@ function SessionOpen({
   );
 }
 
+const DAY_MS = 86_400_000;
+
+// Since is how long a session has been on the Done shelf.
+function Since({ settledAt }: { settledAt: string }): ReactNode {
+  const { t } = useTranslation("chat");
+  const settled = Date.parse(settledAt);
+  const days = Math.floor((useMinuteClock() - settled) / DAY_MS);
+  const date = formatDate(new Date(settled));
+  return (
+    <span className="since">
+      {days < 1
+        ? t("propSince", { date })
+        : t("propSinceDays", { date, n: formatNumber(days) })}
+    </span>
+  );
+}
+
 // ProposalCard is one proposal in the chat: its items, all checked, and one
 // button applying the checked ones; once applied, what became of each.
 export function ProposalCard({ call }: { call: ToolProposal }) {
@@ -246,6 +264,9 @@ export function ProposalCard({ call }: { call: ToolProposal }) {
   const row = (item: ChatProposalItem) => {
     const project = projectOf(item.projectId);
     const title = item.title || item.id;
+    const settledAt = session
+      ? chat.links.listed.get(item.id)?.settledAt
+      : undefined;
     const parts = (linked: boolean) => (
       <>
         {project && session ? <ProjectBadge project={project} /> : null}
@@ -255,6 +276,7 @@ export function ProposalCard({ call }: { call: ToolProposal }) {
           <span className="nm">{title}</span>
         )}
         {project && session ? <span className="pj">{project.name}</span> : null}
+        {settledAt ? <Since settledAt={settledAt} /> : null}
       </>
     );
     if (!applied) {
