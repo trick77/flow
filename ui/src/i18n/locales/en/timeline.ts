@@ -118,6 +118,7 @@ export const timeline = {
   fromChild: "Report from a started session",
   fromPeer: "From another session",
   fromHandoff: "Handed over from another session",
+  fromChat: "From the Flow chat, started with your click",
   // The owner's message without text that starts a build from a spec.
   buildStarted: "Started building the approved spec",
   // The approved spec a session was started from, over its first message;

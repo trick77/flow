@@ -847,7 +847,7 @@ describe("Flow chat proposals", () => {
 
   // proposeTurn is a turn whose one call is propose_action, its text the
   // tool's JSON (keys sorted, as Go writes a map).
-  const proposeTurn = () => [
+  const proposeTurn = (action: ChatProposal["action"]) => [
     userEvent("Archive the done ones", 1),
     mk("turn.started", { messageId: "m1" }, { seq: 2 }),
     mk(
@@ -861,7 +861,7 @@ describe("Flow chat proposals", () => {
         toolId: "t1",
         status: "ok",
         output: JSON.stringify({
-          action: "archive",
+          action,
           count: 3,
           items: items.map((i) => ({
             id: i.id,
@@ -880,9 +880,15 @@ describe("Flow chat proposals", () => {
 
   const onSelect = vi.fn();
 
+  // openProposal shows the card, loaded: its head is name, its body has text.
   async function openProposal(
     routes: Routes,
-    listed = [summary({ id: A_ID, title: "Sidebar width" })],
+    {
+      action = "archive" as ChatProposal["action"],
+      projects = [P1],
+      name = en.propTitle.archive as string,
+      text = "Old notes",
+    } = {},
   ): Promise<{
     calls: ReturnType<typeof routeFetch>;
     card: HTMLElement;
@@ -890,18 +896,18 @@ describe("Flow chat proposals", () => {
     const calls = setup(
       { "GET /api/chats": json(200, [chat({ id: "c1" })]), ...routes },
       {
-        projects: [P1],
-        listed: new Map(listed.map((s) => [s.id, s])),
+        projects,
+        listed: new Map([
+          [A_ID, summary({ id: A_ID, title: "Sidebar width" })],
+        ]),
         onSelect,
       },
     );
     openPanel();
     await openChat(QUESTION);
-    send("c1", ...proposeTurn());
-    const card = await screen.findByRole("region", {
-      name: en.propTitle.archive,
-    });
-    await waitFor(() => expect(card.textContent).toContain("Old notes"));
+    send("c1", ...proposeTurn(action));
+    const card = await screen.findByRole("region", { name });
+    await waitFor(() => expect(card.textContent).toContain(text));
     return { calls, card };
   }
 
@@ -1040,5 +1046,96 @@ describe("Flow chat proposals", () => {
     );
     await screen.findByText("Nothing to archive.");
     expect(document.querySelector(".fc-prop")).toBeNull();
+  });
+
+  describe("of a session to start", () => {
+    const PROMPT = "Read the sidebar first.\n\n- keep **its** width\n- no mock";
+    const REPO = "example/loom";
+    const NEW_ID = "0193a8f2-0000-7000-8000-000000000ddd";
+    const withRepo: Project = {
+      ...P1,
+      repos: [{ id: "r1", fullName: REPO, defaultBranch: "main" }],
+    };
+    const toStart = (over: Partial<ChatProposal> = {}) =>
+      stored({
+        action: "session_create",
+        items: [
+          {
+            id: "0",
+            title: "Sidebar remembers its width",
+            projectId: P1.id,
+            kind: "spec",
+            prompt: PROMPT,
+            repoIds: ["r1", "r-gone"],
+          },
+        ],
+        ...over,
+      });
+    const started = toStart({
+      appliedAt: "2026-12-16T10:05:00Z",
+      results: [{ id: "0", ok: true, sessionId: NEW_ID }],
+    });
+
+    const openStart = (routes: Routes) =>
+      openProposal(
+        { [`GET ${PROP_URL}`]: json(200, toStart()), ...routes },
+        {
+          action: "session_create",
+          projects: [withRepo],
+          name: en.propTitleSession.spec,
+          text: "Sidebar remembers its width",
+        },
+      );
+    const startedLink = () =>
+      screen.findByRole("link", { name: "Sidebar remembers its width" });
+
+    it("shows the whole session before the click, with nothing to choose", async () => {
+      const { card } = await openStart({});
+      expect(within(card).getByText("loom")).toBeInTheDocument();
+      expect(within(card).getByText(REPO)).toBeInTheDocument();
+      // A repository removed since: its id.
+      expect(within(card).getByText("r-gone")).toBeInTheDocument();
+      expect(card.querySelector(".prompt")?.textContent).toBe(PROMPT);
+      expect(within(card).queryByRole("checkbox")).toBeNull();
+      expect(applyButton(card)).toHaveTextContent(en.propVerb.session_create);
+    });
+
+    it("starts it and links the session, which no list has yet", async () => {
+      const { calls, card } = await openStart({
+        [`POST ${PROP_URL}/apply`]: json(200, started),
+      });
+      fireEvent.click(applyButton(card));
+      const link = await startedLink();
+      expect(calls.find((c) => c.url === `${PROP_URL}/apply`)?.body).toEqual({
+        items: ["0"],
+      });
+      expect(within(card).queryByRole("button")).toBeNull();
+      fireEvent.click(link);
+      expect(onSelect).toHaveBeenCalledWith(NEW_ID);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    it("says why a start failed and starts again", async () => {
+      const failed = (code: "provider_unavailable" | "not_found") =>
+        toStart({
+          appliedAt: "2026-12-16T10:05:00Z",
+          results: [{ id: "0", ok: false, code }],
+        });
+      const { card } = await openStart({
+        [`POST ${PROP_URL}/apply`]: [
+          json(200, failed("provider_unavailable")),
+          json(200, failed("not_found")),
+          json(200, started),
+        ],
+      });
+      fireEvent.click(applyButton(card));
+      await screen.findByText(errs.provider_unavailable);
+      const again = () => within(card).getByRole("button", { name: en.retry });
+      fireEvent.click(again());
+      await screen.findByText(en.propGone);
+      fireEvent.click(again());
+      await startedLink();
+      expect(within(card).queryByRole("alert")).toBeNull();
+    });
   });
 });

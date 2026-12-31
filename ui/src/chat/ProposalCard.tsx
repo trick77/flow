@@ -95,8 +95,24 @@ const SESSION_ACTIONS = new Set<ChatProposalAction>([
   "unpin",
 ]);
 
-// SessionOpen links a session the sidebar lists: it opens it and closes the
-// panel, as a session id in an answer does. While the items are still to be
+// useSessionLink is a link's way to a session: it opens it and closes the
+// panel, as a session id in an answer does.
+function useSessionLink(id: string) {
+  const chat = useChatState();
+  return {
+    href: pathForRoute({ view: "session", id }),
+    onClick: (e: MouseEvent<HTMLAnchorElement>) => {
+      if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
+        return;
+      }
+      e.preventDefault();
+      chat.setOpen(false);
+      chat.links.onSelect(id);
+    },
+  };
+}
+
+// SessionOpen links a session the sidebar lists. While the items are still to be
 // chosen the title toggles its box, and the link is an icon at the row's
 // end; after the apply the title is the link. A session not listed (archived
 // now, or never the sidebar's) links nowhere.
@@ -109,51 +125,123 @@ function SessionOpen({
 }): ReactNode {
   const { t } = useTranslation("chat");
   const chat = useChatState();
+  const link = useSessionLink(item.id);
   const listed = chat.links.listed.get(item.id);
   const title = item.title || item.id;
   if (listed === undefined) {
     return icon ? null : <span className="nm">{title}</span>;
   }
-  const go = (e: MouseEvent<HTMLAnchorElement>) => {
-    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) {
-      return;
-    }
-    e.preventDefault();
-    chat.setOpen(false);
-    chat.links.onSelect(item.id);
-  };
-  const href = pathForRoute({ view: "session", id: item.id });
   return icon ? (
     <a
       className="fc-prop-open"
-      href={href}
-      onClick={go}
+      {...link}
       aria-label={t("propOpen", { title })}
       title={t("propOpen", { title })}
     >
       <Icon name="external" />
     </a>
   ) : (
-    <a className="nm fc-prop-link" href={href} onClick={go}>
+    <a className="nm fc-prop-link" {...link}>
       {title}
     </a>
   );
 }
 
-const DAY_MS = 86_400_000;
-
-// Since is how long a session has been on the Done shelf.
-function Since({ settledAt }: { settledAt: string }): ReactNode {
-  const { t } = useTranslation("chat");
-  const settled = Date.parse(settledAt);
-  const days = Math.floor((useMinuteClock() - settled) / DAY_MS);
-  const date = formatDate(new Date(settled));
+// StartedLink links the session a proposal started, listed yet or not: it is
+// brand new, its row may still be on the way.
+function StartedLink({ id, title }: { id: string; title: string }): ReactNode {
   return (
-    <span className="since">
-      {days < 1
-        ? t("propSince", { date })
-        : t("propSinceDays", { date, n: formatNumber(days) })}
-    </span>
+    <a className="fc-prop-link" {...useSessionLink(id)}>
+      {title || id}
+    </a>
+  );
+}
+
+// The codes a start fails with once the project or a repository is gone.
+const GONE_CODES = new Set<ErrorCode>(["invalid_request", "not_found"]);
+
+// SessionStart is a session_create proposal's body: the one session to start,
+// whole and read-only, and its button. A start that failed or was cut off may
+// be clicked again; the server never starts a second session.
+function SessionStart({
+  proposal,
+  item,
+  busy,
+  error,
+  onStart,
+}: {
+  proposal: ChatProposal;
+  item: ChatProposalItem;
+  busy: boolean;
+  error: ErrorCode | null;
+  onStart: () => void;
+}): ReactNode {
+  const { t } = useTranslation("chat");
+  const chat = useChatState();
+  const project = chat.projects.find((p) => p.id === item.projectId);
+  const repos = (item.repoIds ?? []).map((id) => ({
+    id,
+    name: project?.repos.find((r) => r.id === id)?.fullName ?? id,
+  }));
+  const result = proposal.results[0] as ChatProposalResult | undefined;
+  let why: string | null = null;
+  if (error !== null) why = t(error, { ns: "errors" });
+  else if (result?.ok === false && !busy) {
+    const code = result.code ?? "internal";
+    why = GONE_CODES.has(code) ? t("propGone") : t(code, { ns: "errors" });
+  }
+  return (
+    <>
+      <div className="fc-prop-new">
+        <div className="nm">{item.title}</div>
+        <dl>
+          <dt>{t("propProject")}</dt>
+          <dd className="pj">
+            {project && <ProjectBadge project={project} />}
+            <span>{project?.name ?? item.projectId}</span>
+          </dd>
+          <dt>{t("propRepos")}</dt>
+          <dd>
+            {repos.length === 0
+              ? t("propNoRepo")
+              : repos.map((r) => <div key={r.id}>{r.name}</div>)}
+          </dd>
+        </dl>
+        <div className="prompt">{item.prompt}</div>
+      </div>
+      <div className="fc-prop-foot">
+        {result?.ok ? (
+          <span className="sum" role="status">
+            {t("propStarted")}{" "}
+            {result.sessionId === undefined ? (
+              item.title
+            ) : (
+              <StartedLink id={result.sessionId} title={item.title} />
+            )}
+          </span>
+        ) : (
+          <>
+            {why !== null ? (
+              <span className="err" role="alert">
+                {why}
+              </span>
+            ) : (
+              result === undefined &&
+              proposal.appliedAt !== undefined &&
+              !busy && <span className="sum">{t("propCutOff")}</span>
+            )}
+            <button
+              type="button"
+              className="btn primary sm"
+              disabled={busy}
+              onClick={onStart}
+            >
+              {result ? t("retry") : t("propVerb.session_create")}
+            </button>
+          </>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -201,13 +289,23 @@ export function ProposalCard({ call }: { call: ToolProposal }) {
   const projectOf = (id?: string) =>
     id === undefined ? undefined : chat.projects.find((p) => p.id === id);
   const ideaProject = projectOf(items[0]?.projectId);
+  // The one session a session_create proposal starts, once it is loaded.
+  const start: ChatProposalItem | undefined =
+    action === "session_create" ? items[0] : undefined;
   const title =
     action === "idea_create"
       ? ideaProject
         ? t("propTitle.idea_create", { project: ideaProject.name })
         : t("propTitleNoProject")
-      : t(`propTitle.${action}`);
-  const count = proposal ? items.length : call.count;
+      : start?.kind
+        ? t(`propTitleSession.${start.kind}`)
+        : t(`propTitle.${action}`);
+  const count =
+    action === "session_create"
+      ? undefined
+      : proposal
+        ? items.length
+        : call.count;
   const applied = proposal?.appliedAt !== undefined;
   const results = new Map<string, ChatProposalResult>(
     (proposal?.results ?? []).map((r) => [r.id, r]),
@@ -375,6 +473,14 @@ export function ProposalCard({ call }: { call: ToolProposal }) {
         ) : (
           <div className="fc-prop-msg">{t("propLoading")}</div>
         )
+      ) : start ? (
+        <SessionStart
+          proposal={proposal}
+          item={start}
+          busy={busy}
+          error={error}
+          onStart={() => void apply()}
+        />
       ) : (
         <>
           {!applied && items.length > 1 && (

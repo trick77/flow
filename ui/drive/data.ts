@@ -6,6 +6,8 @@ import { crc32, deflateSync } from "node:zlib";
 import type {
   AgentCatalog,
   ApiToken,
+  Chat,
+  ChatProposal,
   Connections,
   CourseRisk,
   CourseRiskItem,
@@ -993,6 +995,125 @@ export const base = (): Record<string, unknown> => ({
   "/api/projects/p2/ideas": [],
   "/api/projects/p3/ideas": [],
 });
+
+// A chat that proposes a session to start: spread startChat into open()'s api
+// and send startChatEvents on its stream (window.driveStreams, "flow"). Not in
+// base(): a listed chat changes the panel of every page. The apply is a write
+// of its own, for a check's page.route to answer.
+export const startProposal: ChatProposal = {
+  id: "pr1",
+  chatId: "c1",
+  action: "session_create",
+  items: [
+    {
+      id: "0",
+      title: "Remember the list's filter per user",
+      projectId: "p1",
+      kind: "spec",
+      repoIds: ["r1", "r1-web"],
+      prompt: [
+        "The todo list forgets its filter on every reload. Specify how it is remembered per user.",
+        "",
+        "What is known:",
+        "- The filter lives in the page's state only (web/src/list/List.tsx).",
+        "- The API already takes it as a query: GET /todos?done=false&owner=me.",
+        "- There is a settings table per user, with one JSON column.",
+        "",
+        "Wanted:",
+        "1. The filter is the same after a reload, on the phone and after signing in again.",
+        "2. A link with a filter in it wins over the remembered one, and does not change it.",
+        "3. Clearing the filter is remembered too.",
+        "",
+        "Decide where it is stored and what happens to a filter whose owner was deleted.",
+        "Not part of it: sorting, and filters shared between users.",
+        "Check the export as well: it reads the same query.",
+      ].join("\n"),
+    },
+  ],
+  createdAt: ago(2),
+  results: [],
+};
+export const startChat = {
+  "/api/projects": {
+    items: projects.map((p) =>
+      p.id === "p1"
+        ? {
+            ...p,
+            repos: [
+              ...p.repos,
+              {
+                id: "r1-web",
+                fullName: "example/todo-web",
+                defaultBranch: "main",
+              },
+            ],
+          }
+        : p,
+    ),
+  },
+  "/api/chats": [
+    {
+      id: "c1",
+      title: "Remember the filter",
+      createdAt: ago(3),
+      updatedAt: ago(2),
+      running: false,
+      failed: false,
+      unread: false,
+    },
+  ] satisfies Chat[],
+  "/api/chats/c1/proposals/pr1": startProposal,
+};
+const inChat = { v: 1 as const, ts: ago(2), session: "c1", turn: "t1" };
+export const startChatEvents: TypedEvent[] = [
+  {
+    ...inChat,
+    turn: undefined,
+    seq: 1,
+    kind: "message.user",
+    data: {
+      messageId: "m1",
+      text: "Start a spec session for remembering the list's filter.",
+      origin: "user",
+    },
+  },
+  { ...inChat, seq: 2, kind: "turn.started", data: { messageId: "m1" } },
+  {
+    ...inChat,
+    seq: 3,
+    kind: "tool.started",
+    data: { toolId: "x1", name: "mcp__flow__propose_action", kind: "mcp" },
+  },
+  {
+    ...inChat,
+    seq: 4,
+    kind: "tool.finished",
+    data: {
+      toolId: "x1",
+      status: "ok",
+      output: JSON.stringify({
+        action: "session_create",
+        count: 1,
+        proposalId: "pr1",
+      }),
+    },
+  },
+  {
+    ...inChat,
+    seq: 5,
+    kind: "assistant.text",
+    data: {
+      blockId: "b1",
+      text: "Here is the session. It starts when you click the button.",
+    },
+  },
+  {
+    ...inChat,
+    seq: 6,
+    kind: "turn.ended",
+    data: { outcome: "completed", durationMs: 9_000 },
+  },
+];
 
 // A session with previews: list it in "/api/sessions", pass shotEvents as its
 // events. Not in base(): the harness answers JSON only, its images need a

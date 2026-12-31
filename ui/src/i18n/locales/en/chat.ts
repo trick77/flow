@@ -56,8 +56,14 @@ export const chat = {
     idea_create: "Add ideas to {{project}}",
     idea_done: "Mark ideas done",
     idea_reopen: "Reopen ideas",
+    session_create: "Start a session",
   },
   propTitleNoProject: "Add ideas",
+  // session_create by its session's kind, once the proposal is loaded.
+  propTitleSession: {
+    spec: "Start a spec session",
+    build: "Start a build session",
+  },
   // The apply button's verb, then with the checked count.
   propVerb: {
     archive: "Archive",
@@ -73,6 +79,7 @@ export const chat = {
     idea_create: "Add",
     idea_done: "Mark done",
     idea_reopen: "Reopen",
+    session_create: "Start session",
   },
   propApply: "{{verb}} ({{n}})",
   // What an applied item became, for the summary.
@@ -90,6 +97,7 @@ export const chat = {
     idea_create: "added",
     idea_done: "marked done",
     idea_reopen: "reopened",
+    session_create: "started",
   },
   propSummaryAll: "{{n}} {{done}}",
   propSummarySome: "{{ok}} {{done}}, {{failed}} not",
@@ -108,4 +116,13 @@ export const chat = {
   propItemSkipped: "Left out",
   propItemLost: "Has unsaved work: left as it is. Open it to archive it.",
   propItemFailed: "Not done",
+  // A session to start (session_create): what it gets, then what became of it.
+  propProject: "Project",
+  propRepos: "Repositories",
+  propNoRepo: "No repository",
+  propStarted: "Session started:",
+  propCutOff:
+    "A start was under way and did not finish here. Start again: it never makes a second session.",
+  propGone:
+    "The project or a repository of this proposal no longer exists. Ask the chat again.",
 };
