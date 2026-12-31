@@ -519,6 +519,14 @@ svg.i.glyph {
   width: 12px;
   height: 12px;
 }
+/* A build's link to its spec: a control, as tall as those beside it. */
+.spec-mark-link {
+  box-sizing: border-box;
+  height: var(--ctl-h-sm);
+  padding-block: 0;
+  border-radius: var(--ctl-r-sm);
+  font-size: var(--ctl-fs-sm);
+}
 a.spec-mark:hover {
   border-color: var(--color-rain);
 }
