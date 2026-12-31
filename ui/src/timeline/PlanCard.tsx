@@ -31,7 +31,7 @@ export function continueMode(
 export function PlanStatus({ item }: { item: PlanItem }) {
   const { t } = useTranslation("timeline");
   if (item.open) {
-    return <span className="label-pill pill-sun">{t("awaitingApproval")}</span>;
+    return <span className="pill sun">{t("awaitingApproval")}</span>;
   }
   return <Resolved item={item} />;
 }
@@ -111,7 +111,7 @@ export function PlanCard(props: PlanCardProps) {
         <div className="grow">
           <div className="card-title">{t("plan")}</div>
         </div>
-        <span className="label-pill pill-sun">{t("awaitingApproval")}</span>
+        <span className="pill sun">{t("awaitingApproval")}</span>
         <CopyButton text={item.request.plan} label={t("copyPlan")} />
       </div>
       <div className="card-b answer plan-body">
@@ -123,9 +123,9 @@ export function PlanCard(props: PlanCardProps) {
 }
 
 const PILLS = {
-  approved: ["planPillApproved", "label-pill pill-ok"],
-  rejected: ["planPillChanges", "label-pill"],
-  expired: ["planPillExpired", "label-pill"],
+  approved: ["planPillApproved", "pill ok"],
+  rejected: ["planPillChanges", "pill"],
+  expired: ["planPillExpired", "pill"],
 } as const;
 
 function PlanBrief({
@@ -144,7 +144,7 @@ function PlanBrief({
     criteria > 0 ? t("planCriteria", { count: criteria }) : "",
   ].filter((s) => s !== "");
   const [pill, look] = item.open
-    ? (["awaitingApproval", "label-pill pill-sun"] as const)
+    ? (["awaitingApproval", "pill sun"] as const)
     : PILLS[item.resolved?.decision ?? "expired"];
   const feedback = item.resolved?.feedback;
   return (

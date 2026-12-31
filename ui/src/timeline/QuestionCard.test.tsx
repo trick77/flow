@@ -86,7 +86,7 @@ describe("QuestionCard", () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<QuestionCard item={item(one)} sessionId="s1" provider="claude" />);
     expect(screen.getByText(one.questions[0].text)).toBeInTheDocument();
-    expect(screen.getByText(en.timeline.question)).toHaveClass("pill-sun");
+    expect(screen.getByText(en.timeline.question)).toHaveClass("sun");
     const group = screen.getByRole("radiogroup", { name: "Cache key" });
     expect(group).toBeInTheDocument();
     expect(screen.getByText("Recommended.")).toBeInTheDocument();
@@ -274,7 +274,7 @@ describe("QuestionCard", () => {
       ],
       ["Which checks may it skip?", "Lint, Build"],
     ]);
-    expect(screen.getByText(en.timeline.recommended)).toHaveClass("label-pill");
+    expect(screen.getByText(en.timeline.recommended)).toHaveClass("pill");
   });
 
   it("shows an answer typed in the composer below its line", () => {
