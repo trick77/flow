@@ -761,6 +761,7 @@ function ProjectRow({
                 <div className="pset-lab">{t("defaultModel")}</div>
                 <div className="pset-model">
                   <DefaultModelSelect
+                    size="sm"
                     aria-label={t("defaultModelLabel", { name: project.name })}
                     noneLabel={t("defaultModelNone")}
                     value={wantedModel ?? project.defaultModel}
@@ -1235,7 +1236,7 @@ function RepoEditor({
       <div className="row-inline pset-repos-foot">
         <button
           type="button"
-          className="btn sm"
+          className="btn"
           disabled={sending}
           onClick={onDone}
         >
@@ -1300,7 +1301,7 @@ function RenameForm({
     >
       <div className="row-inline">
         <input
-          className="input"
+          className="input sm"
           type="text"
           autoComplete="off"
           autoFocus

@@ -101,23 +101,23 @@ function HarnessRow({ harness: h }: { harness: Harness }) {
         </div>
         {h.updateAvailable ? (
           <span
-            className="label-pill pill-sun"
+            className="pill sun"
             role="status"
             title={t("harnessUpdateHint")}
           >
             {t("harnessUpdate", { version: h.latest })}
           </span>
         ) : h.latest !== undefined ? (
-          <span className="label-pill pill-ok" role="status">
+          <span className="pill ok" role="status">
             {t("harnessCurrent")}
           </span>
         ) : (
-          <span className="label-pill pill-mute" role="status">
+          <span className="pill mute" role="status">
             {t("harnessUnknown")}
           </span>
         )}
         {rebuild && (
-          <span className="label-pill pill-sun" role="status" title={rebuild}>
+          <span className="pill sun" role="status" title={rebuild}>
             {t("harnessOutdated")}
           </span>
         )}

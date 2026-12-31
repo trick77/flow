@@ -213,14 +213,14 @@ export function SettingRow<T>({
           <div className="row-inline">
             <button
               type="submit"
-              className="btn primary sm"
+              className="btn primary"
               disabled={busy || !canSave}
             >
               {busy ? (busyLabel ?? t("saving")) : (saveLabel ?? t("save"))}
             </button>
             <button
               type="button"
-              className="btn sm ghost"
+              className="btn ghost"
               disabled={busy}
               onClick={cancel}
             >
@@ -272,7 +272,7 @@ export function DisclosureRow({
           <div className="row-inline">
             <button
               type="button"
-              className="btn sm ghost"
+              className="btn ghost"
               onClick={() => setOpen(false)}
             >
               {t("close")}

@@ -52,6 +52,7 @@ export function DefaultModelSelect({
   id,
   noneLabel,
   value,
+  size,
   "aria-label": ariaLabel,
   "aria-describedby": describedBy,
   onChange,
@@ -59,6 +60,7 @@ export function DefaultModelSelect({
   id?: string;
   noneLabel: string;
   value: string;
+  size?: "sm";
   "aria-label"?: string;
   "aria-describedby"?: string;
   onChange: (value: string) => void;
@@ -82,7 +84,7 @@ export function DefaultModelSelect({
   return (
     <select
       id={id}
-      className="input select"
+      className={size === "sm" ? "input sm" : "input"}
       value={value}
       aria-label={ariaLabel}
       aria-describedby={describedBy}

@@ -51,13 +51,27 @@
   color: var(--color-muted);
   font-size: 0.875rem;
 }
+/* The page's action stands beside the title, on every page at the same place. */
 .page-top {
   display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
+  align-items: flex-start;
   gap: 16px;
-  flex-wrap: wrap;
   margin-bottom: 22px;
+}
+.page-head {
+  flex: 1;
+  min-width: 0;
+}
+.page-head ~ * {
+  flex: none;
+}
+@media (max-width: 600px) {
+  .page-top {
+    flex-wrap: wrap;
+  }
+  .page-head {
+    flex-basis: 100%;
+  }
 }
 .page-note {
   color: var(--color-muted);
@@ -66,20 +80,6 @@
 .page-error {
   color: var(--color-danger);
   font-size: 0.8125rem;
-}
-.btn.sm {
-  height: 26px;
-  padding: 0 9px;
-  font-size: 0.75rem;
-  border-radius: 6px;
-}
-.btn.danger {
-  border-color: var(--color-danger);
-  color: var(--color-danger);
-}
-.btn.danger:not(:disabled):hover {
-  background: var(--color-danger-tint);
-  color: var(--color-danger);
 }
 
 /* projects: a row each in one panel, a hairline between them. The panel is a
@@ -216,9 +216,7 @@
 }
 /* The flaky tests' count opens their list under the row. */
 .prow-flaky .btn {
-  height: 24px;
-  margin-left: -10px;
-  font-size: inherit;
+  margin-left: -11px;
 }
 .prow-unread {
   margin: 0;
@@ -480,15 +478,11 @@
   outline: 2px solid var(--color-accent-strong);
   outline-offset: 3px;
 }
-/* The default model: a compact select, saved on change. */
+/* The default model: a select as wide as its text, saved on change. */
 .pset-model .input {
   display: block;
   width: auto;
   max-width: 100%;
-  height: 28px;
-  padding: 0 6px;
-  border-radius: 6px;
-  font-size: inherit;
   text-overflow: ellipsis;
 }
 .prow-err {
@@ -578,8 +572,7 @@
   /* The line grows to the button: its background stays clear of the line
      above and of its label. The row's padding gives back what it can. */
   .prow-flaky .btn {
-    margin-left: -3px;
-    padding-inline: 6px;
+    margin-left: -7px;
   }
   .prow-h:has(> .prow-flaky .btn) {
     padding-bottom: 4px;
@@ -591,7 +584,7 @@
   }
   .prow-act .icon-btn {
     width: 36px;
-    height: 36px;
+    min-height: 36px;
   }
   .prow-act .icon-btn:only-child {
     margin-right: 40px;
@@ -677,10 +670,10 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
-  padding: 4px;
+  min-height: var(--ctl-h);
+  padding: 1px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   background: var(--color-bg);
   min-width: 0;
 }
@@ -737,11 +730,11 @@
   gap: 8px;
   flex: 1 1 180px;
   min-width: 0;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: 6px;
+  height: var(--ctl-h-sm);
+  padding: 0 8px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
   text-align: left;
 }
 .rpk-trigger:hover {
@@ -805,11 +798,10 @@
 .rpk-search input {
   flex: 1;
   min-width: 0;
-  height: 24px;
   border: 0;
   background: transparent;
   color: var(--color-ink-bright);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
 }
 .rpk-search input:focus,
 .rpk-search input:focus-visible {
@@ -952,40 +944,6 @@
   margin: 0;
   min-width: 0;
 }
-.input {
-  height: 34px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-  color: var(--color-ink-bright);
-  font-size: 0.8125rem;
-  min-width: 0;
-  width: 100%;
-}
-textarea.input {
-  height: auto;
-  min-height: 84px;
-  padding: 8px 10px;
-  resize: vertical;
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.5;
-}
-.input::placeholder {
-  color: var(--color-muted-2);
-}
-.input:focus {
-  outline: none;
-  border-color: var(--color-accent-strong);
-}
-.input[aria-invalid="true"] {
-  border-color: var(--color-danger);
-}
-.input.mono {
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-}
 .row-inline {
   display: flex;
   flex-wrap: wrap;
@@ -994,20 +952,12 @@ textarea.input {
   min-width: 0;
 }
 .row-inline .input {
-  flex: 1 1 220px;
+  /* Field, Store and Cancel share one line on a 390px phone. */
+  flex: 1 1 200px;
 }
 .form-status {
   color: var(--color-muted);
   font-size: 0.75rem;
-}
-select.input {
-  cursor: pointer;
-}
-/* Text for a person to read (the standing instructions), not code. */
-textarea.input.prose {
-  min-height: 120px;
-  font-family: var(--font-sans);
-  font-size: 0.8125rem;
 }
 /* The hint under a field with a count at its right. */
 .field-foot {
@@ -1166,18 +1116,6 @@ textarea.input.prose {
 .conn-row .page-error,
 .conn-row .confirm {
   margin: 10px 0 0 42px;
-}
-.pill-ok {
-  background: var(--color-success-tint);
-  color: var(--color-success);
-}
-.pill-mute {
-  background: var(--color-raised);
-  color: var(--color-muted);
-}
-.pill-err {
-  background: var(--color-danger-tint);
-  color: var(--color-danger);
 }
 .conn-row .ds.warn {
   color: var(--color-sun);
@@ -1405,11 +1343,14 @@ button.set-row-head:focus-visible {
   margin: 10px 0;
 }
 .tok-secret {
+  display: flex;
+  align-items: center;
   flex: 1;
   min-width: 0;
-  padding: 7px 10px;
+  min-height: var(--ctl-h);
+  padding: 5px 10px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 6px;
+  border-radius: var(--ctl-r);
   background: var(--color-card);
   color: var(--color-ink-bright);
   font-family: var(--font-mono);
@@ -1721,11 +1662,11 @@ button.set-row-head:focus-visible {
   .conn-main .grow {
     flex-basis: calc(100% - 42px);
   }
-  .conn-main .label-pill {
+  .conn-main .pill {
     margin-left: 42px;
   }
   /* A second pill sits next to the first, the row's gap apart. */
-  .conn-main .label-pill + .label-pill {
+  .conn-main .pill + .pill {
     margin-left: 0;
   }
   .conn-main .acts {
@@ -1851,11 +1792,11 @@ button.set-row-head:focus-visible {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 38px;
+  height: var(--ctl-h);
   margin-bottom: 12px;
-  padding: 0 12px;
+  padding: 0 10px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   background: var(--color-card);
   color: var(--color-muted);
 }
@@ -1875,7 +1816,7 @@ button.set-row-head:focus-visible {
   background: transparent;
   color: var(--color-ink-bright);
   font: inherit;
-  font-size: 0.875rem;
+  font-size: var(--ctl-fs);
 }
 /* The field's border shows the focus. */
 .arch-filter input:focus,

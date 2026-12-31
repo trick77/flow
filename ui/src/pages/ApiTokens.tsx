@@ -138,7 +138,7 @@ export function ApiTokens() {
                 </label>
                 <select
                   id={`${inputId}-expires`}
-                  className="input select"
+                  className="input"
                   value={draft.expiry}
                   aria-invalid={invalid === "expiresInDays" || undefined}
                   onChange={(e) =>
@@ -218,7 +218,7 @@ function CreatedPanel({
         >
           {created.secret}
         </output>
-        <button type="button" className="btn sm" onClick={copy}>
+        <button type="button" className="btn" onClick={copy}>
           {/* Icon and label keyed apart: each stays a flex item of the
               button, its gap unchanged. */}
           <Icon
@@ -243,7 +243,7 @@ function CreatedPanel({
         {t("tokenUsage", { origin: window.location.origin })}
       </p>
       <div className="row-inline">
-        <button type="button" className="btn sm" onClick={onDone}>
+        <button type="button" className="btn" onClick={onDone}>
           {t("tokenDone")}
         </button>
       </div>
@@ -307,9 +307,7 @@ function TokenRow({
             {t(expired ? "tokenMetaExpired" : "tokenMeta", meta)}
           </div>
         </div>
-        {expired && (
-          <span className="label-pill pill-err">{t("tokenExpired")}</span>
-        )}
+        {expired && <span className="pill err">{t("tokenExpired")}</span>}
         {!confirming && (
           <div className="acts">
             <button

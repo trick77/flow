@@ -745,7 +745,7 @@ function AgentRows({
         {({ draft, set, inputId, hintId }) => (
           <select
             id={inputId}
-            className="input select"
+            className="input"
             value={draft}
             aria-describedby={hintId}
             onChange={(e) => set(e.target.value as AgentLanguage)}
@@ -873,7 +873,7 @@ function AgentRows({
                 <ConfigSyncLine sync={sync} />
                 <button
                   type="button"
-                  className="btn sm"
+                  className="btn"
                   disabled={syncBusy || sync.state === "syncing"}
                   onClick={syncNow}
                 >
@@ -1026,10 +1026,7 @@ function SecretRow({
               : t(text.hint)}
           </div>
         </div>
-        <span
-          className={`label-pill ${stored ? "pill-ok" : "pill-mute"}`}
-          role="status"
-        >
+        <span className={`pill ${stored ? "ok" : "mute"}`} role="status">
           {stored ? t("stored") : t("notStored")}
         </span>
         {!editing && !confirming && (
@@ -1078,14 +1075,14 @@ function SecretRow({
             />
             <button
               type="submit"
-              className="btn primary sm"
+              className="btn primary"
               disabled={busy || value.trim() === ""}
             >
               {busy ? t("storing") : t("storeAction")}
             </button>
             <button
               type="button"
-              className="btn sm ghost"
+              className="btn ghost"
               onClick={() => {
                 setFailure(undefined);
                 close();
