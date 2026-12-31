@@ -5,11 +5,11 @@ go 1.27.5
 require (
 	github.com/coder/websocket v1.8.17
 	github.com/google/nftables v0.3.0
-	github.com/miekg/dns v1.1.74
+	github.com/miekg/dns v1.1.75
 	github.com/ncruces/go-sqlite3 v0.39.1
 	github.com/trick77/ship/kit v0.28.5
 	github.com/trick77/ship/kit/auth v0.4.10
-	github.com/trick77/toolkit v0.22.3
+	github.com/trick77/toolkit v0.22.4
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0

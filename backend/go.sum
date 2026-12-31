@@ -12,8 +12,8 @@ github.com/mdlayher/netlink v1.11.2 h1:HKh2jqe+omdSWcQ88nrT7INE61B0NXfiSPFdgL4Yb
 github.com/mdlayher/netlink v1.11.2/go.mod h1:uT2Yc/QLaZubzDpZIBi9d4GoeLwtp3x1AMeqSRrK2sA=
 github.com/mdlayher/socket v0.8.0 h1:1lIVvHAs3sT623kPkPDa+I0nLVusskwnpWzp6ZUcNyc=
 github.com/mdlayher/socket v0.8.0/go.mod h1:EhNb63aXqexVoTJDblxvDOSuIGIJinC4H5ZktnaJ6Rk=
-github.com/miekg/dns v1.1.74 h1:L8cDl5Wp6b/17P0GWzWj1kikjJZ1iGhoqSwcxpM1Vok=
-github.com/miekg/dns v1.1.74/go.mod h1:ZUqmJcMPWPy+rZbk6jrZnjjQKlVG6rWqurbnm1tD50w=
+github.com/miekg/dns v1.1.75 h1:98vcGi96zcw4XGBGYoBBNdKutmGIvrdI22oXzI52vzA=
+github.com/miekg/dns v1.1.75/go.mod h1:ZUqmJcMPWPy+rZbk6jrZnjjQKlVG6rWqurbnm1tD50w=
 github.com/ncruces/go-sqlite3 v0.39.1 h1:C6L5lBjRNhfINJcFAoNnmpuNEkIzp/G5FV8aKaY2HJo=
 github.com/ncruces/go-sqlite3 v0.39.1/go.mod h1:fYxDWJPGLdUNXIw/gKJeDh/WitmP8bAvxbhYVofLxYc=
 github.com/ncruces/go-sqlite3-wasm/v6 v6.9.35500 h1:USXks6JNl/MeS/gIK03F3Vt5ThGursnhc85WW8SeupU=
@@ -24,8 +24,8 @@ github.com/trick77/ship/kit v0.28.5 h1:UdFeE0BtX7MK12CoXlPkXbofpxKhfPhESf7mManRw
 github.com/trick77/ship/kit v0.28.5/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
 github.com/trick77/ship/kit/auth v0.4.10 h1:GBMeo7DFNhPNS+EIbvu4x3naw4gTLaA+slccdINm/ro=
 github.com/trick77/ship/kit/auth v0.4.10/go.mod h1:2WOCcm9KTWaPlqVA5TiGaduaRwQTsOLNbMubaVJn9Tk=
-github.com/trick77/toolkit v0.22.3 h1:x6tWif09OhGqTD0lPEhHyp5rkyeDJoK1IbswCE1Ugj4=
-github.com/trick77/toolkit v0.22.3/go.mod h1:ypJ3KOGv9/ULNdt5msELbYxpLSeBy4r+sGAJfmZn7Ic=
+github.com/trick77/toolkit v0.22.4 h1:bgjjKfh93Oe8ZuZx0Dep/JfYz2tuzzynEHELE0Yvx3s=
+github.com/trick77/toolkit v0.22.4/go.mod h1:ypJ3KOGv9/ULNdt5msELbYxpLSeBy4r+sGAJfmZn7Ic=
 github.com/vishvananda/netns v0.0.4 h1:Oeaw1EM2JMxD51g9uhtC0D7erkIjgmj8+JZc26m1YX8=
 github.com/vishvananda/netns v0.0.4/go.mod h1:SpkAiCQRtJ6TvvxPnOSyH3BMl6unz3xZlaprSwhNNJM=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
