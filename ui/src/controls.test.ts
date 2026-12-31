@@ -30,6 +30,7 @@ const CHIPS = [
   "go-seg",
   "ctx-ring",
   "q-other",
+  "spec-mark-link",
 ];
 const CHIP_SIZES = /^(height|min-height|font-size|border-radius)$/;
 

@@ -28,7 +28,11 @@ export function SpecMark({
   if (session.kind !== "spec") {
     if (!links.currentId) return null;
     return (
-      <SessionLink id={links.currentId} className="spec-mark" listedOnly>
+      <SessionLink
+        id={links.currentId}
+        className="spec-mark spec-mark-link"
+        listedOnly
+      >
         <Icon name="sheet" />
         <span>{words(links.current, t("fromSpec"))}</span>
       </SessionLink>
