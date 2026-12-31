@@ -5,10 +5,6 @@ name: flow
 services:
   flow:
     image: ghcr.io/trick77/flow:latest
-    # docker compose up --build builds it from this checkout instead.
-    build:
-      context: .
-      dockerfile: backend/Containerfile
     # distroless nonroot's own uid, never 1000 (the host's first user). Host ./data and host-setup's certificate
     # directory must belong to it: install -d -o 65532 -g 65532 -m 0700 data
     user: "65532:65532"
