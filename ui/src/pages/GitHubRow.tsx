@@ -27,12 +27,12 @@ const pill: Record<
     tone: string;
   }
 > = {
-  unavailable: { key: "pillUnavailable", tone: "pill-mute" },
-  disconnected: { key: "pillNotConnected", tone: "pill-mute" },
-  connecting: { key: "pillConnecting", tone: "pill-sun" },
-  connected: { key: "pillConnected", tone: "pill-ok" },
-  reconnect: { key: "pillReconnect", tone: "pill-sun" },
-  error: { key: "pillError", tone: "pill-err" },
+  unavailable: { key: "pillUnavailable", tone: "mute" },
+  disconnected: { key: "pillNotConnected", tone: "mute" },
+  connecting: { key: "pillConnecting", tone: "sun" },
+  connected: { key: "pillConnected", tone: "ok" },
+  reconnect: { key: "pillReconnect", tone: "sun" },
+  error: { key: "pillError", tone: "err" },
 };
 
 // shownState is the row's state: the server's, unless this page knows
@@ -250,7 +250,7 @@ export function GitHubRow({
             {description}
           </div>
         </div>
-        <span className={`label-pill ${p.tone}`} role="status">
+        <span className={`pill ${p.tone}`} role="status">
           {t(p.key)}
         </span>
         {showActs && (

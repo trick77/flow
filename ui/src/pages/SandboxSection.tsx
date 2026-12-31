@@ -94,10 +94,10 @@ function useSetupLogHasLines(enabled: boolean, live: boolean): boolean {
 }
 
 const pillTone = {
-  warm: "pill-ok",
-  busy: "pill-sun",
-  failed: "pill-err",
-  down: "pill-mute",
+  warm: "ok",
+  busy: "sun",
+  failed: "err",
+  down: "mute",
 } as const;
 
 // SandboxSection is the one sandbox every project runs in: its state, when it
@@ -274,15 +274,12 @@ export function SandboxSection({
               ))}
             </div>
           </div>
-          <span
-            className={`label-pill ${pillTone[sandboxDot(sb)]}`}
-            role="status"
-          >
+          <span className={`pill ${pillTone[sandboxDot(sb)]}`} role="status">
             {label}
           </span>
           {sb.outdated && (
             <span
-              className="label-pill pill-sun"
+              className="pill sun"
               role="status"
               title={t("sandboxOutdatedHint")}
             >

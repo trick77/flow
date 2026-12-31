@@ -38,14 +38,14 @@ type StatusKey =
 // needs-auth).
 const statusShown: Record<
   McpConnectionStatus,
-  { key: StatusKey; tone: "pill-ok" | "pill-err" | "pill-sun" | "pill-mute" }
+  { key: StatusKey; tone: "ok" | "err" | "sun" | "mute" }
 > = {
-  connected: { key: "statusConnected", tone: "pill-ok" },
-  failed: { key: "statusFailed", tone: "pill-err" },
-  "needs-auth": { key: "statusNeedsAuth", tone: "pill-err" },
-  pending: { key: "statusPending", tone: "pill-sun" },
-  disabled: { key: "statusDisabled", tone: "pill-mute" },
-  unknown: { key: "statusUnknown", tone: "pill-mute" },
+  connected: { key: "statusConnected", tone: "ok" },
+  failed: { key: "statusFailed", tone: "err" },
+  "needs-auth": { key: "statusNeedsAuth", tone: "err" },
+  pending: { key: "statusPending", tone: "sun" },
+  disabled: { key: "statusDisabled", tone: "mute" },
+  unknown: { key: "statusUnknown", tone: "mute" },
 };
 
 // McpServers is the register of central http MCP servers: each with its URL,
@@ -216,10 +216,7 @@ function ServerRow({
             {server.url}
           </div>
         </div>
-        <span
-          className={`label-pill ${status ? status.tone : "pill-mute"}`}
-          role="status"
-        >
+        <span className={`pill ${status ? status.tone : "mute"}`} role="status">
           {status ? t(status.key) : t("notSeen")}
         </span>
         {!confirming && !editing && (
@@ -598,7 +595,7 @@ function ServerForm({
             {draft.tokenStored !== undefined && (
               <button
                 type="button"
-                className="btn sm ghost"
+                className="btn ghost"
                 onClick={() => edit({ token: "", tokenStored: undefined })}
               >
                 {t("tokenRemove")}
@@ -667,7 +664,7 @@ function ServerForm({
               </label>
               <button
                 type="button"
-                className="btn sm ghost msrv-h-rm"
+                className="icon-btn lg msrv-h-rm"
                 aria-label={t("headerRemove", { n: i + 1 })}
                 title={t("headerRemove", { n: i + 1 })}
                 onClick={() =>
@@ -700,7 +697,7 @@ function ServerForm({
         <div>
           <button
             type="button"
-            className="btn sm ghost"
+            className="btn ghost"
             onClick={() => edit({ headers: [...draft.headers, row()] })}
           >
             <Icon name="plus" />
@@ -711,7 +708,7 @@ function ServerForm({
       <div className="row-inline msrv-form-foot">
         <button
           type="submit"
-          className="btn primary sm"
+          className="btn primary"
           disabled={empty || busy || clash}
         >
           {server
@@ -723,7 +720,7 @@ function ServerForm({
               : t("add")}
         </button>
         {onCancel && (
-          <button type="button" className="btn sm ghost" onClick={onCancel}>
+          <button type="button" className="btn ghost" onClick={onCancel}>
             {t("cancel")}
           </button>
         )}

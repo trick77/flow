@@ -448,7 +448,7 @@ function AddServer({ onAdded }: { onAdded: () => void }) {
         {FIELDS.map(input)}
         <button
           type="submit"
-          className="btn primary sm dep-submit"
+          className="btn primary dep-submit"
           disabled={empty || busy}
         >
           {busy ? t("deployAdding") : t("deployAdd")}
