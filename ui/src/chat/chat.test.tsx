@@ -947,10 +947,12 @@ describe("Flow chat proposals", () => {
         {
           [`GET ${PROP_URL}`]: json(200, stored({ items: items.slice(0, 2) })),
         },
-        [
-          summary({ id: A_ID, settledAt: "2026-12-12T12:00:00Z" }),
-          summary({ id: B_ID }),
-        ],
+        {
+          listed: [
+            summary({ id: A_ID, settledAt: "2026-12-12T12:00:00Z" }),
+            summary({ id: B_ID }),
+          ],
+        },
       );
       const [shelved, other] = card.querySelectorAll(".fc-prop-row");
       expect(shelved).toHaveTextContent("done since 12.12.2026 · 19 d");

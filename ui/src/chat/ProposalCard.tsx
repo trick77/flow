@@ -253,6 +253,23 @@ function SessionStart({
   );
 }
 
+const DAY_MS = 86_400_000;
+
+// Since is how long a session has been on the Done shelf.
+function Since({ settledAt }: { settledAt: string }): ReactNode {
+  const { t } = useTranslation("chat");
+  const settled = Date.parse(settledAt);
+  const days = Math.floor((useMinuteClock() - settled) / DAY_MS);
+  const date = formatDate(new Date(settled));
+  return (
+    <span className="since">
+      {days < 1
+        ? t("propSince", { date })
+        : t("propSinceDays", { date, n: formatNumber(days) })}
+    </span>
+  );
+}
+
 // ProposalCard is one proposal in the chat: its items, all checked, and one
 // button applying the checked ones; once applied, what became of each.
 export function ProposalCard({ call }: { call: ToolProposal }) {
