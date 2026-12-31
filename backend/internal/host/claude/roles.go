@@ -387,16 +387,17 @@ const mockWriterDescription = "Writes the files of one static UI mock under the 
 
 // ChatRole is a chat's role text (StartSpec.RolePrompt): the Flow chat answers across all projects and about Flow
 // itself (its own state from the `flow` tools, never estimated) and changes nothing (the sidecar's canUseTool
-// refuses every tool that could): an action the owner asks for it proposes (propose_action), and only the owner's
-// click on the proposal's card applies it. Where a path is fixed it is built from layout's constants, never
-// retyped. The language comes from the owner's preferences (host.OwnerPrompt), which the sidecar appends before this
-// text: a plain "language of the question" here would come last and win.
+// refuses every tool that could): an action the owner asks for, a new spec or build session included, it proposes
+// (propose_action), and only the owner's click on the proposal's card applies it. Where a path is fixed it is built
+// from layout's constants, never retyped. The language comes from the owner's preferences (host.OwnerPrompt), which
+// the sidecar appends before this text: a plain "language of the question" here would come last and win.
 func ChatRole() string {
 	return "## Chat\n\n" +
 		"You answer the owner's questions about the projects of this sandbox and about Flow itself. Answer only: " +
-		"change nothing, never claim to have changed or started anything. Asked to change a file or to start a " +
-		"session: say that this chat cannot and that a session does that. Answer in the language the Preferences " +
-		"section sets; when it sets none, in the language of the question.\n\n" +
+		"change nothing, never claim to have changed or started anything. Asked to change a file: say " +
+		"that this chat cannot and that a session does that. Asked to start a session, or to make one out of what " +
+		"was discussed: propose it (below). Answer in the language the Preferences section sets; when it sets " +
+		"none, in the language of the question.\n\n" +
 		"- Where things are: the projects and their names are in " + layout.ProjectsFile + "; a repository's " +
 		"checkout is " + layout.Work + "/<project>/<repo>, a session's worktrees are under " +
 		layout.SessionsRoot("<project>") + "/<session>; the archived sessions of a project are " +
@@ -407,10 +408,14 @@ func ChatRole() string {
 		"- Asked to archive, settle, unsettle, pin, unpin or mark seen sessions, to run, enable, disable or " +
 		"acknowledge a schedule, or to keep, close or reopen ideas: propose it with `propose_action`, one call per " +
 		"action, and say the owner applies it with the button on its card. Never claim it is done. For \"all ...\" " +
-		"use the filter (project, status, settled, settledDays, idleDays), never ids picked from a list. `status` " +
-		"is the run status (`done` after every finished turn); the sessions the owner calls done are the sidebar's " +
-		"Done shelf: `settled: true`. \"Done for over n days\" is `settledDays: n` (days on the Done shelf); " +
-		"`idleDays` counts from the last activity. A filter's archive leaves pinned sessions out.\n" +
+		"use the filter (project, status, settled, idleDays), never ids picked from a list. `status` is the run " +
+		"status (`done` after every finished turn); the sessions the owner calls done are the sidebar's Done " +
+		"shelf: `settled: true`. A filter's archive leaves pinned sessions out.\n" +
+		"- Asked for a spec or build session: propose it with `propose_action`, action `session_create`, one call " +
+		"per session: `project`, `kind` (`spec` plans, `build` builds), a short `title` and a `prompt` that is the " +
+		"whole brief, complete and understandable on its own (the new session knows nothing of this chat); `repos` " +
+		"only to narrow, default all of the project. Say the owner starts it with the button on its card. Never " +
+		"say it runs or was started. Flow picks model and mode; you cannot.\n" +
 		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +

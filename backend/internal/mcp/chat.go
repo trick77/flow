@@ -65,18 +65,21 @@ var chatTable = []chatTool{
 	{name: "egress", description: "Reports the egress mode, the hosts recently blocked, the open asks and the " +
 		"number of rules."},
 	{name: "propose_action", description: "Proposes one action for the owner to apply with a click; does " +
-		"nothing itself. Session actions take `ids` or a filter (`project`, `status`, `settled`, `settledDays`, " +
-		"`idleDays`; no `project`: every project), schedule and idea actions `ids`, `idea_create` `project` and " +
-		"`texts`.",
+		"nothing itself. Session actions take `ids` or a filter (`project`, `status`, `settled`, `idleDays`; no " +
+		"`project`: every project), schedule and idea actions `ids`, `idea_create` `project` and `texts`, " +
+		"`session_create` `project`, `kind`, `title`, `prompt`, optionally `repos` (default: all).",
 		properties: map[string]any{
-			"action":      enumProp("", apitypes.ChatProposalActionValues),
-			"ids":         stringsProp("Ids."),
-			"project":     stringProp("Project name or id."),
-			"status":      stringProp("Run status; `done` = last turn ended."),
-			"settled":     map[string]any{"type": "boolean", "description": "On the Done shelf."},
-			"settledDays": map[string]any{"type": "integer", "description": "On the Done shelf over n days."},
-			"idleDays":    map[string]any{"type": "integer", "description": "Idle over n days."},
-			"texts":       stringsProp("Idea texts."),
+			"action":   enumProp("", apitypes.ChatProposalActionValues),
+			"ids":      stringsProp("Ids."),
+			"project":  stringProp("Project name or id."),
+			"status":   stringProp("Run status; `done` = last turn ended."),
+			"settled":  map[string]any{"type": "boolean", "description": "On the Done shelf."},
+			"idleDays": map[string]any{"type": "integer", "description": "Idle over n days."},
+			"texts":    stringsProp("Idea texts."),
+			"kind":     enumProp("", []string{"spec", "build"}),
+			"title":    stringProp(""),
+			"prompt":   stringProp(""),
+			"repos":    stringsProp(""),
 		}},
 }
 
