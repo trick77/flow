@@ -1,7 +1,5 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import "../logs/logs.css";
-
 // Segment is one row of radio buttons; the arrow keys move between them.
 // mark: a dot on one option, with what it says.
 export function Segment<T extends string | number>({

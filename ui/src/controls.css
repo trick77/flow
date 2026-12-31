@@ -296,11 +296,7 @@ select.input.sm {
 }
 
 /* ---------- segmented switch ---------- */
-/* .log-seg, .tabs and .rs-tabs are its old names. */
-.seg,
-.log-seg,
-.tabs,
-.rs-tabs {
+.seg {
   display: inline-flex;
   box-sizing: border-box;
   flex: 0 0 auto;
@@ -311,7 +307,7 @@ select.input.sm {
   border-radius: var(--ctl-r);
   background: var(--color-bg);
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs) button {
+.seg button {
   height: 100%;
   padding: 0 12px;
   border-radius: var(--ctl-r-sm);
@@ -322,15 +318,14 @@ select.input.sm {
     background-color 0.12s,
     color 0.12s;
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs) button:hover {
+.seg button:not(:disabled):hover {
   color: var(--color-ink-bright);
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs)
-  button:is([aria-checked="true"], [aria-selected="true"]) {
+.seg button:is([aria-checked="true"], [aria-selected="true"]) {
   background: var(--color-active);
   color: var(--color-ink-bright);
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs) .seg-dot {
+.seg .seg-dot {
   display: inline-block;
   width: 6px;
   height: 6px;
@@ -339,10 +334,10 @@ select.input.sm {
   background: var(--color-sun);
   vertical-align: 2px;
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs).sm {
+.seg.sm {
   height: var(--ctl-h-sm);
 }
-:is(.seg, .log-seg, .tabs, .rs-tabs).sm button {
+.seg.sm button {
   padding: 0 10px;
   font-size: var(--ctl-fs-sm);
 }
@@ -354,11 +349,6 @@ select.input.sm {
   height: 100%;
   aspect-ratio: 1;
   padding: 0;
-}
-/* The sidebar's .seg (sidebar.css) sets a margin meant for the review panel's
-   picker alone; goes when that rule does. */
-.seg:where(:not(.repo-seg)) {
-  margin: 0;
 }
 
 /* ---------- chip, pill ---------- */
@@ -384,13 +374,8 @@ select.input.sm {
   color: var(--color-ink-warm);
 }
 
-/* A status, never clickable: no control height. .label-pill, .sch-pill,
-   .sig-pill, .pill-new and the .pill-<tone> names are its old ones. */
-.pill,
-.label-pill,
-.sch-pill,
-.sig-pill,
-.pill-new {
+/* A status, never clickable: no control height. */
+.pill {
   display: inline-flex;
   align-items: center;
   height: 20px;
@@ -400,41 +385,38 @@ select.input.sm {
   font-weight: 500;
   white-space: nowrap;
 }
-.pill.ok,
-.pill-ok {
+.pill.ok {
   background: var(--color-success-tint);
   color: var(--color-success);
 }
-.pill.mute,
-.pill-mute {
+.pill.mute {
   background: var(--color-raised);
   color: var(--color-muted);
 }
 .pill.err,
-.pill-err,
-.pill.del,
-.pill-del {
+.pill.del {
   background: var(--color-danger-tint);
   color: var(--color-danger);
 }
-.pill.sun,
-.pill-sun {
+.pill.sun {
   background: var(--color-sun-tint);
   color: var(--color-sun);
 }
-.pill.cold,
-.pill-cold {
+/* Wants the owner's eye: a waiting session, something new. */
+.pill.accent {
+  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  color: var(--color-accent-strong);
+}
+.pill.cold {
   background: var(--color-cold-tint);
   color: var(--color-cold);
 }
 /* Running: a pulsing dot before the word. */
-.pill.run,
-.pill-run {
+.pill.run {
   background: var(--color-rain-tint);
   color: var(--color-rain);
 }
-.pill.run::before,
-.pill-run::before {
+.pill.run::before {
   content: "";
   width: 6px;
   height: 6px;
@@ -443,7 +425,7 @@ select.input.sm {
   background: currentColor;
   animation: status-pulse 1.4s ease-in-out infinite;
 }
-.q-answers :is(.pill, .label-pill) {
+.q-answers .pill {
   margin-left: 6px;
   vertical-align: 1px;
 }

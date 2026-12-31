@@ -857,7 +857,7 @@ function GroupRow({
 
 function NewChip() {
   const { t } = useTranslation("egress");
-  return <span className="pill mute eg-kind">{t("new")}</span>;
+  return <span className="pill accent eg-kind">{t("new")}</span>;
 }
 
 // ConfirmRemove asks before a rule goes: Remove, or Unblock for a block.
