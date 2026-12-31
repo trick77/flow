@@ -330,7 +330,8 @@ write the address there.
   Claude's default credential is `api_key`, the stored defaults restricted to models that write a spec (project, then
   owner, then the catalog's default or first eligible model). A build runs in the catalog's default mode (plan) on the
   project's default model, then the owner's, then the catalog's (the first available provider's default), skipping a
-  composition and any model no available provider offers. `role` and `mode` are refused with
+  composition and any model no available provider offers. The same selection picks for a session started from a chat
+  proposal ("Flow chat"). `role` and `mode` are refused with
   `kind`, and so are an unknown kind, a blank title or a blank prompt; a turn the owner's own message did not start (a
   handed-over session's first turn included) is `forbidden`, and a started session cannot hand over at all. The request
   id is the idempotency key: a repeat answers
@@ -515,7 +516,10 @@ write the address there.
 
 One chat, across all projects and about Flow itself: the owner asks a question, an agent answers. It is never a
 session — no row in `sessions`, no project, no spec or build — and its agent changes nothing: an action the owner
-asks for it proposes (`propose_action`), Flow stores the proposal, and only the owner's one click applies it. Why:
+asks for it proposes (`propose_action`), Flow stores the proposal, and only the owner's one click applies it.
+Starting a spec or build session is such an action too: the agent never starts one, the chat has no
+`create_session`. Its role says so: asked for a session it proposes one and never claims it runs; asked to change a
+file it says it cannot. Why:
 a model's error (a wrong id, a filter read too wide, a claim it acted) can never act unasked. Its rows are the
 chats area's (`internal/chats`, tables `chats` and `chat_proposals`); `chats.updated` on the app stream says the
 list changed (a create, an answer's end or failure, seen, an eviction, an applied proposal).
@@ -569,21 +573,47 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   sessions" picked by id would lose the ones past the cap. A session's summary there carries `settledAt` while it is
   set aside. Schedules (`schedule_run`, `schedule_enable`, `schedule_disable`,
   `schedule_acknowledge`) and ideas (`idea_done`, `idea_reopen`) by `ids`; `idea_create` with `project` and
-  `texts` (each 1 to 2000 characters after trimming), its items' ids their indexes (`"0"`, `"1"`, …). Unknown
+  `texts` (each 1 to 2000 characters after trimming), its items' ids their indexes (`"0"`, `"1"`, …);
+  `session_create` starts a session (next bullet). Unknown
   ids, an empty selection ("nothing matches") and an unknown action are the agent's error text. Flow stores every
   item (`chat_proposals`, under the calling chat; never capped) last, after everything that can fail, so a stored
   proposal always comes with its answer, and answers
   `{proposalId, action, count, items: [{id, title, project}], itemsOmitted?, note}`, the items capped like the
   other lists, the note telling the agent nothing has been done. The UI shows the call as a card;
   `GET /api/chats/<id>/proposals/<pid>` reads it, `POST …/apply` with `{items: [ids]}` (a non-empty subset)
-  applies it: one apply per proposal, claimed by one `UPDATE … WHERE applied_at IS NULL` before anything runs, so a
-  double click runs once and the second is conflict, as is a choice no subset of the items. The items run one at a
+  applies it; a choice no subset of the items is conflict. Every action but `session_create` has one apply per
+  proposal, claimed by one `UPDATE … WHERE applied_at IS NULL` before anything runs, so a
+  double click runs once and the second is conflict. The items run one at a
   time on the areas' own operations — `ArchiveUnlessLoss` (never a drop: `work_would_be_lost` leaves that session to
   the owner's archive dialog), the sidebar flags, seen to the session's last event, a schedule's run now, enable,
   disable or acknowledge, an idea's create, done or reopen — and a failing item stops none of the rest: its result
   carries the API's error code. The results are written in one go after the last item and `chats.updated` follows;
   a results write that fails is logged and the apply still answers them (the items ran). `appliedAt` set with no
   results is an apply under way, one a restart cut off or one whose write failed.
+- `propose_action` with `session_create` takes `project` (name or id), `kind` (`spec` or `build`), `title`, `prompt`
+  and optional `repos` (id, `owner/name` or bare name, as `create_session`; none: every repository of the project).
+  Every other selection argument is refused with it, and there is none for provider, credential, model, mode or
+  role. An unknown project or kind, an unknown or ambiguous repository, a blank or unclean title and a blank or too
+  long prompt are the agent's error text, nothing stored. The proposal is exactly one item, id `"0"`: the title as
+  the session will have it, `projectId`, `kind`, `prompt`, `repoIds` (resolved when proposed). The tool's answer
+  names id, title and project only: the prompt does not go back to the agent. The card shows project, kind, title,
+  repositories and the whole prompt, nothing editable (owner decision): a correction is a new proposal.
+- Applying a `session_create` (`{items: ["0"]}`) starts the owner's own session: no parent, no report, no
+  `child.started` anywhere, its own sidebar row and worktrees. Provider, Claude credential, model and mode are picked
+  by the same code as a handoff's (**Handoff** under "Flow tool server"). Its first message has origin `chat`, no
+  `fromSession`, and is masked like another session's text; the agent gets it under the Flow note that the Flow
+  chat's agent wrote the brief, that the owner started the session with a click on its proposal, and that the click
+  approves no plan, merge or release. It is not the owner's message: its turn is no owner turn (no handoff from it)
+  and it carries no go. The result is `{id: "0", ok: true, sessionId}` or `{id: "0", ok: false, code}` with the
+  API's error code (`provider_unavailable`, `sandbox_unavailable`, `invalid_request` when the project or a
+  repository went since the proposal, …); the card then links the session, or gives the reason and the button again.
+  The apply may be repeated until its result is ok, then it is conflict; `applied_at` is the first click and excludes
+  nothing here. Never two sessions rests on the first message's `clientId` alone, `chat-<proposalId>`, across a Flow
+  restart too: the create is idempotent by it, so a repeat answers the same session, finishes a create cut off before
+  its first message, and makes a failed one, which was taken back out, anew. One apply per proposal runs at a time (a
+  lock in the process): a second waits, then answers conflict when the first started the session, or tries itself.
+  Success is the create having returned the session; nothing after it (publish, the results write) turns it into a
+  failure, and a results write that failed is caught up by the next click, which gets the same session.
 - One model runs it (`apitypes.ModelOpus`, default effort): fixed, not configurable. The credential is a new
   session's default (the catalog's first usable mode), and none is provider_unavailable. The
   unit stops after every answer: an open chat holds no memory (the conversation is the log and the next question
