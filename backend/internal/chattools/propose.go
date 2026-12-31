@@ -13,6 +13,7 @@ import (
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/ideas"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
@@ -329,7 +330,8 @@ func (s *Service) proposeNewIdeas(ctx context.Context, project string, texts []s
 
 // proposeSession checks session_create's arguments as the start will (sessions.Service.StartFromChat), so the agent
 // hears of a mistake while it can still correct it. The one item holds all the start needs: the title as the session
-// will have it, the prompt as given and the repositories' ids, every one of the project when none is named.
+// will have it, the prompt as given, secrets in both masked, and the repositories' ids, every one of the project when
+// none is named.
 func (s *Service) proposeSession(ctx context.Context, in proposeIn) ([]apitypes.ChatProposalItem, error) {
 	refuse := func(detail string) error { return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, detail) }
 	if in.Project == "" {
@@ -339,12 +341,14 @@ func (s *Service) proposeSession(ctx context.Context, in proposeIn) ([]apitypes.
 	if kind != apitypes.SessionKindSpec && kind != apitypes.SessionKindBuild {
 		return nil, refuse("kind must be spec or build")
 	}
-	title, ok := sessions.OwnerTitle(in.Title)
+	// Masked before OwnerTitle cuts it: a token cut short may no longer be recognised.
+	title, ok := sessions.OwnerTitle(redact.String(in.Title))
 	if !ok {
 		return nil, refuse("title must be one line of plain text, not blank")
 	}
+	prompt := redact.String(in.Prompt)
 	// Any valid client id: the start's own is made from the proposal's id.
-	if _, ok := sessions.ValidMessage("proposal", in.Prompt); !ok {
+	if _, ok := sessions.ValidMessage("proposal", prompt); !ok {
 		return nil, refuse("prompt must not be blank and at most " + strconv.Itoa(event.MaxText>>10) +
 			" KiB as a JSON string")
 	}
@@ -365,7 +369,7 @@ func (s *Service) proposeSession(ctx context.Context, in proposeIn) ([]apitypes.
 			ids = append(ids, r.ID)
 		}
 	}
-	return []apitypes.ChatProposalItem{{ID: "0", Title: title, ProjectID: list[0].ID, Kind: kind, Prompt: in.Prompt,
+	return []apitypes.ChatProposalItem{{ID: "0", Title: title, ProjectID: list[0].ID, Kind: kind, Prompt: prompt,
 		RepoIds: ids}}, nil
 }
 
