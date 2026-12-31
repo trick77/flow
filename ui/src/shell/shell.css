@@ -216,6 +216,23 @@
   flex: 0 0 auto;
   max-width: min(16rem, 40vw);
 }
+/* The session's repository, of a project with several. Siblings often differ
+   only at the end of their names: the title gives way first, down to a few
+   words, then the repository (the shrink factors, as above). */
+.hdr .crumb:has(.crumb-repo) h2.ttl {
+  flex-shrink: 1000000;
+  min-width: 6rem;
+}
+.hdr .crumb .crumb-repo {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: min(12rem, 40vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-ink-warm);
+  font-size: 0.75rem;
+}
 /* A child's header: its main session's title and its own share the room. */
 .hdr .crumb .main-ttl {
   flex: 0 1 auto;
@@ -238,6 +255,20 @@
 @media (max-width: 420px) {
   .hdr .crumb:has(.main-ttl) .proj,
   .hdr .crumb:has(.main-ttl) .proj + .sep {
+    display: none;
+  }
+}
+/* Beside its repository, which says more, it goes as soon as the header is
+   short: on narrow screens and beside an open panel. */
+@media (max-width: 1180px) {
+  .hdr .crumb:has(.crumb-repo) .proj,
+  .hdr .crumb:has(.crumb-repo) .proj + .sep {
+    display: none;
+  }
+}
+@media (max-width: 1599px) {
+  .session-view.panel-open .hdr .crumb:has(.crumb-repo) .proj,
+  .session-view.panel-open .hdr .crumb:has(.crumb-repo) .proj + .sep {
     display: none;
   }
 }

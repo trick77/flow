@@ -83,6 +83,13 @@ describe("Header", () => {
     expect(mark.previousElementSibling).toHaveTextContent("Limits per project");
   });
 
+  it("names the session's repository between the project and the title", () => {
+    render(<Header project="lens" repo="lens-gateway" title="T" />);
+    expect(document.querySelector(".crumb")).toHaveTextContent(
+      "lens/lens-gateway/T",
+    );
+  });
+
   it("names a child's main session before its title and opens it", () => {
     const onOpen = vi.fn();
     render(

@@ -25,6 +25,7 @@ import { clear, showFailure, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
 import { MenuButton } from "../shell/drawer";
+import { repoName } from "../shell/repos";
 import { Icon } from "../shell/Icon";
 import { isComposingKey } from "../shell/composingKey";
 import type { Echo } from "../shell/SessionView";
@@ -91,8 +92,8 @@ function firstComposition(catalog: AgentCatalog): Choice | undefined {
 const START_SLOT = "new-session-start";
 const ATTACH_SLOT = "new-session-attach";
 
-// NewSession starts a session: the project, its repositories (all picked at
-// first), the model, the permission mode and the first message. The models
+// NewSession starts a session: the project, its repositories (of several
+// the owner picks first, RepoChoice), the model, the permission mode and the first message. The models
 // and modes come from the agent catalog; without an agent that can run it
 // points to Settings instead. The project of the session on screen is the
 // default, else the one used last in this browser. The model a start begins
@@ -141,8 +142,8 @@ export function NewSession({
   // The project of the session on screen, the default project.
   currentProjectId?: string;
   // The project the sidebar's launcher or a "+" asked for; a new seq is a
-  // new ask.
-  pick?: { projectId: string; seq: number };
+  // new ask. repoIds: the repositories picked there with it.
+  pick?: { projectId: string; repoIds?: string[]; seq: number };
   // The app's session list: the project's ready specs come from it.
   sessions?: readonly SessionSummary[];
   // The spec session a link asked to build from (/new?spec=<id>) or the
@@ -185,9 +186,12 @@ export function NewSession({
   // The sidebar's launcher or a project's "+" (pick) switches the draft to
   // that project; not while a start runs.
   const [pickSeen, setPickSeen] = useState(pick?.seq);
-  // Repositories left out, per project or spec built from: a project switched
-  // to starts with all of its repositories, a spec with its session's.
-  const [left, setLeft] = useState<Record<string, string[]>>({});
+  // The repositories picked, per project or spec started from.
+  const [repoPicks, setRepoPicks] = useState<
+    Record<string, string[] | undefined>
+  >(pick?.repoIds ? { [pick.projectId]: pick.repoIds } : {});
+  // The project or spec a start was tried in without a repository picked.
+  const [askedRepo, setAskedRepo] = useState<string>();
   // The picked model, as choiceKey(provider, model id).
   const [model, setModel] = useState<string>();
   // The kind shown is derived (below): a resolved spec pick fixes it, else
@@ -270,6 +274,10 @@ export function NewSession({
     setPickSeen(pick.seq);
     if (!busy) {
       setProjectId(pick.projectId);
+      // Without repositories too: a project asked for alone asks again, an
+      // earlier pick there would be started with unseen.
+      const { projectId: to, repoIds } = pick;
+      setRepoPicks((p) => ({ ...p, [to]: repoIds }));
       setSpecId(undefined);
       setWay(undefined);
       setRevises(undefined);
@@ -454,46 +462,44 @@ export function NewSession({
         ? auth
         : defaultAuth(choice.provider)
       : undefined;
-  // A project with one repository has nothing to choose: that one goes in,
-  // whatever was left out while it had more.
-  // A build from a spec begins on the spec session's repositories (named
-  // without their owner there, in lower case): on others it cannot go on
-  // from it.
-  const leftKey = fromSpec?.id ?? project?.id ?? "";
-  const notTheirs = (project?.repos ?? [])
-    .filter((r) => {
-      const name = r.fullName.split("/").pop() ?? "";
-      return !fromSpec?.repos.includes(name.toLowerCase());
-    })
-    .map((r) => r.id);
-  const leftFirst =
-    fromSpec && notTheirs.length < (project?.repos.length ?? 0)
-      ? notTheirs
-      : [];
-  const leftOut =
-    project && project.repos.length > 1 ? (left[leftKey] ?? leftFirst) : [];
-  const repoIds = project
-    ? project.repos.filter((r) => !leftOut.includes(r.id)).map((r) => r.id)
-    : [];
-
-  const toggleRepo = (id: string) => {
-    if (!project) return;
-    setLeft((l) => ({
-      ...l,
-      [leftKey]: leftOut.includes(id)
-        ? leftOut.filter((x) => x !== id)
-        : [...leftOut, id],
-    }));
+  // The repositories of the start; undefined: the owner has not chosen yet,
+  // and nothing starts. A project with one has nothing to choose. A build
+  // from a spec and a revision begin on the spec session's (named without
+  // their owner there, in lower case): on others a build cannot go on from it.
+  const repoKey = startsFrom?.id ?? project?.id ?? "";
+  const repoPick = ((): string[] | undefined => {
+    const ids = (project?.repos ?? []).map((r) => r.id);
+    if (ids.length < 2) return ids;
+    const theirs = (project?.repos ?? [])
+      .filter((r) =>
+        startsFrom?.repos.includes(repoName(r.fullName).toLowerCase()),
+      )
+      .map((r) => r.id);
+    // Taken back by the owner (undefined under its key), the spec's do not
+    // return by themselves.
+    if (!(repoKey in repoPicks)) return theirs.length > 0 ? theirs : undefined;
+    const own = repoPicks[repoKey];
+    if (!own) return undefined;
+    const kept = ids.filter((id) => own.includes(id));
+    // Picked ones that left the project meanwhile are no "no repository".
+    return own.length > 0 && kept.length === 0 ? undefined : kept;
+  })();
+  const pickRepos = (ids: string[] | undefined) => {
+    // The draft keeps its project from here on, as with a text (edit).
+    if (projectId === undefined && project) setProjectId(project.id);
+    setRepoPicks((p) => ({ ...p, [repoKey]: ids }));
+    setAskedRepo(undefined);
   };
-  const setRepos = (ids: string[]) => {
-    if (!project) return;
-    setLeft((l) => ({
-      ...l,
-      [leftKey]: project.repos
-        .map((r) => r.id)
-        .filter((id) => !ids.includes(id)),
-    }));
-  };
+  const repoAsked = repoPick === undefined && askedRepo === repoKey;
+  // What the question and the send button name: the one repository picked of
+  // several, else the project.
+  const onlyRepo =
+    project && project.repos.length > 1 && repoPick?.length === 1
+      ? project.repos.find((r) => r.id === repoPick[0])
+      : undefined;
+  const startPlace = onlyRepo
+    ? repoName(onlyRepo.fullName)
+    : (project?.name ?? "");
 
   // A start waits for this showing's profile read: before it answers, the
   // model shown may be the catalog's default rather than the owner's,
@@ -555,6 +561,10 @@ export function NewSession({
     const body = text.trim();
     if (!ready || !project || !choice || !sentMode) return;
     if (body === "" && !bareStart) return;
+    if (!repoPick) {
+      setAskedRepo(repoKey);
+      return;
+    }
     setSavedIdea(null);
     clear(START_SLOT);
     setBusy(true);
@@ -565,7 +575,7 @@ export function NewSession({
     const items = attach.items;
     const setup = {
       projectId: project.id,
-      repoIds,
+      repoIds: repoPick,
       provider: choice.provider.provider,
       claudeAuth: chosenAuth,
       model: choice.model.id,
@@ -959,7 +969,7 @@ export function NewSession({
                   : busy
                     ? t("starting")
                     : t(revised ? "reviseIn" : spec ? "specIn" : "startIn", {
-                        project: project.name,
+                        project: startPlace,
                       })}
               </span>
               <Icon name="arrowUp" />
@@ -1134,7 +1144,7 @@ export function NewSession({
                           : "startQuestion"
                     }
                     values={{
-                      project: project.name,
+                      project: startPlace,
                       title: revised?.title ?? "",
                     }}
                     components={{
@@ -1144,21 +1154,29 @@ export function NewSession({
                 </p>
                 <p>
                   {t(
-                    repoIds.length === 0
-                      ? "startHintNoRepo"
-                      : fromSpec &&
-                          !composition &&
-                          choice?.provider.provider === "claude"
-                        ? "startHintFromSpec"
-                        : "startHint",
+                    !repoPick
+                      ? "startHintPickRepo"
+                      : repoPick.length === 0
+                        ? "startHintNoRepo"
+                        : fromSpec &&
+                            !composition &&
+                            choice?.provider.provider === "claude"
+                          ? "startHintFromSpec"
+                          : onlyRepo
+                            ? "startHintOneRepo"
+                            : "startHint",
                   )}
                 </p>
                 <RepoChoice
+                  key={repoKey}
                   repos={project.repos}
-                  picked={repoIds}
+                  picked={repoPick}
+                  asked={repoAsked}
                   disabled={busy}
-                  onToggle={toggleRepo}
-                  onChange={setRepos}
+                  onChange={pickRepos}
+                  onClicked={() =>
+                    textarea.current?.focus({ preventScroll: true })
+                  }
                 />
               </div>
             )

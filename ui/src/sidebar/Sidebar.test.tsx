@@ -184,7 +184,7 @@ describe("Sidebar", () => {
         name: "New session in beta",
       }),
     );
-    expect(props.onNewSession).toHaveBeenLastCalledWith("pb");
+    expect(props.onNewSession).toHaveBeenLastCalledWith("pb", undefined);
     expect(screen.queryByText("alpha")).toBeNull();
     expect(screen.queryByText("gamma")).toBeNull();
   });
@@ -216,8 +216,34 @@ describe("Sidebar", () => {
 
     fireEvent.click(btn);
     fireEvent.click(screen.getAllByRole("option", { name: /alpha/ })[0]);
-    expect(props.onNewSession).toHaveBeenCalledWith("pa");
+    expect(props.onNewSession).toHaveBeenCalledWith("pa", undefined);
     expect(screen.queryByRole("dialog", { name: en.launcherLabel })).toBeNull();
+  });
+
+  it("names a row's repository only in a project with several", () => {
+    const repo = (name: string) => ({
+      id: `r-${name}`,
+      fullName: `dev/${name}`,
+      defaultBranch: "main",
+    });
+    renderSidebar({
+      projects: [
+        { ...proj("pa", "alpha"), repos: ["a", "b", "c"].map(repo) },
+        { ...proj("pb", "beta"), repos: [repo("a")] },
+      ],
+      sessions: [
+        s({ id: "one" }),
+        s({ id: "two", repos: ["a", "b"] }),
+        s({ id: "all", repos: ["a", "b", "c"] }),
+        s({ id: "single", projectId: "pb" }),
+      ],
+    });
+    const told = (id: string) =>
+      document.querySelector(`[data-session="${id}"] .s-repo`)?.textContent;
+    expect(told("one")).toBe("a");
+    expect(told("two")).toBe(en.rowRepos_other.replace("{{n}}", "2"));
+    expect(told("all")).toBe(en.rowReposAll);
+    expect(told("single")).toBeUndefined();
   });
 
   it("makes a scratch project from the launcher", () => {

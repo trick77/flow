@@ -22,6 +22,7 @@ import { ChatButton, ChatProvider, useChats } from "./chat";
 import { NewSession, useKnownCatalog } from "./composer";
 import type { SpecPick } from "./composer/NewSession";
 import type { BuildWay } from "./course/BuildChoice";
+import { toldRepos } from "./shell/repos";
 import { specLinks } from "./shell/specs";
 import { AskBanner, focusAskBanner } from "./egress/AskBanner";
 import { joinFollowers, useEgressAsks } from "./egress/useEgressAsks";
@@ -329,7 +330,12 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [newKey, setNewKey] = useState(0);
   // newFor: the project a project's "+" asked New session to switch to; seq
   // tells a second ask for the same project from the one already applied.
-  const [newFor, setNewFor] = useState<{ projectId: string; seq: number }>();
+  // repoIds: the repositories the launcher's pick named.
+  const [newFor, setNewFor] = useState<{
+    projectId: string;
+    repoIds?: string[];
+    seq: number;
+  }>();
   const newSeqRef = useRef(newFor?.seq);
   useEffect(() => {
     newSeqRef.current = newFor?.seq;
@@ -748,14 +754,20 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   // that project, a spec session to build from or revise (spec) to that
   // spec; plain New session keeps what it shows.
   const startNew = useCallback(
-    (projectId?: string, spec?: Omit<SpecPick, "seq">) => {
+    (projectId?: string, spec?: Omit<SpecPick, "seq">, repoIds?: string[]) => {
       cancelTarget.current();
-      if (projectId) setNewFor((f) => ({ projectId, seq: (f?.seq ?? 0) + 1 }));
+      if (projectId)
+        setNewFor((f) => ({ projectId, repoIds, seq: (f?.seq ?? 0) + 1 }));
       if (spec) setNewSpec((f) => ({ ...spec, seq: (f?.seq ?? 0) + 1 }));
       setNewOpened(true);
       setView("new");
     },
     [],
+  );
+  const newIn = useCallback(
+    (projectId?: string, repoIds?: string[]) =>
+      startNew(projectId, undefined, repoIds),
+    [startNew],
   );
   // A new empty project, with New session on it. The project is listed in
   // the same render as the pick: New session falls back to another project
@@ -1109,7 +1121,7 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             unitId={shownAsk?.toolId}
             onSelect={onSelect}
             onUnit={onUnit}
-            onNewSession={startNew}
+            onNewSession={newIn}
             onNewScratch={newScratch}
             newSessionOpen={view === "new"}
             loaded={loaded}
@@ -1565,6 +1577,7 @@ const SessionSlot = memo(function SessionSlot({
           onRevise={onRevise}
           projectName={project?.name}
           projectScratch={project !== undefined && isScratch(project)}
+          toldRepos={toldRepos(project, session)}
           onStatus={onStatus}
           onSeen={onSeen}
           onUpdated={onUpdated}

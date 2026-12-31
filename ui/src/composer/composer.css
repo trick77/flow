@@ -439,12 +439,8 @@ button.picker[aria-disabled="true"]:hover {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  max-width: 560px;
+  max-width: 640px;
   margin: 18px auto 0;
-}
-.rpick-label {
-  color: var(--color-muted-2);
-  font-size: 0.75rem;
 }
 .rpick-chips {
   display: flex;
@@ -469,6 +465,37 @@ button.picker[aria-disabled="true"]:hover {
 .rchip {
   max-width: 100%;
   min-width: 0;
+}
+.rchip.every {
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+}
+/* The ways to choose otherwise, quiet under the chips. */
+.rpick-more {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 18px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+.rpick-more button:not(:disabled):hover,
+.rpick-more button[aria-pressed="true"] {
+  color: var(--color-ink-bright);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+/* A start without a choice: the chips and a line ask for it. The line keeps
+   its place while empty, the box below does not move. */
+.rpick.asked .rchip {
+  border-color: var(--color-sun);
+}
+.rpick-ask {
+  min-height: 1.25rem;
+  margin: 0;
+  color: var(--color-sun);
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
 }
 /* One repository: named, nothing to pick. */
 .rpick-one {
@@ -509,8 +536,8 @@ button.picker[aria-disabled="true"]:hover {
   align-items: center;
   gap: 8px;
   height: 34px;
-  padding: 0 12px 0 10px;
-  border: 1px solid var(--color-border);
+  padding: 0 12px;
+  border: 1px solid var(--color-border-strong);
   border-radius: 8px;
   background: var(--color-card);
   color: var(--color-ink-warm);

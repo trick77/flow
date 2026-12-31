@@ -10,6 +10,9 @@ export const sidebar = {
   launcherRecent: "Recent",
   launcherAll: "All projects",
   launcherNone: "No project matches.",
+  // Below a project's own repositories: a session in all of them.
+  launcherAllRepos: "All {{n}}",
+  launcherBothRepos: "Both",
   launcherOpen_one: "{{n}} open session",
   launcherOpen_other: "{{n}} open sessions",
   // Its last entry; scratchName is the project it makes (numbered once
@@ -158,6 +161,10 @@ export const sidebar = {
   moreRepos_one: "+{{n}} repo",
   moreRepos_other: "+{{n}} repos",
   noRepo: "No repository",
+  // What a row's session works in, in a project with several repositories.
+  rowRepos_one: "{{n}} repo",
+  rowRepos_other: "{{n}} repos",
+  rowReposAll: "all repos",
   // A folded project head: what its hidden rows hold, the most urgent kind.
   foldedNeeds_one: "{{n}} needs you",
   foldedNeeds_other: "{{n}} need you",

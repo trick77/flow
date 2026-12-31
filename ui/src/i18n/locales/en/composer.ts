@@ -173,10 +173,23 @@ export const composer = {
   startHintFromSpec:
     "Within a day of the spec's last turn, the build knows the whole conversation and goes on in its worktrees. Later, or with other repositories, it gets the plan and new worktrees.",
   startHintNoRepo: "No repository: the session works in an empty folder.",
+  // One repository picked of several, and none yet.
+  startHintOneRepo:
+    "It gets a worktree from its default branch, on a new branch, when you start.",
+  startHintPickRepo: "Which repository is it about?",
   repos: "Repositories in this session",
   // A project with one repository: nothing to choose.
   workingIn: "Working in {{repo}}",
+  // The choice of all of them, and the ways to choose otherwise.
+  repoBoth: "Both",
+  repoEvery: "All {{n}}",
+  repoSeveral: "Pick several",
+  repoOne: "Pick one",
+  repoNoneOnPurpose: "No repository",
+  // A start without a choice.
+  repoFirst: "Pick a repository first. Your text stays.",
   // More repositories than chips fit: the menu button and its menu.
+  repoPick: "Pick repositories",
   repoPicked_one: "{{picked}} of {{n}} repository",
   repoPicked_other: "{{picked}} of {{n}} repositories",
   // The menu button's name; picked is repoPicked's text.

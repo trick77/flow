@@ -1345,6 +1345,7 @@ function MainView({
   sandbox,
   projectName,
   projectScratch,
+  toldRepos,
   EventSource,
   WebSocket,
   createEmulator,
@@ -1410,6 +1411,8 @@ function MainView({
   sandbox?: Sandbox;
   projectName?: string;
   projectScratch?: boolean;
+  // The repositories the header names (toldRepos).
+  toldRepos?: readonly string[];
   EventSource?: EventSourceCtor;
   WebSocket?: WebSocketCtor;
   createEmulator?: EmulatorFactory;
@@ -2203,6 +2206,7 @@ function MainView({
           <Header
             project={projectName}
             scratch={projectScratch}
+            repo={toldRepos?.length === 1 ? toldRepos[0] : undefined}
             title={renaming ?? session.title}
             titlePending={renaming === null && session.titlePending}
             onRename={renaming === null ? rename : undefined}
