@@ -109,16 +109,19 @@ type Egress interface {
 	Asks(ctx context.Context) []apitypes.EgressAsk
 }
 
-// Projects lists the projects for the project argument and the per-project grouping (projects.SQL).
+// Projects lists the projects for the project argument and the per-project grouping, and one project's repositories
+// for a proposed session (projects.SQL).
 type Projects interface {
 	List(ctx context.Context) ([]projects.Project, error)
+	Repos(ctx context.Context, projectID string) ([]projects.Repo, error)
 }
 
 // Service decides the chat's tool calls on the areas' reads; every field names the area that answers one kind of
 // question. It only reads, but for propose_action's one write: a proposal stored for the owner to apply
-// (chats.Service.Apply), never the action itself.
+// (chats.Service.Apply), never the action itself, a session's start included.
 type Service struct {
-	// Proposals keeps propose_action's proposals; Ideas resolves its idea ids.
+	// Proposals keeps propose_action's proposals; Ideas resolves its idea ids, Projects a proposed session's
+	// repositories.
 	Proposals Proposals
 	Ideas     Ideas
 	// Now is the clock of idleDays and settledDays, time.Now by default.

@@ -224,7 +224,8 @@ func (s SQL) Proposal(ctx context.Context, chatID, id string) (Proposal, error) 
 }
 
 // ClaimProposal marks the proposal applied at at, only while it is not: false when another apply claimed it first.
-// The one statement is what makes an apply happen once, whatever races it.
+// The one statement is what makes an apply happen once, whatever races it; a session_create, which may be applied
+// again, only takes its first apply's time from it.
 func (s SQL) ClaimProposal(ctx context.Context, id string, at time.Time) (bool, error) {
 	res, err := s.DB.ExecContext(ctx, `UPDATE chat_proposals SET applied_at = ? WHERE id = ? AND applied_at IS NULL`,
 		store.Format(at), id)

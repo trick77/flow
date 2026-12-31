@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/ideas"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/sessions"
 )
 
 type fakeProposals struct {
@@ -33,6 +35,16 @@ type fakeIdeas struct{ byProject map[string][]ideas.Idea }
 
 func (f *fakeIdeas) List(_ context.Context, projectID string) ([]ideas.Idea, error) {
 	return f.byProject[projectID], nil
+}
+
+// Repos: the project demo (p1) has three repositories, two of them named app; no other project has one.
+func (f *fakeProjects) Repos(_ context.Context, projectID string) ([]projects.Repo, error) {
+	f.calls++
+	if projectID != "p1" {
+		return nil, nil
+	}
+	return []projects.Repo{{ID: "r1", FullName: "acme/app"}, {ID: "r2", FullName: "acme/lib"},
+		{ID: "r3", FullName: "fork/app"}}, nil
 }
 
 var now = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
@@ -179,8 +191,47 @@ func TestProposeAction_schedulesAndIdeas(t *testing.T) {
 	}
 	want := []apitypes.ChatProposalItem{{ID: "0", Title: "first", ProjectID: "p2"},
 		{ID: "1", Title: "second", ProjectID: "p2"}}
-	if it := store.stored[2].Items; !slices.Equal(it, want) {
+	if it := store.stored[2].Items; !reflect.DeepEqual(it, want) {
 		t.Errorf("create items %+v, want %+v", it, want)
+	}
+}
+
+// A proposed session is stored whole, its prompt as given, on every repository of the project unless some are named;
+// the prompt does not go back to the agent.
+func TestProposeAction_sessionCreate(t *testing.T) {
+	const prompt = "  Fix the frobnicator.\n\nIt \"wobbles\".\n"
+	for _, tc := range []struct {
+		name, project, repos string
+		want                 apitypes.ChatProposalItem
+	}{
+		{"every repository", "demo", ``, apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r1", "r2", "r3"}}},
+		{"empty repos", "demo", `,"repos":[]`,
+			apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r1", "r2", "r3"}}},
+		{"one by its bare name", "p1", `,"repos":["lib"]`,
+			apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r2"}}},
+		{"a project without one", "other", ``, apitypes.ChatProposalItem{ProjectID: "p2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, store := proposeRig(t)
+			quoted, err := json.Marshal(prompt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := r.call(t, "propose_action", `{"action":"session_create","project":"`+tc.project+
+				`","kind":"spec","title":" Fix  it ","prompt":`+string(quoted)+tc.repos+`}`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			title, _ := sessions.OwnerTitle(" Fix  it ")
+			want := tc.want
+			want.ID, want.Title, want.Kind, want.Prompt = "0", title, apitypes.SessionKindSpec, prompt
+			if len(store.stored) != 1 || !reflect.DeepEqual(store.stored[0].Items, []apitypes.ChatProposalItem{want}) {
+				t.Errorf("stored %+v, want the item %+v", store.stored, want)
+			}
+			if strings.Contains(text, "frobnicator") || !strings.Contains(text, title) {
+				t.Errorf("answer %s", text)
+			}
+		})
 	}
 }
 
@@ -220,6 +271,26 @@ func TestProposeAction_refused(t *testing.T) {
 		{`{"action":"idea_create","project":"demo","texts":["  "]}`, apitypes.ErrorCodeInvalidRequest, ""},
 		{`{"action":"idea_create","project":"demo","texts":["x"],"ids":["i1"]}`, apitypes.ErrorCodeInvalidRequest,
 			"ids"},
+		{`{"action":"archive","ids":["s1"],"prompt":"x"}`, apitypes.ErrorCodeInvalidRequest, "prompt"},
+		{`{"action":"session_create","kind":"spec","title":"t","prompt":"x"}`, apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"nope","kind":"spec","title":"t","prompt":"x"}`,
+			apitypes.ErrorCodeNotFound, ""},
+		{`{"action":"session_create","project":"demo","kind":"review","title":"t","prompt":"x"}`,
+			apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"  ","prompt":"x"}`,
+			apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":" \n"}`,
+			apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":"x","repos":["nope"]}`,
+			apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":"x","repos":["app"]}`,
+			apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":"x","ids":["s1"]}`,
+			apitypes.ErrorCodeInvalidRequest, "ids"},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":"x","model":"opus"}`,
+			apitypes.ErrorCodeInvalidRequest, "model"},
+		{`{"action":"session_create","project":"demo","kind":"spec","title":"t","prompt":"x","mode":"auto"}`,
+			apitypes.ErrorCodeInvalidRequest, "mode"},
 	} {
 		t.Run(tc.args[:min(len(tc.args), 80)], func(t *testing.T) {
 			r, store := proposeRig(t)
@@ -271,6 +342,10 @@ func TestProposeAction_settledAndPinned(t *testing.T) {
 type failingProjects struct{}
 
 func (failingProjects) List(context.Context) ([]projects.Project, error) {
+	return nil, errors.New("database gone")
+}
+
+func (failingProjects) Repos(context.Context, string) ([]projects.Repo, error) {
 	return nil, errors.New("database gone")
 }
 
