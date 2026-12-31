@@ -213,7 +213,8 @@ docker compose up -d
 docker compose ps
 ```
 
-`docker compose up -d --build` builds the image from this checkout instead of pulling it. The container is
+To build the image from this checkout instead of pulling it, run
+`docker build -f backend/Containerfile -t ghcr.io/trick77/flow:latest .` before `docker compose up -d`. The container is
 healthy within seconds; `docker compose logs flow` shows `OIDC sign-in` and `started`. Flow fails to start, and
 says why, when a setting is missing or wrong, or when it cannot reach the provider's discovery document.
 
@@ -515,7 +516,8 @@ docker compose pull && docker compose up -d
 docker image prune -f
 ```
 
-(`docker compose up -d --build` when building from the checkout.) The prune drops the image the update replaced;
+(When building from the checkout, `docker build -f backend/Containerfile -t ghcr.io/trick77/flow:latest .` replaces
+`docker compose pull`.) The prune drops the image the update replaced;
 every update leaves one behind otherwise. The sandbox keeps running across Flow's restart; Flow pushes its own flowd
 into it when the versions differ. The old releases pile up inside the sandbox: Flow's janitor removes
 those nothing runs from after each bring-up and, with Docker's old images and build cache, every
