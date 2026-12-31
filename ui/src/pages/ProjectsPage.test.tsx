@@ -18,6 +18,7 @@ import type {
   Sandbox,
 } from "../api/types.gen";
 import { resetCatalog } from "../composer/catalog";
+import { POLL_MS, REREAD_MS } from "../deploy/useDeploys";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { deployTarget } from "../test/deploys";
@@ -79,7 +80,7 @@ const catalog: AgentCatalog = {
 const json = (status: number, body?: unknown) =>
   new Response(body === undefined ? null : JSON.stringify(body), { status });
 
-// flakyTests is every card's flaky-test answer; afterEach empties it.
+// flakyTests is every row's flaky-test answer; afterEach empties it.
 let flakyTests: FlakyTest[] = [];
 
 // mcpServers is the page's central MCP server list; afterEach empties it.
@@ -147,7 +148,7 @@ const failedSetup: ProjectSetup = {
   ],
 };
 
-// edit opens a card's settings.
+// edit opens a row's settings.
 const edit = (name = "apps") =>
   fireEvent.click(screen.getByRole("button", { name: `Edit ${name}` }));
 
@@ -230,19 +231,192 @@ describe("ProjectsPage", () => {
     ).toBeNull();
   });
 
-  it("shows what of a project runs", async () => {
-    deploys = {
-      targets: [deployTarget(), deployTarget({ projectId: "p2" })],
-      failed: [],
+  describe("deploy targets", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const pass = (ms: number) =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(ms);
+      });
+    const behind = (projectId: string, service = "app") =>
+      deployTarget({ projectId }, { service });
+    const calm = (
+      projectId: string,
+      service = "app",
+      runs: Partial<DeployTargets["targets"][number]["target"]> = {},
+    ) =>
+      deployTarget(
+        { projectId, behind: false },
+        { service, version: "0.3.92", ...runs },
+      );
+    const row = (name: string) => within(screen.getByRole("article", { name }));
+    const chevron = (name: string) =>
+      row(name).getByRole("button", { name: `Deploy targets of ${name}` });
+    const isOpen = (name: string) => {
+      const shown = row(name).queryByRole("table") !== null;
+      expect(chevron(name)).toHaveAttribute("aria-expanded", String(shown));
+      return shown;
     };
-    renderPage([project(), project({ id: "p3", name: "quiet" })]);
-    const card = within(screen.getByRole("article", { name: "apps" }));
-    expect(await card.findByText("Running 0.3.91")).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("article", { name: "quiet" })).getByText(
-        resources.en.deploy.none,
-      ),
-    ).toBeInTheDocument();
+    const services = (name: string) =>
+      row(name)
+        .getAllByRole("row")
+        .slice(1)
+        .map((r) => within(r).getAllByRole("cell")[1].textContent);
+
+    it("says in a closed row's head what is to deploy, a failed deploy first", async () => {
+      deploys = {
+        targets: [calm("p1", "db"), behind("p1", "api"), behind("p1")],
+        failed: [],
+      };
+      serve([json(409, { code: "conflict" })]);
+      renderPage([project(), project({ id: "p3", name: "quiet" })]);
+      await pass(0);
+      expect(row("apps").getByText("2 to deploy")).toHaveClass("dep-ink-sun");
+      expect(row("quiet").getByText("–")).toBeInTheDocument();
+      expect(
+        row("quiet").queryByRole("button", { name: /targets/ }),
+      ).toBeNull();
+      fireEvent.click(
+        row("apps").getByRole("button", { name: /noergler\/app on ark/ }),
+      );
+      await pass(0);
+      fireEvent.click(chevron("apps"));
+      expect(isOpen("apps")).toBe(false);
+      expect(row("apps").getByText("1 deploy failed, 1 to deploy")).toHaveClass(
+        "dep-ink-err",
+      );
+      const dots = row("apps").getAllByRole("img");
+      expect(
+        dots.map((d) => [d.className, d.getAttribute("aria-label")]),
+      ).toEqual([
+        ["dep-dot dep-err", "noergler/app on ark: Deploy 0.3.92 failed"],
+        [
+          "dep-dot dep-sun",
+          "noergler/api on ark: Released 0.3.92, not deployed",
+        ],
+        ["dep-dot dep-ok", "noergler/db on ark: Healthy"],
+      ]);
+    });
+
+    it("opens the rows that need the owner, and closes none after the deploy", async () => {
+      deploys = {
+        targets: [
+          behind("p1"),
+          calm("p2", "app", { lastDeploy: { id: "r9", state: "pulling" } }),
+          calm("p3"),
+          calm("p4", "app", { state: "exited" }),
+        ],
+        failed: [],
+      };
+      const calls = serve([
+        json(202, { id: "r1", state: "queued", ended: false }),
+      ]);
+      renderPage([
+        project(),
+        project({ id: "p2", name: "going" }),
+        project({ id: "p3", name: "calm" }),
+        project({ id: "p4", name: "down" }),
+      ]);
+      await pass(0);
+      expect(["apps", "going", "calm", "down"].map(isOpen)).toEqual([
+        true,
+        true,
+        false,
+        false,
+      ]);
+      expect(row("down").getByText("1 not running")).toBeInTheDocument();
+      fireEvent.click(
+        row("apps").getByRole("button", { name: /^Deploy 0\.3\.92/ }),
+      );
+      await pass(0);
+      expect(calls).toMatchObject([
+        { method: "POST", url: "/api/projects/p1/deploy" },
+      ]);
+      expect(row("apps").getByText("1 deploying")).toBeInTheDocument();
+      // Through elsewhere: the next read brings what runs now.
+      deploys = { targets: [calm("p1")], failed: [] };
+      serve([]);
+      const over = json(200, { id: "r1", state: "done", ended: true });
+      const routed = fetch;
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+        url.includes("/runs/")
+          ? Promise.resolve(over.clone())
+          : routed(url, init),
+      );
+      await pass(POLL_MS);
+      expect(row("apps").getByText("1 on ark, 0.3.92")).toBeInTheDocument();
+      expect(isOpen("apps")).toBe(true);
+    });
+
+    it("opens a calm row once a deploy comes up, not one the owner closed", async () => {
+      deploys = { targets: [calm("p1"), behind("p2")], failed: [] };
+      renderPage([project(), project({ id: "p2", name: "tools" })]);
+      await pass(0);
+      expect(isOpen("apps")).toBe(false);
+      fireEvent.click(chevron("tools"));
+      expect(isOpen("tools")).toBe(false);
+      deploys = { targets: [behind("p1"), behind("p2")], failed: [] };
+      await pass(REREAD_MS);
+      expect(isOpen("apps")).toBe(true);
+      expect(isOpen("tools")).toBe(false);
+    });
+
+    it("opens and closes the targets by the chevron or the head, not by its other buttons", async () => {
+      flakyTests = [
+        {
+          repo: "trick77/ship",
+          step: "ui test",
+          scope: "src/a.test.ts",
+          red: 2,
+          runs: 9,
+          lastRedAt: "2026-12-10T09:00:00Z",
+          greenSinceLastRed: 7,
+        },
+      ];
+      deploys = { targets: [calm("p1")], failed: [] };
+      renderPage([project()]);
+      await pass(0);
+      const others = () => {
+        for (const name of [
+          "Edit apps",
+          "Done editing apps",
+          "Flaky tests of apps",
+        ])
+          fireEvent.click(row("apps").getByRole("button", { name }));
+      };
+      others();
+      expect(isOpen("apps")).toBe(false);
+      fireEvent.click(chevron("apps"));
+      expect(isOpen("apps")).toBe(true);
+      others();
+      expect(isOpen("apps")).toBe(true);
+      fireEvent.click(chevron("apps"));
+      expect(isOpen("apps")).toBe(false);
+      fireEvent.click(row("apps").getByRole("heading"));
+      expect(isOpen("apps")).toBe(true);
+    });
+
+    it("keeps the targets' order while one is deployed", async () => {
+      deploys = {
+        targets: [calm("p1", "db"), behind("p1", "api"), behind("p1", "app")],
+        failed: [],
+      };
+      serve([json(202, { id: "r1", state: "queued", ended: false })]);
+      renderPage([project()]);
+      await pass(0);
+      const order = ["noergler/db", "noergler/api", "noergler/app"];
+      expect(services("apps")).toEqual(order);
+      fireEvent.click(
+        row("apps").getByRole("button", { name: /noergler\/api on ark/ }),
+      );
+      await pass(0);
+      expect(row("apps").getByText("Deploying 0.3.92")).toBeInTheDocument();
+      expect(services("apps")).toEqual(order);
+    });
   });
 
   it("says when a project has no flaky tests", async () => {
@@ -378,6 +552,12 @@ describe("ProjectsPage", () => {
     expect(within(card).getByRole("status")).toHaveTextContent(
       en.setupFailedLabel,
     );
+    expect(
+      within(card).getByText(/^Setup failed in trick77\/toolkit\./),
+    ).toBeInTheDocument();
+    expect(
+      within(card).getByRole("button", { name: en.setupLog }),
+    ).toHaveAttribute("aria-expanded", "false");
     const retry = within(card).getByRole("button", { name: en.retrySetup });
     await act(async () => {
       fireEvent.click(retry);
@@ -531,7 +711,7 @@ describe("ProjectsPage", () => {
     });
   });
 
-  it("names the step only on the card of the step's project, not on another holding the same repository", () => {
+  it("names the step only in the row of the step's project, not on another holding the same repository", () => {
     renderPage([project(), project({ id: "p2", name: "tools" })], {
       state: "warm",
       busy: true,

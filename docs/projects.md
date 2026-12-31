@@ -62,7 +62,7 @@ What the owner changes on projects and the profile, and what tells the owner tha
 - **Sandbox API.** Sandbox state is global: `GET /api/sandbox` plus start, stop, rebuild, marking its self-rebuild
   notice seen, setup-log and journal below it, no longer `Project.sandbox`; per-project setup status stays on
   `Project`. The UI's sandbox controls sit
-  in Settings, not on the project card; the Projects and Settings headers carry its chip, the sidebar's foot a
+  in Settings, not in a project's row; the Projects and Settings headers carry its chip, the sidebar's foot a
   line while it does not run (not a session's header: the sandbox serves every session).
 - **Agent CLI versions** (`internal/harness`, `internal/harnesses`). The image pins Claude Code and OpenCode
   (`deploy/image/versions.sh`), auto-update off. Each flowd reports the image's versions from its inventory in Hello,
@@ -163,7 +163,7 @@ What the owner changes on projects and the profile, and what tells the owner tha
   sessions blocked), not the sandbox, which goes on serving the other projects; a failed result keeps the project
   blocked until the script's hash changes or the owner retries. `getSetupLog` reads the jobs in project order, the
   ended ones first, then the first one still running (line numbers after a growing part would shift under a reader),
-  without the sandbox's lock (a bring-up holds it): a header line per repository (`== owner/name (project): … ==`, a project's card keeps its own parts by it),
+  without the sandbox's lock (a bring-up holds it): a header line per repository (`== owner/name (project): … ==`, a project's row keeps its own parts by it),
   numbered across all; 1000 lines
   per answer, from `after` or the last `tail` lines (the UI reads the end first: a failed script's error is there);
   for `setup`, `warm` and `failed` only (`sandbox_unavailable` otherwise). Config sync, the other job kind, is not

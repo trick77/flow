@@ -1,6 +1,6 @@
 // What runs on the deploy servers beside what is released, and the owner's
-// button that deploys it: on the project's card, in a session, at a
-// schedule's run.
+// button that deploys it: in the project's row on the Projects page, in a
+// session, at a schedule's run.
 export const deploy = {
   label: "{{service}} on {{server}}",
   where: "{{service}} on {{server}}",
@@ -8,6 +8,8 @@ export const deploy = {
   noVersion: "an unknown version",
   healthy: "Healthy",
   health: "Health: {{health}}",
+  // It runs, and has no health check to say more.
+  noHealth: "No health reported",
   notRunning: "Not running",
   // Healthy on the released version although its deploy had given up on it.
   healthyLater: "Healthy now, its last deploy had reported a failure",
@@ -27,8 +29,32 @@ export const deploy = {
   notStarted: "It could not be started.",
   busy: "A deploy is running already, or the service cannot be deployed now.",
   still: "Now running {{v}}",
-  // On a project's card.
-  none: "No deploy target",
+  // On the Projects page. A project's targets in short: what needs attention,
+  // joined by commas, else where they run.
+  dot: "{{service}} on {{server}}: {{state}}",
+  sumFailed_one: "{{n}} deploy failed",
+  sumFailed_other: "{{n}} deploys failed",
+  sumDown_one: "{{n}} not running",
+  sumDown_other: "{{n}} not running",
+  sumUnhealthy_one: "{{n}} unhealthy",
+  sumUnhealthy_other: "{{n}} unhealthy",
+  sumBehind_one: "{{n}} to deploy",
+  sumBehind_other: "{{n}} to deploy",
+  sumDeploying_one: "{{n}} deploying",
+  sumDeploying_other: "{{n}} deploying",
+  sumOn_one: "{{n}} on {{servers}}",
+  sumOn_other: "{{n}} on {{servers}}",
+  sumOnVersion_one: "{{n}} on {{servers}}, {{v}}",
+  sumOnVersion_other: "{{n}} on {{servers}}, {{v}}",
+  // The targets, a line each.
+  table: "Deploy targets",
+  colStatus: "Status",
+  colService: "Service",
+  colServer: "Server",
+  colRuns: "Runs",
+  colState: "State",
+  colAction: "Action",
+  actionOf: "{{action}}: {{service}} on {{server}}",
   unasked: "A deploy server could not be asked",
   loadFailed: "The deploy targets could not be read",
 };

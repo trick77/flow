@@ -452,7 +452,7 @@ Signals). On the Radar side set the hook in its environment:
 
 In Flow, enter Radar under Settings › MCP servers (name `radar`, its URL, the token header) and choose that server
 under Settings › Signals: Flow loads it in the signal sessions alone, where its tools tell the agent what Radar
-knows, and the project cards stop offering it once it is chosen. Set there too the inbound's switch (off answers
+knows, and the Projects page stops offering it once it is chosen. Set there too the inbound's switch (off answers
 every push forbidden) and the per-project switch "Release and deploy", off by default. On, a signal session merges, releases and deploys the
 fixed version without asking (the owner's standing word for that project, in the prompt); off, it stops after the
 merge and says so in its report, and the release and deploy are yours.
