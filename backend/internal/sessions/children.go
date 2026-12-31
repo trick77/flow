@@ -1197,6 +1197,12 @@ func (s *Service) childRepos(ctx context.Context, caller Session, names []string
 	if err != nil {
 		return nil, err
 	}
+	return ResolveRepos(repos, names)
+}
+
+// ResolveRepos are the ids of the repositories names stand for among a project's repos, each once: by id, full name
+// (owner/name) or bare name. An unknown and an ambiguous name are refused.
+func ResolveRepos(repos []projects.Repo, names []string) ([]string, error) {
 	var ids []string
 	for _, name := range names {
 		var hits []projects.Repo

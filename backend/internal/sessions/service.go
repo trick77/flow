@@ -438,6 +438,9 @@ type runTarget struct {
 	// handoff is the session the owner had this one handed over from (create_session with kind): its first message's
 	// origin. Empty for any other session; not a run, the session is the owner's.
 	handoff string
+	// chat: the owner started it from a Flow chat proposal: its first message's origin. Not a run, the session is the
+	// owner's.
+	chat bool
 }
 
 // create is Create, for the owner (parent nil) or for a session starting another one. A started session's row holds
@@ -669,6 +672,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 			first.Origin, first.FromSession = event.MessageOriginParentSession, parent.ID
 		case target.handoff != "":
 			first.Origin, first.FromSession = event.MessageOriginHandoff, target.handoff
+		case target.chat:
+			first.Origin = event.MessageOriginChat
 		}
 		defer s.Lock("create-" + in.Message.ClientID)()
 		se, err := s.Store.ByClientID(ctx, in.Message.ClientID)
@@ -1216,6 +1221,9 @@ func ownerTitle(in string) (title string, ok bool) {
 	title = cutTitle(in)
 	return title, title != "" && apitypes.Clean(title)
 }
+
+// OwnerTitle is ownerTitle for the areas that take a session's title before it is made.
+func OwnerTitle(in string) (title string, ok bool) { return ownerTitle(in) }
 
 // validEffort: one of the contract's efforts, default (the agent's own) included. Create and Update share it; both
 // read an absent effort first (Create as default, Update as no change).

@@ -83,56 +83,18 @@ func (s *Service) handoff(ctx context.Context, reqID string, caller Session, in 
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	_, keyed, err := storedKeys(ctx, s.Keys)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
-	}
-	catalog, err := s.providers().catalog(ctx, s.Keys, s.ClaudeSignedIn)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
-	}
-	project, err := s.Projects.Get(ctx, caller.ProjectID)
-	if err != nil {
-		return flowdproto.ChildInfo{}, err
-	}
-	ownerDefault := ""
-	if s.OwnerDefaultModel != nil {
-		if ownerDefault, err = s.OwnerDefaultModel(ctx); err != nil {
-			return flowdproto.ChildInfo{}, err
-		}
-	}
 	kind := apitypes.SessionKind(in.Kind)
-	var chosen handoffChoice
-	if kind == apitypes.SessionKindSpec {
-		chosen, err = s.specChoice(ctx, catalog, project.DefaultModel, ownerDefault)
-	} else {
-		chosen, err = buildChoice(catalog, project.DefaultModel, ownerDefault)
-	}
+	start, err := s.startChoice(ctx, caller.ProjectID, kind)
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
-	}
-	model := chosen.model.ID
-	var claudeAuth apitypes.ClaudeAuth
-	if chosen.provider.Provider == apitypes.ProviderClaude {
-		claudeAuth = defaultClaudeAuth(chosen.provider.ClaudeAuths)
-	}
-	mode := apitypes.PermissionModePlan
-	if kind == apitypes.SessionKindBuild {
-		mode = defaultMode(catalog)
-	}
-	if s.Keys != nil {
-		if via := s.providers().missingKey(chosen.provider.Provider, model, keyed); via != "" {
-			return flowdproto.ChildInfo{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
-				fmt.Sprintf("no key of the provider %s is stored: %s cannot run", via, model))
-		}
 	}
 	create := apitypes.SessionCreate{
 		ProjectID:  caller.ProjectID,
 		RepoIds:    repos,
-		Provider:   chosen.provider.Provider,
-		Model:      model,
-		ClaudeAuth: claudeAuth,
-		Mode:       mode,
+		Provider:   start.provider,
+		Model:      start.model,
+		ClaudeAuth: start.claudeAuth,
+		Mode:       start.mode,
 		Kind:       kind,
 		Title:      in.Title,
 		Message:    &apitypes.MessageCreate{ClientID: reqID, Text: in.Prompt},
@@ -183,6 +145,62 @@ func (s *Service) releaseUnmade(ctx context.Context, target, reqID, title string
 	if release, err := s.ReserveScheduleSpec(ctx, target, reqID, title); err == nil {
 		release()
 	}
+}
+
+// startSettings is what a session started for the owner without the New session form runs on.
+type startSettings struct {
+	provider   apitypes.Provider
+	model      string
+	claudeAuth apitypes.ClaudeAuth
+	mode       apitypes.PermissionMode
+}
+
+// startChoice picks what the New session form would for a spec or build session of the project: a handoff's and a
+// Flow chat proposal's.
+func (s *Service) startChoice(ctx context.Context, projectID string, kind apitypes.SessionKind) (startSettings, error) {
+	_, keyed, err := storedKeys(ctx, s.Keys)
+	if err != nil {
+		return startSettings{}, err
+	}
+	catalog, err := s.providers().catalog(ctx, s.Keys, s.ClaudeSignedIn)
+	if err != nil {
+		return startSettings{}, err
+	}
+	project, err := s.Projects.Get(ctx, projectID)
+	if err != nil {
+		return startSettings{}, err
+	}
+	ownerDefault := ""
+	if s.OwnerDefaultModel != nil {
+		if ownerDefault, err = s.OwnerDefaultModel(ctx); err != nil {
+			return startSettings{}, err
+		}
+	}
+	var chosen handoffChoice
+	if kind == apitypes.SessionKindSpec {
+		chosen, err = s.specChoice(ctx, catalog, project.DefaultModel, ownerDefault)
+	} else {
+		chosen, err = buildChoice(catalog, project.DefaultModel, ownerDefault)
+	}
+	if err != nil {
+		return startSettings{}, err
+	}
+	model := chosen.model.ID
+	var claudeAuth apitypes.ClaudeAuth
+	if chosen.provider.Provider == apitypes.ProviderClaude {
+		claudeAuth = defaultClaudeAuth(chosen.provider.ClaudeAuths)
+	}
+	mode := apitypes.PermissionModePlan
+	if kind == apitypes.SessionKindBuild {
+		mode = defaultMode(catalog)
+	}
+	if s.Keys != nil {
+		if via := s.providers().missingKey(chosen.provider.Provider, model, keyed); via != "" {
+			return startSettings{}, apitypes.Fail(apitypes.ErrorCodeProviderUnavailable,
+				fmt.Sprintf("no key of the provider %s is stored: %s cannot run", via, model))
+		}
+	}
+	return startSettings{provider: chosen.provider.Provider, model: model, claudeAuth: claudeAuth, mode: mode}, nil
 }
 
 // handoffChoice is the catalog entry a handoff starts on.
