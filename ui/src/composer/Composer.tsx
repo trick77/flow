@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
   type FormEvent,
@@ -17,6 +18,7 @@ import {
   removeQueued,
   replyQuestion,
   sendMessage,
+  sendQueuedNow,
 } from "../api";
 import type {
   AgentCatalog,
@@ -50,9 +52,11 @@ import { BackgroundChip, type RunningChild } from "./BackgroundChip";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
 import { ContextButton } from "./ContextButton";
+import { InterruptConfirm } from "./InterruptConfirm";
 import { QueueBar, type Queued } from "./QueueBar";
 import { capabilitiesOf, toggledMode } from "./catalog";
 import { ideaText, isIdeaDraft } from "./idea";
+import { longToolAge } from "./longTool";
 import { useSlashMenu } from "./SlashMenu";
 import { IdeaSaved, IdeaTag } from "./IdeaNote";
 import { modeKeys } from "./modes";
@@ -98,9 +102,11 @@ export interface FailedSend {
 // the line. While a turn runs a message queues (the server decides) and a
 // stop button or Esc interrupts the turn; the queue shows above the box. With an
 // agent that can (capability steer) a plain message goes into the running
-// turn instead; Alt+Enter or the button next to send queues it. While the
-// agent waits on a question, the message answers it instead (the reply's
-// text, docs/events.md "Mock elements", Answer in the composer).
+// turn instead; Alt+Enter or the button next to send queues it. Ctrl+Enter
+// (or Cmd) interrupts the turn and sends the message next, asked first when
+// a tool has run for long. While the agent waits on a question, the message
+// answers it instead (the reply's text, docs/events.md "Mock elements",
+// Answer in the composer).
 // A "!" typed first switches to bash mode, as in the Claude Code CLI: the
 // text runs as a shell command in the sandbox instead of going to the agent;
 // Esc or Backspace on an empty box leaves it, and so does a sent command.
@@ -253,6 +259,7 @@ export function Composer({
   const inputId = useId();
   const turn = usageTurn ?? { open: turnOpen };
   const ended = useTurnEnded(turn);
+  const [stopped, markStopped] = useStoppedTurn(running, turn.startedAt);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -285,6 +292,13 @@ export function Composer({
   // and after it the composer sends messages again.
   if (questionId && bashOn) setBashOn(false);
   const bash = bashOn && !questionId;
+  // A message can interrupt the turn: not a shell command, nor an answer.
+  const interruptible = running && !bash && !questionId;
+  // The draft's interrupt waits for a confirmation: how long the tool had run
+  // when it was asked. Moot once there is nothing left to interrupt.
+  const [confirming, setConfirming] = useState<string | null>(null);
+  if (confirming !== null && (!interruptible || toolSince === undefined))
+    setConfirming(null);
   // The composer is mounted: a send's failure can put its text back here.
   const alive = useRef(false);
   useEffect(() => {
@@ -353,6 +367,7 @@ export function Composer({
 
   const edit = (value: string) => {
     renewDraft();
+    setConfirming(null);
     if (value !== "") setSavedIdea(null);
     // A "!" typed or pasted first into an empty box switches to bash mode
     // and is not kept.
@@ -444,13 +459,69 @@ export function Composer({
       .finally(() => setSending(false));
   };
 
-  const send = (toQueue = false) => {
+  // What a send that uploads first finds when its message goes out.
+  const live = useRef({ interruptible, stopped, toolSince, turn });
+  useLayoutEffect(() => {
+    live.current = { interruptible, stopped, toolSince, turn };
+  });
+  // The turn (its start) a sent message interrupts already: the next one goes
+  // behind it, as every interrupting message goes to the queue's head.
+  const interrupted = useRef<string | undefined>(undefined);
+  // interruptWith posts a message that ends the open turn. An Escape after it
+  // must not stop the message's own turn; a failure takes that back, unless
+  // the turn was stopped before. retry: the host may have the message from an
+  // earlier try and drops this one unread, so it is sent now by its id too.
+  const interruptWith = async (
+    messageId: string,
+    retry: boolean,
+    post: () => Promise<unknown>,
+  ) => {
+    const before = live.current.stopped;
+    const at = turn.startedAt;
+    const undo = () => {
+      if (live.current.turn.startedAt !== at) return;
+      interrupted.current = undefined;
+      if (!before) markStopped(false);
+    };
+    interrupted.current = at;
+    markStopped(true);
+    try {
+      await post();
+    } catch (err: unknown) {
+      undo();
+      throw err;
+    }
+    if (!retry) return;
+    try {
+      await sendQueuedNow(sessionId, messageId);
+    } catch (err: unknown) {
+      undo();
+      // Out of the queue: the agent has it. Else it shows there, with its
+      // own button.
+      if (errorCode(err) !== "not_found")
+        showFailure(stopSlot, { code: errorCode(err) });
+    }
+  };
+
+  const send = (how?: "queue" | "interrupt") => {
     if (idea) {
       keepIdea();
       return;
     }
     const body = text.trim();
     if (body === "" || busy || attach.busy || stranded) return;
+    const interrupts =
+      how === "interrupt" &&
+      interruptible &&
+      !(stopped && interrupted.current === turn.startedAt);
+    if (interrupts && confirming === null) {
+      const duration = longToolAge(toolSince);
+      if (duration !== null) {
+        setConfirming(duration);
+        return;
+      }
+    }
+    setConfirming(null);
     setSavedIdea(null);
     onSending?.();
     clear(sendSlot);
@@ -458,6 +529,7 @@ export function Composer({
     const shell = bash;
     if (draftShell.current !== shell) draftId.current = null;
     draftShell.current = shell;
+    const retry = draftId.current !== null;
     const items = attach.items;
     // A plain message the parent shows at once (onSend) leaves the box before
     // the server answers, which can take seconds while the session's host
@@ -471,11 +543,22 @@ export function Composer({
       setTaken(null);
       const messageId = (draftId.current ??= crypto.randomUUID());
       const draft = text;
-      const outcome = sendMessage(sessionId, {
-        clientId: messageId,
-        text: body,
-        ...(steers ? { whenBusy: toQueue ? "queue" : "steer" } : {}),
-      }).then(
+      const whenBusy = interrupts
+        ? "interrupt"
+        : steers
+          ? how
+            ? "queue"
+            : "steer"
+          : undefined;
+      const post = () =>
+        sendMessage(sessionId, {
+          clientId: messageId,
+          text: body,
+          ...(whenBusy ? { whenBusy } : {}),
+        });
+      const outcome = (
+        interrupts ? interruptWith(messageId, retry, post) : post()
+      ).then(
         (): SendOutcome => {
           draftId.current = null;
           setText("");
@@ -507,13 +590,27 @@ export function Composer({
     } else {
       const clientId = (draftId.current ??= crypto.randomUUID());
       messageId = clientId;
-      const post = (attachments?: Attachment[]) =>
-        sendMessage(sessionId, {
-          clientId,
-          text: body,
-          ...(shell ? { shell: true } : {}),
-          ...(attachments ? { attachments } : {}),
-        });
+      const post = (attachments?: Attachment[]): Promise<unknown> => {
+        // The upload took its time: only the turn meant is interrupted, and
+        // no command that grew long meanwhile. Else the message queues, its
+        // Interrupt & send beside it.
+        const now = live.current;
+        const still =
+          interrupts &&
+          alive.current &&
+          now.interruptible &&
+          now.turn.startedAt === turn.startedAt &&
+          (confirming !== null || longToolAge(now.toolSince) === null);
+        const go = () =>
+          sendMessage(sessionId, {
+            clientId,
+            text: body,
+            ...(still ? { whenBusy: "interrupt" } : {}),
+            ...(shell ? { shell: true } : {}),
+            ...(attachments ? { attachments } : {}),
+          });
+        return still ? interruptWith(clientId, retry, go) : go();
+      };
       // The images first, one after another; a failure keeps them all for
       // a retry, which stores them again under the same ids.
       call =
@@ -608,7 +705,6 @@ export function Composer({
     onDraftTaken?.();
   });
 
-  const [stopped, markStopped] = useStoppedTurn(running, turn.startedAt);
   const stop = () => {
     const ofTurn = running && !shellStop;
     clear(stopSlot);
@@ -667,7 +763,11 @@ export function Composer({
       e.preventDefault();
       // Held: the Enter that opened this view (the box takes the focus
       // then) must not send the draft standing in it.
-      if (!e.repeat) send(e.altKey);
+      // Alt first: AltGr reports Ctrl too.
+      if (!e.repeat)
+        send(
+          e.altKey ? "queue" : e.ctrlKey || e.metaKey ? "interrupt" : undefined,
+        );
       return;
     }
     if (
@@ -719,6 +819,13 @@ export function Composer({
     <div className="dock-in" ref={dockRef}>
       {!bash && (
         <QueueBar sessionId={sessionId} queue={queue} toolSince={toolSince} />
+      )}
+      {confirming !== null && (
+        <InterruptConfirm
+          duration={confirming}
+          onConfirm={() => send("interrupt")}
+          onCancel={() => setConfirming(null)}
+        />
       )}
       <form className={boxClass} onSubmit={onSubmit}>
         {bash && (
@@ -817,7 +924,7 @@ export function Composer({
               aria-label={t("queueInstead")}
               title={t("queueInstead")}
               disabled={cantSend}
-              onClick={() => send(true)}
+              onClick={() => send("queue")}
             >
               <Icon name="clock" />
             </button>
@@ -826,7 +933,13 @@ export function Composer({
             className={bash ? "send run" : "send"}
             type="submit"
             aria-label={idea ? t("ideaSave") : sendName}
-            title={idea ? t("ideaSave") : steers ? sendName : undefined}
+            title={
+              idea
+                ? t("ideaSave")
+                : interruptible
+                  ? t("sendKeys", { send: sendName })
+                  : undefined
+            }
             disabled={cantSend}
           >
             <Icon name={bash ? "run" : "arrowUp"} />

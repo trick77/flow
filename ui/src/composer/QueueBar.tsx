@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { errorCode, removeQueued, sendQueuedNow } from "../api";
@@ -7,11 +7,12 @@ import type {
   MessageOrigin,
   ReportOutcome,
 } from "../contract/events.gen";
-import { formatClock, formatNumber } from "../i18n/format";
+import { formatNumber } from "../i18n/format";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { Icon } from "../shell/Icon";
-import { useEscapeClose } from "../shell/useEscapeClose";
 import { PdfChip } from "../timeline/Attachments";
+import { InterruptConfirm } from "./InterruptConfirm";
+import { longToolAge } from "./longTool";
 
 // What the bar shows of a queued message (the timeline's QueuedMessage).
 export interface Queued {
@@ -33,15 +34,6 @@ export interface Queued {
   revision?: { title: string; version?: number };
 }
 
-// LONG_TOOL_MS: from this age on, a running foreground tool is asked about
-// before Interrupt & send kills it (a gate, a build).
-const LONG_TOOL_MS = 60_000;
-
-// toolAge: how long a tool started at since has run, NaN without a start.
-function toolAge(since?: string): number {
-  return since ? Date.now() - Date.parse(since) : NaN;
-}
-
 // queueSlot is the notice slot of a queued message's failed action.
 const queueSlot = (sessionId: string, messageId: string) =>
   `queue-${sessionId}-${messageId}`;
@@ -49,7 +41,7 @@ const queueSlot = (sessionId: string, messageId: string) =>
 // QueueBar lists the messages waiting while a turn runs, above the composer,
 // as muted bubbles on the user's side: Interrupt & send interrupts the turn
 // and sends one at once, × drops it.
-// When a foreground tool of the turn has run for LONG_TOOL_MS or more, the
+// When a foreground tool of the turn has run for long (longTool.ts), the
 // interrupt is confirmed inline first. A message leaves the bar when the
 // stream says it was dequeued; until then its buttons stay disabled after a
 // click.
@@ -73,11 +65,6 @@ export function QueueBar({
     messageId: string;
     duration: string;
   } | null>(null);
-  const confirmBox = useRef<HTMLDivElement>(null);
-  useEscapeClose(
-    confirmBox,
-    confirming ? () => setConfirming(null) : undefined,
-  );
   // The question is moot once the command finished or its message left the
   // queue: drop it.
   if (
@@ -112,9 +99,9 @@ export function QueueBar({
   };
 
   const sendNow = (messageId: string) => {
-    const ran = toolAge(toolSince);
-    if (ran >= LONG_TOOL_MS) {
-      setConfirming({ messageId, duration: formatClock(ran) });
+    const duration = longToolAge(toolSince);
+    if (duration !== null) {
+      setConfirming({ messageId, duration });
       return;
     }
     act(messageId, sendQueuedNow);
@@ -207,33 +194,14 @@ export function QueueBar({
             </div>
             {toolSince !== undefined &&
               confirming?.messageId === q.messageId && (
-                <div
-                  ref={confirmBox}
-                  className="confirm queue-confirm"
-                  role="alertdialog"
-                  aria-label={t("interruptConfirmLabel")}
-                >
-                  {t("interruptRunning", { duration: confirming.duration })}
-                  <div className="row-inline">
-                    <button
-                      type="button"
-                      className="btn sm danger"
-                      onClick={() => {
-                        setConfirming(null);
-                        act(q.messageId, sendQueuedNow);
-                      }}
-                    >
-                      {t("interruptAction")}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn sm ghost"
-                      onClick={() => setConfirming(null)}
-                    >
-                      {t("cancel")}
-                    </button>
-                  </div>
-                </div>
+                <InterruptConfirm
+                  duration={confirming.duration}
+                  onConfirm={() => {
+                    setConfirming(null);
+                    act(q.messageId, sendQueuedNow);
+                  }}
+                  onCancel={() => setConfirming(null)}
+                />
               )}
           </Fragment>
         );

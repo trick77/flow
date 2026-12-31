@@ -13,6 +13,8 @@ export const composer = {
   // While a turn runs: the message goes into it, or waits until after it.
   steer: "Send to the running turn",
   queueInstead: "Queue for after the turn",
+  // The send button's tooltip while a turn runs; send is one of the above.
+  sendKeys: "{{send}} (Enter), interrupt & send (Ctrl+Enter)",
   stop: "Stop the running turn",
   stopTitle: "Stop the running turn (Esc)",
   stopLabel: "Stop",

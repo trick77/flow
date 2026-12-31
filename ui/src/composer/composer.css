@@ -184,14 +184,19 @@ button.picker[aria-disabled="true"]:hover {
   width: 12px;
   height: 12px;
 }
-/* Interrupt & send asks first under its bubble; the .queue gap spaces it. */
-.queue .confirm.queue-confirm {
+/* Interrupt & send asks first: under its bubble, where the .queue gap spaces
+   it, or for a draft right above the box. */
+.confirm.queue-confirm {
   align-self: flex-end;
   max-width: min(85%, 600px);
   margin: 0;
   font-size: 0.8125rem;
 }
-.queue .queue-confirm .row-inline {
+.dock-in > .confirm.queue-confirm {
+  width: fit-content;
+  margin: 0 0 10px auto;
+}
+.confirm.queue-confirm .row-inline {
   justify-content: flex-end;
 }
 
