@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -200,6 +202,11 @@ export function useSay(
   return useMemo(() => ({ say, held, failed }), [say, held, failed]);
 }
 
+// InNextCard: the wait line stands in a page's Next card or bar, where its
+// primary button is the page's main one (.btn.lg). A context, because the
+// line is the conversation's child and only moves into the page (Moved).
+export const InNextCard = createContext(false);
+
 // WaitLine is the line above the composer where the course waits on the
 // owner: what it waits for and the buttons that answer, one click each.
 // The plan is decided here (approve, or ask for changes with a note); a
@@ -248,6 +255,7 @@ export function WaitLine({
   say: Say;
 }) {
   const { t } = useTranslation("course");
+  const main = useContext(InNextCard) ? "btn primary lg" : "btn primary";
   const reply = usePlanReply(sessionId, plan);
   const { decided, error } = reply;
   // A recheck line outlives the plan it answered (the check can stay stale
@@ -414,7 +422,7 @@ export function WaitLine({
     <button
       key={label}
       type="button"
-      className={primary ? "btn primary" : "btn"}
+      className={primary ? main : "btn"}
       disabled={off}
       onClick={onClick}
     >

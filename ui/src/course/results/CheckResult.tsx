@@ -6,6 +6,7 @@ import { modelLabel, useLoadedCatalog } from "../../composer/catalog";
 import { formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import type { CheckSaid } from "./data";
+import { toNewest } from "./ReviewResult";
 
 const EMPTY = {
   clean: "res.noObjections",
@@ -142,7 +143,12 @@ export function CheckResult({
   const nums = Array.from({ length: passes }, (_, i) => i + 1);
   return (
     <>
-      <div className="rs-tabs" role="tablist" aria-label={t("res.checkPasses")}>
+      <div
+        ref={toNewest}
+        className="seg sm rs-passes"
+        role="tablist"
+        aria-label={t("res.checkPasses")}
+      >
         {nums.map((n) => (
           <button
             key={n}

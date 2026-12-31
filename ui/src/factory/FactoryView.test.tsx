@@ -585,8 +585,8 @@ describe("FactoryView", () => {
       screen.getByText("Next").closest(".box-card") as HTMLElement;
     expect(next()).toHaveTextContent(/Stopped at Gate\s·\sreply to go on/);
     // A stop is no wait: nothing says the owner is waited on.
-    expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
-      "stopped at Gate",
+    expect(document.querySelector(".page-top .pill")).toHaveTextContent(
+      "Stopped at Gate",
     );
     expect(screen.queryByText(/waiting on/i)).toBeNull();
     expect(next()).not.toHaveClass("card-you");
@@ -604,11 +604,11 @@ describe("FactoryView", () => {
   it("asks for a reply after a failed run without a step left", () => {
     const failed = { session: session({ status: "failed" }), now: undefined };
     const { rerender } = render(view(failed));
-    expect(screen.getByRole("status")).toHaveTextContent("failed");
+    expect(screen.getByRole("status")).toHaveTextContent("Failed");
     expect(screen.getByText(/^Stopped\s·\sreply to go on$/)).toBeVisible();
 
     rerender(view({ ...failed, sending: true }));
-    expect(screen.getByRole("status")).toHaveTextContent("working");
+    expect(screen.getByRole("status")).toHaveTextContent("Working");
     expect(screen.getByText("Nothing for you to do")).toBeVisible();
   });
 
@@ -618,8 +618,8 @@ describe("FactoryView", () => {
         session: session({ course: { ...course, go: { through: "release" } } }),
       }),
     );
-    expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
-      "working, through Release",
+    expect(document.querySelector(".page-top .pill")).toHaveTextContent(
+      "Working, through Release",
     );
   });
 
@@ -691,7 +691,7 @@ describe("FactoryView", () => {
     const { you } = latestView();
     render(view({ latest: { you } }));
     expect(
-      within(word()).getByRole("img", { name: "working" }),
+      within(word()).getByRole("img", { name: "Working" }),
     ).toBeInTheDocument();
   });
 
@@ -705,7 +705,7 @@ describe("FactoryView", () => {
     expect(of.getByText("faster")).toBeVisible();
 
     rerender(view({ latest: { you: latestView().you, wrapUp } }));
-    expect(of.getByRole("img", { name: "working" })).toBeInTheDocument();
+    expect(of.getByRole("img", { name: "Working" })).toBeInTheDocument();
     expect(of.getByText("faster")).toBeVisible();
   });
 
@@ -885,11 +885,11 @@ describe("FactoryView", () => {
       view({ session: session({ status: "plan" }), now: undefined }),
     );
     const headline = () =>
-      document.querySelector(".page-top .label-pill") as HTMLElement;
-    expect(headline()).toHaveTextContent("waiting on you");
+      document.querySelector(".page-top .pill") as HTMLElement;
+    expect(headline()).toHaveTextContent("Waiting on you");
 
     rerender(view({ session: session({ status: "working" }), now: undefined }));
-    expect(headline()).toHaveTextContent("working");
+    expect(headline()).toHaveTextContent("Working");
   });
 
   it("leaves a step to come to its empty dot, in words only for a screen reader", () => {
@@ -1091,8 +1091,8 @@ describe("FactoryView", () => {
       );
       expect(stepRow("Build")).toHaveClass("skip");
       expect(word().closest("li")).toBe(stepRow("Breakdown"));
-      expect(document.querySelector(".page-top .label-pill")).toHaveTextContent(
-        "working, through Breakdown",
+      expect(document.querySelector(".page-top .pill")).toHaveTextContent(
+        "Working, through Breakdown",
       );
 
       rerender(view({ run, now: { ...work, mode: "rest", why: "stopped" } }));

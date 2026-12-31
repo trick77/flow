@@ -146,20 +146,15 @@ export function RefusalCard({
       <div className="cs-acts">
         <button
           type="button"
-          className="cs-btn pri"
+          className="btn primary"
           disabled={busy}
           onClick={() => tell(ask.text)}
         >
           {ask.label}
         </button>
         {own && (
-          <button
-            type="button"
-            className="cs-btn"
-            disabled={busy}
-            onClick={pass}
-          >
-            {t("override", { head })}
+          <button type="button" className="btn" disabled={busy} onClick={pass}>
+            {t("override")}
           </button>
         )}
       </div>
