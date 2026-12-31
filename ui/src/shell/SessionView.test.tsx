@@ -580,7 +580,7 @@ describe("SessionView", () => {
       const row = screen.getByText(decision).closest("li") as HTMLElement;
       expect(within(row).getByText("Waiting on you")).toBeInTheDocument();
       expect(
-        screen.getByText(/waiting on/i, { selector: ".label-pill" }),
+        screen.getByText(/waiting on/i, { selector: ".pill" }),
       ).toBeInTheDocument();
       expect(screen.getAllByText(/waiting on/i)).toHaveLength(2);
     };

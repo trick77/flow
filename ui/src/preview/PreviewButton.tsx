@@ -440,10 +440,7 @@ export function PreviewPopup({
                 </span>
                 <span className="grow pv-proc mono">{p.process}</span>
                 {p.shared && (
-                  <span
-                    className="label-pill pill-cold"
-                    title={t("sharedHint")}
-                  >
+                  <span className="pill cold" title={t("sharedHint")}>
                     {t("shared")}
                   </span>
                 )}

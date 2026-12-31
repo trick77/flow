@@ -58,8 +58,8 @@
 .rp-busy {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   flex: 0 0 auto;
   color: var(--color-muted);
 }
@@ -177,10 +177,6 @@
   flex: 0 0 auto;
   margin-left: 4px;
 }
-.pill-del {
-  background: var(--color-danger-tint);
-  color: var(--color-danger);
-}
 .diff {
   overflow-x: auto;
   background: var(--color-code-bg);
@@ -264,18 +260,18 @@
   color: var(--color-danger);
   font-size: 0.75rem;
 }
-.repo-seg {
+/* The repository picker: the switch across the panel, a column each. */
+.seg.repo-seg {
+  display: grid;
   grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr));
   margin: 10px 14px;
 }
-.repo-seg button {
+.seg.repo-seg button {
   min-width: 0;
-  padding: 0 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
 }
 
 @media (max-width: 1180px) {

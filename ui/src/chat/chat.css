@@ -322,9 +322,9 @@ label.fc-prop-all {
   display: grid;
   place-items: center;
   flex: 0 0 auto;
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted-2);
 }
 .fc-prop-open svg.i {
@@ -664,9 +664,10 @@ a.fc-prop-link:hover {
 .fc-field textarea {
   flex: 1 1 auto;
   min-width: 0;
-  min-height: 28px;
+  /* One line is as high as the send button beside it. */
+  min-height: var(--ctl-h-sm);
   max-height: 120px;
-  padding: 4px 0;
+  padding: calc((var(--ctl-h-sm) - 1.25rem) / 2) 0;
   outline: none;
   resize: none;
   color: var(--color-ink-bright);
@@ -678,8 +679,6 @@ a.fc-prop-link:hover {
   color: var(--color-ink-icon);
 }
 .fc-field .send {
-  width: 28px;
-  height: 28px;
   margin: 0;
 }
 

@@ -82,7 +82,7 @@ export function TerminalToggle({
   return (
     <button
       type="button"
-      className="tdr-toggle"
+      className="icon-btn tdr-toggle"
       aria-label={t("toggle")}
       aria-pressed={pressed}
       title={t("title")}

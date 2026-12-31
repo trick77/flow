@@ -110,9 +110,7 @@ function FileDiff({
           {path}
         </span>
         {change && (
-          <span
-            className={`label-pill ${file.change === "deleted" ? "pill-del" : "pill-ok"}`}
-          >
+          <span className={`pill ${file.change === "deleted" ? "del" : "ok"}`}>
             {t(change)}
           </span>
         )}
@@ -416,7 +414,7 @@ export function ReviewPanel({
     >
       {worktrees && worktrees.length > 1 && (
         <div
-          className="seg repo-seg"
+          className="seg sm repo-seg"
           role="radiogroup"
           aria-label={t("repository")}
           style={{ "--n": worktrees.length } as CSSProperties}

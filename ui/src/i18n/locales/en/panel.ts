@@ -18,9 +18,9 @@ export const panel = {
   removed: "−{{n}}",
   // Read out with the counts.
   countsLabel: "{{added}} lines added, {{removed}} removed",
-  changeAdded: "new file",
-  changeDeleted: "deleted",
-  changeRenamed: "renamed",
+  changeAdded: "New file",
+  changeDeleted: "Deleted",
+  changeRenamed: "Renamed",
   renamedFrom: "{{from}} → {{to}}",
   binary: "Binary file, not shown.",
   // A changed HTML file's header: the page, signed in, in a new tab.
