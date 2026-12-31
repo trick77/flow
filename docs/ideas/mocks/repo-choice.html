@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>flow mock: which repository a new session is about</title>
+<style>
+@font-face { font-family: "Flow Sans"; src: url("../../../ui/src/fonts/SansWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Serif"; src: url("../../../ui/src/fonts/SerifWebVariable-TextRegular.woff2") format("woff2"); font-weight: 300 800; }
+@font-face { font-family: "Flow Mono"; src: url("../../../ui/src/fonts/MonoVariableVariable-Regular.woff2") format("woff2"); font-weight: 400; }
+:root {
+  color-scheme: dark;
+  --color-bg: #1f1f1e; --color-panel: #1b1b1a; --color-active: #2c2c2a; --color-border: #323230;
+  --color-ink: #faf9f5; --color-muted: #9c9a92; --color-muted-2: #8f8b82; --color-accent: #c6613f;
+  --color-accent-strong: #d97757; --color-success: #5fa97a; --color-card: #242422; --color-raised: #2a2a28;
+  --color-popover: #2f2f2c; --color-border-strong: #4b4a46; --color-border-side: #343432; --color-border-faint: #252523;
+  --color-ink-bright: #f3f0e8; --color-ink-warm: #d5d2c9; --color-ink-dim: #c7c5bd; --color-sun: #e0b46a;
+  --color-ink-btn: #eeeae2; --color-ink-icon: #aaa79e; --color-faint: #6f6d66; --color-sel: #10100f; --color-bubble: #111110;
+  --font-sans: "Flow Sans", system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-serif: "Flow Serif", Georgia, "Times New Roman", serif;
+  --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--color-bg); color: var(--color-ink); font: 16px/1.5 var(--font-sans); -webkit-font-smoothing: antialiased; }
+button { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--color-accent-strong); outline-offset: 2px; border-radius: 6px; }
+svg.i { flex: 0 0 auto; width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+
+/* mock frame: not part of the product */
+.page { max-width: 1240px; margin: 0 auto; padding: 24px 24px 80px; }
+h1 { margin: 0 0 6px; font: 500 1.5rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+h2 { margin: 44px 0 6px; font: 500 1.25rem/1.3 var(--font-serif); color: var(--color-ink-bright); }
+.lead { max-width: 860px; color: var(--color-ink-dim); font-size: .875rem; }
+.frames { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 22px; margin-top: 16px; }
+.frames h3 { margin: 0 0 2px; font: 600 .9375rem/1.4 var(--font-sans); color: var(--color-ink-bright); }
+.frames .cap { min-height: 2.5rem; margin-bottom: 10px; color: var(--color-muted); font-size: .8125rem; }
+.box { overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; }
+
+/* the app */
+.app { display: grid; grid-template-columns: 320px minmax(0, 1fr); height: 620px; margin-top: 16px; overflow: hidden; border: 1px solid var(--color-border-side); border-radius: 10px; }
+.sidebar { position: relative; min-width: 0; padding: 0 10px 12px; border-right: 1px solid var(--color-border-side); background: var(--color-panel); color: var(--color-ink-dim); font-size: .875rem; line-height: 1.25rem; }
+.box .sidebar { padding-top: 10px; border-right: 0; }
+.wordmark { padding: 8px 4px; font: 500 1.3125rem/1.75rem var(--font-serif); color: var(--color-ink-bright); }
+.nav-row { display: flex; align-items: center; gap: 9px; width: 100%; height: 34px; padding: 0 8px; border-radius: 8px; color: var(--color-ink-bright); }
+.nav-row:hover, .nav-row[aria-expanded="true"] { background: var(--color-raised); }
+.nav-row .sp { flex: 1; }
+.plus-disc { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--color-accent); color: var(--color-ink-btn); }
+.head { display: flex; align-items: center; gap: 7px; margin: 16px 0 4px; padding: 0 6px; color: var(--color-muted-2); font-size: .75rem; }
+.badge { display: grid; place-items: center; width: 16px; height: 16px; flex: 0 0 auto; border-radius: 4px; background: #5fb3a8; color: var(--color-sel); font-size: .5625rem; font-weight: 650; line-height: 1; }
+.badge.flow { background: var(--color-accent-strong); }
+.srow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; width: 100%; margin-top: 2px; padding: 8px; border-radius: 8px; }
+.srow:hover { background: var(--color-raised); }
+.srow[aria-current="true"] { background: var(--color-sel); }
+.s-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.srow[aria-current="true"] .s-title { color: var(--color-ink); }
+.s-stat { color: var(--color-faint); font-size: .75rem; }
+.s-stat.work { color: var(--color-ink-warm); }
+.s-line { display: flex; grid-column: 1 / -1; gap: 6px; min-width: 0; color: var(--color-muted); font-size: .75rem; line-height: 16px; white-space: nowrap; }
+.s-line .txt { overflow: hidden; text-overflow: ellipsis; }
+.s-repo { flex: 0 0 auto; color: var(--color-ink-warm); font: .6875rem/16px var(--font-mono); }
+.dot { color: var(--color-faint); }
+
+.main { display: flex; flex-direction: column; min-width: 0; }
+.hdr { display: flex; align-items: center; gap: 10px; min-height: 48px; padding: 0 16px; border-bottom: 1px solid var(--color-border-faint); font-size: .875rem; }
+.crumb { display: flex; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; }
+.crumb .proj { color: var(--color-muted); }
+.crumb .repo { color: var(--color-ink-warm); font: .75rem var(--font-mono); }
+.crumb .sep { color: var(--color-faint); }
+.crumb .ttl { overflow: hidden; text-overflow: ellipsis; color: var(--color-ink-bright); font-weight: 500; }
+.chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid var(--color-border); border-radius: 6px; color: var(--color-muted); font-size: .75rem; white-space: nowrap; }
+.start { flex: 1; overflow: auto; padding: 84px 20px 20px; text-align: center; }
+.big { margin-bottom: 8px; color: var(--color-ink-dim); font: 300 1.75rem/1.25 var(--font-serif); }
+.big .name { color: var(--color-accent-strong); }
+.hint { min-height: 1.5em; color: var(--color-muted); font-size: .875rem; }
+
+/* the repository choice */
+.rpick { max-width: 640px; margin: 20px auto 0; }
+.rpick-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.rchip { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 13px; border: 1px solid var(--color-border-strong); border-radius: 8px; background: var(--color-card); color: var(--color-ink-warm); font: .75rem var(--font-mono); }
+.rchip:hover { background: var(--color-raised); }
+.rchip[aria-checked="true"] { border-color: var(--color-accent); background: var(--color-raised); color: var(--color-ink-bright); }
+.rchip.all { font-family: var(--font-sans); font-size: .8125rem; }
+.rchip .ck { display: none; place-items: center; width: 15px; height: 15px; border: 1px solid var(--color-border-strong); border-radius: 4px; }
+.rchip .ck svg { visibility: hidden; width: 11px; height: 11px; stroke-width: 2.6; }
+.rpick.several .ck { display: grid; }
+.rchip[aria-checked="true"] .ck { border-color: var(--color-accent-strong); background: var(--color-accent-strong); color: var(--color-bg); }
+.rchip[aria-checked="true"] .ck svg { visibility: visible; }
+.rpick-more { display: flex; justify-content: center; gap: 18px; margin-top: 10px; color: var(--color-muted); font-size: .75rem; }
+.rpick-more button:hover, .rpick-more button[aria-pressed="true"] { color: var(--color-ink-bright); text-decoration: underline; text-underline-offset: 3px; }
+.rpick.ask .rchip { border-color: var(--color-sun); }
+.ask-note { min-height: 1.25rem; margin-top: 10px; color: var(--color-sun); font-size: .8125rem; }
+
+.composer { max-width: 700px; margin: 10px auto 0; border: 1px solid var(--color-border-strong); border-radius: 20px; background: var(--color-raised); text-align: left; }
+.composer textarea { display: block; width: 100%; height: 62px; padding: 18px 22px 8px; border: 0; outline: 0; resize: none; background: none; color: var(--color-ink-bright); font: 1rem/1.4rem var(--font-sans); }
+.composer textarea::placeholder { color: var(--color-ink-icon); }
+.comp-bar { display: flex; align-items: center; justify-content: space-between; padding: 4px 12px 8px 22px; color: var(--color-muted); font-size: .8125rem; }
+.send { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--color-accent); color: var(--color-ink-btn); }
+.talk { flex: 1; padding: 24px; }
+.bubble { width: fit-content; max-width: 75%; margin-left: auto; padding: 9px 14px; border-radius: 12px; background: var(--color-bubble); color: var(--color-ink-bright); font-size: .9375rem; }
+.talk p.sys { margin-top: 18px; color: var(--color-muted); font-size: .8125rem; }
+
+/* variant B: the launcher */
+.pop { position: absolute; z-index: 2; top: 88px; left: 10px; right: 10px; padding: 5px; border: 1px solid var(--color-border-strong); border-radius: 10px; background: var(--color-popover); box-shadow: 0 14px 30px rgba(0, 0, 0, .4); }
+.pop[hidden] { display: none; }
+.opt { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 4px 8px; border-radius: 6px; color: var(--color-ink-warm); }
+.opt:hover { background: var(--color-active); color: var(--color-ink-bright); }
+.opt.sub { min-height: 29px; padding-left: 33px; font: .75rem var(--font-mono); }
+.opt.sub.sans { font-family: var(--font-sans); font-size: .8125rem; }
+.opt.name { cursor: default; background: none; }
+@media (max-width: 760px) {
+  .page { padding: 16px 12px 60px; }
+  .app { grid-template-columns: minmax(0, 1fr); height: auto; }
+  .app .sidebar { border-right: 0; border-bottom: 1px solid var(--color-border-side); }
+  .start { padding-top: 32px; }
+  .crumb .ttl { flex: 1; }
+}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Which repository a new session is about</h1>
+  <p class="lead">A project with several repositories, here lens. Today all three are ticked and the others have to be unticked every time. Here one click names the repository, and nothing starts until one is named. Everything in the frame can be clicked: pick, write, send. Projects with one repository stay as they are.</p>
+
+  <div class="app" id="app">
+    <aside class="sidebar">
+      <div class="wordmark">flow</div>
+      <button class="nav-row" id="new" type="button" aria-expanded="false"><span class="plus-disc"><svg class="i" viewBox="0 0 16 16"><path d="M8 3.5v9M3.5 8h9"/></svg></span>New session<span class="sp"></span><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></button>
+      <div class="pop" id="launcher" hidden></div>
+      <div class="head"><span class="badge">L</span>lens</div>
+      <div id="rows"></div>
+    </aside>
+    <main class="main" id="main"></main>
+  </div>
+
+  <h2>Two places to choose</h2>
+  <p class="lead">They work together. A is the change itself, B saves the click for whoever knows the repository before opening the form.</p>
+  <div class="frames">
+    <div><h3>A&ensp;In the form</h3><p class="cap">One click picks one repository, another click moves the choice. "Pick several" turns the buttons into checkboxes.</p>
+      <div class="box" style="padding: 4px 16px 20px"><div id="still-a"></div></div></div>
+    <div><h3>B&ensp;In the New session menu</h3><p class="cap">The repositories stand under their project. A click opens the form with that one picked. Try it above: New session.</p>
+      <div class="box" style="padding: 10px; background: var(--color-panel)"><div class="pop" id="still-b" style="position: static; font-size: .875rem"></div></div></div>
+  </div>
+
+  <h2>Afterwards: the session says its repository</h2>
+  <p class="lead">Only in projects with several repositories. In the sidebar it leads the second line, in the header it follows the project.</p>
+  <div class="frames">
+    <div><h3>Sidebar</h3><p class="cap">One, two, all three and none.</p><div class="box"><div class="sidebar" id="still-rows"></div></div></div>
+    <div><h3>Header</h3><p class="cap">One repository stands in the path. Several keep today's button with its menu.</p>
+      <div class="box"><div class="hdr" id="still-h1"></div><div class="hdr" id="still-h2" style="border: 0"></div></div></div>
+  </div>
+</div>
+
+<script>
+const REPOS = ["lens", "lens-console", "lens-gateway"];
+const CHECK = '<svg class="i" viewBox="0 0 16 16"><path d="M3.5 8.5l3 3 6-7"/></svg>';
+const UP = '<svg class="i" viewBox="0 0 16 16" style="stroke-width:2.2"><path d="M8 13V3M3.8 7.2L8 3l4.2 4.2"/></svg>';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+
+// picked: null until the owner chose; [] is "no repository", chosen on purpose.
+const fresh = (picked = null) => ({ picked, several: false, ask: false, text: "" });
+let form = fresh();
+let current = null;
+const sessions = [
+  { title: "Show the threat tier on AS pages", repos: ["lens"], line: "Merged #412", stat: "2h" },
+  { title: "Map the new quota error", repos: ["lens-console", "lens-gateway"], line: "Code review: running", stat: "Working", work: true },
+];
+
+const repoLabel = (r) => (r.length === 0 ? "" : r.length === 1 ? r[0] : r.length === REPOS.length ? "all repos" : `${r.length} repos`);
+const row = (s, i, on) => `<button type="button" class="srow" data-row="${i}"${on ? ' aria-current="true"' : ""}>
+  <span class="s-title">${esc(s.title)}</span><span class="s-stat${s.work ? " work" : ""}">${s.stat}</span>
+  <span class="s-line">${s.repos.length ? `<span class="s-repo" title="${s.repos.join(", ")}">${repoLabel(s.repos)}</span><span class="dot">·</span>` : ""}<span class="txt">${s.line}</span></span></button>`;
+const header = (s) => `<div class="crumb"><span class="proj">lens</span><span class="sep">/</span>${
+  s.repos.length === 1 ? `<span class="repo">${s.repos[0]}</span><span class="sep">/</span>` : ""}<span class="ttl">${esc(s.title)}</span></div>${
+  s.repos.length > 1 ? `<span class="chip">${s.repos.length} repositories</span>` : ""}`;
+
+function choice(f) {
+  const all = f.picked?.length === REPOS.length;
+  const role = f.several ? "checkbox" : "radio";
+  const on = (r) => (f.several ? f.picked?.includes(r) : !all && f.picked?.includes(r)) ?? false;
+  const none = f.picked?.length === 0 && !f.several;
+  return `<div class="rpick${f.several ? " several" : ""}${f.ask ? " ask" : ""}">
+    <div class="rpick-chips" role="${f.several ? "group" : "radiogroup"}" aria-label="Repository">
+      ${REPOS.map((r) => `<button type="button" class="rchip" role="${role}" aria-checked="${on(r)}" data-repo="${r}"><span class="ck">${CHECK}</span>${r}</button>`).join("")}
+      ${f.several ? "" : `<button type="button" class="rchip all" role="radio" aria-checked="${all}" data-all>All ${REPOS.length}</button>`}
+    </div>
+    <div class="rpick-more"><button type="button" data-several>${f.several ? "Pick one" : "Pick several"}</button>
+      <button type="button" data-none aria-pressed="${none}">No repository</button></div>
+    <p class="ask-note" role="status">${f.ask ? "Pick a repository first. Your text stays." : ""}</p>
+  </div>`;
+}
+const where = (f) => (f.picked?.length === 1 ? f.picked[0] : "lens");
+function hint(f) {
+  if (f.picked === null || (f.several && f.picked.length === 0)) return "Which repository is it about?";
+  if (f.picked.length === 0) return "The session works in an empty folder.";
+  if (f.picked.length === 1) return "It gets a worktree on a new branch when you start.";
+  return `${f.picked.join(", ")}: a worktree each, on one new branch.`;
+}
+
+function draw() {
+  $("rows").innerHTML = sessions.map((s, i) => row(s, i, i === current)).join("");
+  if (current !== null) {
+    const s = sessions[current];
+    $("main").innerHTML = `<header class="hdr">${header(s)}</header><div class="talk"><div class="bubble">${esc(s.title)}</div>
+      <p class="sys">${s.repos.length ? `Works in ${s.repos.join(", ")}.` : "Works in an empty folder."}</p></div>`;
+    return;
+  }
+  $("main").innerHTML = `<header class="hdr"><div class="crumb"><span class="proj">lens</span><span class="sep">/</span><span class="ttl">New session</span></div></header>
+    <div class="start"><p class="big">What should we work on in <span class="name">${where(form)}</span>?</p><p class="hint">${hint(form)}</p>
+    ${choice(form)}
+    <div class="composer"><textarea id="text" aria-label="First message" placeholder="Describe the task">${esc(form.text)}</textarea>
+      <div class="comp-bar"><span>Opus 5.6</span><button type="button" class="send" data-send aria-label="Start">${UP}</button></div></div></div>`;
+}
+function pick(f, el) {
+  const r = el.dataset.repo;
+  if (r && f.several) f.picked = REPOS.filter((x) => (x === r) !== (f.picked ?? []).includes(x));
+  else if (r) f.picked = [r];
+  else if ("all" in el.dataset) f.picked = [...REPOS];
+  else if ("none" in el.dataset) Object.assign(f, { picked: [], several: false });
+  else if ("several" in el.dataset) {
+    f.several = !f.several;
+    if (!f.several && f.picked?.length !== 1) f.picked = null;
+    if (f.several && f.picked?.length === 0) f.picked = null;
+  } else return false;
+  f.ask = false;
+  return true;
+}
+function send() {
+  if (form.picked === null || (form.several && form.picked.length === 0)) { form.ask = true; draw(); return; }
+  sessions.unshift({ title: form.text.trim() || "Untitled task", repos: form.picked, line: "Starting", stat: "Working", work: true });
+  current = 0; form = fresh(); draw();
+}
+function openLauncher(on) { $("launcher").hidden = !on; $("new").setAttribute("aria-expanded", String(on)); }
+
+$("main").addEventListener("input", (e) => { if (e.target.id === "text") form.text = e.target.value; });
+$("main").addEventListener("keydown", (e) => {
+  if (e.target.id === "text" && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+});
+$("main").addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if ("send" in el.dataset) return send();
+  if (pick(form, el)) { draw(); $("text").focus(); }
+});
+$("rows").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-row]");
+  if (el) { current = Number(el.dataset.row); draw(); }
+});
+$("new").addEventListener("click", () => openLauncher($("launcher").hidden));
+$("launcher").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-go]");
+  if (!el) return;
+  form = fresh(el.dataset.go === "all" ? [...REPOS] : [el.dataset.go]);
+  current = null; openLauncher(false); draw(); $("text").focus();
+});
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") openLauncher(false); });
+document.addEventListener("click", (e) => { if (!e.target.closest("#launcher, #new")) openLauncher(false); });
+
+const menu = `<div class="opt name"><span class="badge">L</span>lens</div>
+  ${REPOS.map((r) => `<button type="button" class="opt sub" data-go="${r}">${r}</button>`).join("")}
+  <button type="button" class="opt sub sans" data-go="all">All ${REPOS.length}</button>
+  <div class="opt name"><span class="badge flow">F</span>flow</div>`;
+$("launcher").innerHTML = menu;
+$("still-b").innerHTML = menu;
+
+const still = fresh(["lens-gateway"]);
+const drawStill = () => { $("still-a").innerHTML = choice(still); };
+$("still-a").addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (el && pick(still, el)) drawStill();
+});
+const gateway = { title: "Drop empty AS records from search", repos: ["lens-gateway"], line: "Gate: running", stat: "Working", work: true };
+const three = { title: "New field from the API to the gateway", repos: [...REPOS], line: "Plan waits for you", stat: "12m" };
+$("still-rows").innerHTML = [gateway, sessions[1], three, { title: "Compare WHOIS sources", repos: [], line: "Answered", stat: "1d" }].map((s, i) => row(s, i, false)).join("");
+$("still-h1").innerHTML = header(gateway);
+$("still-h2").innerHTML = header(three);
+drawStill();
+draw();
+</script>
+</body>
+</html>
