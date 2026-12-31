@@ -83,7 +83,7 @@ export function SignalsPage({
     );
   };
   const action = (
-    <div className="tabs" role="tablist" aria-label={t("tabsLabel")}>
+    <div className="seg" role="tablist" aria-label={t("tabsLabel")}>
       {tabs.map((k) => (
         <button
           key={k}
@@ -93,7 +93,7 @@ export function SignalsPage({
           onClick={() => setTab(k)}
         >
           {t(tabKeys[k])}
-          <span className="n">{formatNumber(counts[k])}</span>
+          <span className="sig-n">{formatNumber(counts[k])}</span>
         </button>
       ))}
     </div>

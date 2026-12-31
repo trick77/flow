@@ -123,7 +123,7 @@ describe("SignalsPage", () => {
     // Running: the pill is the step the run is at, its session one click away.
     const run = row("trick77/trakk");
     expect(
-      within(run).getByText(en.stepBuild, { selector: ".sig-pill" }),
+      within(run).getByText(en.stepBuild, { selector: ".pill" }),
     ).toBeInTheDocument();
     expect(
       within(run).getByRole("button", { name: en.openSession }),
@@ -133,7 +133,7 @@ describe("SignalsPage", () => {
     // Failed: its error and Acknowledge.
     const bad = row("trick77/ship");
     expect(
-      within(bad).getByText(en.statusFailed, { selector: ".sig-pill" }),
+      within(bad).getByText(en.statusFailed, { selector: ".pill" }),
     ).toBeInTheDocument();
     expect(bad.querySelector(".sig-note")).toHaveTextContent(
       "Gate red after the bump.",
@@ -146,7 +146,7 @@ describe("SignalsPage", () => {
     const none = row("trick77/foo");
     expect(none.querySelector(".sig-head")).toHaveTextContent(en.noProject);
     expect(
-      within(none).getByText(en.statusNoProject, { selector: ".sig-pill" }),
+      within(none).getByText(en.statusNoProject, { selector: ".pill" }),
     ).toBeInTheDocument();
     expect(
       within(none).queryByRole("button", { name: en.openSession }),
@@ -155,12 +155,12 @@ describe("SignalsPage", () => {
     // Fixed and deployed, and one with nothing to do: over, no Acknowledge.
     const done = row("trick77/scener");
     expect(
-      within(done).getByText(en.statusFixed, { selector: ".sig-pill" }),
+      within(done).getByText(en.statusFixed, { selector: ".pill" }),
     ).toBeInTheDocument();
     expect(within(done).queryByText(en.acknowledge)).toBeNull();
     expect(
       within(row("trick77/radar")).getByText(en.statusNothing, {
-        selector: ".sig-pill",
+        selector: ".pill",
       }),
     ).toBeInTheDocument();
   });
@@ -171,9 +171,9 @@ describe("SignalsPage", () => {
       { ...running, id: "sig-wait", repo: "trick77/loom", waiting: true },
     ]);
     const pill = (repo: string) =>
-      within(row(repo)).getByText(en.stepBuild, { selector: ".sig-pill" });
-    expect(pill("trick77/trakk")).toHaveClass("pill-run");
-    expect(pill("trick77/loom")).toHaveClass("pill-sun");
+      within(row(repo)).getByText(en.stepBuild, { selector: ".pill" });
+    expect(pill("trick77/trakk")).toHaveClass("run");
+    expect(pill("trick77/loom")).toHaveClass("sun");
   });
 
   it("shows the lead finding and how many more there are", () => {

@@ -1,5 +1,5 @@
 /* The signals pages: the list of signals, one signal's own page and the
-   Signals section in Settings (mock: .sig-*, .tabs, .tbl, .box-card, .d-grid,
+   Signals section in Settings (mock: .sig-*, .tbl, .box-card, .d-grid,
    .facts, .tline, .lvl, .trig, .once). Page frame, buttons, fields and pills
    are the pages'. */
 
@@ -49,30 +49,8 @@
   color: var(--color-danger);
 }
 
-/* The list's filter tabs. */
-.tabs {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-}
-.tabs button {
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 6px;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-}
-.tabs button:hover {
-  color: var(--color-ink-bright);
-}
-.tabs button[aria-selected="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
-}
-.tabs .n {
+/* How many signals an option of the list's filter shows. */
+.sig-n {
   margin-left: 6px;
   color: var(--color-muted-2);
   font-variant-numeric: tabular-nums;
@@ -245,27 +223,6 @@
   margin-top: 10px;
   color: var(--color-muted-2);
   font-size: 0.75rem;
-}
-
-/* The pill of a running signal: blue, with a pulsing dot. */
-.sig-pill {
-  height: 22px;
-  padding: 0 9px;
-  font-size: 0.75rem;
-  font-weight: 400;
-}
-.pill-run {
-  background: var(--color-rain-tint);
-  color: var(--color-rain);
-}
-.pill-run::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin-right: 5px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: status-pulse 1.4s ease-in-out infinite;
 }
 
 /* ---------- one signal's own page ---------- */
@@ -607,12 +564,12 @@ details.raw .cmd {
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 34px;
+  height: var(--ctl-h);
   padding: 0 10px;
   border: 1px dashed var(--color-border-strong);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   color: var(--color-ink-dim);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
 }
 .sig-ro svg.i {
   width: 14px;
@@ -652,11 +609,11 @@ details.raw .cmd {
   gap: 10px;
   align-items: center;
   width: 100%;
-  min-height: 30px;
+  min-height: var(--ctl-h-sm);
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-ink-dim);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
   text-align: left;
 }
 .sig-opt:hover {

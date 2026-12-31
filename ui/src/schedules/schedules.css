@@ -111,21 +111,11 @@
 .sch-last {
   display: flex;
 }
-.sch-pill {
-  gap: 6px;
-  height: 22px;
-  padding: 0 9px;
-  font-size: 0.75rem;
-  font-weight: 400;
-}
-.sch-pill-needs {
-  background: color-mix(in srgb, var(--color-accent-strong) 14%, transparent);
-  color: var(--color-accent-strong);
-}
 .sch-dot {
   flex: 0 0 auto;
   width: 6px;
   height: 6px;
+  margin-right: 5px;
   border-radius: 50%;
   background: var(--color-unread);
 }
@@ -257,7 +247,12 @@ svg.i.sch-chev {
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
 }
+/* Three counts are wider than the others' 150px: the sentence moves over, the
+   pill must not run into it. */
 .sch-run.slot {
+  grid-template-columns:
+    132px minmax(max-content, 150px) minmax(0, 1fr)
+    62px 62px 96px;
   font-weight: 500;
 }
 .sch-run.sub {
@@ -303,14 +298,6 @@ svg.i.sch-chev {
 .sch-run .pl {
   display: flex;
   min-width: 0;
-}
-/* Three counts are wider than the column: a second line, not the sentence. */
-.sch-run .sch-pill {
-  height: auto;
-  min-height: 20px;
-  padding-block: 2px;
-  border-radius: 10px;
-  white-space: normal;
 }
 .sch-run .num {
   text-align: right;
@@ -445,7 +432,7 @@ svg.i.sch-chev {
 }
 .sch-picker {
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   background: var(--color-bg);
 }
 .sch-picker:focus-within {
@@ -455,7 +442,7 @@ svg.i.sch-chev {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 6px 10px;
+  padding: 0 10px;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-muted);
 }
@@ -466,11 +453,12 @@ svg.i.sch-chev {
 .sch-picker-top input {
   flex: 1 1 auto;
   min-width: 0;
+  height: var(--ctl-h);
   border: 0;
   outline: none;
   background: transparent;
   color: var(--color-ink-bright);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
 }
 .sch-picker-top input::placeholder {
   color: var(--color-muted);
@@ -493,11 +481,11 @@ svg.i.sch-chev {
   grid-template-columns: 15px 16px minmax(0, auto) minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  min-height: 26px;
+  min-height: var(--ctl-h);
   padding: 0 6px;
-  border-radius: 5px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-ink-dim);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
   cursor: pointer;
 }
 .field label.sch-opt:hover {
@@ -620,6 +608,7 @@ button.input.sch-sel {
     display: none;
   }
   .sch-run,
+  .sch-run.slot,
   .sch-run.sub {
     grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 3px;

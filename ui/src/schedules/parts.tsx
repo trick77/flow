@@ -160,11 +160,11 @@ export function targetState(
 export type PillTone = "changed" | "failed" | "running" | "needs" | "plain";
 
 const toneClass: Record<PillTone, string> = {
-  changed: "pill-sun",
-  failed: "pill-err",
-  running: "pill-cold",
-  needs: "sch-pill-needs",
-  plain: "pill-mute",
+  changed: "sun",
+  failed: "err",
+  running: "cold",
+  needs: "sun",
+  plain: "mute",
 };
 
 // Pill is a run's or a target's state in a word.
@@ -178,7 +178,7 @@ export function Pill({
   children: ReactNode;
 }) {
   return (
-    <span className={`label-pill sch-pill ${toneClass[tone]}`}>
+    <span className={`pill ${toneClass[tone]}`}>
       {dot && <span className="sch-dot" aria-hidden="true" />}
       {children}
     </span>
