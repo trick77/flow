@@ -163,7 +163,7 @@ const toneClass: Record<PillTone, string> = {
   changed: "sun",
   failed: "err",
   running: "cold",
-  needs: "sun",
+  needs: "accent",
   plain: "mute",
 };
 
