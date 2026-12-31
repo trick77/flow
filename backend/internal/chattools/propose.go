@@ -11,7 +11,9 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/chats"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/ideas"
+	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -46,14 +48,17 @@ var (
 
 // proposeIn is propose_action's arguments.
 type proposeIn struct {
-	Action      string   `json:"action"`
-	IDs         []string `json:"ids"`
-	Project     string   `json:"project"`
-	Status      string   `json:"status"`
-	Settled     *bool    `json:"settled"`
-	SettledDays *int     `json:"settledDays"`
-	IdleDays    *int     `json:"idleDays"`
-	Texts       []string `json:"texts"`
+	Action   string   `json:"action"`
+	IDs      []string `json:"ids"`
+	Project  string   `json:"project"`
+	Status   string   `json:"status"`
+	Settled  *bool    `json:"settled"`
+	IdleDays *int     `json:"idleDays"`
+	Texts    []string `json:"texts"`
+	Kind     string   `json:"kind"`
+	Title    string   `json:"title"`
+	Prompt   string   `json:"prompt"`
+	Repos    []string `json:"repos"`
 }
 
 // maxDays bounds settledDays and idleDays: a century, far below where the duration would overflow and wrap to match
@@ -64,8 +69,8 @@ const maxDays = 36500
 // Only Flow picks the items of a filter: all of them, past any list cap the agent reads (list_activity's).
 func (s *Service) proposeAction(ctx context.Context, chatID string, args map[string]json.RawMessage) (string, error) {
 	var in proposeIn
-	if err := decodeArgs(args, []string{"action", "ids", "project", "status", "settled", "settledDays", "idleDays",
-		"texts"}, &in); err != nil {
+	if err := decodeArgs(args, []string{"action", "ids", "project", "status", "settled", "idleDays", "texts", "kind",
+		"title", "prompt", "repos"}, &in); err != nil {
 		return "", err
 	}
 	action := apitypes.ChatProposalAction(in.Action)
@@ -73,8 +78,8 @@ func (s *Service) proposeAction(ctx context.Context, chatID string, args map[str
 	var err error
 	switch {
 	case slices.Contains(sessionActions, action):
-		if in.Texts != nil {
-			return "", apitypes.Invalid("texts")
+		if err := only(in, "ids", "project", "status", "settled", "idleDays"); err != nil {
+			return "", err
 		}
 		items, err = s.proposeSessions(ctx, action, in)
 	case slices.Contains(scheduleActions, action):
@@ -92,6 +97,11 @@ func (s *Service) proposeAction(ctx context.Context, chatID string, args map[str
 			return "", err
 		}
 		items, err = s.proposeNewIdeas(ctx, in.Project, in.Texts)
+	case action == apitypes.ChatProposalActionSessionCreate:
+		if err := only(in, "project", "kind", "title", "prompt", "repos"); err != nil {
+			return "", err
+		}
+		items, err = s.proposeSession(ctx, in)
 	default:
 		return "", apitypes.Fail(apitypes.ErrorCodeInvalidRequest, "unknown action "+strconv.Quote(in.Action))
 	}
@@ -138,12 +148,13 @@ func (s *Service) proposeAction(ctx context.Context, chatID string, args map[str
 	return text, nil
 }
 
-// only refuses every selection argument but the named ones.
+// only refuses every argument beside the action but the named ones.
 func only(in proposeIn, names ...string) error {
 	set := map[string]bool{"ids": in.IDs != nil, "project": in.Project != "", "status": in.Status != "",
-		"settled": in.Settled != nil, "settledDays": in.SettledDays != nil, "idleDays": in.IdleDays != nil,
-		"texts": in.Texts != nil}
-	for _, k := range []string{"ids", "project", "status", "settled", "settledDays", "idleDays", "texts"} {
+		"settled": in.Settled != nil, "idleDays": in.IdleDays != nil, "texts": in.Texts != nil, "kind": in.Kind != "",
+		"title": in.Title != "", "prompt": in.Prompt != "", "repos": in.Repos != nil}
+	for _, k := range []string{"ids", "project", "status", "settled", "idleDays", "texts", "kind", "title", "prompt",
+		"repos"} {
 		if set[k] && !slices.Contains(names, k) {
 			return apitypes.Invalid(k)
 		}
@@ -314,6 +325,48 @@ func (s *Service) proposeNewIdeas(ctx context.Context, project string, texts []s
 		out = append(out, apitypes.ChatProposalItem{ID: strconv.Itoa(i), Title: t, ProjectID: list[0].ID})
 	}
 	return out, nil
+}
+
+// proposeSession checks session_create's arguments as the start will (sessions.Service.StartFromChat), so the agent
+// hears of a mistake while it can still correct it. The one item holds all the start needs: the title as the session
+// will have it, the prompt as given and the repositories' ids, every one of the project when none is named.
+func (s *Service) proposeSession(ctx context.Context, in proposeIn) ([]apitypes.ChatProposalItem, error) {
+	refuse := func(detail string) error { return apitypes.Fail(apitypes.ErrorCodeInvalidRequest, detail) }
+	if in.Project == "" {
+		return nil, refuse("session_create needs a project, by name or id")
+	}
+	kind := apitypes.SessionKind(in.Kind)
+	if kind != apitypes.SessionKindSpec && kind != apitypes.SessionKindBuild {
+		return nil, refuse("kind must be spec or build")
+	}
+	title, ok := sessions.OwnerTitle(in.Title)
+	if !ok {
+		return nil, refuse("title must be one line of plain text, not blank")
+	}
+	// Any valid client id: the start's own is made from the proposal's id.
+	if _, ok := sessions.ValidMessage("proposal", in.Prompt); !ok {
+		return nil, refuse("prompt must not be blank and at most " + strconv.Itoa(event.MaxText>>10) +
+			" KiB as a JSON string")
+	}
+	list, err := s.projectsOf(ctx, in.Project)
+	if err != nil {
+		return nil, err
+	}
+	repos, err := s.Projects.Repos(ctx, list[0].ID)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := sessions.ResolveRepos(repos, in.Repos)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.Repos) == 0 {
+		for _, r := range repos {
+			ids = append(ids, r.ID)
+		}
+	}
+	return []apitypes.ChatProposalItem{{ID: "0", Title: title, ProjectID: list[0].ID, Kind: kind, Prompt: in.Prompt,
+		RepoIds: ids}}, nil
 }
 
 // projectNames maps every project's id to its name.

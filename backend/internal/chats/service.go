@@ -136,7 +136,8 @@ func (s *Service) publish() {
 	}
 }
 
-// chatLock is one chat's lock, with its users counted, so the map holds no entry of a chat nobody works on.
+// chatLock is one chat's lock (or one proposal's, applyStart), with its users counted, so the map holds no entry of
+// one nobody works on.
 type chatLock struct {
 	mu    sync.Mutex
 	users int

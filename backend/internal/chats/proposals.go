@@ -18,6 +18,8 @@ type Sessions interface {
 	ArchiveUnlessLoss(ctx context.Context, id string) error
 	Update(ctx context.Context, id string, in apitypes.SessionUpdate, f sessions.Flags) (apitypes.Session, error)
 	MarkAllSeen(ctx context.Context, id string) error
+	// StartFromChat is idempotent by in.ClientID: a repeat answers the session the first call made.
+	StartFromChat(ctx context.Context, in sessions.ChatStart) (apitypes.Session, error)
 }
 
 // Schedules is what an applied proposal does to schedules (*schedules.Service).
@@ -46,13 +48,15 @@ func (s *Service) Proposal(ctx context.Context, chatID, id string) (Proposal, er
 // proposal's order, and records a result per item: an item that fails does not stop the rest. A choice that is not
 // a subset of the proposal's items is conflict (field items), and so is a proposal applied already: the claim is
 // one statement (ClaimProposal), so of two applies racing exactly one runs. The work runs on past a request that
-// went away, so the results get written; the chat list hears of it (chats.updated).
+// went away, so the results get written; the chat list hears of it (chats.updated). A session_create is the exception:
+// it may be applied until its session started (applyStart).
 func (s *Service) Apply(ctx context.Context, chatID, id string, items []string) (Proposal, error) {
 	p, err := s.Proposal(ctx, chatID, id)
 	if err != nil {
 		return Proposal{}, err
 	}
-	if p.AppliedAt != nil {
+	start := p.Action == apitypes.ChatProposalActionSessionCreate
+	if p.AppliedAt != nil && !start {
 		return Proposal{}, apitypes.Fail(apitypes.ErrorCodeConflict, "applied already")
 	}
 	if len(items) == 0 {
@@ -70,6 +74,9 @@ func (s *Service) Apply(ctx context.Context, chatID, id string, items []string) 
 			return Proposal{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "items",
 				Detail: "not an item of the proposal: " + it}
 		}
+	}
+	if start {
+		return s.applyStart(ctx, chatID, id)
 	}
 	ctx = context.WithoutCancel(ctx)
 	at := s.now()
@@ -98,6 +105,45 @@ func (s *Service) Apply(ctx context.Context, chatID, id string, items []string) 
 	}
 	// The items ran: their results are the answer whatever the write does. One that fails leaves the row claimed
 	// without results (read as cut off), never an error that would invite a retry the claim refuses anyway.
+	if err := s.Store.SetProposalResults(ctx, id, p.Results); err != nil && !errors.Is(err, ErrNotFound) {
+		s.log().Error("recording a chat proposal's results", "chat", chatID, "proposal", id, logging.Err(err))
+	}
+	s.publish()
+	return p, nil
+}
+
+// applyStart starts a session_create's session, again until a result is ok: a start that failed, was cut off by a
+// restart or whose results write failed is what the next apply makes good. Never two sessions rests on the client id
+// alone, made from the proposal's (sessions.StartFromChat is idempotent by it); the lock only keeps a second click
+// waiting for the first one's result. applied_at stays the first apply's.
+func (s *Service) applyStart(ctx context.Context, chatID, id string) (Proposal, error) {
+	defer s.lock("proposal-" + id)()
+	p, err := s.Proposal(ctx, chatID, id)
+	if err != nil {
+		return Proposal{}, err
+	}
+	if slices.ContainsFunc(p.Results, func(r apitypes.ChatProposalResult) bool { return r.Ok }) {
+		return Proposal{}, apitypes.Fail(apitypes.ErrorCodeConflict, "applied already")
+	}
+	ctx = context.WithoutCancel(ctx)
+	if p.AppliedAt == nil {
+		at := s.now()
+		if _, err := s.Store.ClaimProposal(ctx, id, at); err != nil {
+			return Proposal{}, err
+		}
+		p.AppliedAt = &at
+	}
+	it := p.Items[0]
+	r := apitypes.ChatProposalResult{ID: it.ID}
+	se, err := s.Sessions.StartFromChat(ctx, sessions.ChatStart{ProjectID: it.ProjectID, Kind: it.Kind,
+		Title: it.Title, Prompt: it.Prompt, RepoIDs: it.RepoIds, ClientID: "chat-" + id})
+	if err == nil {
+		r.Ok, r.SessionID = true, se.Summary.ID
+	} else if r.Code = codeOf(err); r.Code == apitypes.ErrorCodeInternal {
+		s.log().Warn("starting a chat proposal's session", "chat", chatID, "proposal", id, logging.Err(err))
+	}
+	p.Results = []apitypes.ChatProposalResult{r}
+	// A write that fails leaves no ok result: the next apply gets the same session and records it.
 	if err := s.Store.SetProposalResults(ctx, id, p.Results); err != nil && !errors.Is(err, ErrNotFound) {
 		s.log().Error("recording a chat proposal's results", "chat", chatID, "proposal", id, logging.Err(err))
 	}

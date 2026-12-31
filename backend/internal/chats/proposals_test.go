@@ -6,10 +6,15 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/ideas"
@@ -22,6 +27,29 @@ type actions struct {
 	mu    sync.Mutex
 	calls []string
 	fail  map[string]error
+	// created are the sessions StartFromChat made, the n-th with the id "se<n>"; block, when set, holds every start
+	// until it is closed.
+	created []sessions.ChatStart
+	block   chan struct{}
+}
+
+// StartFromChat is idempotent by the client id, as the real one: a repeat answers the session the first call made.
+func (a *actions) StartFromChat(_ context.Context, in sessions.ChatStart) (apitypes.Session, error) {
+	err := a.do("start", in.Title)
+	if a.block != nil {
+		<-a.block
+	}
+	if err != nil {
+		return apitypes.Session{}, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	i := slices.IndexFunc(a.created, func(c sessions.ChatStart) bool { return c.ClientID == in.ClientID })
+	if i < 0 {
+		i = len(a.created)
+		a.created = append(a.created, in)
+	}
+	return apitypes.Session{Summary: apitypes.SessionSummary{ID: "se" + strconv.Itoa(i+1)}}, nil
 }
 
 func (a *actions) do(call, id string) error {
@@ -306,6 +334,7 @@ func TestApply_actions(t *testing.T) {
 		{apitypes.ChatProposalActionIdeaCreate, "create p1 title x"},
 		{apitypes.ChatProposalActionIdeaDone, "done x"},
 		{apitypes.ChatProposalActionIdeaReopen, "reopen x"},
+		{apitypes.ChatProposalActionSessionCreate, "start title x"},
 	} {
 		t.Run(string(tc.action), func(t *testing.T) {
 			h, a := proposalHarness(t)
@@ -319,8 +348,132 @@ func TestApply_actions(t *testing.T) {
 			}
 		})
 	}
-	if n := len(apitypes.ChatProposalActionValues); n != 13 {
-		t.Errorf("%d actions, the table covers 13", n)
+	if n := len(apitypes.ChatProposalActionValues); n != 14 {
+		t.Errorf("%d actions, the table covers 14", n)
+	}
+}
+
+// startItem is a session_create's one item, startWant what its apply starts for the proposal p1.
+var (
+	startItem = apitypes.ChatProposalItem{ID: "0", Title: "fix it", ProjectID: "pr1", Kind: apitypes.SessionKindSpec,
+		Prompt: "the whole brief\n", RepoIds: []string{"r2", "r1"}}
+	startWant = []sessions.ChatStart{{ProjectID: "pr1", Kind: apitypes.SessionKindSpec, Title: "fix it",
+		Prompt: "the whole brief\n", RepoIDs: []string{"r2", "r1"}, ClientID: "chat-p1"}}
+	startOk = []apitypes.ChatProposalResult{{ID: "0", Ok: true, SessionID: "se1"}}
+)
+
+// Whatever kept an earlier apply from recording its session (a failed start, a restart between the claim and the
+// results, a failed results write), the next apply answers the proposal's one session; from then on it is conflict,
+// starts nothing, and applied_at is still the first apply's.
+func TestApply_sessionCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// before is what happened to the proposal before the apply that starts it.
+		before func(t *testing.T, h *harness, a *actions)
+	}{
+		{"first apply", nil},
+		{"after a failed start", func(t *testing.T, h *harness, a *actions) {
+			a.fail["fix it"] = apitypes.Fail(apitypes.ErrorCodeProviderUnavailable, "")
+			got, err := h.svc.Apply(t.Context(), "c1", "p1", []string{"0"})
+			want := []apitypes.ChatProposalResult{{ID: "0", Code: apitypes.ErrorCodeProviderUnavailable}}
+			if err != nil || !slices.Equal(got.Results, want) {
+				t.Errorf("failed start: %+v, %v", got.Results, err)
+			}
+			delete(a.fail, "fix it")
+		}},
+		{"after one cut off", func(t *testing.T, h *harness, _ *actions) {
+			if ok, err := h.store.ClaimProposal(t.Context(), "p1", h.clock); err != nil || !ok {
+				t.Fatalf("claim %v, %v", ok, err)
+			}
+		}},
+		{"after a lost results write", func(t *testing.T, h *harness, _ *actions) {
+			h.svc.Store = resultsLost{h.store}
+			got, err := h.svc.Apply(t.Context(), "c1", "p1", []string{"0"})
+			if err != nil || !slices.Equal(got.Results, startOk) {
+				t.Errorf("lost write: %+v, %v", got.Results, err)
+			}
+			h.svc.Store = h.store
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, a := proposalHarness(t)
+			h.propose(t, "c1", "p1", apitypes.ChatProposalActionSessionCreate, startItem)
+			first := h.clock
+			if tc.before != nil {
+				tc.before(t, h, a)
+				h.clock = first.Add(time.Hour)
+			}
+			got, err := h.svc.Apply(t.Context(), "c1", "p1", []string{"0"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			read, err := h.svc.Proposal(t.Context(), "c1", "p1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for what, p := range map[string]Proposal{"answered": got, "read back": read} {
+				if !slices.Equal(p.Results, startOk) || p.AppliedAt == nil || !p.AppliedAt.Equal(first) {
+					t.Errorf("%s: results %+v, applied %v", what, p.Results, p.AppliedAt)
+				}
+			}
+			calls := len(a.done())
+			if _, err := h.svc.Apply(t.Context(), "c1", "p1", []string{"0"}); code(err) !=
+				apitypes.ErrorCodeConflict {
+				t.Errorf("apply after success: %v", err)
+			}
+			if n := len(a.done()); n != calls {
+				t.Errorf("an apply after success started again")
+			}
+			if !reflect.DeepEqual(a.created, startWant) {
+				t.Errorf("created %+v, want %+v", a.created, startWant)
+			}
+		})
+	}
+}
+
+// A second click while the first start runs waits for it and is conflict then: one session, one answer that names it.
+func TestApply_sessionCreateTwiceAtOnce(t *testing.T) {
+	h, a := proposalHarness(t)
+	h.propose(t, "c1", "p1", apitypes.ChatProposalActionSessionCreate, startItem)
+	a.block = make(chan struct{})
+	release := sync.OnceFunc(func() { close(a.block) })
+	defer release()
+	type outcome struct {
+		p   Proposal
+		err error
+	}
+	out := make(chan outcome, 2)
+	for range 2 {
+		go func() {
+			p, err := h.svc.Apply(context.Background(), "c1", "p1", []string{"0"})
+			out <- outcome{p, err}
+		}()
+	}
+	// Both are in: one starts, the other waits for its lock (or, with none, starts as well).
+	waittest.For(t, "both applies under way", func() bool {
+		h.svc.mu.Lock()
+		defer h.svc.mu.Unlock()
+		l := h.svc.locks["proposal-p1"]
+		return len(a.done()) == 2 || l != nil && l.users == 2 && len(a.done()) == 1
+	})
+	release()
+	ok, conflict := 0, 0
+	for range 2 {
+		o := waittest.Recv(t, "an apply", out)
+		switch {
+		case o.err == nil && slices.Equal(o.p.Results, startOk):
+			ok++
+		case code(o.err) == apitypes.ErrorCodeConflict:
+			conflict++
+		default:
+			t.Errorf("apply %+v, %v", o.p.Results, o.err)
+		}
+	}
+	if ok != 1 || conflict != 1 || !reflect.DeepEqual(a.created, startWant) {
+		t.Errorf("%d started, %d conflict, created %+v", ok, conflict, a.created)
+	}
+	if n := len(h.svc.locks); n != 0 {
+		t.Errorf("%d locks left", n)
 	}
 }
 
