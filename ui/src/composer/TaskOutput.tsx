@@ -195,7 +195,7 @@ export function TaskOutputView({
       <div className="bg-out-h">
         <button
           ref={backRef}
-          className="bg-back"
+          className="icon-btn"
           type="button"
           aria-label={t("bgBack")}
           title={t("bgBack")}

@@ -169,7 +169,7 @@ export function QueueBar({
                 {!hosts && (
                   <>
                     <button
-                      className="q-act"
+                      className="btn sm ghost"
                       type="button"
                       disabled={busy.has(q.messageId)}
                       onClick={() => sendNow(q.messageId)}
@@ -178,7 +178,7 @@ export function QueueBar({
                     </button>
                     {q.revision === undefined && (
                       <button
-                        className="q-act q-x"
+                        className="icon-btn"
                         type="button"
                         aria-label={t("remove")}
                         title={t("remove")}
