@@ -575,9 +575,14 @@
     clip: auto;
     color: var(--color-muted-2);
   }
-  /* Taps reach past the line, which stays as low as its words. */
+  /* The line grows to the button: its background stays clear of the line
+     above and of its label. The row's padding gives back what it can. */
   .prow-flaky .btn {
-    margin: -8px 0 -8px -9px;
+    margin-left: -3px;
+    padding-inline: 6px;
+  }
+  .prow-h:has(> .prow-flaky .btn) {
+    padding-bottom: 4px;
   }
   .prow-act {
     position: absolute;
