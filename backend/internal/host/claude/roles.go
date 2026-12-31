@@ -407,9 +407,10 @@ func ChatRole() string {
 		"- Asked to archive, settle, unsettle, pin, unpin or mark seen sessions, to run, enable, disable or " +
 		"acknowledge a schedule, or to keep, close or reopen ideas: propose it with `propose_action`, one call per " +
 		"action, and say the owner applies it with the button on its card. Never claim it is done. For \"all ...\" " +
-		"use the filter (project, status, settled, idleDays), never ids picked from a list. `status` is the run " +
-		"status (`done` after every finished turn); the sessions the owner calls done are the sidebar's Done " +
-		"shelf: `settled: true`. A filter's archive leaves pinned sessions out.\n" +
+		"use the filter (project, status, settled, settledDays, idleDays), never ids picked from a list. `status` " +
+		"is the run status (`done` after every finished turn); the sessions the owner calls done are the sidebar's " +
+		"Done shelf: `settled: true`. \"Done for over n days\" is `settledDays: n` (days on the Done shelf); " +
+		"`idleDays` counts from the last activity. A filter's archive leaves pinned sessions out.\n" +
 		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +

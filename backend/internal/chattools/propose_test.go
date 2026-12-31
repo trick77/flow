@@ -38,19 +38,21 @@ func (f *fakeIdeas) List(_ context.Context, projectID string) ([]ideas.Idea, err
 var now = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 
 // proposeRig is the rig with a proposal store, ideas and a fixed clock; its sessions are the owner's s1 (idle,
-// 10 days), s2 (done, 1 day), s3 (done, 20 days, another project) and the started c1 (done, 30 days).
+// 10 days, on the Done shelf for 1), s2 (done, 1 day, not on the shelf), s3 (done, 20 days, on the shelf for 12,
+// another project) and the started c1 (done, 30 days).
 func proposeRig(t *testing.T) (*rig, *fakeProposals) {
 	t.Helper()
 	r := newRig(t)
+	s1Settled, s3Settled := now.Add(-24*time.Hour), now.Add(-12*24*time.Hour)
 	r.projects.list = append(r.projects.list, r.projects.list[0])
 	r.projects.list[1].ID, r.projects.list[1].Name = "p2", "other"
 	r.sessions.list = apitypes.SessionList{Items: []apitypes.SessionSummary{
 		{ID: "s1", ProjectID: "p1", Title: "one", Status: apitypes.SessionStatusIdle,
-			LastActivityAt: now.Add(-10 * 24 * time.Hour)},
+			LastActivityAt: now.Add(-10 * 24 * time.Hour), Settled: true, SettledAt: &s1Settled},
 		{ID: "s2", ProjectID: "p1", Title: "two", Status: apitypes.SessionStatusDone,
 			LastActivityAt: now.Add(-24 * time.Hour)},
 		{ID: "s3", ProjectID: "p2", Title: "three", Status: apitypes.SessionStatusDone,
-			LastActivityAt: now.Add(-20 * 24 * time.Hour)},
+			LastActivityAt: now.Add(-20 * 24 * time.Hour), Settled: true, SettledAt: &s3Settled},
 		{ID: "c1", ProjectID: "p1", ParentID: "s2", Title: "child", Status: apitypes.SessionStatusDone,
 			LastActivityAt: now.Add(-30 * 24 * time.Hour)},
 	}}
@@ -109,6 +111,11 @@ func TestProposeAction_sessions(t *testing.T) {
 		{`{"action":"pin","project":"demo"}`, []string{"s2", "s1"}, "p1"},
 		{`{"action":"archive","project":"other","status":"done","idleDays":15}`, []string{"s3"}, "p2"},
 		{`{"action":"unpin","ids":["s3","s1","s3"]}`, []string{"s3", "s1"}, ""},
+		// s1 is idle for over 7 days too, but not that long on the shelf; s2 is not on it.
+		{`{"action":"archive","settledDays":7}`, []string{"s3"}, ""},
+		{`{"action":"settle","settledDays":0}`, []string{"s1", "s3"}, ""},
+		{`{"action":"unsettle","project":"demo","settledDays":0}`, []string{"s1"}, "p1"},
+		{`{"action":"archive","settledDays":0,"idleDays":15}`, []string{"s3"}, ""},
 	} {
 		t.Run(tc.args, func(t *testing.T) {
 			r, store := proposeRig(t)
@@ -195,6 +202,11 @@ func TestProposeAction_refused(t *testing.T) {
 		{`{"action":"archive","status":"bored"}`, apitypes.ErrorCodeInvalidRequest, "status"},
 		{`{"action":"archive","idleDays":-1}`, apitypes.ErrorCodeInvalidRequest, "idleDays"},
 		{`{"action":"archive","idleDays":36501}`, apitypes.ErrorCodeInvalidRequest, "idleDays"},
+		{`{"action":"archive","settledDays":-1}`, apitypes.ErrorCodeInvalidRequest, "settledDays"},
+		{`{"action":"archive","settledDays":36501}`, apitypes.ErrorCodeInvalidRequest, "settledDays"},
+		{`{"action":"archive","ids":["s1"],"settledDays":0}`, apitypes.ErrorCodeInvalidRequest, ""},
+		{`{"action":"archive","settled":false,"settledDays":0}`, apitypes.ErrorCodeNotFound, ""},
+		{`{"action":"schedule_run","ids":["sch1"],"settledDays":1}`, apitypes.ErrorCodeInvalidRequest, "settledDays"},
 		{`{"action":"schedule_run","ids":["sch1"],"settled":true}`, apitypes.ErrorCodeInvalidRequest, "settled"},
 		{`{"action":"archive","texts":["x"],"status":"done"}`, apitypes.ErrorCodeInvalidRequest, "texts"},
 		{`{"action":"archive","ids":"s1"}`, apitypes.ErrorCodeInvalidRequest, "ids"},
