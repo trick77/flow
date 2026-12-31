@@ -50,6 +50,15 @@ func TestRole(t *testing.T) {
 	}
 }
 
+// The chat proposes a new session instead of refusing it.
+func TestChatRole_proposesSessions(t *testing.T) {
+	t.Parallel()
+	if r := ChatRole(); !strings.Contains(r, "`session_create`") ||
+		strings.Contains(r, "to start a session: say that this chat cannot") {
+		t.Errorf("chat role %q", r)
+	}
+}
+
 // Only the lead ends sessions, deploys and reads deploys: no subagent gets end_session, deploy or deploy_status.
 func TestRole_onlyLeadEnds(t *testing.T) {
 	t.Parallel()
