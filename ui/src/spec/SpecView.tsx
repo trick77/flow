@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AgentCatalog, Course, SessionSummary } from "../api/types.gen";
 import { modelLabel } from "../composer/catalog";
 import { timeOf } from "../course/model";
+import { InNextCard } from "../course/WaitLine";
 import { formatNumber } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { Icon } from "../shell/Icon";
@@ -81,7 +82,9 @@ export function SpecView(props: SpecViewProps) {
       )}
       {doc && <SpecPage {...props} doc={doc} check={check} docked={docked} />}
       <div className="factory-talk" hidden={!talking}>
-        {conversation}
+        <InNextCard.Provider value={!talking}>
+          {conversation}
+        </InNextCard.Provider>
       </div>
       {/* Under both views, never mounted anew: a switch keeps the draft. */}
       <div className={talking ? "dock factory-dock talk" : "dock factory-dock"}>
@@ -265,10 +268,7 @@ function SpecPage(
               )}
             </p>
           </div>
-          <span
-            className={`label-pill sig-pill${status.tone ? ` pill-${status.tone}` : ""}`}
-            role="status"
-          >
+          <span className={`pill ${status.tone ?? "mute"}`} role="status">
             {status.label}
           </span>
         </div>

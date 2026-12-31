@@ -162,7 +162,6 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
 }
@@ -176,17 +175,18 @@
   border: 0;
   background: none;
 }
-.spec-view .next-bar .btn {
-  min-height: 44px;
+/* Fingers. */
+@media (max-width: 760px) {
+  .spec-view .next-bar-h button,
+  .spec-view .next-bar .btn {
+    min-height: 44px;
+  }
 }
 
 /* Approve first, in full; what else can be said below it. */
 .spec-view .card-do .wl-acts .btn,
 .spec-view .next-bar .wl-acts .btn {
   flex: 1 1 100%;
-  justify-content: center;
-  height: 38px;
-  border-radius: 9px;
 }
 .spec-view .next-bar > :is(.factory-next-slot, .next-bar-h) {
   padding-inline: 0;

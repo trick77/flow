@@ -6,6 +6,12 @@ import { formatClock, formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import { timeOf } from "../model";
 
+// toNewest opens a switch of passes too wide for its place at the newest one,
+// the one chosen.
+export const toNewest = (el: HTMLElement | null) => {
+  if (el) el.scrollLeft = el.scrollWidth;
+};
+
 // ReviewResult is the code review's result: a tab per pass when it ran more
 // than once (the newest chosen until the owner picks another), under it the
 // pass's findings, the line of a pass that found none, or the line of the
@@ -105,7 +111,12 @@ export function ReviewResult({
   if (passes.length === 1) return body(passes[0]);
   return (
     <>
-      <div className="rs-tabs" role="tablist" aria-label={t("res.passes")}>
+      <div
+        ref={toNewest}
+        className="seg sm rs-passes"
+        role="tablist"
+        aria-label={t("res.passes")}
+      >
         {passes.map((p, i) => (
           <button
             key={i}

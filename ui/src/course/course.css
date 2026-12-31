@@ -314,10 +314,11 @@
   display: inline-flex;
 }
 .go-seg {
-  padding: 4px 16px 5px 20px;
+  height: var(--ctl-h);
+  padding: 0 16px 0 20px;
   background: var(--go-off, var(--color-raised));
   color: var(--color-muted);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
@@ -338,7 +339,7 @@
 }
 .go-seg:first-child {
   padding-left: 14px;
-  border-radius: 7px 0 0 7px;
+  border-radius: var(--ctl-r) 0 0 var(--ctl-r);
   clip-path: polygon(
     0 0,
     calc(100% - 9px) 0,
@@ -963,31 +964,20 @@
 .rs-runr > :not(.mkc) {
   color: var(--color-muted);
 }
-/* The review's passes. */
-.rs-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin: 0 0 12px -11px;
+/* The review's and the check's passes. */
+/* Many passes on a phone scroll in the switch. */
+.seg.rs-passes {
+  max-width: 100%;
+  margin: 0 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
-.rs-tabs button {
+.rs-passes button {
   display: inline-flex;
+  flex: none;
   align-items: center;
   gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border: 1px solid transparent;
-  border-radius: 7px;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-}
-.rs-tabs button:hover {
-  color: var(--color-ink-dim);
-}
-.rs-tabs button[aria-selected="true"] {
-  border-color: var(--color-border-strong);
-  background: var(--color-raised);
-  color: var(--color-ink-bright);
+  white-space: nowrap;
 }
 /* The release: its version large. */
 .rs-release {
@@ -1168,28 +1158,6 @@
   gap: 8px;
   margin-top: 12px;
 }
-.cs-btn {
-  padding: 5px 12px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
-  color: var(--color-ink-dim);
-  font-size: 0.8125rem;
-}
-.cs-btn:hover:not(:disabled) {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.cs-btn.pri {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: #fff;
-}
-.cs-btn.pri:hover:not(:disabled) {
-  background: var(--color-accent-strong);
-}
-.cs-btn:disabled {
-  opacity: 0.6;
-}
 .cs-card .cs-fine {
   margin-top: 8px;
   color: var(--color-muted-2);
@@ -1197,6 +1165,10 @@
   line-height: 1.1rem;
 }
 
+/* In the side column its buttons need the whole width: they do not wrap. */
+.d-side .cs-card :is(p, ul, .cs-acts) {
+  margin-left: 0;
+}
 @media (max-width: 900px) {
   .cs-card p,
   .cs-card ul,

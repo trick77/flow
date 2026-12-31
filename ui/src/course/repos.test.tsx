@@ -330,9 +330,7 @@ describe("a course over two repositories", () => {
       screen.getByText("Merge in ship refused: 1 check missing for bbbbbbb"),
     ).toBeInTheDocument();
     expect(screen.getByText("Gate: not passed on bbbbbbb")).toBeInTheDocument();
-    fireEvent.click(
-      screen.getByRole("button", { name: "Merge anyway, once for bbbbbbb" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Merge anyway, once" }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[0].body).toEqual({ head: "bbbbbbb2222" });
     expect(calls[1].body).toMatchObject({

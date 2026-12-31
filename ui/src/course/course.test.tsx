@@ -406,7 +406,7 @@ describe("RefusalCard", () => {
       ),
     ).toBeInTheDocument();
     fireEvent.click(
-      screen.getByRole("button", { name: "Ask for one more code review" }),
+      screen.getByRole("button", { name: "Ask for one more review" }),
     );
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toMatchObject({
@@ -424,9 +424,7 @@ describe("RefusalCard", () => {
       "POST /api/sessions/s1/messages": json(202, { id: "m1" }),
     });
     render(<Card course={refusedCourse} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Merge anyway, once" }));
     await waitFor(() => expect(calls).toHaveLength(2));
     expect(calls[0].body).toEqual({ head: HEAD });
     expect(calls[1].body).toMatchObject({
@@ -474,9 +472,7 @@ describe("RefusalCard", () => {
       }),
     });
     render(<Card course={refusedCourse} />);
-    fireEvent.click(
-      screen.getByRole("button", { name: "Merge anyway, once for 4f2a9c1" }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Merge anyway, once" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "The pass did not reach the session.",
     );

@@ -5,6 +5,7 @@ import type { AgentCatalog, SessionSummary } from "../api/types.gen";
 import { useLoadedCatalog } from "../composer/catalog";
 import { stepKey, type Now } from "../course/model";
 import { useStepName } from "../course/Marks";
+import { InNextCard } from "../course/WaitLine";
 import { formatDateTime } from "../i18n/format";
 import { SEP } from "../i18n/middot";
 import { RecapLine, RecapNote, type Recap } from "../shell/Recap";
@@ -187,10 +188,7 @@ export function FactoryView({
                 )}
               </p>
             </div>
-            <span
-              className={`label-pill sig-pill pill-${status.tone ?? "mute"}`}
-              role="status"
-            >
+            <span className={`pill ${status.tone ?? "mute"}`} role="status">
               {status.label}
             </span>
           </div>
@@ -263,7 +261,9 @@ export function FactoryView({
         </div>
       </div>
       <div className="factory-talk" hidden={!talking}>
-        {conversation}
+        <InNextCard.Provider value={!talking}>
+          {conversation}
+        </InNextCard.Provider>
       </div>
       {/* Under both views, never mounted anew: a switch keeps the draft. */}
       <div className={talking ? "dock factory-dock talk" : "dock factory-dock"}>

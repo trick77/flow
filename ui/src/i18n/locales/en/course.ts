@@ -476,9 +476,10 @@ export const course = {
   haveReview: "Code review ran on {{commit}}",
   haveGate: "Gate passed on {{commit}}",
   askReview: "Ask for the code review",
-  askSecondReview: "Ask for one more code review",
+  askSecondReview: "Ask for one more review",
   askPush: "Ask for a new push",
-  override: "Merge anyway, once for {{head}}",
+  // Without the commit, which overrideFine names: the side column is narrow.
+  override: "Merge anyway, once",
   overrideFine:
     "Your pass holds for {{head}} only and stays on record. A new commit needs the checks again.",
   overrideFailed: "The pass did not reach the session. Try again.",

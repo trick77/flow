@@ -4,12 +4,12 @@ export const factory = {
   orchestrator: "Orchestrator",
   started: "Started {{at}}",
   branch: "branch",
-  statusWorking: "working",
-  statusWaiting: "waiting on you",
-  statusDone: "done",
-  statusFailed: "failed",
-  statusRests: "stopped at {{step}}",
-  workingThrough: "working, through {{step}}",
+  statusWorking: "Working",
+  statusWaiting: "Waiting on you",
+  statusDone: "Done",
+  statusFailed: "Failed",
+  statusRests: "Stopped at {{step}}",
+  workingThrough: "Working, through {{step}}",
   // The Run card. What stands under a row's name is a line of its own and
   // starts with a capital.
   run: "Run",
