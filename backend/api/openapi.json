@@ -1089,7 +1089,7 @@
       "parameters": [{ "$ref": "#/components/parameters/ChatID" }, { "$ref": "#/components/parameters/ProposalID" }],
       "post": {
         "tags": ["chats"], "operationId": "applyChatProposal", "x-flow-area": "chats",
-        "summary": "Apply a proposal", "description": "Executes the proposal's action on the items chosen, one at a time, in the proposal's order; a proposal is applied once. An item that fails does not stop the rest: its result says why (archive never drops work: work_would_be_lost leaves that session to the owner's archive dialog). Items not a subset of the proposal's, or a proposal applied already: conflict.",
+        "summary": "Apply a proposal", "description": "Executes the proposal's action on the items chosen, one at a time, in the proposal's order; a proposal is applied once, except session_create: repeatable until its result is ok, then conflict. An item that fails does not stop the rest: its result says why (archive never drops work: work_would_be_lost leaves that session to the owner's archive dialog). Items not a subset of the proposal's, or a proposal applied already (session_create: with an ok result): conflict.",
         "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatProposalApply" } } } },
         "responses": { "200": { "description": "Applied, with a result per chosen item.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/ChatProposal" } } } }, "400": { "$ref": "#/components/responses/Error" }, "404": { "$ref": "#/components/responses/Error" }, "409": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
@@ -3401,19 +3401,23 @@
       },
       "ChatProposalAction": {
         "type": "string",
-        "description": "What a proposal does to each item: a session's archive (never dropping work), settle, unsettle, seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done, reopen.",
+        "description": "What a proposal does to each item: a session's archive (never dropping work), settle, unsettle, seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done, reopen; `session_create`: start the owner's own spec or build session.",
         "enum": [
           "archive", "settle", "unsettle", "seen", "pin", "unpin",
           "schedule_run", "schedule_enable", "schedule_disable", "schedule_acknowledge",
-          "idea_create", "idea_done", "idea_reopen"
+          "idea_create", "idea_done", "idea_reopen",
+          "session_create"
         ]
       },
       "ChatProposalItem": {
         "type": "object", "required": ["id", "title"],
         "properties": {
-          "id": { "type": "string", "description": "The session's, schedule's or idea's id; for idea_create the item's index in the proposal (\"0\", \"1\", …)." },
-          "title": { "type": "string", "description": "The session's title, the schedule's name, the idea's text (for idea_create the text to keep)." },
-          "projectId": { "type": "string", "description": "The project of a session or idea; absent for a schedule." }
+          "id": { "type": "string", "description": "The session's, schedule's or idea's id; for idea_create the item's index in the proposal (\"0\", \"1\", …), for session_create \"0\"." },
+          "title": { "type": "string", "description": "The session's title, the schedule's name, the idea's text (for idea_create the text to keep); for session_create the new session's title." },
+          "projectId": { "type": "string", "description": "The project of a session or idea; absent for a schedule." },
+          "kind": { "$ref": "#/components/schemas/SessionKind", "description": "session_create only: the kind of session to start." },
+          "prompt": { "type": "string", "description": "session_create only: the whole brief, the new session's first message." },
+          "repoIds": { "type": "array", "items": { "type": "string" }, "description": "session_create only: the project's repositories the session gets worktrees of, resolved when proposed; empty: none." }
         }
       },
       "ChatProposalResult": {
@@ -3421,7 +3425,8 @@
         "properties": {
           "id": { "type": "string", "description": "The item's id." },
           "ok": { "type": "boolean" },
-          "code": { "$ref": "#/components/schemas/ErrorCode" }
+          "code": { "$ref": "#/components/schemas/ErrorCode" },
+          "sessionId": { "type": "string", "description": "session_create only: the session started." }
         }
       },
       "ChatProposal": {
@@ -3432,8 +3437,8 @@
           "action": { "$ref": "#/components/schemas/ChatProposalAction" },
           "items": { "type": "array", "items": { "$ref": "#/components/schemas/ChatProposalItem" }, "description": "Every item the proposal resolved, in its order." },
           "createdAt": { "type": "string", "format": "date-time" },
-          "appliedAt": { "type": "string", "format": "date-time", "description": "When the owner applied it. Absent: not yet." },
-          "results": { "type": "array", "items": { "$ref": "#/components/schemas/ChatProposalResult" }, "description": "One per item applied, in the proposal's order; empty until applied (and while the apply still runs)." }
+          "appliedAt": { "type": "string", "format": "date-time", "description": "When the owner applied it. Absent: not yet. For session_create the first click: a later apply may follow until a result is ok." },
+          "results": { "type": "array", "items": { "$ref": "#/components/schemas/ChatProposalResult" }, "description": "One per item applied, in the proposal's order; empty until applied (and while the apply still runs). For session_create the last apply's one result." }
         }
       },
       "ChatProposalApply": {

@@ -211,8 +211,8 @@ export interface SessionReported {
   outcome: ReportOutcome;
 }
 
-export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session" | "plan_reply" | "question_reply" | "handoff";
-export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply", "handoff"];
+export type MessageOrigin = "user" | "parent_session" | "child_report" | "peer_session" | "plan_reply" | "question_reply" | "handoff" | "chat";
+export const MESSAGE_ORIGIN_VALUES: readonly MessageOrigin[] = ["user", "parent_session", "child_report", "peer_session", "plan_reply", "question_reply", "handoff", "chat"];
 
 /**
  * A reference to an image or a PDF stored with the session; the bytes never travel in a command or an
