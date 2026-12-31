@@ -385,8 +385,9 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 	case p.Settled == nil:
 	case *p.Settled:
 		// A busy session, or one with a busy child, is never set aside, also when the mirror wrote that status after
-		// the caller read the rows (blocksSettle). Nor is a spec ready to build (specReady).
-		q, args = q+`, settled_at = ?, pinned = 0`, append(args, args[0])
+		// the caller read the rows (blocksSettle). Nor is a spec ready to build (specReady). One already set aside
+		// keeps its settled_at: a second settle must not reset its days on the Done shelf.
+		q, args = q+`, settled_at = COALESCE(settled_at, ?), pinned = 0`, append(args, args[0])
 		where += ` AND status NOT IN ('working', 'queued', 'approval', 'question', 'plan')
 			AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
 				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))

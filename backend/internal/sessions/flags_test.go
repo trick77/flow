@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/store"
 )
 
 // updatesOf is the session.updated events for id waiting on the subscription now.
@@ -118,6 +119,37 @@ func TestUpdateSession_flags(t *testing.T) {
 	}
 }
 
+// settled_at is the session's age on the Done shelf: a second settle keeps it, one after a bring-back starts anew, and
+// the answer carries it while the session is set aside.
+func TestUpdateSession_settledAt(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	settledAt := func(body string) *time.Time {
+		t.Helper()
+		w := patch(t, r, id, body)
+		var s apitypes.Session
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &s) != nil {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body)
+		}
+		return s.Summary.SettledAt
+	}
+	settledAt(`{"settled":true}`)
+	old := time.Now().Add(-10 * day).UTC().Truncate(time.Second)
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET settled_at = ? WHERE id = ?`,
+		store.Format(old), id); err != nil {
+		t.Fatal(err)
+	}
+	if at := settledAt(`{"settled":true}`); at == nil || !at.Equal(old) {
+		t.Errorf("settled again: %v, want %v", at, old)
+	}
+	if at := settledAt(`{"settled":false}`); at != nil {
+		t.Errorf("brought back: %v", at)
+	}
+	if at := settledAt(`{"settled":true}`); at == nil || !at.After(old) {
+		t.Errorf("settled anew: %v, want after %v", at, old)
+	}
+}
+
 // What the log mirrors into a set-aside session brings it back when the owner is needed: a turn start, an unseen
 // end, a status waiting for the owner, a failure. Anything else leaves it set aside.
 func TestApplyMirror_bringsBackASettledSession(t *testing.T) {
@@ -185,7 +217,8 @@ func TestListSessions_archivedAndFlags(t *testing.T) {
 	}
 	side := list("/api/sessions")
 	if len(side) != 2 || !side[kept].Settled || side[kept].Pinned || !side[pinned].Pinned || side[pinned].Settled ||
-		side[kept].ArchivedAt != nil || side[pinned].ArchivedAt != nil {
+		side[kept].SettledAt == nil || side[pinned].SettledAt != nil || side[kept].ArchivedAt != nil ||
+		side[pinned].ArchivedAt != nil {
 		t.Errorf("sidebar list %+v", side)
 	}
 	if arch := list("/api/sessions?archived=true&projectId=p1"); len(arch) != 1 || arch[gone].ArchivedAt == nil {

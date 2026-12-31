@@ -46,24 +46,26 @@ var (
 
 // proposeIn is propose_action's arguments.
 type proposeIn struct {
-	Action   string   `json:"action"`
-	IDs      []string `json:"ids"`
-	Project  string   `json:"project"`
-	Status   string   `json:"status"`
-	Settled  *bool    `json:"settled"`
-	IdleDays *int     `json:"idleDays"`
-	Texts    []string `json:"texts"`
+	Action      string   `json:"action"`
+	IDs         []string `json:"ids"`
+	Project     string   `json:"project"`
+	Status      string   `json:"status"`
+	Settled     *bool    `json:"settled"`
+	SettledDays *int     `json:"settledDays"`
+	IdleDays    *int     `json:"idleDays"`
+	Texts       []string `json:"texts"`
 }
 
-// maxIdleDays bounds idleDays: a century, far below where its duration would overflow and wrap to match everything.
-const maxIdleDays = 36500
+// maxDays bounds settledDays and idleDays: a century, far below where the duration would overflow and wrap to match
+// everything.
+const maxDays = 36500
 
 // proposeAction resolves an action's items and stores them as the calling chat's proposal; nothing is executed.
 // Only Flow picks the items of a filter: all of them, past any list cap the agent reads (list_activity's).
 func (s *Service) proposeAction(ctx context.Context, chatID string, args map[string]json.RawMessage) (string, error) {
 	var in proposeIn
-	if err := decodeArgs(args, []string{"action", "ids", "project", "status", "settled", "idleDays", "texts"},
-		&in); err != nil {
+	if err := decodeArgs(args, []string{"action", "ids", "project", "status", "settled", "settledDays", "idleDays",
+		"texts"}, &in); err != nil {
 		return "", err
 	}
 	action := apitypes.ChatProposalAction(in.Action)
@@ -139,8 +141,9 @@ func (s *Service) proposeAction(ctx context.Context, chatID string, args map[str
 // only refuses every selection argument but the named ones.
 func only(in proposeIn, names ...string) error {
 	set := map[string]bool{"ids": in.IDs != nil, "project": in.Project != "", "status": in.Status != "",
-		"settled": in.Settled != nil, "idleDays": in.IdleDays != nil, "texts": in.Texts != nil}
-	for _, k := range []string{"ids", "project", "status", "settled", "idleDays", "texts"} {
+		"settled": in.Settled != nil, "settledDays": in.SettledDays != nil, "idleDays": in.IdleDays != nil,
+		"texts": in.Texts != nil}
+	for _, k := range []string{"ids", "project", "status", "settled", "settledDays", "idleDays", "texts"} {
 		if set[k] && !slices.Contains(names, k) {
 			return apitypes.Invalid(k)
 		}
@@ -149,25 +152,29 @@ func only(in proposeIn, names ...string) error {
 }
 
 // proposeSessions resolves a session action's selection: the ids named, or every session the filter matches (all
-// of project, status, settled and idleDays given). Only the owner's own sessions, never archived ones and never one
-// another session started (it goes with that one). status is the host's run status (done after every finished
-// turn), not the sidebar's Done shelf: that shelf is the settled sessions, so "the done sessions" is settled true. A
+// of project, status, settled, settledDays and idleDays given). Only the owner's own sessions, never archived ones and
+// never one another session started (it goes with that one). status is the host's run status (done after every finished
+// turn), not the sidebar's Done shelf: that shelf is the settled sessions, so "the done sessions" is settled true.
+// settledDays counts the days on that shelf (a session off it never matches), idleDays those since the last activity. A
 // filter's archive never takes a pinned session: the pin is the owner's keep; ids may still name one.
 func (s *Service) proposeSessions(ctx context.Context, action apitypes.ChatProposalAction, in proposeIn) (
 	[]apitypes.ChatProposalItem, error) {
-	filter := in.Project != "" || in.Status != "" || in.Settled != nil || in.IdleDays != nil
+	filter := in.Project != "" || in.Status != "" || in.Settled != nil || in.SettledDays != nil || in.IdleDays != nil
 	switch {
 	case in.IDs != nil && filter:
 		return nil, apitypes.Fail(apitypes.ErrorCodeInvalidRequest, "ids or a filter (project, status, settled, "+
-			"idleDays), not both")
+			"settledDays, idleDays), not both")
 	case in.IDs == nil && !filter:
 		return nil, apitypes.Fail(apitypes.ErrorCodeInvalidRequest, "ids or a filter (project, status, settled, "+
-			"idleDays)")
+			"settledDays, idleDays)")
 	}
 	if in.Status != "" && !slices.Contains(apitypes.SessionStatusValues, apitypes.SessionStatus(in.Status)) {
 		return nil, apitypes.Invalid("status")
 	}
-	if in.IdleDays != nil && (*in.IdleDays < 0 || *in.IdleDays > maxIdleDays) {
+	if in.SettledDays != nil && (*in.SettledDays < 0 || *in.SettledDays > maxDays) {
+		return nil, apitypes.Invalid("settledDays")
+	}
+	if in.IdleDays != nil && (*in.IdleDays < 0 || *in.IdleDays > maxDays) {
 		return nil, apitypes.Invalid("idleDays")
 	}
 	projectID := ""
@@ -208,16 +215,20 @@ func (s *Service) proposeSessions(ctx context.Context, action apitypes.ChatPropo
 	slices.SortFunc(items, func(x, y apitypes.SessionSummary) int {
 		return cmp.Or(y.LastActivityAt.Compare(x.LastActivityAt), cmp.Compare(x.ID, y.ID))
 	})
-	var before time.Time
+	var settledBefore, idleBefore time.Time
+	if in.SettledDays != nil {
+		settledBefore = s.now().Add(-time.Duration(*in.SettledDays) * 24 * time.Hour)
+	}
 	if in.IdleDays != nil {
-		before = s.now().Add(-time.Duration(*in.IdleDays) * 24 * time.Hour)
+		idleBefore = s.now().Add(-time.Duration(*in.IdleDays) * 24 * time.Hour)
 	}
 	for _, se := range items {
 		if se.ParentID != "" || projectID != "" && se.ProjectID != projectID ||
 			in.Status != "" && string(se.Status) != in.Status ||
 			in.Settled != nil && se.Settled != *in.Settled ||
 			action == apitypes.ChatProposalActionArchive && se.Pinned ||
-			in.IdleDays != nil && !se.LastActivityAt.Before(before) {
+			in.SettledDays != nil && (se.SettledAt == nil || !se.SettledAt.Before(settledBefore)) ||
+			in.IdleDays != nil && !se.LastActivityAt.Before(idleBefore) {
 			continue
 		}
 		out = append(out, item(se))
