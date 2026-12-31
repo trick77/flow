@@ -888,6 +888,7 @@ describe("Flow chat proposals", () => {
       projects = [P1],
       name = en.propTitle.archive as string,
       text = "Old notes",
+      listed = [summary({ id: A_ID, title: "Sidebar width" })],
     } = {},
   ): Promise<{
     calls: ReturnType<typeof routeFetch>;
@@ -897,9 +898,7 @@ describe("Flow chat proposals", () => {
       { "GET /api/chats": json(200, [chat({ id: "c1" })]), ...routes },
       {
         projects,
-        listed: new Map([
-          [A_ID, summary({ id: A_ID, title: "Sidebar width" })],
-        ]),
+        listed: new Map(listed.map((s) => [s.id, s])),
         onSelect,
       },
     );
@@ -1076,7 +1075,7 @@ describe("Flow chat proposals", () => {
       results: [{ id: "0", ok: true, sessionId: NEW_ID }],
     });
 
-    const openStart = (routes: Routes) =>
+    const openStart = (routes: Routes, listed: SessionSummary[] = []) =>
       openProposal(
         { [`GET ${PROP_URL}`]: json(200, toStart()), ...routes },
         {
@@ -1084,6 +1083,7 @@ describe("Flow chat proposals", () => {
           projects: [withRepo],
           name: en.propTitleSession.spec,
           text: "Sidebar remembers its width",
+          listed,
         },
       );
     const startedLink = () =>
@@ -1100,19 +1100,40 @@ describe("Flow chat proposals", () => {
       expect(applyButton(card)).toHaveTextContent(en.propVerb.session_create);
     });
 
-    it("starts it and links the session, which no list has yet", async () => {
-      const { calls, card } = await openStart({
-        [`POST ${PROP_URL}/apply`]: json(200, started),
-      });
+    it.each([
+      { row: "listed", listed: [summary({ id: NEW_ID })] },
+      { row: "not listed yet", listed: [] },
+    ])("starts it and links the session, $row", async ({ listed }) => {
+      onSelect.mockClear();
+      const { calls, card } = await openStart(
+        { [`POST ${PROP_URL}/apply`]: json(200, started) },
+        listed,
+      );
       fireEvent.click(applyButton(card));
       const link = await startedLink();
       expect(calls.find((c) => c.url === `${PROP_URL}/apply`)?.body).toEqual({
         items: ["0"],
       });
       expect(within(card).queryByRole("button")).toBeNull();
+      expect(link).toHaveAttribute("href", `/session/${NEW_ID}`);
+      // Seen after the app's handlers; jsdom cannot follow the link itself.
+      let toBrowser: boolean | undefined;
+      const seen = (e: Event) => {
+        toBrowser = !e.defaultPrevented;
+        e.preventDefault();
+      };
+      window.addEventListener("click", seen, { once: true });
       fireEvent.click(link);
-      expect(onSelect).toHaveBeenCalledWith(NEW_ID);
-      expect(screen.queryByRole("dialog")).toBeNull();
+      if (listed.length > 0) {
+        expect(toBrowser).toBe(false);
+        expect(onSelect).toHaveBeenCalledWith(NEW_ID);
+        expect(screen.queryByRole("dialog")).toBeNull();
+      } else {
+        // The app would show another session for one it does not list.
+        expect(toBrowser).toBe(true);
+        expect(onSelect).not.toHaveBeenCalled();
+        expect(screen.getByRole("dialog")).toBeInTheDocument();
+      }
     });
 
     it("says why a start failed and starts again", async () => {
