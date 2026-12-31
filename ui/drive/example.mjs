@@ -29,7 +29,7 @@ const problems = [];
 const controls = (
   "btn icon-btn input seg chip chip-btn picker bg-chip rchip pop-act pv-act " +
   "tdr-toggle usage-btn comp-actions send code-copy kids-btn row-menu-btn " +
-  "sb-add sig-opt fc-prop-open u-att-chip go-seg ctx-ring"
+  "sb-add sig-opt fc-prop-open u-att-chip go-seg ctx-ring q-other"
 ).split(" ");
 
 // measure runs in the page: controls of no tier's height, and those that

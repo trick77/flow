@@ -175,8 +175,8 @@
   border: 0;
   background: none;
 }
-/* Fingers. */
-@media (max-width: 760px) {
+/* Fingers, wherever the bar shows: STACKED in SpecView.tsx. */
+@media (max-width: 1079px) {
   .spec-view .next-bar-h button,
   .spec-view .next-bar .btn {
     min-height: 44px;

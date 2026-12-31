@@ -247,13 +247,16 @@ svg.i.sch-chev {
   color: var(--color-ink-dim);
   font-size: 0.8125rem;
 }
-/* Three counts are wider than the others' 150px: the sentence moves over, the
-   pill must not run into it. */
 .sch-run.slot {
-  grid-template-columns:
-    132px minmax(max-content, 150px) minmax(0, 1fr)
-    62px 62px 96px;
   font-weight: 500;
+}
+/* A run's counts wrap in the state's column: side by side they would take the
+   sentence's room. */
+.sch-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
 }
 .sch-run.sub {
   grid-template-columns: 118px 150px minmax(0, 1fr) 62px 62px 96px;
@@ -608,7 +611,6 @@ button.input.sch-sel {
     display: none;
   }
   .sch-run,
-  .sch-run.slot,
   .sch-run.sub {
     grid-template-columns: minmax(0, 1fr) auto auto;
     row-gap: 3px;
@@ -617,6 +619,9 @@ button.input.sch-sel {
   }
   .sch-run .pl {
     grid-column: 2 / -1;
+  }
+  .sch-run .pl,
+  .sch-run .sch-pills {
     justify-content: flex-end;
   }
   .sch-run .sum {

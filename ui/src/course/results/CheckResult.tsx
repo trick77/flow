@@ -6,7 +6,7 @@ import { modelLabel, useLoadedCatalog } from "../../composer/catalog";
 import { formatNumber } from "../../i18n/format";
 import { Mark } from "../Dot";
 import type { CheckSaid } from "./data";
-import { toNewest } from "./ReviewResult";
+import { useNewestInView } from "./ReviewResult";
 
 const EMPTY = {
   clean: "res.noObjections",
@@ -71,6 +71,7 @@ export function CheckResult({
   const [pick, setPick] = useState<{ n: number; of: number } | null>(null);
   // A host before passes names none: one list, the last check's.
   const tabbed = passes > 1 && objections.some((o) => o.pass !== undefined);
+  const tabsRef = useNewestInView(tabbed ? passes : 0);
 
   const modelOf = ({ session, pass = passes }: CourseObjection) => {
     const a = answers.find((x) => x.session === session && x.pass === pass);
@@ -144,7 +145,7 @@ export function CheckResult({
   return (
     <>
       <div
-        ref={toNewest}
+        ref={tabsRef}
         className="seg sm rs-passes"
         role="tablist"
         aria-label={t("res.checkPasses")}

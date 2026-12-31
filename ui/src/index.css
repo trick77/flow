@@ -1692,13 +1692,13 @@ a.spec-mark:hover {
   line-height: 1rem;
 }
 .q-other {
-  height: 34px;
+  height: var(--ctl-h);
   padding: 0 11px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   background: transparent;
   color: var(--color-ink-bright);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
   outline: none;
 }
 .q-other::placeholder {

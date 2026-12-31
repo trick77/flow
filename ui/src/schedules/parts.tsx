@@ -208,14 +208,14 @@ const stateTone: Record<TargetState, PillTone> = {
   failed: "failed",
 };
 
+const hasDot = (state: TargetState) =>
+  state === "changed" || state === "leftOpen";
+
 // TargetPill is one target's state.
 export function TargetPill({ state }: { state: TargetState }) {
   const { t } = useTranslation("schedules");
   return (
-    <Pill
-      tone={stateTone[state]}
-      dot={state === "changed" || state === "leftOpen"}
-    >
+    <Pill tone={stateTone[state]} dot={hasDot(state)}>
       {t(statusKeys[state])}
     </Pill>
   );
@@ -250,8 +250,8 @@ export function countStates(
   return n;
 }
 
-// RunPill is a whole run in a pill: "Needs you" or "Running" while a target
-// is open; then one project's state, or of several the counts of those that
+// RunPill is a whole run's state: "Needs you" or "Running" while a target is
+// open; then one project's state, or of several a pill per count of those that
 // did not end with nothing to do.
 export function RunPill({
   run,
@@ -261,6 +261,7 @@ export function RunPill({
   live: LiveSession;
 }) {
   const { t } = useTranslation("schedules");
+  const sep = useSeparator();
   if (run.targets.length === 0) return null;
   const n = countStates(run, live);
   if (n.needs > 0) return <TargetPill state="needs" />;
@@ -268,19 +269,27 @@ export function RunPill({
   if (run.targets.length === 1) {
     return <TargetPill state={targetState(run.targets[0], live)} />;
   }
-  const parts = [
-    n.changed > 0 && t("countChanged", { n: formatNumber(n.changed) }),
-    n.leftOpen > 0 && t("countLeftOpen", { n: formatNumber(n.leftOpen) }),
-    n.failed > 0 && t("countFailed", { n: formatNumber(n.failed) }),
-    n.unreported > 0 && t("countUnreported", { n: formatNumber(n.unreported) }),
-  ];
-  if (!parts.some(Boolean)) return <TargetPill state="nothing" />;
-  const news = n.changed + n.leftOpen > 0;
-  const tone: PillTone = !news && n.failed > 0 ? "failed" : "changed";
+  const counts = (
+    [
+      ["changed", "countChanged"],
+      ["leftOpen", "countLeftOpen"],
+      ["failed", "countFailed"],
+      ["unreported", "countUnreported"],
+    ] as const
+  ).filter(([state]) => n[state] > 0);
+  if (counts.length === 0) return <TargetPill state="nothing" />;
   return (
-    <Pill tone={tone} dot={news}>
-      <Joined parts={parts} />
-    </Pill>
+    <span className="sch-pills">
+      {counts.map(([state, key], i) => (
+        <Fragment key={state}>
+          {/* The gap parts them for the eye only. */}
+          {i > 0 && <span className="sr-only">{sep}</span>}
+          <Pill tone={stateTone[state]} dot={hasDot(state)}>
+            {t(key, { n: formatNumber(n[state]) })}
+          </Pill>
+        </Fragment>
+      ))}
+    </span>
   );
 }
 
