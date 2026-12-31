@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@import "./controls.css";
 
 /* Self-hosted variable text fonts (src/fonts/): sans for the chrome, serif
    for prose, mono for code. */
@@ -139,6 +140,15 @@
   --font-mono: "Flow Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   --radius-ui: 10px;
   --blur-scrim: 2px;
+  /* Control heights: standard, compact, the process's one main button; radius
+     and font size of the first two (controls.css). */
+  --ctl-h: 32px;
+  --ctl-h-sm: 28px;
+  --ctl-h-lg: 40px;
+  --ctl-r: 8px;
+  --ctl-r-sm: 6px;
+  --ctl-fs: 0.8125rem;
+  --ctl-fs-sm: 0.75rem;
 }
 
 :root {
@@ -648,27 +658,6 @@ a.spec-mark:hover {
   font: inherit;
   outline: none;
 }
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 24px;
-  padding: 0 8px;
-  flex: 0 0 auto;
-  border: 1px solid var(--color-border);
-  border-radius: 6px;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.chip svg.i {
-  width: 13px;
-  height: 13px;
-}
-.chip .mono {
-  font-size: 0.6875rem;
-  color: var(--color-ink-warm);
-}
 .center-body {
   position: relative;
   display: flex;
@@ -812,18 +801,13 @@ a.spec-mark:hover {
 .a-meta > span {
   margin-left: 6px;
 }
-/* The outer icon lines up with the text edge, not its hit area. */
+/* The outer icon (16px, 1px of it air) lines up with the text edge, not its
+   hit area. */
 .u-meta > .code-copy:last-child {
-  margin-right: -5px;
+  margin-right: calc((16px - var(--ctl-h-sm)) / 2 - 1px);
 }
 .a-meta > .code-copy:first-child {
-  margin-left: -5px;
-}
-.u-meta .code-copy,
-.a-meta .code-copy {
-  width: 24px;
-  height: 24px;
-  color: var(--color-muted-2);
+  margin-left: calc((16px - var(--ctl-h-sm)) / 2 - 1px);
 }
 /* loom's glyphs at loom's size. */
 .u-meta .code-copy svg,
@@ -1487,38 +1471,6 @@ a.spec-mark:hover {
   font-size: 0.6875rem;
   line-height: 1rem;
 }
-.code-copy {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--color-ink-icon);
-  cursor: pointer;
-}
-.code-copy svg {
-  width: 15px;
-  height: 15px;
-}
-.code-copy:hover,
-.code-copy:focus-visible {
-  background: var(--color-raised);
-  color: var(--color-ink-btn);
-}
-.code-copy:focus-visible {
-  outline: 2px solid var(--color-select);
-  outline-offset: 1px;
-}
-.code-copy.copied {
-  color: var(--color-success);
-}
-.code-copy.failed {
-  color: var(--color-danger);
-}
 .answer .code-wrap pre {
   padding-top: 2.375rem;
 }
@@ -1921,47 +1873,6 @@ a.spec-mark:hover {
 .plan-fb:focus-visible {
   border-color: var(--color-accent-strong);
 }
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
-  color: var(--color-ink-soft);
-  font-size: 0.8125rem;
-  white-space: nowrap;
-  transition:
-    background-color 0.12s,
-    border-color 0.12s,
-    color 0.12s,
-    filter var(--dur-fast);
-}
-.btn:not(:disabled):hover {
-  background: var(--color-raised);
-  color: var(--color-ink);
-}
-.btn:not(:disabled):active {
-  filter: brightness(0.9);
-}
-.btn.primary {
-  border-color: var(--color-accent);
-  background: var(--color-accent);
-  color: var(--color-ink);
-}
-.btn.primary:not(:disabled):hover {
-  border-color: var(--color-accent-strong);
-  background: var(--color-accent-strong);
-}
-.btn.ghost {
-  border-color: transparent;
-  color: var(--color-muted);
-}
-.btn:disabled {
-  opacity: 0.55;
-}
 .files-open {
   display: inline-flex;
   align-items: center;
@@ -2025,55 +1936,8 @@ button.files-open:focus-visible .files-ic {
   gap: 6px;
   min-width: 0;
 }
-.secret-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 34px;
-  padding: 6px 11px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
-  background: var(--color-raised);
-  color: var(--color-ink-bright);
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  overflow-wrap: anywhere;
-  resize: none;
-  outline: none;
-}
-.secret-input:focus-visible {
-  border-color: var(--color-accent-strong);
-}
-.secret-input.masked {
-  -webkit-text-security: disc;
-  text-security: disc;
-}
-.secret-toggle {
-  flex: none;
-  height: 34px;
-  /* Show and Hide take the same room: the field does not jump. */
-  min-width: 64px;
-}
 .secret-note {
   margin-top: 6px;
-}
-.label-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 9999px;
-  font-size: 0.6875rem;
-  font-weight: 500;
-  white-space: nowrap;
-}
-.pill-sun {
-  background: var(--color-sun-tint);
-  color: var(--color-sun);
-}
-.pill-cold {
-  background: var(--color-cold-tint);
-  color: var(--color-cold);
 }
 .cmd {
   margin: 0;
@@ -2198,13 +2062,6 @@ button.files-open:focus-visible .files-ic {
   margin: 0;
   color: var(--color-ink-soft);
   overflow-wrap: anywhere;
-}
-.q-answers .label-pill {
-  height: 16px;
-  margin-left: 6px;
-  padding: 0 5px;
-  font-size: 0.625rem;
-  vertical-align: 1px;
 }
 .q-free,
 .q-reply {
@@ -2606,51 +2463,6 @@ button.files-open:focus-visible .files-ic {
 }
 .comp-bar .grow {
   flex: 1 1 auto;
-}
-.send {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  margin-left: 4px;
-  border-radius: 8px;
-  background: var(--color-accent);
-  color: var(--color-ink-btn);
-  transition:
-    background-color 0.12s,
-    filter var(--dur-fast);
-}
-.send:not(:disabled):hover {
-  background: var(--color-accent-strong);
-}
-.send:not(:disabled):active {
-  filter: brightness(0.9);
-}
-.send:disabled {
-  opacity: 0.5;
-}
-.send svg.i {
-  width: 16px;
-  height: 16px;
-  stroke-width: 2.4;
-}
-.send.stop {
-  width: auto;
-  padding: 0 10px 0 8px;
-  gap: 6px;
-  display: inline-flex;
-  align-items: center;
-  background: var(--color-track);
-  font-size: 0.75rem;
-}
-.send.stop:not(:disabled):hover {
-  background: var(--color-track-hover);
-}
-.send.stop svg.i {
-  width: 12px;
-  height: 12px;
-  fill: currentColor;
-  stroke: none;
 }
 .comp-error {
   margin: var(--dock-gap) 8px 0;
