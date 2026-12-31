@@ -40,6 +40,9 @@ export const deploy = {
   sumUnhealthy_other: "{{n}} unhealthy",
   sumBehind_one: "{{n}} to deploy",
   sumBehind_other: "{{n}} to deploy",
+  // Released, but the deploy agent would not deploy it.
+  sumRefused_one: "{{n}} cannot be deployed",
+  sumRefused_other: "{{n}} cannot be deployed",
   sumDeploying_one: "{{n}} deploying",
   sumDeploying_other: "{{n}} deploying",
   sumOn_one: "{{n}} on {{servers}}",

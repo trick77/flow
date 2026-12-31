@@ -346,22 +346,28 @@ function ProjectRow({
   );
   // The targets open by themselves once one needs the owner, and stay: they
   // would close under the pointer when the deploy just clicked is through. The
-  // owner's own choice holds over that until the page is left.
-  const needs = targets.some((d) => needsOwner(d, deploys.runs[deployKey(d)]));
+  // owner's own choice holds over that until the page is left. Remembered
+  // targets open nothing: their deploy may be through since.
+  const needs =
+    deploys.own &&
+    targets.some((d) => needsOwner(d, deploys.runs[deployKey(d)]));
   const [needed, setNeeded] = useState(needs);
   if (needs && !needed) setNeeded(true);
   const [choice, setChoice] = useState<boolean | null>(null);
   const showTargets = targets.length > 0 && !editing && (choice ?? needed);
-  // While the settings are open it brings the targets back in their place.
-  // Not while a new name is typed: it would be lost.
+  // While the settings are open the chevron brings the targets back in their
+  // place, but not over a form or a question open in them: it would be lost.
+  const settingsHeld = renaming || editingRepos || confirm;
   const toggleTargets = () => {
-    if (targets.length === 0 || renaming) return;
     if (editing) toggleEdit();
     setChoice(!showTargets);
   };
-  // The whole head is the chevron's target, but for its own controls.
+  // The whole head is the chevron's target, but for its own controls. Not
+  // while the settings are open: a stray click would close them.
+  const headToggles = targets.length > 0 && !editing;
   const onHead = (e: MouseEvent<HTMLElement>) => {
-    if (!(e.target as Element).closest("button")) toggleTargets();
+    if (headToggles && !(e.target as Element).closest("button"))
+      toggleTargets();
   };
   // The step the sandbox runs for this project (another project may hold
   // the same repository): a checkout runs while no repository's setup is
@@ -518,7 +524,13 @@ function ProjectRow({
   return (
     <article className="prow" aria-label={project.name}>
       <div
-        className={targets.length > 0 ? "prow-h tog" : "prow-h"}
+        className={[
+          "prow-h",
+          targets.length > 0 && "has-dep",
+          headToggles && "tog",
+        ]
+          .filter(Boolean)
+          .join(" ")}
         onClick={onHead}
       >
         <div className="prow-id">
@@ -604,7 +616,7 @@ function ProjectRow({
               type="button"
               className="icon-btn"
               aria-expanded={showTargets}
-              disabled={renaming}
+              disabled={settingsHeld}
               aria-label={t("targetsOf", { name: project.name })}
               title={t("targetsOf", { name: project.name })}
               onClick={toggleTargets}

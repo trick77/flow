@@ -46,6 +46,15 @@ export function runsWell(t: DeployProjectTarget): boolean {
   return state === "running" && (!health || health === "healthy");
 }
 
+// deployTrouble: the service does not run, or says it is unhealthy, whatever is
+// released.
+export function deployTrouble(
+  t: DeployProjectTarget,
+): "down" | "unhealthy" | undefined {
+  if (t.target.state !== "running") return "down";
+  return t.target.health === "unhealthy" ? "unhealthy" : undefined;
+}
+
 // DeployView is what a target's line says. What runs decides, not what a run
 // reported: a service healthy on the released version is up to date although
 // its deploy had given up on it.
@@ -97,21 +106,24 @@ export function deployTone(
     case "failed":
       return "err";
     case "behind":
-      return "sun";
+      return deployTrouble(t) ? "err" : "sun";
     case "current":
-      if (t.target.state !== "running" || t.target.health === "unhealthy")
-        return "err";
+      if (deployTrouble(t)) return "err";
       return t.target.health ? "ok" : "none";
   }
 }
 
 // needsOwner: a deploy waits for the owner, runs, or has failed. Not a service
-// that is down: there is nothing to click.
+// that is down, nor a release the agent would not deploy: there is nothing to
+// click.
 export function needsOwner(
   t: DeployProjectTarget,
   run: DeployRunState | undefined,
 ): boolean {
-  return ["behind", "deploying", "failed"].includes(deployView(t, run).kind);
+  const { kind } = deployView(t, run);
+  return kind === "behind"
+    ? t.target.deployable
+    : kind === "deploying" || kind === "failed";
 }
 
 // How long after its command a release may be published: a dispatched workflow

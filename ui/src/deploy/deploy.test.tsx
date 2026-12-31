@@ -18,7 +18,7 @@ import { clearReads } from "../shell/lastRead";
 import { deployTarget } from "../test/deploys";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { DeployLines } from "./DeployLine";
-import { DeployTable } from "./DeployTable";
+import { DeploySummary, DeployTable } from "./DeployTable";
 import { deployView, releasedBy } from "./model";
 import {
   GIVE_UP_MS,
@@ -470,6 +470,43 @@ describe("useDeploys' last targets", () => {
 });
 
 describe("DeployTable", () => {
+  const deploys = {
+    listed: null,
+    own: true,
+    failed: false,
+    runs: {},
+    start: () => {},
+  };
+
+  it("tells a service down or unhealthy that is behind its release too", () => {
+    const targets = [
+      target({}, { state: "exited" }),
+      target({}, { service: "web", health: "unhealthy" }),
+      target({}, { service: "db", state: "exited", deployable: false }),
+    ];
+    render(<DeploySummary targets={targets} deploys={deploys} />);
+    expect(
+      screen.getByText(
+        "2 not running, 1 unhealthy, 2 to deploy, 1 cannot be deployed",
+      ),
+    ).toHaveClass("dep-ink-err");
+    expect(screen.getAllByRole("img")[0]).toHaveAccessibleName(
+      "noergler/app on ark: Not running. Released 0.3.92, not deployed",
+    );
+    cleanup();
+    render(<DeployTable targets={targets} deploys={deploys} />);
+    const [down, unhealthy] = screen.getAllByRole("row").slice(1);
+    for (const [row, says] of [
+      [down, en.notRunning],
+      [unhealthy, "Health: unhealthy"],
+    ] as const) {
+      expect(within(row).getByRole("img")).toHaveClass("dep-err");
+      expect(row).toHaveTextContent("Released 0.3.92, not deployed");
+      expect(row).toHaveTextContent(says);
+      expect(within(row).getByRole("button")).toBeEnabled();
+    }
+  });
+
   it("tells no health from healthy, and an old failure from a new one", () => {
     const targets = [
       upToDate({ health: undefined }),
@@ -478,7 +515,6 @@ describe("DeployTable", () => {
         lastDeploy: { id: "r", state: "failed" },
       }),
     ];
-    const deploys = { listed: null, failed: false, runs: {}, start: () => {} };
     render(<DeployTable targets={targets} deploys={deploys} />);
     const [none, ok] = screen.getAllByRole("row").slice(1);
     expect(none).toHaveTextContent("No health reported");

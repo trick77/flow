@@ -5,6 +5,7 @@ import type { DeployProjectTarget } from "../api/types.gen";
 import {
   deployKey,
   deployTone,
+  deployTrouble,
   deployView,
   plainVersion,
   UNASKED,
@@ -14,10 +15,12 @@ import type { Deploys } from "./useDeploys";
 import "./deploy.css";
 
 export interface DeployText {
-  // The line's words: head, what stands under it, why the agent would not
-  // deploy it, and what still runs after a failed deploy; "" says nothing.
+  // The line's words: head, what stands under it, that a service behind its
+  // release is down or unhealthy too, why the agent would not deploy it, and
+  // what still runs after a failed deploy; "" says nothing.
   head: string;
   sub: string;
+  trouble: string;
   refused: string;
   still: string;
   // The table's: the version that runs in a column of its own, so state leaves
@@ -92,6 +95,13 @@ export function deployText(
       byHead = false;
     }
   }
+  const wrong = view.kind === "behind" ? deployTrouble(t) : undefined;
+  const trouble =
+    wrong === "down"
+      ? tr("notRunning")
+      : wrong === "unhealthy"
+        ? tr("health", { health: t.target.health })
+        : "";
   const refused =
     view.kind === "behind" && !t.target.deployable
       ? t.target.reason === UNASKED
@@ -107,11 +117,12 @@ export function deployText(
   return {
     head,
     sub,
+    trouble,
     refused,
     still,
     runs,
     state: byHead ? head : sub,
-    notes: [byHead ? sub : "", refused, still].filter(Boolean),
+    notes: [byHead ? sub : "", trouble, refused, still].filter(Boolean),
     action: !act
       ? undefined
       : view.kind === "failed"
@@ -136,7 +147,7 @@ export function DeployLine({
   framed?: boolean;
 }) {
   const { t: tr } = useTranslation("deploy");
-  const { head, sub, refused, still, action } = deployText(t, run, tr);
+  const { head, sub, trouble, refused, still, action } = deployText(t, run, tr);
   return (
     <div
       className={framed ? "dep-line framed" : "dep-line"}
@@ -153,6 +164,7 @@ export function DeployLine({
       <div className="dep-txt" role="status">
         <div className="dep-head">{head}</div>
         {sub && <div className="dep-sub">{sub}</div>}
+        {trouble && <div className="dep-sub">{trouble}</div>}
         {refused && <div className="dep-sub">{refused}</div>}
         {still && <div className="dep-sub">{still}</div>}
         <div className="dep-sub dep-where">

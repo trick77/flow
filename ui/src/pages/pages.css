@@ -121,6 +121,7 @@
 }
 .prow-h {
   min-height: 48px;
+  padding-block: 4px;
   color: var(--color-ink-warm);
 }
 .prow-h > * {
@@ -146,10 +147,12 @@
   flex: 1;
   min-width: 0;
 }
+/* The setup chip wraps under a long name rather than take its room. */
 .prow-name {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
+  gap: 0 10px;
 }
 .prow-name .name,
 .prow-id .repo {
@@ -513,10 +516,16 @@
   color: var(--color-muted);
   font-size: 0.75rem;
 }
+/* The settings keep their columns longer than the list. */
+@container plist (max-width: 728px) {
+  .pset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 /* Narrow: the columns' line goes. Under the name what to deploy, in the
    repository's place where the project has targets, then the figures as a
    second line. The targets stack with it (deploy.css). */
-@container plist (max-width: 728px) {
+@container plist (max-width: 860px) {
   .plist-cols {
     display: none;
   }
@@ -533,7 +542,7 @@
   .prow-id {
     flex: 1 1 100%;
   }
-  .prow-h.tog .repo {
+  .prow-h.has-dep .repo {
     display: none;
   }
   .prow-h > :is(.prow-dep, .prow-open) {
@@ -584,9 +593,6 @@
   }
   .prow-b {
     padding: 0 12px 12px;
-  }
-  .pset {
-    grid-template-columns: minmax(0, 1fr);
   }
   .prepos-row {
     align-items: center;
