@@ -556,13 +556,18 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads
   only; and the version an answer names is the one this Flow runs, never the newest one there is.
 - `propose_action` takes one `action` and its selection. Sessions (`archive`, `settle`, `unsettle`, `seen`, `pin`,
-  `unpin`): `ids`, or a filter Flow resolves — `project`, `status`, `settled`, `idleDays` (last activity more than
-  n days ago, at most 36500: a larger one would overflow the duration and match everything), all given must match —
-  over the owner's sessions not archived, never one another session started (it goes with that one). `status` is
-  the host's run status, `done` after every finished turn; what the owner calls done is the sidebar's Done shelf,
-  the settled sessions, so `settled: true`. A filter's `archive` leaves pinned sessions out (the pin is the owner's
-  keep); ids may still name one. The filter exists because `list_activity` caps its list: "all done sessions"
-  picked by id would lose the ones past the cap. Schedules (`schedule_run`, `schedule_enable`, `schedule_disable`,
+  `unpin`): `ids`, or a filter Flow resolves — `project`, `status`, `settled`, `settledDays` (on the Done shelf
+  for more than n days, counted from `settled_at` whoever set the session aside), `idleDays` (last activity more than
+  n days ago), both at most 36500 (a larger one would overflow the duration and match everything), all given must
+  match — over the owner's sessions not archived, never one another session started (it goes with that one). `status`
+  is the host's run status, `done` after every finished turn; what the owner calls done is the sidebar's Done shelf,
+  the settled sessions, so `settled: true`. "Done for over n days" is `settledDays: n`; `idleDays` counts from the
+  last activity. A session not on the shelf never matches `settledDays`, so with `settled: false` it matches nothing;
+  one the idle rule set aside matches only `BACKEND_SESSION_SETTLE_DAYS` + n days after its last activity ("done and
+  quiet for n days" stays `settled: true` + `idleDays: n`). A filter's `archive` leaves pinned sessions out (the pin
+  is the owner's keep); ids may still name one. The filter exists because `list_activity` caps its list: "all done
+  sessions" picked by id would lose the ones past the cap. A session's summary there carries `settledAt` while it is
+  set aside. Schedules (`schedule_run`, `schedule_enable`, `schedule_disable`,
   `schedule_acknowledge`) and ideas (`idea_done`, `idea_reopen`) by `ids`; `idea_create` with `project` and
   `texts` (each 1 to 2000 characters after trimming), its items' ids their indexes (`"0"`, `"1"`, …). Unknown
   ids, an empty selection ("nothing matches") and an unknown action are the agent's error text. Flow stores every

@@ -239,7 +239,9 @@ a stopped sandbox for it), one warning per session and failed try.
 **Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
 /api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each
 other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
-agent and worktrees stay as they are. A session that is working, queued or waiting for the
+agent and worktrees stay as they are. Setting aside a session already set aside keeps its `settled_at` (the Done
+shelf's age, which `propose_action`'s `settledDays` filters on); taking it back and setting it aside again stamps a
+new one. A session that is working, queued or waiting for the
 owner (approval, question, plan), or has a child not archived that is, is never set aside: `conflict` (field
 `settled`), guarded in the UPDATE itself against a status mirrored meanwhile; a failed one may be. Neither is an approved spec
 no build was started from (`specReady`), by the owner or by the server: it is open work, and one the owner drops is
