@@ -427,7 +427,7 @@ export function ScheduleDialog({
             <span>
               {t("catalogFailed")} {t(catalogState.error, { ns: "errors" })}
             </span>
-            <button type="button" className="btn sm" onClick={retry}>
+            <button type="button" className="btn" onClick={retry}>
               {t("retry")}
             </button>
           </div>

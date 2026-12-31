@@ -156,7 +156,7 @@ export function SignalsSection({
                 </span>
                 <button
                   type="button"
-                  className="btn sm"
+                  className="btn"
                   onClick={() => {
                     setSaveError(null);
                     createSignalToken().then(

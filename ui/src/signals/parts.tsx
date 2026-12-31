@@ -256,15 +256,6 @@ function activeStep(states: StepState[]): number {
 
 export type PillTone = "ok" | "err" | "sun" | "mute" | "cold" | "run";
 
-const toneClass: Record<PillTone, string> = {
-  ok: "pill-ok",
-  err: "pill-err",
-  sun: "pill-sun",
-  mute: "pill-mute",
-  cold: "pill-cold",
-  run: "pill-run",
-};
-
 // Pill is a signal's state in a word.
 export function Pill({
   tone,
@@ -273,9 +264,7 @@ export function Pill({
   tone: PillTone;
   children: ReactNode;
 }) {
-  return (
-    <span className={`label-pill sig-pill ${toneClass[tone]}`}>{children}</span>
-  );
+  return <span className={`pill ${tone}`}>{children}</span>;
 }
 
 // SignalPill is what a signal ended as, or the step its run is at while it
