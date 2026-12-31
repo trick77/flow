@@ -15,6 +15,7 @@ import (
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/ideas"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sessions"
 )
 
@@ -196,35 +197,41 @@ func TestProposeAction_schedulesAndIdeas(t *testing.T) {
 	}
 }
 
-// A proposed session is stored whole, its prompt as given, on every repository of the project unless some are named;
-// the prompt does not go back to the agent.
+// A proposed session is stored whole, its prompt as given but for masked secrets, on every repository of the project
+// unless some are named; the prompt does not go back to the agent.
 func TestProposeAction_sessionCreate(t *testing.T) {
 	const prompt = "  Fix the frobnicator.\n\nIt \"wobbles\".\n"
+	token := "ghp_" + strings.Repeat("Ab3dE5gH7j", 4)
 	for _, tc := range []struct {
 		name, project, repos string
+		secret               string // appended to the title and the prompt
+		masked               string // what is stored in its place
 		want                 apitypes.ChatProposalItem
 	}{
-		{"every repository", "demo", ``, apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r1", "r2", "r3"}}},
-		{"empty repos", "demo", `,"repos":[]`,
+		{"every repository", "demo", ``, "", "",
 			apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r1", "r2", "r3"}}},
-		{"one by its bare name", "p1", `,"repos":["lib"]`,
+		{"empty repos", "demo", `,"repos":[]`, "", "",
+			apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r1", "r2", "r3"}}},
+		{"one by its bare name", "p1", `,"repos":["lib"]`, "", "",
 			apitypes.ChatProposalItem{ProjectID: "p1", RepoIds: []string{"r2"}}},
-		{"a project without one", "other", ``, apitypes.ChatProposalItem{ProjectID: "p2"}},
+		{"a project without one", "other", ``, "", "", apitypes.ChatProposalItem{ProjectID: "p2"}},
+		{"a secret", "other", ``, "https://user:" + token + "@github.com/o/r",
+			"https://" + redact.Mask + "@github.com/o/r", apitypes.ChatProposalItem{ProjectID: "p2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r, store := proposeRig(t)
-			quoted, err := json.Marshal(prompt)
+			quoted, err := json.Marshal(prompt + tc.secret)
 			if err != nil {
 				t.Fatal(err)
 			}
 			text, err := r.call(t, "propose_action", `{"action":"session_create","project":"`+tc.project+
-				`","kind":"spec","title":" Fix  it ","prompt":`+string(quoted)+tc.repos+`}`)
+				`","kind":"spec","title":" Fix  it `+tc.secret+`","prompt":`+string(quoted)+tc.repos+`}`)
 			if err != nil {
 				t.Fatal(err)
 			}
-			title, _ := sessions.OwnerTitle(" Fix  it ")
+			title, _ := sessions.OwnerTitle(" Fix  it " + tc.masked)
 			want := tc.want
-			want.ID, want.Title, want.Kind, want.Prompt = "0", title, apitypes.SessionKindSpec, prompt
+			want.ID, want.Title, want.Kind, want.Prompt = "0", title, apitypes.SessionKindSpec, prompt+tc.masked
 			if len(store.stored) != 1 || !reflect.DeepEqual(store.stored[0].Items, []apitypes.ChatProposalItem{want}) {
 				t.Errorf("stored %+v, want the item %+v", store.stored, want)
 			}
