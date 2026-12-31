@@ -148,10 +148,18 @@ function SessionOpen({
 }
 
 // StartedLink links the session a proposal started, listed yet or not: it is
-// brand new, its row may still be on the way.
+// brand new, its row may still be on the way. The app shows only listed
+// sessions and falls back to another one for the rest, so until the row is
+// here the click is the browser's: a fresh load, whose list has the session.
 function StartedLink({ id, title }: { id: string; title: string }): ReactNode {
+  const chat = useChatState();
+  const { href, onClick } = useSessionLink(id);
   return (
-    <a className="fc-prop-link" {...useSessionLink(id)}>
+    <a
+      className="fc-prop-link"
+      href={href}
+      onClick={chat.links.listed.has(id) ? onClick : undefined}
+    >
       {title || id}
     </a>
   );
