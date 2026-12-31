@@ -42,6 +42,7 @@ import { useMediaQuery } from "../shell/useMediaQuery";
 import { useMenu, usePopup, type PopupState } from "../shell/useMenu";
 import { focusables, trapTab, useModal } from "../shell/useModal";
 import { KindIcon } from "../shell/KindIcon";
+import { toldRepos } from "../shell/repos";
 import { useSessionTitle } from "../shell/sessionTitle";
 import {
   currentSpecId,
@@ -514,6 +515,31 @@ function Elapsed({ at }: { at?: string }) {
   );
 }
 
+// RowRepos names what a row's session works in, before the lead of its last
+// line: its one repository, or how many. Nothing in a project with one
+// repository (toldRepos).
+function RowRepos({
+  project,
+  session,
+}: {
+  project?: Project;
+  session: SessionSummary;
+}) {
+  const { t } = useTranslation("sidebar");
+  const repos = toldRepos(project, session);
+  if (repos.length === 0) return null;
+  const n = formatNumber(repos.length);
+  return (
+    <span className="s-repo" title={repos.join(", ")}>
+      {repos.length === 1
+        ? repos[0]
+        : repos.length === project?.repos.length
+          ? t("rowReposAll")
+          : t("rowRepos", { count: repos.length, n })}
+    </span>
+  );
+}
+
 // LineLead is the lead of a row's last line (lineTwo), one line, cut with an
 // ellipsis.
 function LineLead({ lead }: { lead: LineTwo }) {
@@ -958,6 +984,7 @@ function SessionRow({
         )}
         {!oneLine && (
           <span className="s-branch">
+            <RowRepos project={project} session={session} />
             <LineLead lead={lineTwo(row, open)} />
             {(fromSignal || fromSchedule || scheduled) && (
               <span className="s-marks">{meta}</span>
@@ -1673,7 +1700,7 @@ function SidebarBody({
   onUnit?: (sessionId: string, unitId: string) => void;
   // projectId: the project to start in (a project's "+"); without one the
   // new session's own default.
-  onNewSession?: (projectId?: string) => void;
+  onNewSession?: (projectId?: string, repoIds?: string[]) => void;
   // Makes an empty project and opens New session in it.
   onNewScratch?: () => Promise<void>;
   // Projects, Network and Settings: items in the account menu, which the
@@ -1853,8 +1880,8 @@ function SidebarBody({
     if (row?.children.some((c) => c.id === selectedId)) show(id);
   };
   const startNew = onNewSession
-    ? (projectId?: string) => {
-        onNewSession(projectId);
+    ? (projectId?: string, repoIds?: string[]) => {
+        onNewSession(projectId, repoIds);
         if (narrow) onCloseDrawer?.();
       }
     : undefined;
@@ -1877,9 +1904,9 @@ function SidebarBody({
         used={used}
         initialProjectId={sessions.find((s) => s.id === selectedId)?.projectId}
         sessions={sessions}
-        onPick={(id) => {
+        onPick={(id, repoIds) => {
           setLaunching(false);
-          startNew(id);
+          startNew(id, repoIds);
         }}
         onScratch={newScratch}
         onClose={() => {

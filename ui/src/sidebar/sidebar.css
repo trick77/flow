@@ -57,6 +57,14 @@
   margin-top: 4px;
   border-top: 1px solid var(--color-border-strong);
 }
+/* A project's repositories, under its name. */
+.launcher .pop-list .opt.repo {
+  min-height: 28px;
+  padding: 4px 10px 4px 36px;
+}
+.launcher .opt.repo .t.mono {
+  font-size: 0.75rem;
+}
 .launcher-foot svg.i {
   flex: 0 0 auto;
   width: 16px;
@@ -853,6 +861,17 @@
    each, cut with an ellipsis. */
 .srow .s-branch {
   grid-column: 1 / -1;
+}
+/* The repository before it, in a project with several; a long name gives
+   the lead its half. */
+.s-branch .s-repo {
+  flex: 0 0 auto;
+  max-width: 50%;
+  color: var(--color-ink-warm);
+}
+.s-branch .s-repo:not(:last-child)::after {
+  content: " ·";
+  color: var(--color-faint);
 }
 .s-branch .s-lead {
   min-width: 0;

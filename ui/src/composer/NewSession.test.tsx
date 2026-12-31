@@ -42,10 +42,7 @@ const projects: Project[] = [
   {
     id: "p1",
     name: "riptide",
-    repos: [
-      { id: "r1", fullName: "dev/riptide", defaultBranch: "master" },
-      { id: "r2", fullName: "dev/riptide-docs", defaultBranch: "main" },
-    ],
+    repos: [{ id: "r1", fullName: "dev/riptide", defaultBranch: "master" }],
     setup: { state: "none", repos: [] },
     createdAt: "2026-11-01T00:00:00Z",
     defaultModel: "",
@@ -60,6 +57,19 @@ const projects: Project[] = [
     defaultModel: "",
     mcpServerIds: [],
   },
+];
+// The first project with several repositories: nothing starts there before
+// the owner picked.
+const severalRepos: Project[] = [
+  {
+    ...projects[0],
+    repos: [
+      ...projects[0].repos,
+      { id: "r2", fullName: "dev/riptide-docs", defaultBranch: "main" },
+      { id: "r4", fullName: "dev/riptide-api", defaultBranch: "main" },
+    ],
+  },
+  projects[1],
 ];
 
 const catalog: AgentCatalog = {
@@ -278,7 +288,109 @@ describe("NewSession", () => {
     return call ? JSON.parse(String(call[1]?.body)) : undefined;
   };
 
-  it("starts a session with every repository, the default model and Plan", async () => {
+  const chip = (role: "radio" | "checkbox", name: string) =>
+    screen.getByRole(role, { name });
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("starts nothing in a project with several repositories before one is picked", async () => {
+    serve();
+    const props = view({ projects: severalRepos });
+    const input = await box();
+    fireEvent.change(input, { target: { value: "Go" } });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    screen.getAllByRole("radio").forEach((r) => expect(r).not.toBeChecked());
+    expect(screen.queryByText(en.composer.repoFirst)).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByText(en.composer.repoFirst)).toBeInTheDocument();
+    expect(input).toHaveValue("Go");
+    expect(posted()).toBeUndefined();
+
+    fireEvent.click(chip("radio", "riptide-docs"));
+    expect(screen.queryByText(en.composer.repoFirst)).toBeNull();
+    // The question and the send button name the one repository.
+    expect(screen.getByText(startQuestion("riptide-docs"))).toBeInTheDocument();
+    expect(startButton()).toHaveTextContent(startIn("riptide-docs"));
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ projectId: "p1", repoIds: ["r2"] });
+  });
+
+  it.each<[string, () => void, string[]]>([
+    [
+      "all of them",
+      () =>
+        fireEvent.click(
+          chip("radio", en.composer.repoEvery.replace("{{n}}", "3")),
+        ),
+      ["r1", "r2", "r4"],
+    ],
+    [
+      "some of them, in the project's order",
+      () => {
+        fireEvent.click(button(en.composer.repoSeveral));
+        fireEvent.click(chip("checkbox", "riptide-api"));
+        fireEvent.click(chip("checkbox", "riptide"));
+      },
+      ["r1", "r4"],
+    ],
+    [
+      "none, on purpose",
+      () => fireEvent.click(button(en.composer.repoNoneOnPurpose)),
+      [],
+    ],
+  ])("starts in %s", async (_, choose, repoIds) => {
+    serve();
+    const props = view({ projects: severalRepos });
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    choose();
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(startButton());
+    await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
+    expect(posted()).toMatchObject({ projectId: "p1", repoIds });
+  });
+
+  it("counts the last checkbox taken out as no choice, not as no repository", async () => {
+    serve();
+    view({ projects: severalRepos });
+    fireEvent.change(await box(), { target: { value: "Go" } });
+    await waitFor(() => expect(startButton()).toBeEnabled());
+    fireEvent.click(button(en.composer.repoSeveral));
+    fireEvent.click(chip("checkbox", "riptide"));
+    fireEvent.click(chip("checkbox", "riptide"));
+    fireEvent.click(startButton());
+    expect(screen.getByText(en.composer.repoFirst)).toBeInTheDocument();
+    expect(posted()).toBeUndefined();
+  });
+
+  it("begins on the repository the launcher picked, at its first showing and later", async () => {
+    serve();
+    const pick = { projectId: "p1", repoIds: ["r2"], seq: 1 };
+    const { props, rerender } = viewWithRerender({
+      projects: severalRepos,
+      pick,
+    });
+    await box();
+    expect(chip("radio", "riptide-docs")).toBeChecked();
+    rerender({ ...props, pick: { ...pick, repoIds: ["r4"], seq: 2 } });
+    expect(chip("radio", "riptide-api")).toBeChecked();
+    // The project alone, by its "+": asked again.
+    rerender({ ...props, pick: { projectId: "p1", seq: 3 } });
+    screen.getAllByRole("radio").forEach((r) => expect(r).not.toBeChecked());
+  });
+
+  it("keeps the project of a picked repository when another session is opened", async () => {
+    serve();
+    const { props, rerender } = viewWithRerender({
+      projects: severalRepos,
+      currentProjectId: "p1",
+    });
+    await box();
+    fireEvent.click(chip("radio", "riptide-docs"));
+    rerender({ ...props, currentProjectId: "p2" });
+    expect(chip("radio", "riptide-docs")).toBeChecked();
+  });
+
+  it("starts a session with the project's repository, the default model and Plan", async () => {
     serve();
     const props = view();
     fireEvent.change(await box(), { target: { value: "  Fix the test  " } });
@@ -286,11 +398,8 @@ describe("NewSession", () => {
       screen.getByRole("heading", { level: 2, name: en.composer.newTitle }),
     ).toBeInTheDocument();
     expect(screen.getByText(startQuestion("riptide"))).toBeInTheDocument();
-    const repos = within(
-      screen.getByRole("group", { name: en.composer.repos }),
-    ).getAllByRole("checkbox");
-    expect(repos).toHaveLength(2);
-    repos.forEach((r) => expect(r).toBeChecked());
+    // One repository: nothing to pick.
+    expect(screen.queryByRole("radio")).toBeNull();
     expect(
       screen.getByRole("button", { name: "Model: Opus 5.5, Claude Code" }),
     ).toBeInTheDocument();
@@ -312,7 +421,7 @@ describe("NewSession", () => {
     expect(props.onCreated).toHaveBeenCalledTimes(1);
     expect(posted()).toEqual({
       projectId: "p1",
-      repoIds: ["r1", "r2"],
+      repoIds: ["r1"],
       provider: "claude",
       claudeAuth: "subscription_token",
       model: "claude-opus-5-5",
@@ -331,7 +440,7 @@ describe("NewSession", () => {
 
   it("takes the picked project, repositories, model and mode", async () => {
     serve();
-    const props = view({ currentProjectId: "p2" });
+    const props = view({ projects: severalRepos, currentProjectId: "p2" });
     await box();
     // The session on screen gives the project when nothing is remembered.
     expect(screen.getByText(startQuestion("harbor"))).toBeInTheDocument();
@@ -346,7 +455,7 @@ describe("NewSession", () => {
     expect(startButton()).toHaveTextContent(startIn("riptide"));
     expect(document.querySelector(".hdr .crumb")).toHaveTextContent("riptide");
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
+    fireEvent.click(chip("radio", "riptide"));
     fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
     const modelMenu = screen.getByRole("menu");
     expect(within(modelMenu).getByText("OpenCode")).toBeInTheDocument();
@@ -653,8 +762,12 @@ describe("NewSession", () => {
       }
       return json(404, { code: "not_found" });
     });
-    view({ onAnswerLost: () => Promise.resolve() });
+    view({
+      projects: severalRepos,
+      onAnswerLost: () => Promise.resolve(),
+    });
     fireEvent.change(await box(), { target: { value: "Go" } });
+    fireEvent.click(chip("radio", "riptide-docs"));
     const start = async (n: number) => {
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
@@ -663,15 +776,11 @@ describe("NewSession", () => {
     await start(1);
     await start(2);
     await waitFor(() => expect(startButton()).toBeEnabled());
-    fireEvent.click(screen.getByRole("checkbox", { name: "dev/riptide-docs" }));
+    fireEvent.click(chip("radio", "riptide"));
     await start(3);
     expect(bodies[1]).toEqual(bodies[0]);
     expect(bodies[2].message.clientId).toBe("id-2");
-    expect(bodies.map((b) => b.repoIds)).toEqual([
-      ["r1", "r2"],
-      ["r1", "r2"],
-      ["r1"],
-    ]);
+    expect(bodies.map((b) => b.repoIds)).toEqual([["r2"], ["r2"], ["r1"]]);
   });
 
   it("starts nothing on an Enter that confirms an input method's candidate", async () => {
@@ -800,7 +909,7 @@ describe("NewSession", () => {
       await waitFor(() => expect(posted()).toBeDefined());
       expect(posted()).toEqual({
         projectId: "p1",
-        repoIds: ["r1", "r2"],
+        repoIds: ["r1"],
         provider: "claude",
         claudeAuth: "subscription_token",
         model: "claude-opus-5-5",
@@ -1637,8 +1746,9 @@ describe("NewSession", () => {
           {
             ...projects[0],
             repos: [
-              projects[0].repos[0],
-              { ...projects[0].repos[1], fullName: "dev/Riptide-Docs" },
+              severalRepos[0].repos[0],
+              { ...severalRepos[0].repos[1], fullName: "dev/Riptide-Docs" },
+              severalRepos[0].repos[2],
             ],
           },
         ],
@@ -1648,14 +1758,36 @@ describe("NewSession", () => {
         specPick: { id: "limits", seq: 1, as: "simple" },
       });
       expect(await screen.findByText(c.startHintFromSpec)).toBeInTheDocument();
-      const repo = (name: string) => screen.getByRole("checkbox", { name });
-      expect(repo("dev/riptide")).not.toBeChecked();
-      expect(repo("dev/Riptide-Docs")).toBeChecked();
-      fireEvent.click(repo("dev/riptide"));
+      expect(screen.getByRole("radio", { name: "Riptide-Docs" })).toBeChecked();
+      fireEvent.click(button(c.repoSeveral));
+      // Taken out by hand, the spec's repository does not come back.
+      const theirs = screen.getByRole("checkbox", { name: "Riptide-Docs" });
+      fireEvent.click(theirs);
+      expect(theirs).not.toBeChecked();
+      fireEvent.click(theirs);
+      fireEvent.click(screen.getByRole("checkbox", { name: "riptide" }));
       await waitFor(() => expect(startButton()).toBeEnabled());
       fireEvent.click(startButton());
       await waitFor(() => expect(props.onCreated).toHaveBeenCalled());
       expect(posted()).toMatchObject({ repoIds: ["r1", "r2"] });
+    });
+
+    it("keeps checkboxes while a spec's repositories are swapped", async () => {
+      serve(compCatalog);
+      view({
+        projects: severalRepos,
+        sessions: sessions.map((x) =>
+          x.id === "limits" ? { ...x, repos: ["riptide", "riptide-docs"] } : x,
+        ),
+        specPick: { id: "limits", seq: 1, as: "simple" },
+      });
+      await screen.findByText(c.startHintFromSpec);
+      const repo = (name: string) => screen.getByRole("checkbox", { name });
+      fireEvent.click(repo("riptide"));
+      fireEvent.click(repo("riptide-api"));
+      expect(repo("riptide")).not.toBeChecked();
+      expect(repo("riptide-docs")).toBeChecked();
+      expect(repo("riptide-api")).toBeChecked();
     });
 
     it("forgets the Build step's way once the spec is taken out", async () => {

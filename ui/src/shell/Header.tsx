@@ -250,7 +250,8 @@ function ReposMenu({
   );
 }
 
-// Header: the crumb "project / title" (a child's has its main session's title
+// Header: the crumb "project / title", with the session's repository between
+// them where the project has several (a child's has its main session's title
 // between them), the branch chip, the repos menu and, at the right, the MCP
 // chip while a server is broken and the session toggles (actions). The sandbox serves every
 // session: its state is in the sidebar, not here. With onRename the title
@@ -258,6 +259,7 @@ function ReposMenu({
 // sidebar comes first.
 export function Header({
   project,
+  repo,
   scratch = false,
   main,
   title,
@@ -277,6 +279,9 @@ export function Header({
   // works by), after the title (SpecMark).
   spec?: ReactNode;
   project?: string;
+  // repo: the one repository the session works in, of a project with
+  // several.
+  repo?: string;
   // scratch: the project is a scratch project; the pill shows the kind,
   // the project's name only in its tooltip.
   scratch?: boolean;
@@ -312,6 +317,16 @@ export function Header({
             ) : (
               <span className="proj">{project}</span>
             )}
+            <span className="sep" aria-hidden="true">
+              {t("crumbSeparator")}
+            </span>
+          </>
+        )}
+        {repo && (
+          <>
+            <span className="crumb-repo mono" title={repo}>
+              {repo}
+            </span>
             <span className="sep" aria-hidden="true">
               {t("crumbSeparator")}
             </span>

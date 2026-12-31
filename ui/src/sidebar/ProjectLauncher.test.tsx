@@ -136,12 +136,62 @@ describe("ProjectLauncher", () => {
     expect(names()).toEqual(["alpha", "golf", "delta", "charlie"]);
     fireEvent.keyDown(input(), { key: "ArrowDown" });
     fireEvent.keyDown(input(), { key: "Enter" });
-    expect(props.onPick).toHaveBeenCalledWith("pg");
+    expect(props.onPick).toHaveBeenCalledWith("pg", undefined);
 
     fireEvent.change(input(), { target: { value: "zulu" } });
     expect(screen.getByRole("status")).toHaveTextContent(en.launcherNone);
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(props.onPick).toHaveBeenCalledTimes(1);
+  });
+
+  const withRepos = (names: string[]) =>
+    projects.map((p) =>
+      p.id === "pa"
+        ? {
+            ...p,
+            repos: names.map((n) => ({
+              id: `r-${n}`,
+              fullName: `dev/${n}`,
+              defaultBranch: "main",
+            })),
+          }
+        : p,
+    );
+
+  it("lists a project's repositories once, below its first line, and picks one or all", () => {
+    const props = renderLauncher({
+      projects: withRepos(["core", "console", "gateway"]),
+    });
+    const all = en.launcherAllRepos.replace("{{n}}", "3");
+    expect(names().slice(0, 6)).toEqual([
+      "alpha",
+      "core",
+      "console",
+      "gateway",
+      all,
+      "golf",
+    ]);
+    expect(names().filter((n) => n === "core")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("option", { name: `alpha: ${all}` }));
+    expect(props.onPick).toHaveBeenLastCalledWith("pa", [
+      "r-core",
+      "r-console",
+      "r-gateway",
+    ]);
+    // A repository's name alone and Enter start in it.
+    fireEvent.change(input(), { target: { value: "gate" } });
+    expect(names()).toEqual(["alpha", "gateway"]);
+    fireEvent.keyDown(input(), { key: "Enter" });
+    expect(props.onPick).toHaveBeenLastCalledWith("pa", ["r-gateway"]);
+  });
+
+  it("shows many repositories only where the query finds them", () => {
+    renderLauncher({
+      projects: withRepos(["a1", "a2", "a3", "a4", "a5", "a6", "gateway"]),
+    });
+    expect(names().slice(0, 2)).toEqual(["alpha", "golf"]);
+    fireEvent.change(input(), { target: { value: "gate" } });
+    expect(names()).toEqual(["alpha", "gateway"]);
   });
 
   it("keeps the active project when a live update reorders Recent", () => {
