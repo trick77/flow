@@ -160,7 +160,7 @@ function Pending({
             {t("permissionTitle.secret", { agent })}
           </div>
         </div>
-        <span className="label-pill pill-sun">{t("secretNeeded")}</span>
+        <span className="pill sun">{t("secretNeeded")}</span>
       </div>
       <div className="card-b">
         {(purpose !== undefined || name !== undefined) && (

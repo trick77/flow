@@ -46,9 +46,7 @@ describe("PlanCard", () => {
   it("renders the plan as Markdown and approves in the catalog's mode", async () => {
     fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }));
     render(<PlanCard item={item()} sessionId="s1" modes={ALL} />);
-    expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass(
-      "pill-sun",
-    );
+    expect(screen.getByText(en.timeline.awaitingApproval)).toHaveClass("sun");
     expect(
       screen.getByRole("heading", { name: "Move the job queue" }),
     ).toBeInTheDocument();

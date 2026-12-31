@@ -90,9 +90,7 @@ function Resolved({ item }: { item: QuestionItem }) {
                   {i > 0 && ", "}
                   {l.label}
                   {l.recommended && (
-                    <span className="label-pill pill-sun">
-                      {t("recommended")}
-                    </span>
+                    <span className="pill sun">{t("recommended")}</span>
                   )}
                 </span>
               ))}
@@ -309,7 +307,7 @@ export function QuestionCard({
             <LinkedText text={title} />
           </div>
         </div>
-        <span className="label-pill pill-sun">{t("question")}</span>
+        <span className="pill sun">{t("question")}</span>
       </div>
       {qs.map((q, i) => (
         <Choices

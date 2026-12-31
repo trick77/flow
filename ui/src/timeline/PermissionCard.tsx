@@ -91,7 +91,7 @@ export function PermissionCard({
             {t(`permissionTitle.${kind}`, { agent, tool: toolName(r.tool) })}
           </div>
         </div>
-        <span className="label-pill pill-sun">{t("approvalNeeded")}</span>
+        <span className="pill sun">{t("approvalNeeded")}</span>
       </div>
       <div className="card-b">
         {body !== undefined && (
