@@ -880,7 +880,10 @@ describe("Flow chat proposals", () => {
 
   const onSelect = vi.fn();
 
-  async function openProposal(routes: Routes): Promise<{
+  async function openProposal(
+    routes: Routes,
+    listed = [summary({ id: A_ID, title: "Sidebar width" })],
+  ): Promise<{
     calls: ReturnType<typeof routeFetch>;
     card: HTMLElement;
   }> {
@@ -888,9 +891,7 @@ describe("Flow chat proposals", () => {
       { "GET /api/chats": json(200, [chat({ id: "c1" })]), ...routes },
       {
         projects: [P1],
-        listed: new Map([
-          [A_ID, summary({ id: A_ID, title: "Sidebar width" })],
-        ]),
+        listed: new Map(listed.map((s) => [s.id, s])),
         onSelect,
       },
     );
@@ -927,6 +928,29 @@ describe("Flow chat proposals", () => {
     fireEvent.click(screen.getByRole("link", { name: "Open Sidebar width" }));
     expect(onSelect).toHaveBeenCalledWith(A_ID);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("at a set time", () => {
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-31T12:00:00Z"));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("says since when a session is on the Done shelf, only on its row", async () => {
+      const { card } = await openProposal(
+        {
+          [`GET ${PROP_URL}`]: json(200, stored({ items: items.slice(0, 2) })),
+        },
+        [
+          summary({ id: A_ID, settledAt: "2026-12-12T12:00:00Z" }),
+          summary({ id: B_ID }),
+        ],
+      );
+      const [shelved, other] = card.querySelectorAll(".fc-prop-row");
+      expect(shelved).toHaveTextContent("done since 12.12.2026 · 19 d");
+      expect(other).not.toHaveTextContent("done since");
+    });
   });
 
   it("applies the items left checked and says what became of each", async () => {

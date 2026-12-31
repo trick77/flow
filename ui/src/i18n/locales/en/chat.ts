@@ -95,6 +95,9 @@ export const chat = {
   propSummarySome: "{{ok}} {{done}}, {{failed}} not",
   propAll: "All",
   propOpen: "Open {{title}}",
+  // A session on the Done shelf: since when, and for how many whole days.
+  propSince: "done since {{date}}",
+  propSinceDays: "done since {{date}} · {{n}} d",
   propLoading: "Loading the proposal…",
   propLoadFailed: "The proposal could not be loaded.",
   // Applied, but no results yet: still running, or cut off by a restart.

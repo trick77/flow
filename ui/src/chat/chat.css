@@ -410,6 +410,16 @@ label.fc-prop-all:hover {
   color: var(--color-muted-2);
   font-size: 0.75rem;
 }
+.fc-prop-it .since {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+/* Beside the date the name would be cut to a letter: the badge names it. */
+.fc-prop-it .pj:has(+ .since) {
+  display: none;
+}
 /* A phone's width: the badge names the project, the title gets the room. */
 @media (max-width: 520px) {
   .fc-prop-it .pj {
