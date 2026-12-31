@@ -328,10 +328,11 @@ const (
 	MessageOriginPlanReply     MessageOrigin = "plan_reply"
 	MessageOriginQuestionReply MessageOrigin = "question_reply"
 	MessageOriginHandoff       MessageOrigin = "handoff"
+	MessageOriginChat          MessageOrigin = "chat"
 )
 
 // MessageOriginValues lists every MessageOrigin.
-var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply, MessageOriginQuestionReply, MessageOriginHandoff}
+var MessageOriginValues = []MessageOrigin{MessageOriginUser, MessageOriginParentSession, MessageOriginChildReport, MessageOriginPeerSession, MessageOriginPlanReply, MessageOriginQuestionReply, MessageOriginHandoff, MessageOriginChat}
 
 // Attachment: A reference to an image or a PDF stored with the session; the bytes never travel in a command or
 // an event.

@@ -3319,21 +3319,33 @@ export interface ChatQuestion {
 /**
  * What a proposal does to each item: a session's archive (never dropping work), settle, unsettle,
  * seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done,
- * reopen.
+ * reopen; `session_create`: start the owner's own spec or build session.
  */
-export type ChatProposalAction = "archive" | "settle" | "unsettle" | "seen" | "pin" | "unpin" | "schedule_run" | "schedule_enable" | "schedule_disable" | "schedule_acknowledge" | "idea_create" | "idea_done" | "idea_reopen";
-export const CHAT_PROPOSAL_ACTION_VALUES: readonly ChatProposalAction[] = ["archive", "settle", "unsettle", "seen", "pin", "unpin", "schedule_run", "schedule_enable", "schedule_disable", "schedule_acknowledge", "idea_create", "idea_done", "idea_reopen"];
+export type ChatProposalAction = "archive" | "settle" | "unsettle" | "seen" | "pin" | "unpin" | "schedule_run" | "schedule_enable" | "schedule_disable" | "schedule_acknowledge" | "idea_create" | "idea_done" | "idea_reopen" | "session_create";
+export const CHAT_PROPOSAL_ACTION_VALUES: readonly ChatProposalAction[] = ["archive", "settle", "unsettle", "seen", "pin", "unpin", "schedule_run", "schedule_enable", "schedule_disable", "schedule_acknowledge", "idea_create", "idea_done", "idea_reopen", "session_create"];
 
 export interface ChatProposalItem {
   /**
    * The session's, schedule's or idea's id; for idea_create the item's index in the proposal ("0", "1",
-   * …).
+   * …), for session_create "0".
    */
   id: string;
-  /** The session's title, the schedule's name, the idea's text (for idea_create the text to keep). */
+  /**
+   * The session's title, the schedule's name, the idea's text (for idea_create the text to keep); for
+   * session_create the new session's title.
+   */
   title: string;
   /** The project of a session or idea; absent for a schedule. */
   projectId?: string;
+  /** session_create only: the kind of session to start. */
+  kind?: SessionKind;
+  /** session_create only: the whole brief, the new session's first message. */
+  prompt?: string;
+  /**
+   * session_create only: the project's repositories the session gets worktrees of, resolved when
+   * proposed; empty: none.
+   */
+  repoIds?: string[];
 }
 
 export interface ChatProposalResult {
@@ -3341,6 +3353,8 @@ export interface ChatProposalResult {
   id: string;
   ok: boolean;
   code?: ErrorCode;
+  /** session_create only: the session started. */
+  sessionId?: string;
 }
 
 export interface ChatProposal {
@@ -3350,9 +3364,15 @@ export interface ChatProposal {
   /** Every item the proposal resolved, in its order. */
   items: ChatProposalItem[];
   createdAt: string;
-  /** When the owner applied it. Absent: not yet. */
+  /**
+   * When the owner applied it. Absent: not yet. For session_create the first click: a later apply may
+   * follow until a result is ok.
+   */
   appliedAt?: string;
-  /** One per item applied, in the proposal's order; empty until applied (and while the apply still runs). */
+  /**
+   * One per item applied, in the proposal's order; empty until applied (and while the apply still runs).
+   * For session_create the last apply's one result.
+   */
   results: ChatProposalResult[];
 }
 

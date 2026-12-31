@@ -3662,7 +3662,7 @@ type ChatQuestion struct {
 
 // ChatProposalAction: What a proposal does to each item: a session's archive (never dropping work), settle,
 // unsettle, seen, pin, unpin; a schedule's run now, enable, disable, acknowledge; an idea's create, done,
-// reopen.
+// reopen; `session_create`: start the owner's own spec or build session.
 type ChatProposalAction string
 
 // ChatProposalAction values.
@@ -3680,19 +3680,29 @@ const (
 	ChatProposalActionIdeaCreate          ChatProposalAction = "idea_create"
 	ChatProposalActionIdeaDone            ChatProposalAction = "idea_done"
 	ChatProposalActionIdeaReopen          ChatProposalAction = "idea_reopen"
+	ChatProposalActionSessionCreate       ChatProposalAction = "session_create"
 )
 
 // ChatProposalActionValues lists every ChatProposalAction.
-var ChatProposalActionValues = []ChatProposalAction{ChatProposalActionArchive, ChatProposalActionSettle, ChatProposalActionUnsettle, ChatProposalActionSeen, ChatProposalActionPin, ChatProposalActionUnpin, ChatProposalActionScheduleRun, ChatProposalActionScheduleEnable, ChatProposalActionScheduleDisable, ChatProposalActionScheduleAcknowledge, ChatProposalActionIdeaCreate, ChatProposalActionIdeaDone, ChatProposalActionIdeaReopen}
+var ChatProposalActionValues = []ChatProposalAction{ChatProposalActionArchive, ChatProposalActionSettle, ChatProposalActionUnsettle, ChatProposalActionSeen, ChatProposalActionPin, ChatProposalActionUnpin, ChatProposalActionScheduleRun, ChatProposalActionScheduleEnable, ChatProposalActionScheduleDisable, ChatProposalActionScheduleAcknowledge, ChatProposalActionIdeaCreate, ChatProposalActionIdeaDone, ChatProposalActionIdeaReopen, ChatProposalActionSessionCreate}
 
 // ChatProposalItem is part of the contract.
 type ChatProposalItem struct {
-	// The session's, schedule's or idea's id; for idea_create the item's index in the proposal ("0", "1", …).
+	// The session's, schedule's or idea's id; for idea_create the item's index in the proposal ("0", "1", …), for
+	// session_create "0".
 	ID string `json:"id"`
-	// The session's title, the schedule's name, the idea's text (for idea_create the text to keep).
+	// The session's title, the schedule's name, the idea's text (for idea_create the text to keep); for
+	// session_create the new session's title.
 	Title string `json:"title"`
 	// The project of a session or idea; absent for a schedule.
 	ProjectID string `json:"projectId,omitempty"`
+	// session_create only: the kind of session to start.
+	Kind SessionKind `json:"kind,omitempty"`
+	// session_create only: the whole brief, the new session's first message.
+	Prompt string `json:"prompt,omitempty"`
+	// session_create only: the project's repositories the session gets worktrees of, resolved when proposed; empty:
+	// none.
+	RepoIds []string `json:"repoIds,omitempty"`
 }
 
 // ChatProposalResult is part of the contract.
@@ -3701,6 +3711,8 @@ type ChatProposalResult struct {
 	ID   string    `json:"id"`
 	Ok   bool      `json:"ok"`
 	Code ErrorCode `json:"code,omitempty"`
+	// session_create only: the session started.
+	SessionID string `json:"sessionId,omitempty"`
 }
 
 // ChatProposal is part of the contract.
@@ -3711,9 +3723,11 @@ type ChatProposal struct {
 	// Every item the proposal resolved, in its order.
 	Items     []ChatProposalItem `json:"items"`
 	CreatedAt time.Time          `json:"createdAt"`
-	// When the owner applied it. Absent: not yet.
+	// When the owner applied it. Absent: not yet. For session_create the first click: a later apply may follow until
+	// a result is ok.
 	AppliedAt *time.Time `json:"appliedAt,omitempty"`
-	// One per item applied, in the proposal's order; empty until applied (and while the apply still runs).
+	// One per item applied, in the proposal's order; empty until applied (and while the apply still runs). For
+	// session_create the last apply's one result.
 	Results []ChatProposalResult `json:"results"`
 }
 
