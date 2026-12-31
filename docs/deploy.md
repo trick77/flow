@@ -457,6 +457,10 @@ every push forbidden) and the per-project switch "Release and deploy", off by de
 fixed version without asking (the owner's standing word for that project, in the prompt); off, it stops after the
 merge and says so in its report, and the release and deploy are yours.
 
+Flow reads a finding whose `ecosystem` is `compose-image` as a third-party image the repository's compose files
+start: `package` its repository without tag and digest, `image` the ref the container runs, `fixed_in` the first
+fixed version. The session bumps its tag in the compose files instead of a dependency (docs/lifecycles.md, Signals).
+
 Radar retries every non-2xx answer for 72 hours: a push Flow could not store arrives again later. One whose
 `Idempotency-Key` Flow has seen is answered 202 and changes nothing.
 
