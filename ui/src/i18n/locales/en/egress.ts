@@ -3,11 +3,11 @@
 export const egress = {
   // The page's head: the lock's state and the mode for unknown hosts
   lock: "Egress lock",
-  stateLocked: "active",
-  stateNotLocked: "not locked",
-  stateProxyDown: "proxy not running",
-  stateUnknown: "unknown",
-  stateOff: "off",
+  stateLocked: "Active",
+  stateNotLocked: "Not locked",
+  stateProxyDown: "Proxy not running",
+  stateUnknown: "Unknown",
+  stateOff: "Off",
   // The active lock's one is the pill's tooltip, the others stand below it.
   hintLocked:
     "Everything goes through Flow's proxy; the host firewall refuses the rest.",
@@ -111,7 +111,7 @@ export const egress = {
   groupAlways: "Always",
   hourNote:
     "Ends by itself. Then the host is gone from every list until the sandbox tries it again.",
-  hourUntil: "until {{time}}",
+  hourUntil: "Until {{time}}",
   minutesLeft: "{{n}} min left",
   allowAlways: "Allow always",
   endNow: "End now",
@@ -119,7 +119,7 @@ export const egress = {
   mergeLine_one: "{{n}} rule fits",
   mergeLine_other: "{{n}} rules fit",
   merge: "Merge into one",
-  address: "address",
+  address: "Address",
   everyPort: "every port",
   own: "Flow's own address",
   ownFrom: "Flow's own address, from {{name}}",
@@ -139,7 +139,7 @@ export const egress = {
   groupWaiting: "Waiting now",
   groupNew: "New since your last visit",
   groupEarlier: "Earlier",
-  new: "new",
+  new: "New",
   emptyUnapproved: "No host without a rule in the last 7 days.",
   unapprovedCapped: "Showing {{shown}} of {{total}}.",
   // One row for the generated names of one domain and port, opened by its toggle.
@@ -148,12 +148,12 @@ export const egress = {
   groupShow: "Show hosts of {{pattern}}",
   groupHide: "Hide hosts of {{pattern}}",
   allowPattern: "Allow {{pattern}}",
-  resultBuiltin: "built-in",
-  resultAllowed: "allowed",
-  resultUnlisted: "let through",
-  resultBlocked: "blocked",
-  resultRefused: "refused",
-  resultWaiting: "waiting",
+  resultBuiltin: "Built-in",
+  resultAllowed: "Allowed",
+  resultUnlisted: "Let through",
+  resultBlocked: "Blocked",
+  resultRefused: "Refused",
+  resultWaiting: "Waiting",
   fromUnknown: "unknown",
   builtinNote:
     "Built into Flow: what agents, package managers and GitHub need. Always allowed, can't be removed here.",

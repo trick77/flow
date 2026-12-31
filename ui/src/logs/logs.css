@@ -6,41 +6,6 @@
   gap: 8px;
   margin-bottom: 18px;
 }
-.log-seg {
-  display: inline-flex;
-  flex: 0 0 auto;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-bg);
-}
-.log-seg button {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 6px;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.log-seg button:hover {
-  color: var(--color-ink-bright);
-}
-.log-seg .seg-dot {
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  margin-left: 2px;
-  border-radius: 50%;
-  background: var(--color-sun);
-  vertical-align: 2px;
-}
-.log-seg button[aria-checked="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
-}
 .log-filters .log-project {
   width: auto;
   max-width: 220px;

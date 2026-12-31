@@ -367,7 +367,7 @@ export function LogPage({
           {more && (
             <button
               type="button"
-              className="btn sm log-older"
+              className="btn log-older"
               disabled={older}
               onClick={loadOlder}
             >
