@@ -40,13 +40,16 @@ func Prompt(in PromptInput) string {
 	if slices.ContainsFunc(in.Findings, func(f Finding) bool { return f.Ecosystem == EcosystemComposeImage }) {
 		b.WriteString("\nA row whose ecosystem is `" + EcosystemComposeImage + "` names a third-party image the " +
 			"repository's compose files start, not a dependency: `Package` is the image's repository, `Image` the ref " +
-			"the container runs. Its fix is the tag. Take the target tag from the registry, never guess it: the exact " +
-			"tag of the same variant that carries `Fixed in` (for example `9-chromium` → `9.19.0-chromium`). Set it in " +
-			"every compose file that names the image. Keep the file's pin form: a ref that carries a digest there gets " +
-			"the new tag's digest in its place; one without a digest gets none (the deploy pins it). The registry has " +
-			"no such tag, or does not answer: change nothing, open no PR, call `report_run` with `nothing` and one " +
-			"sentence naming the tag that is missing or could not be checked. For such a row \"master already holds " +
-			"`fixed in`\" means: the compose files name a tag at or above that version.\n")
+			"the container runs. Its fix is the tag. Take the target tag from the registry, never guess it: the lowest " +
+			"exact tag of the same variant at or above `Fixed in` (for example `9-chromium` → `9.19.0-chromium`). Set it " +
+			"in every compose file that names the image. Keep the file's pin form: a ref that carries a digest there " +
+			"gets the new tag's digest in its place; one without a digest gets none. The registry does not answer: try " +
+			"again a few times before giving up. No such tag, or still no answer: leave that row's image as it is, fix " +
+			"the other rows, and name the tag that is missing or could not be checked in the report. Only when no row " +
+			"at all could be fixed: open no PR and call `report_run` with `nothing` and that sentence. The deploy step " +
+			"reaches the third-party image only where the deploy installs the release's compose file (a ship-managed " +
+			"stack): say in the report whether it did, or that the host's compose file still needs the tag. For such a " +
+			"row \"master already holds `fixed in`\" means: the compose files name a tag at or above that version.\n")
 	}
 	b.WriteString("\n1. Check first whether master already holds `fixed in`. Already in and already released → call " +
 		"`report_run` with `nothing` and stop. Already in but not released → ")

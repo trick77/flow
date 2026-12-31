@@ -697,9 +697,12 @@ owner's standing rule ("release in private repositories only on the owner's word
 not be asked back. A finding whose `ecosystem` is `compose-image` names a third-party image of the repository's
 compose files (`package` its repository, `image` the running ref), and the prompt then carries a paragraph between
 the table and the steps: the fix is the tag in every compose file naming the image, taken from the registry (the
-same variant's exact tag carrying `fixed in`), the file's pin form kept (a digest replaced by the new tag's, none
-added: ship's deploy pins third-party images). With no such tag, or a registry that does not answer, nothing is
-changed and the run reports `nothing` naming the tag.
+same variant's lowest exact tag at or above `fixed in`), the file's pin form kept (a digest replaced by the new
+tag's, none added). A registry that does not answer is tried again a few times; a tag that is missing or still cannot
+be checked leaves only that row's image as it is: the other rows are fixed, the report names the tag, and only a run
+that could fix no row at all opens no PR and reports `nothing`. The report also says whether the deploy reached the
+image, which it does only where it installs the release's compose file (a ship-managed stack); elsewhere the host's
+compose file still needs the tag.
 
 The Signals page shows five steps of progress per target, all read where they happened, none stored but the last:
 plan check (the creation of the earliest plan-reviewer child, `sessions.works_in` and `review_role`), building (the
