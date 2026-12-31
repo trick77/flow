@@ -501,6 +501,22 @@ describe("Composer", () => {
       "queue",
       () => fireEvent.click(button(en.composer.queueInstead)),
     ],
+    [
+      "Ctrl+Enter",
+      "interrupt",
+      (box) => fireEvent.keyDown(box, { key: "Enter", ctrlKey: true }),
+    ],
+    [
+      "Cmd+Enter",
+      "interrupt",
+      (box) => fireEvent.keyDown(box, { key: "Enter", metaKey: true }),
+    ],
+    [
+      "AltGr+Enter",
+      "queue",
+      (box) =>
+        fireEvent.keyDown(box, { key: "Enter", ctrlKey: true, altKey: true }),
+    ],
   ])("sends during a turn with %s: %s", async (_, whenBusy, press) => {
     const box = typed(true, true);
     press(box);
@@ -593,6 +609,138 @@ describe("Composer", () => {
       expect(stop).not.toHaveAttribute("title");
     });
 
+    const ctrlEnter = (el: Element) =>
+      fireEvent.keyDown(el, { key: "Enter", ctrlKey: true });
+
+    it("does not stop the turn again after Ctrl+Enter, but after a failed one", async () => {
+      fetchMock.mockResolvedValueOnce(reply(503, { code: "internal" }));
+      fetchMock.mockResolvedValueOnce(reply(204));
+      const { unmount } = inView(<Composer sessionId="s1" running />);
+      const failed = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(failed, { target: { value: "Next" } });
+      ctrlEnter(failed);
+      await waitFor(() => expect(failed).not.toHaveAttribute("readonly"));
+      // The first closes the failure's notice.
+      esc(failed);
+      esc(failed);
+      expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+        "/api/sessions/s1/messages",
+        "/api/sessions/s1/interrupt",
+      ]);
+      unmount();
+
+      fetchMock.mockReset();
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: true }),
+      );
+      inView(<Composer sessionId="s1" running />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "Next" } });
+      ctrlEnter(box);
+      await waitFor(() => expect(box).toHaveValue(""));
+      esc(box);
+      expect(fetchMock).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the order of two messages sent with Ctrl+Enter", async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(reply(202, { messageId: "m", queued: true })),
+      );
+      inView(
+        <Composer
+          sessionId="s1"
+          running
+          provider="claude"
+          catalog={steerCatalog(true)}
+        />,
+      );
+      const box = screen.getByLabelText(en.composer.placeholder);
+      for (const value of ["Fix it", "Then commit it"]) {
+        fireEvent.change(box, { target: { value } });
+        ctrlEnter(box);
+        await waitFor(() => expect(box).toHaveValue(""));
+        await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+      }
+      expect(
+        fetchMock.mock.calls.map(
+          (c) =>
+            (JSON.parse(String(c[1]?.body)) as { whenBusy: string }).whenBusy,
+        ),
+      ).toEqual(["interrupt", "queue"]);
+    });
+
+    it("sends a message the host may have already by its id too", async () => {
+      vi.spyOn(crypto, "randomUUID").mockReturnValue(
+        "0193a8f2-0000-7000-8000-000000000009",
+      );
+      fetchMock.mockResolvedValueOnce(reply(503, { code: "internal" }));
+      fetchMock.mockResolvedValueOnce(
+        reply(202, { messageId: "m", queued: true }),
+      );
+      fetchMock.mockResolvedValueOnce(reply(204));
+      inView(<Composer sessionId="s1" running />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "Next" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+      ctrlEnter(box);
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
+        "/api/sessions/s1/messages",
+        "/api/sessions/s1/messages",
+        "/api/sessions/s1/queue/0193a8f2-0000-7000-8000-000000000009/send-now",
+      ]);
+    });
+
+    it("leaves a turn Escape stopped alone when Ctrl+Enter fails", async () => {
+      fetchMock.mockResolvedValueOnce(reply(204));
+      fetchMock.mockResolvedValueOnce(reply(503, { code: "internal" }));
+      inView(<Composer sessionId="s1" running />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "Next" } });
+      esc(box);
+      ctrlEnter(box);
+      await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+      // The first closes the failure's notice.
+      esc(box);
+      esc(box);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("closes the question Ctrl+Enter asks before it kills a long tool", async () => {
+      fetchMock.mockImplementation(() =>
+        Promise.resolve(reply(202, { messageId: "m", queued: true })),
+      );
+      const since = new Date(Date.now() - 10 * 60_000).toISOString();
+      inView(<Composer sessionId="s1" running toolSince={since} />);
+      const box = screen.getByLabelText(en.composer.placeholder);
+      const asked = () => screen.queryByRole("alertdialog");
+      // Nothing to send: nothing to interrupt for.
+      ctrlEnter(box);
+      expect(asked()).toBeNull();
+      fireEvent.change(box, { target: { value: "Next" } });
+      ctrlEnter(box);
+      expect(asked()).toBeInTheDocument();
+      esc(box);
+      expect(asked()).toBeNull();
+      // Another draft is another question.
+      ctrlEnter(box);
+      fireEvent.change(box, { target: { value: "Next one" } });
+      expect(asked()).toBeNull();
+      expect(box).toHaveValue("Next one");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      ctrlEnter(box);
+      ctrlEnter(box);
+      expect(asked()).toBeNull();
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(sentBody()).toMatchObject({
+        text: "Next one",
+        whenBusy: "interrupt",
+      });
+      await waitFor(() => expect(box).toHaveValue(""));
+    });
+
     it("closes the command list and leaves bash mode first", async () => {
       fetchMock.mockResolvedValue(reply(204));
       const { container } = inView(
@@ -649,7 +797,8 @@ describe("Composer", () => {
     // The notice goes up a step before the box unlocks: an Enter into the
     // locked box is dropped.
     await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
-    fireEvent.keyDown(box, { key: "Enter" });
+    // With Ctrl too it is the answer, not an interrupt.
+    fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
     await waitFor(() => expect(box).toHaveValue(""));
     expect(fetchMock.mock.calls.map((c) => c[0])).toEqual([
       "/api/sessions/s1/questions/req%201",
@@ -721,7 +870,8 @@ describe("Composer bash mode", () => {
     );
     expect(bashBox()).toHaveValue("ls -la");
     await waitFor(() => expect(bashBox()).not.toHaveAttribute("readonly"));
-    fireEvent.keyDown(bashBox(), { key: "Enter" });
+    // A command never interrupts the turn, whatever the key.
+    fireEvent.keyDown(bashBox(), { key: "Enter", ctrlKey: true });
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
       clientId: "0193a8f2-0000-7000-8000-000000000009",
       text: "ls -la",
@@ -845,6 +995,50 @@ describe("Composer attachments", () => {
     });
     expect(thumbs()).toEqual([]);
   });
+
+  // What the upload's time changed: the message then queues.
+  const longAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+  it.each([
+    ["nothing", {}, "interrupt"],
+    ["another turn", { usageTurn: { open: true, startedAt: "t2" } }, undefined],
+    ["a command grown long", { toolSince: longAgo }, undefined],
+    ["a question", { questionId: "q" }, undefined],
+  ])(
+    "with images, Ctrl+Enter interrupts only the turn it saw: %s",
+    async (_, change, whenBusy) => {
+      const composer = (props: object) => (
+        <Composer
+          sessionId="s1"
+          running
+          usageTurn={{ open: true, startedAt: "t1" }}
+          {...props}
+        />
+      );
+      const { container, rerender } = render(composer({}));
+      pick(container, [png("a.png")]);
+      await waitFor(() => expect(thumbs()).toHaveLength(1));
+      let uploaded!: (r: Response) => void;
+      fetchMock.mockImplementation((url) =>
+        String(url).includes("/attachments/")
+          ? new Promise((r) => (uploaded = r))
+          : Promise.resolve(reply(202, { messageId: "m", queued: true })),
+      );
+      const box = container.querySelector("textarea")!;
+      fireEvent.change(box, { target: { value: "What is this?" } });
+      fireEvent.keyDown(box, { key: "Enter", ctrlKey: true });
+      rerender(composer(change));
+      uploaded(reply(200, { id: "a" }));
+      await waitFor(() => expect(box).toHaveValue(""));
+      const sent = fetchMock.mock.calls.find((call) =>
+        String(call[0]).endsWith("/messages"),
+      );
+      const body = JSON.parse(String(sent?.[1]?.body)) as {
+        whenBusy?: string;
+      };
+      expect(body).toMatchObject({ attachments: [{ id: "a" }] });
+      expect(body.whenBusy).toBe(whenBusy);
+    },
+  );
 
   it("keeps text and images after a failed upload, and sends no message", async () => {
     const { container } = render(<Composer sessionId="s1" running={false} />);
