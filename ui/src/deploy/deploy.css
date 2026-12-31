@@ -31,6 +31,13 @@
 .dep-dot.dep-run {
   background: var(--color-rain);
 }
+/* It runs, and nothing tells whether it is healthy. No room around it: the
+   Settings page has a .dep-none of its own (pages.css). */
+.dep-dot.dep-none {
+  margin: 0;
+  padding: 0;
+  border: 1.5px solid var(--color-muted);
+}
 .dep-txt {
   flex: 1 1 150px;
   min-width: 0;
@@ -50,5 +57,155 @@
 @media (max-width: 760px) {
   .dep-line .btn {
     min-height: 44px;
+  }
+}
+
+/* A state's words in its colour; the calm ones stay muted. The danger red is
+   a surface's, too dark for small text on a card. */
+.dep-ink-err {
+  color: color-mix(in srgb, var(--color-danger) 70%, var(--color-ink));
+}
+.dep-ink-sun {
+  color: var(--color-sun);
+}
+.dep-ink-run {
+  color: var(--color-rain);
+}
+.dep-ink-none,
+.dep-ink-ok,
+.dep-calm,
+.dep-nil {
+  color: var(--color-muted);
+}
+
+/* A project's targets in short, in its row on the Projects page. */
+.dep-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.dep-sum > span {
+  min-width: 0;
+}
+.dep-dots {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px;
+}
+
+/* Its targets, a line each. */
+.dep-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.75rem;
+}
+.dep-table th {
+  padding: 4px 12px 4px 0;
+  color: var(--color-muted-2);
+  font-size: 0.6875rem;
+  font-weight: 400;
+  text-align: left;
+}
+.dep-table td {
+  padding: 5px 12px 5px 0;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-ink-warm);
+  vertical-align: baseline;
+}
+.dep-table .dep-c-dot {
+  width: 17px;
+  padding-right: 0;
+}
+.dep-c-dot .dep-dot {
+  display: inline-block;
+  transform: translateY(-1px);
+}
+.dep-c-svc {
+  width: 30%;
+  overflow-wrap: anywhere;
+}
+.dep-c-srv {
+  width: 10%;
+}
+.dep-c-runs {
+  width: 12%;
+}
+.dep-c-runs,
+.dep-c-state {
+  font-variant-numeric: tabular-nums;
+}
+.dep-c-state {
+  overflow-wrap: anywhere;
+}
+.dep-notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+  color: var(--color-muted);
+  font-size: 0.6875rem;
+}
+.dep-table .dep-c-act {
+  width: 1%;
+  padding-right: 0;
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Stacked where the projects' list is (.plist, pages.css): the service and
+   what runs on one line, the state under it, the button last. */
+@container plist (max-width: 728px) {
+  .dep-table,
+  .dep-table tbody {
+    display: block;
+  }
+  .dep-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .dep-table tbody tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    padding: 8px 0;
+    border-top: 1px solid var(--color-border);
+  }
+  .dep-table td {
+    width: auto;
+    padding: 0;
+    border-top: 0;
+  }
+  .dep-table .dep-c-dot {
+    flex: 0 0 9px;
+    width: auto;
+  }
+  .dep-c-svc {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .dep-c-runs {
+    margin-left: auto;
+  }
+  .dep-table .dep-c-state,
+  .dep-table .dep-c-act {
+    flex: 1 1 100%;
+    width: auto;
+    padding-left: 17px;
+    text-align: left;
+  }
+  .dep-c-act:empty {
+    display: none;
+  }
+  .dep-table .dep-c-act .btn {
+    min-height: 44px;
+    margin-top: 6px;
+    padding-inline: 14px;
   }
 }

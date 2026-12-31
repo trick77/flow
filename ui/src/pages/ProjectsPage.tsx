@@ -6,6 +6,7 @@ import {
   useState,
   type FormEvent,
   type KeyboardEvent,
+  type MouseEvent,
 } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -23,6 +24,7 @@ import {
   updateProject,
 } from "../api";
 import type {
+  DeployProjectTarget,
   ErrorCode,
   McpServer,
   Project,
@@ -30,7 +32,14 @@ import type {
   ProjectRepo,
   Sandbox,
 } from "../api/types.gen";
-import { DeployLines, useDeploys, type Deploys } from "../deploy";
+import {
+  deployKey,
+  DeploySummary,
+  DeployTable,
+  needsOwner,
+  useDeploys,
+  type Deploys,
+} from "../deploy";
 import { DeleteRulesNote } from "../egress/DeleteRulesNote";
 import { formatDate, formatNumber, LOCALE } from "../i18n/format";
 import "../i18n/lazy/mcp";
@@ -91,8 +100,8 @@ export function ProjectsPage({
     () => projectGroups(projects),
     [projects],
   );
-  const card = (p: Project) => (
-    <ProjectCard
+  const row = (p: Project) => (
+    <ProjectRow
       key={p.id}
       project={p}
       open={openSessions[p.id] ?? 0}
@@ -141,19 +150,29 @@ export function ProjectsPage({
           <p>{t("emptyHint")}</p>
         </div>
       ) : (
-        // One grid and one keyed list for both groups, the divider a full
-        // row: a scratch project given a repository changes group but keeps
-        // its card (an open editor stays open). Keys hold only within one
-        // array, so two maps would remount it.
-        <div className="pgrid">
-          {[
-            ...standard.map(card),
-            ...(standard.length > 0 && scratch.length > 0
-              ? [<hr key="sep" className="pgrid-sep" />]
-              : []),
-            ...scratch.map(card),
-          ]}
-        </div>
+        // One keyed list for both groups, the divider a full row: a scratch
+        // project given a repository changes group but keeps its row (an open
+        // editor stays open). Keys hold only within one array, so two maps
+        // would remount it.
+        projects.length > 0 && (
+          <div className="plist">
+            {/* Each row names its values itself, unseen (.prow-lab). */}
+            <div className="plist-cols" aria-hidden="true">
+              <span>{t("colProject")}</span>
+              <span className="prow-open">{t("openCount")}</span>
+              <span>{t("lastActivity")}</span>
+              <span>{t("flaky")}</span>
+              <span>{t("colDeploy")}</span>
+            </div>
+            {[
+              ...standard.map(row),
+              ...(standard.length > 0 && scratch.length > 0
+                ? [<hr key="sep" className="plist-sep" />]
+                : []),
+              ...scratch.map(row),
+            ]}
+          </div>
+        )
       )}
     </Page>
   );
@@ -259,13 +278,15 @@ function ColorPicker({
   );
 }
 
-// ProjectCard is one project: how it stands (open sessions, flaky tests, what
-// runs of it), its setup state, and behind Edit what is set once: the name,
-// the repositories, the default model, the badge colour, the MCP servers and
-// Delete, which asks first. A failed setup shows which repositories failed, their
-// setup log and a retry; a running one its setup log as it grows and, while
-// the sandbox works on one of its repositories, the step it runs.
-function ProjectCard({
+// ProjectRow is one project. Its head says how it stands (open sessions, flaky
+// tests, what runs of it, its setup state). Under it open its deploy targets,
+// its flaky tests, and behind Edit, in the targets' place, what is set once:
+// the name, the repositories, the default model, the badge colour, the MCP
+// servers and Delete, which asks first. A failed setup shows which
+// repositories failed, their setup log and a retry; a running one its setup
+// log as it grows and, while the sandbox works on one of its repositories, the
+// step it runs.
+function ProjectRow({
   project,
   open,
   activeAt,
@@ -284,7 +305,7 @@ function ProjectCard({
 }) {
   const { t } = useTranslation("projects");
   const stepOf = useSandboxStep();
-  // sending: this card's own request is under way.
+  // sending: this row's own request is under way.
   const [sending, setSending] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const setup = project.setup.state;
@@ -300,7 +321,7 @@ function ProjectCard({
   const failedRepos = project.setup.repos
     .filter((r) => r.state === "failed")
     .map((r) => r.repo);
-  // The sandbox's setup log holds every project's; the card shows this one's.
+  // The sandbox's setup log holds every project's; the row shows this one's.
   const setupOf = {
     name: project.name,
     repos: project.repos.map((r) => r.fullName),
@@ -312,12 +333,35 @@ function ProjectCard({
   if (showLog && !setupFailed && !setupRunning) setShowLog(false);
   const [renaming, setRenaming] = useState(false);
   const [editingRepos, setEditingRepos] = useState(false);
-  // editing: the card shows its settings, else how the project stands.
+  // editing: the row shows its settings, in the place of its targets.
   const [editing, setEditing] = useState(false);
   const toggleEdit = () => {
     setEditing((e) => !e);
     setRenaming(false);
     setEditingRepos(false);
+    setConfirm(false);
+  };
+  const targets = (deploys.listed?.targets ?? []).filter(
+    (d) => d.projectId === project.id,
+  );
+  // The targets open by themselves once one needs the owner, and stay: they
+  // would close under the pointer when the deploy just clicked is through. The
+  // owner's own choice holds over that until the page is left.
+  const needs = targets.some((d) => needsOwner(d, deploys.runs[deployKey(d)]));
+  const [needed, setNeeded] = useState(needs);
+  if (needs && !needed) setNeeded(true);
+  const [choice, setChoice] = useState<boolean | null>(null);
+  const showTargets = targets.length > 0 && !editing && (choice ?? needed);
+  // While the settings are open it brings the targets back in their place.
+  // Not while a new name is typed: it would be lost.
+  const toggleTargets = () => {
+    if (targets.length === 0 || renaming) return;
+    if (editing) toggleEdit();
+    setChoice(!showTargets);
+  };
+  // The whole head is the chevron's target, but for its own controls.
+  const onHead = (e: MouseEvent<HTMLElement>) => {
+    if (!(e.target as Element).closest("button")) toggleTargets();
   };
   // The step the sandbox runs for this project (another project may hold
   // the same repository): a checkout runs while no repository's setup is
@@ -466,240 +510,307 @@ function ProjectCard({
   };
   const shownColor = wantedColor ?? storedColorOf(project);
 
+  const editLabel = t(editing ? "editDoneOf" : "editOf", {
+    name: project.name,
+  });
   const badge = projectBadge(project.name);
   const color = badgeColor({ ...project, color: shownColor });
   return (
-    <article className="pcard" aria-label={project.name}>
-      <div className="pcard-h">
-        <span
-          className={color ? `pbadge bc-${color}` : "pbadge"}
-          aria-hidden="true"
-        >
-          {badge}
-        </span>
-        <div className="nm">
-          <h2 className="name">{project.name}</h2>
-          {/* Without repositories the line stays blank, holding its height:
-              the cards of a row keep aligned. */}
-          <div className="repo">
-            {project.repos.length === 0
-              ? "\u{a0}"
-              : project.repos.length === 1
-                ? project.repos[0].fullName
-                : t("repoCount", {
-                    count: project.repos.length,
-                    n: formatNumber(project.repos.length),
-                  })}
-          </div>
-        </div>
-        {editing && !renaming && (
-          <button
-            type="button"
-            className="btn sm ghost"
-            aria-label={t("rename", { name: project.name })}
-            title={t("rename", { name: project.name })}
-            onClick={() => setRenaming(true)}
+    <article className="prow" aria-label={project.name}>
+      <div
+        className={targets.length > 0 ? "prow-h tog" : "prow-h"}
+        onClick={onHead}
+      >
+        <div className="prow-id">
+          <span
+            className={color ? `pbadge bc-${color}` : "pbadge"}
+            aria-hidden="true"
           >
-            <Icon name="edit" />
-          </button>
-        )}
-        {setup === "running" && (
-          <span className="sbx busy" role="status">
-            {t("setupRunningLabel")}
+            {badge}
           </span>
-        )}
-        {setupFailed && (
-          <span className="sbx failed" role="status">
-            {t("setupFailedLabel")}
-          </span>
-        )}
-      </div>
-      {editing && renaming && (
-        <RenameForm
-          project={project}
-          onDone={(p, was) => {
-            if (p)
-              onEvent({
-                kind: "project.updated",
-                project: p,
-                projectId: p.id,
-                set: ["name", "kind"],
-                was,
-              });
-            setRenaming(false);
-          }}
-        />
-      )}
-      {editing && (
-        <>
-          {editingRepos ? (
-            <RepoEditor
-              project={project}
-              onEvent={onEvent}
-              onDone={() => setEditingRepos(false)}
-            />
-          ) : (
-            <div className="prepos-row">
-              {project.repos.length === 0 ? (
-                <p className="prepos prepos-empty">{t("reposEmpty")}</p>
-              ) : (
-                <ul
-                  className="prepos"
-                  aria-label={t("reposIn", { name: project.name })}
-                >
-                  {project.repos.map((r) => (
-                    <li key={r.id} className="chip">
-                      <Icon name="repo" />
-                      <span className="mono">{r.fullName}</span>
-                    </li>
-                  ))}
-                </ul>
+          <div className="nm">
+            <div className="prow-name">
+              <h2 className="name">{project.name}</h2>
+              {setupRunning && (
+                <span className="sbx busy" role="status">
+                  {t("setupRunningLabel")}
+                </span>
               )}
-              <button
-                type="button"
-                className="btn sm ghost"
-                aria-label={t("reposEdit", { name: project.name })}
-                title={t("reposEdit", { name: project.name })}
-                onClick={() => setEditingRepos(true)}
-              >
-                <Icon name="edit" />
-              </button>
+              {setupFailed && (
+                <span className="sbx failed" role="status">
+                  {t("setupFailedLabel")}
+                </span>
+              )}
             </div>
-          )}
-          <dl>
-            <dt>{t("created")}</dt>
-            <dd>{formatDate(new Date(project.createdAt))}</dd>
-            <dt>{t("defaultModel")}</dt>
-            <dd className="pcard-model">
-              <DefaultModelSelect
-                aria-label={t("defaultModelLabel", { name: project.name })}
-                noneLabel={t("defaultModelNone")}
-                value={wantedModel ?? project.defaultModel}
-                onChange={chooseModel}
-              />
-            </dd>
-            <dt>{t("colorLabel")}</dt>
-            <dd className="pcard-color">
-              <ColorPicker
-                project={project}
-                value={shownColor}
-                onChange={chooseColor}
-              />
-            </dd>
-          </dl>
-          <ProjectMcpServers project={project} listed={mcpServers} />
-        </>
-      )}
-      <dl>
-        <dt>{t("openCount")}</dt>
-        <dd>{formatNumber(open)}</dd>
-        {activeAt !== undefined && (
-          <>
-            <dt>{t("lastActivity")}</dt>
-            <dd>
-              <RelativeTime at={activeAt} />
-            </dd>
-          </>
-        )}
-        <dt>{t("flaky")}</dt>
-        <dd className="pcard-flaky">
-          <FlakyValue
-            state={flaky}
-            open={showFlaky}
-            onToggle={() => setShowFlaky((s) => !s)}
-            name={project.name}
-          />
-        </dd>
-      </dl>
-      {showFlaky && flaky.kind === "ready" && flaky.tests.length > 0 && (
-        <FlakyList
-          tests={flaky.tests}
-          repos={project.repos.length > 1}
-          name={project.name}
-        />
-      )}
-      <ProjectDeploys projectId={project.id} deploys={deploys} />
-
-      {setupFailed && (
-        <p className="pcard-err">
-          {failedRepos.length > 0
-            ? t("setupFailed", { repos: failedRepos.join(", ") })
-            : t("setupFailedAny")}
-        </p>
-      )}
-      {showLog && <SetupLog project={setupOf} live={setupRunning} />}
-      {stepText ? (
-        <p className="pcard-busy">{stepText}</p>
-      ) : (
-        setupRunning && <p className="pcard-busy">{t("setupRunningNote")}</p>
-      )}
-      {confirm && (
-        <div className="confirm" role="alertdialog" aria-label={project.name}>
-          {t("confirmDelete", { name: project.name })}
-          <DeleteRulesNote projectId={project.id} name={project.name} />
-          <div className="row-inline">
-            <button type="button" className="btn sm danger" onClick={remove}>
-              {t("confirmDeleteAction")}
-            </button>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setConfirm(false)}
-            >
-              {t("cancel")}
-            </button>
+            {project.repos.length > 0 && (
+              <div className="repo">
+                {project.repos.length === 1
+                  ? project.repos[0].fullName
+                  : t("repoCount", {
+                      count: project.repos.length,
+                      n: formatNumber(project.repos.length),
+                    })}
+              </div>
+            )}
           </div>
         </div>
-      )}
-      {!confirm && (
-        <div className="pcard-foot">
-          {setupFailed && (
-            <button
-              type="button"
-              className="btn sm"
-              disabled={sending || retried}
-              onClick={retry}
-            >
-              <Icon name="reload" />
-              {t("retrySetup")}
-            </button>
+        <div className="prow-dep">
+          <span className="prow-lab">{t("colDeploy")}</span>
+          <ProjectDeploys targets={targets} deploys={deploys} />
+        </div>
+        <div className="prow-open">
+          <span className="prow-lab">{t("openCount")}</span>
+          <span className="prow-wide">{formatNumber(open)}</span>
+          <span className="prow-narrow">
+            {t("openShort", { n: formatNumber(open) })}
+          </span>
+        </div>
+        <div className="prow-at">
+          {activeAt !== undefined && (
+            <>
+              <span className="prow-lab">{t("lastActivity")}</span>
+              <span>
+                <RelativeTime at={activeAt} />
+              </span>
+            </>
           )}
-          {(setupFailed || setupRunning) && (
-            <button
-              type="button"
-              className="btn sm ghost"
-              aria-expanded={showLog}
-              onClick={() => setShowLog((s) => !s)}
-            >
-              <Icon name="list" />
-              {showLog ? t("hideSetupLog") : t("setupLog")}
-            </button>
-          )}
+        </div>
+        <div className="prow-flaky">
+          <span className="prow-lab">{t("flaky")}</span>
+          <span>
+            <FlakyValue
+              state={flaky}
+              open={showFlaky}
+              onToggle={() => setShowFlaky((s) => !s)}
+              name={project.name}
+            />
+          </span>
+        </div>
+        <div className="prow-act">
           <button
             type="button"
-            className="btn sm ghost"
+            className="icon-btn"
             aria-expanded={editing}
             // The open form has a Save and a Cancel of its own.
             disabled={renaming}
-            aria-label={t(editing ? "editDoneOf" : "editOf", {
-              name: project.name,
-            })}
+            aria-label={editLabel}
+            title={editLabel}
             onClick={toggleEdit}
           >
             <Icon name={editing ? "check" : "edit"} />
-            {t(editing ? "editDone" : "edit")}
           </button>
-          {editing && (
+          {targets.length > 0 && (
             <button
               type="button"
-              className="btn sm ghost"
-              disabled={sending}
-              onClick={() => setConfirm(true)}
+              className="icon-btn"
+              aria-expanded={showTargets}
+              disabled={renaming}
+              aria-label={t("targetsOf", { name: project.name })}
+              title={t("targetsOf", { name: project.name })}
+              onClick={toggleTargets}
             >
-              <Icon name="trash" />
-              {t("delete")}
+              <Icon name={showTargets ? "chevDown" : "chevRight"} />
             </button>
           )}
+        </div>
+      </div>
+
+      {(setupFailed || setupRunning || stepText) && (
+        <div className="prow-b">
+          <div className="prow-setup">
+            {setupFailed && (
+              <p className="prow-err">
+                {failedRepos.length > 0
+                  ? t("setupFailed", { repos: failedRepos.join(", ") })
+                  : t("setupFailedAny")}
+              </p>
+            )}
+            {(stepText || setupRunning) && (
+              <p className="prow-busy">{stepText ?? t("setupRunningNote")}</p>
+            )}
+            {(setupFailed || setupRunning) && (
+              <div className="row-inline">
+                {setupFailed && (
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={sending || retried}
+                    onClick={retry}
+                  >
+                    <Icon name="reload" />
+                    {t("retrySetup")}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  aria-expanded={showLog}
+                  onClick={() => setShowLog((s) => !s)}
+                >
+                  <Icon name="list" />
+                  {showLog ? t("hideSetupLog") : t("setupLog")}
+                </button>
+              </div>
+            )}
+          </div>
+          {showLog && <SetupLog project={setupOf} live={setupRunning} />}
+        </div>
+      )}
+      {showFlaky && flaky.kind === "ready" && flaky.tests.length > 0 && (
+        <div className="prow-b">
+          <FlakyList
+            tests={flaky.tests}
+            repos={project.repos.length > 1}
+            name={project.name}
+          />
+        </div>
+      )}
+      {showTargets && (
+        <div className="prow-b">
+          <DeployTable targets={targets} deploys={deploys} />
+        </div>
+      )}
+      {editing && (
+        <div className="prow-b">
+          <div className="pset">
+            <div className="pset-col">
+              <div>
+                <div className="pset-lab">{t("name")}</div>
+                {renaming ? (
+                  <RenameForm
+                    project={project}
+                    onDone={(p, was) => {
+                      if (p)
+                        onEvent({
+                          kind: "project.updated",
+                          project: p,
+                          projectId: p.id,
+                          set: ["name", "kind"],
+                          was,
+                        });
+                      setRenaming(false);
+                    }}
+                  />
+                ) : (
+                  <div className="pset-val">
+                    <span className="pset-name">{project.name}</span>
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      aria-label={t("rename", { name: project.name })}
+                      title={t("rename", { name: project.name })}
+                      onClick={() => setRenaming(true)}
+                    >
+                      <Icon name="edit" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div>
+                <div className="pset-lab">{t("repos")}</div>
+                {editingRepos ? (
+                  <RepoEditor
+                    project={project}
+                    onEvent={onEvent}
+                    onDone={() => setEditingRepos(false)}
+                  />
+                ) : (
+                  <div className="prepos-row">
+                    {project.repos.length === 0 ? (
+                      <p className="prepos prepos-empty">{t("reposEmpty")}</p>
+                    ) : (
+                      <ul
+                        className="prepos"
+                        aria-label={t("reposIn", { name: project.name })}
+                      >
+                        {project.repos.map((r) => (
+                          <li key={r.id} className="chip">
+                            <Icon name="repo" />
+                            <span className="mono">{r.fullName}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      aria-label={t("reposEdit", { name: project.name })}
+                      title={t("reposEdit", { name: project.name })}
+                      onClick={() => setEditingRepos(true)}
+                    >
+                      <Icon name="edit" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="pset-col">
+              <div>
+                <div className="pset-lab">{t("defaultModel")}</div>
+                <div className="pset-model">
+                  <DefaultModelSelect
+                    aria-label={t("defaultModelLabel", { name: project.name })}
+                    noneLabel={t("defaultModelNone")}
+                    value={wantedModel ?? project.defaultModel}
+                    onChange={chooseModel}
+                  />
+                </div>
+              </div>
+              <div>
+                <div className="pset-lab">{t("colorLabel")}</div>
+                <ColorPicker
+                  project={project}
+                  value={shownColor}
+                  onChange={chooseColor}
+                />
+              </div>
+              <div>
+                <div className="pset-lab">{t("created")}</div>
+                <div>{formatDate(new Date(project.createdAt))}</div>
+              </div>
+            </div>
+            <div className="pset-col">
+              <ProjectMcpServers project={project} listed={mcpServers} />
+            </div>
+            <div className="pset-foot">
+              {confirm ? (
+                <div
+                  className="confirm"
+                  role="alertdialog"
+                  aria-label={project.name}
+                >
+                  {t("confirmDelete", { name: project.name })}
+                  <DeleteRulesNote projectId={project.id} name={project.name} />
+                  <div className="row-inline">
+                    <button
+                      type="button"
+                      className="btn sm danger"
+                      onClick={remove}
+                    >
+                      {t("confirmDeleteAction")}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm ghost"
+                      onClick={() => setConfirm(false)}
+                    >
+                      {t("cancel")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  disabled={sending}
+                  onClick={() => setConfirm(true)}
+                >
+                  <Icon name="trash" />
+                  {t("delete")}
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </article>
@@ -707,28 +818,27 @@ function ProjectCard({
 }
 
 // ProjectDeploys is what of the project runs on the deploy servers beside what
-// is released. Nothing while it is being read.
+// is released, in short. Nothing while it is being read.
 function ProjectDeploys({
-  projectId,
+  targets,
   deploys,
 }: {
-  projectId: string;
+  targets: readonly DeployProjectTarget[];
   deploys: Deploys;
 }) {
   const { t } = useTranslation("deploy");
   const { listed, failed } = deploys;
   if (!listed)
-    return failed ? <p className="pcard-dep none">{t("loadFailed")}</p> : null;
-  const targets = listed.targets.filter((d) => d.projectId === projectId);
+    return failed ? <p className="prow-unread">{t("loadFailed")}</p> : null;
+  const unasked = listed.failed.length > 0;
   return (
-    <div className="pcard-dep">
-      <DeployLines targets={targets} deploys={deploys} />
-      {listed.failed.length > 0 ? (
-        <p className="none">{t("unasked")}</p>
-      ) : (
-        targets.length === 0 && <p className="none">{t("none")}</p>
+    <>
+      {/* The server not asked may run some of it: no dash for none. */}
+      {(targets.length > 0 || !unasked) && (
+        <DeploySummary targets={targets} deploys={deploys} />
       )}
-    </div>
+      {unasked && <p className="prow-unread">{t("unasked")}</p>}
+    </>
   );
 }
 
@@ -739,7 +849,7 @@ type McpListed =
 
 const NO_IDS: string[] = [];
 
-// useMcpServers reads the central MCP servers once for the page: every card
+// useMcpServers reads the central MCP servers once for the page: every row
 // offers the same ones.
 function useMcpServers(): McpListed {
   const [listed, setListed] = useState<McpListed>({ kind: "loading" });
@@ -844,15 +954,15 @@ function ProjectMcpServers({
       : [];
   return (
     <div
-      className="pcard-mcp"
+      className="pset-mcp"
       role="group"
       aria-label={t("projectGroup", { name: project.name })}
     >
-      <div className="pcard-mcp-h">{t("projectLabel")}</div>
+      <div className="pset-lab">{t("projectLabel")}</div>
       {listed.kind === "failed" ? (
-        <p className="pcard-mcp-none">{t("projectLoadFailed")}</p>
+        <p className="pset-mcp-none">{t("projectLoadFailed")}</p>
       ) : servers.length === 0 ? (
-        <p className="pcard-mcp-none">{t("projectEmpty")}</p>
+        <p className="pset-mcp-none">{t("projectEmpty")}</p>
       ) : (
         <ul>
           {servers.map((s) => (
@@ -907,11 +1017,11 @@ function repoFailure(err: unknown): RepoFailure {
   return { code: errorCode(err) };
 }
 
-// RepoEditor edits a project's repositories in its card: the chips with a
+// RepoEditor edits a project's repositories in its settings: the chips with a
 // remove button (a removal asks first and names the archived sessions it
 // deletes) and a way to add one: the GitHub picker while GitHub is
 // connected, else by name. A pick is sent at once; its
-// answer sets the card's repositories. One request at a time.
+// answer sets the project's repositories. One request at a time.
 function RepoEditor({
   project,
   onEvent,
@@ -1045,13 +1155,13 @@ function RepoEditor({
   const labelId = `${uid}-label`;
   return (
     <div
-      className="pcard-repos"
+      className="pset-repos"
       role="group"
       aria-label={t("reposIn", { name: project.name })}
     >
       {/* Not disabled while a request runs: that would take the focus out of
           the search it was picked in. busy drops the picks instead. */}
-      <fieldset className="pcard-repos-ed" aria-busy={sending}>
+      <fieldset className="pset-repos-ed" aria-busy={sending}>
         <span className="sr" id={labelId}>
           {t("reposIn", { name: project.name })}
         </span>
@@ -1110,7 +1220,7 @@ function RepoEditor({
           </div>
         </div>
       )}
-      <div className="row-inline pcard-repos-foot">
+      <div className="row-inline pset-repos-foot">
         <button
           type="button"
           className="btn sm"
@@ -1173,7 +1283,6 @@ function RenameForm({
   };
   return (
     <form
-      className="pcard-rename"
       aria-label={t("renameLabel", { name: project.name })}
       onSubmit={submit}
     >
@@ -1209,7 +1318,7 @@ function RenameForm({
         </button>
       </div>
       {failed && (
-        <p className="pcard-err" role="alert">
+        <p className="prow-err" role="alert">
           {t(failed)}
         </p>
       )}

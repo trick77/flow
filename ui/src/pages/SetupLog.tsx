@@ -34,7 +34,7 @@ type State =
 // after a header line, "== owner/name (project): <script or checkout error> ==",
 // which the server marks (header): a script printing the same text is no header.
 
-// SetupLogProject names the project whose parts a card shows: its name and its
+// SetupLogProject names the project whose parts a row shows: its name and its
 // repositories' owner/name.
 interface SetupLogProject {
   name: string;
@@ -67,7 +67,7 @@ function noRun(got: SetupLogAnswer): boolean {
 }
 
 // SetupLog shows the sandbox's last setup run's log in a scrollable monospace
-// block; with project only that project's parts (a project's card). It reads
+// block; with project only that project's parts (a project's row). It reads
 // the end first (a failed script's error and exit status are there) and
 // earlier lines a page at a time on demand; while lines before the first read
 // exist, a note says the log is truncated. With live (a setup runs) it reads
@@ -230,7 +230,7 @@ export function SetupLog({
   }
   if (state.kind === "error") {
     return (
-      <p className="pcard-err" role="alert">
+      <p className="prow-err" role="alert">
         {t("setupLogFailed")} {t(state.code, { ns: "errors" })}
       </p>
     );
@@ -300,7 +300,7 @@ export function SetupLog({
         </div>
       )}
       {earlier !== "idle" && earlier !== "loading" && (
-        <p className="pcard-err" role="alert">
+        <p className="prow-err" role="alert">
           {t("setupLogFailed")} {t(earlier, { ns: "errors" })}
         </p>
       )}

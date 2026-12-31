@@ -12,7 +12,11 @@ import type {
   CourseRisk,
   CourseRiskItem,
   CourseStep,
+  DeployProjectTarget,
+  DeployRun,
   DeployServers,
+  DeployTarget,
+  DeployTargets,
   EgressAllowance,
   EgressAsk,
   EgressLogEntry,
@@ -995,6 +999,134 @@ export const base = (): Record<string, unknown> => ({
   "/api/projects/p2/ideas": [],
   "/api/projects/p3/ideas": [],
 });
+
+// The Projects page with targets in every state: pass projectsPage as open()'s
+// api. Not in base(): the targets would add lines to the sessions' pages.
+// target is one of a project's, up to date and healthy, but for what over and
+// runs say.
+const target = (
+  projectId: string,
+  server: string,
+  service: string,
+  over: Partial<DeployProjectTarget> = {},
+  runs: Partial<DeployTarget> = {},
+): DeployProjectTarget => {
+  const [stack, name] = service.split("/");
+  return {
+    projectId,
+    server: {
+      id: server,
+      name: server,
+      url: `https://${server}.example.com`,
+      createdAt: "2026-11-02T09:00:00Z",
+    },
+    release: "v0.19.7",
+    releasedAt: ago(600),
+    behind: false,
+    ...over,
+    target: {
+      project: stack,
+      service: name,
+      container: `${stack}-${name}-1`,
+      replicas: 1,
+      image: `ghcr.io/example/${stack}:latest`,
+      version: "0.19.7",
+      state: "running",
+      health: "healthy",
+      startedAt: ago(500),
+      deployable: true,
+      ...runs,
+    },
+  };
+};
+const noHealth = (server: string) =>
+  target("p2", server, "shop-agent/agent", {}, { health: undefined });
+// failing is the shop's target: its deploy goes on in one read and has ended in
+// the next.
+const failing = (state: "starting" | "failed") =>
+  target(
+    "p2",
+    "ark",
+    "shop-web/web",
+    { release: "v0.2.34", behind: true },
+    { version: "0.2.33", lastDeploy: { id: "fails", state } },
+  );
+const targets = (shop: DeployProjectTarget): DeployTargets => ({
+  targets: [
+    target("p1", "zen", "todo-api/worker"),
+    target("p1", "zen", "todo-api/api", { release: "v0.19.8", behind: true }),
+    target(
+      "p1",
+      "zen",
+      "todo-console/backend",
+      { release: "v0.4.7", behind: true },
+      { version: "0.4.6", lastDeploy: { id: "goes", state: "pulling" } },
+    ),
+    noHealth("ark"),
+    shop,
+    noHealth("flow"),
+    noHealth("zen"),
+    ...["docgen", "images", "notes", "search", "sync", "mail", "web"].map((s) =>
+      target("p3", "ark", `notes/${s}`),
+    ),
+    target(
+      "p3",
+      "ark",
+      "notes/worker",
+      {},
+      { lastDeploy: { id: "gone", state: "failed" } },
+    ),
+    target("p3", "ark", "notes/queue"),
+    target("p5", "zen", "mail-relay/relay", {}, { state: "exited" }),
+  ],
+  failed: [],
+});
+const deployRun = (id: string, state: string, error?: string): DeployRun => ({
+  id,
+  state,
+  ended: error !== undefined,
+  error,
+});
+
+export const projectsPage = {
+  "/api/projects": {
+    items: [
+      ...projects,
+      {
+        ...other("p4", "camera-sync", "teal"),
+        setup: {
+          state: "failed",
+          repos: [{ repo: "example/camera-sync", state: "failed" }],
+        },
+      },
+      other("p5", "mail-relay", "amber"),
+      other("p6", "handbook", "green"),
+      {
+        ...other("p7", "a quick try", undefined),
+        kind: "scratch",
+        repos: [],
+        setup: { state: "none", repos: [] },
+      },
+    ] satisfies Project[],
+  },
+  "/api/deploy/targets": targets(failing("starting")),
+  "/api/deploy/servers/zen/runs/goes": deployRun("goes", "pulling"),
+  "/api/deploy/servers/ark/runs/fails": deployRun(
+    "fails",
+    "failed",
+    "container exited with status 1",
+  ),
+  ...Object.fromEntries(
+    ["p4", "p5", "p6", "p7"].map((id) => [
+      `/api/projects/${id}/flaky-tests`,
+      [],
+    ]),
+  ),
+};
+// projectsPageLater is what the targets are once the shop's deploy has failed.
+// A page tells a failure only of a deploy it saw going: put it into the page's
+// state right after open(), before the first look at the run (POLL_MS).
+export const projectsPageLater = targets(failing("failed"));
 
 // A chat that proposes a session to start: spread startChat into open()'s api
 // and send startChatEvents on its stream (window.driveStreams, "flow"). Not in

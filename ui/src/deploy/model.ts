@@ -80,6 +80,40 @@ export function deployView(
       };
 }
 
+// DEPLOY_TONES are the colours a target can have, the most urgent first. none:
+// it runs, and nothing tells whether it is healthy.
+export const DEPLOY_TONES = ["err", "sun", "run", "none", "ok"] as const;
+export type DeployTone = (typeof DEPLOY_TONES)[number];
+
+export function deployTone(
+  t: DeployProjectTarget,
+  run: DeployRunState | undefined,
+): DeployTone {
+  switch (deployView(t, run).kind) {
+    case "deploying":
+      return "run";
+    case "deployed":
+      return "ok";
+    case "failed":
+      return "err";
+    case "behind":
+      return "sun";
+    case "current":
+      if (t.target.state !== "running" || t.target.health === "unhealthy")
+        return "err";
+      return t.target.health ? "ok" : "none";
+  }
+}
+
+// needsOwner: a deploy waits for the owner, runs, or has failed. Not a service
+// that is down: there is nothing to click.
+export function needsOwner(
+  t: DeployProjectTarget,
+  run: DeployRunState | undefined,
+): boolean {
+  return ["behind", "deploying", "failed"].includes(deployView(t, run).kind);
+}
+
 // How long after its command a release may be published: a dispatched workflow
 // builds first. The clocks of the host and of GitHub may differ a little.
 const PUBLISH_MS = 60 * 60_000;

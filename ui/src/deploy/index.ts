@@ -1,3 +1,4 @@
 export { DeployLine, DeployLines } from "./DeployLine";
-export { deployKey, madeRelease, releasedBy } from "./model";
+export { DeploySummary, DeployTable } from "./DeployTable";
+export { deployKey, madeRelease, needsOwner, releasedBy } from "./model";
 export { useDeploys, type Deploys } from "./useDeploys";

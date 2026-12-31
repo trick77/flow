@@ -22,7 +22,7 @@
   .sch-list,
   .sch-runs,
   .conn,
-  .pcard,
+  .plist,
   .addp,
   .up-sess,
   .up-day-scroll,
@@ -36,18 +36,21 @@
     margin-inline: 0;
   }
 
-  /* Side by side they would overlap. */
-  .pgrid {
-    grid-template-columns: minmax(0, 1fr);
+  .prow-h {
+    padding-left: var(--page-x);
+  }
+  .prow-b {
+    padding-inline: var(--page-x);
   }
 
   /* Boxes inside a card. */
   .conn .conn-device,
   .conn-row .confirm,
-  .pcard .confirm,
+  .prow .confirm,
   .sch-row .confirm,
-  .pcard .setup-log,
-  .pcard .flaky,
+  .prow .setup-log,
+  .prow .flaky,
+  .prow .pset,
   .addp-gh,
   .addp-gh .conn-device,
   .factory-next-slot .wl {

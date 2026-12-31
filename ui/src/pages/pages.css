@@ -1,4 +1,4 @@
-/* The Projects and Settings pages (mock: .page, .pgrid, .pcard, .addp,
+/* The Projects and Settings pages (mock: .page, .plist, .prow, .addp,
    .set-sec, .conn). The scroll area fades out under the header and at its
    foot, as the timeline does under the header and above the composer. */
 .pg-body {
@@ -82,53 +82,165 @@
   color: var(--color-danger);
 }
 
-/* projects */
-.pgrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-}
-.pgrid-sep {
-  grid-column: 1 / -1;
-  margin: 8px 0;
-  border: 0;
-  border-top: 1px solid var(--color-border);
-}
-.pcard {
-  display: flex;
-  flex-direction: column;
-  padding: 14px;
+/* projects: a row each in one panel, a hairline between them. The panel is a
+   container: beside a wide sidebar it is as narrow as on a phone. It does not
+   clip: a row's repository picker opens over its edge. */
+.plist {
+  container: plist / inline-size;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-ui);
   background: var(--color-card);
-  min-width: 0;
   font-size: 0.8125rem;
 }
-.pcard-h {
+.plist-cols,
+.prow-h {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr) 84px 76px 84px
+    minmax(0, 226px) 60px;
+  align-items: center;
+  column-gap: 14px;
+  padding: 0 10px;
+}
+.plist-cols {
+  padding-block: 7px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+.prow,
+.plist-sep {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+}
+/* Between the projects and the scratch projects: a gap in the panel. */
+.plist-sep {
+  height: 9px;
+  margin: 0;
+  background: var(--color-bg);
+}
+.prow-h {
+  min-height: 48px;
+  color: var(--color-ink-warm);
+}
+.prow-h > * {
+  grid-row: 1;
+  min-width: 0;
+}
+.prow-h.tog {
+  cursor: pointer;
+}
+.prow-h.tog:hover {
+  background: var(--color-raised);
+}
+/* The last row's hover keeps the panel's corners. */
+.prow:last-child > .prow-h:last-child {
+  border-radius: 0 0 calc(var(--radius-ui) - 1px) calc(var(--radius-ui) - 1px);
+}
+.prow-id {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-width: 0;
 }
-.pcard-h .nm {
-  min-width: 0;
+.prow-id .nm {
   flex: 1;
+  min-width: 0;
 }
-.pcard-h .nm div {
+.prow-name {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.prow-name .name,
+.prow-id .repo {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.pcard-h .name {
+.prow-name .name {
   margin: 0;
   color: var(--color-ink-bright);
   font-size: 0.9375rem;
   font-weight: 500;
+  line-height: 1.3;
 }
-.pcard-h .repo {
+.prow-name .sbx {
+  flex: 0 0 auto;
+  font-size: 0.6875rem;
+}
+.prow-id .repo {
   color: var(--color-muted-2);
   font-family: var(--font-mono);
   font-size: 0.6875rem;
+  line-height: 1.4;
+}
+/* A value's name, for a screen reader: the columns' line shows it. */
+.prow-lab {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.prow-narrow {
+  display: none;
+}
+.prow-open {
+  grid-column: 2;
+  text-align: right;
+}
+.prow-at {
+  grid-column: 3;
+}
+.prow-flaky {
+  grid-column: 4;
+}
+.prow-dep {
+  grid-column: 5;
+}
+.prow-act {
+  grid-column: 6;
+  display: flex;
+  gap: 4px;
+}
+.prow-open,
+.prow-at,
+.prow-flaky {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* The flaky tests' count opens their list under the row. */
+.prow-flaky .btn {
+  height: 24px;
+  margin-left: -10px;
+  font-size: inherit;
+}
+.prow-unread {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+}
+/* What opens under a row's head, in line with its name. */
+.prow-b {
+  padding: 0 10px 12px 48px;
+}
+.prow-h + .prow-b {
+  padding-top: 2px;
+}
+.prow-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+}
+.prow-setup > p {
+  flex: 1 1 340px;
+  margin: 0;
+}
+.prow-b > .flaky {
+  margin-top: 0;
 }
 .pbadge {
   display: grid;
@@ -174,9 +286,7 @@
     animation: none;
   }
 }
-/* Under the facts, as the card's error lines; the foot keeps the bottom. */
-.pcard-busy {
-  margin: 10px 0 0;
+.prow-busy {
   color: var(--color-muted);
   font-size: 0.75rem;
 }
@@ -187,7 +297,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }
@@ -195,18 +305,15 @@
   max-width: 100%;
   overflow: hidden;
 }
-/* The repositories with their edit button at the right. */
+/* The repositories with their edit button after them. */
 .prepos-row {
   display: flex;
   align-items: flex-start;
   gap: 6px;
-  margin-top: 12px;
   min-width: 0;
 }
 .prepos-row .prepos {
-  flex: 1;
   min-width: 0;
-  margin: 0;
 }
 .prepos-row .prepos-empty {
   align-self: center;
@@ -216,12 +323,63 @@
 .prepos-row > .btn {
   flex: 0 0 auto;
 }
-/* A card's repository editor, in place of the list. */
-.pcard-repos {
-  margin-top: 12px;
+/* A project's settings, behind Edit: in columns, its deletion at the foot. */
+.pset {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 14px 24px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-panel);
+  color: var(--color-ink-warm);
+}
+.pset-col {
+  display: grid;
+  align-content: start;
+  gap: 12px;
   min-width: 0;
 }
-.pcard-repos-ed {
+.pset-col > * {
+  min-width: 0;
+}
+.pset-lab {
+  margin-bottom: 3px;
+  color: var(--color-muted-2);
+  font-size: 0.75rem;
+}
+.pset-val {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.pset-name {
+  min-width: 0;
+  color: var(--color-ink-bright);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.pset-foot {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-border);
+}
+.pset-foot > .confirm {
+  flex: 1;
+  margin-top: 0;
+}
+/* The new name's field, its buttons beside it. */
+.pset form .input {
+  flex-basis: 110px;
+}
+/* The repository editor, in place of the list. */
+.pset-repos {
+  min-width: 0;
+}
+.pset-repos-ed {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -230,51 +388,14 @@
   padding: 0;
   border: 0;
 }
-.pcard-repos-ed .rpk-byname .row-inline {
+.pset-repos-ed .rpk-byname .row-inline {
   flex-wrap: nowrap;
 }
-.pcard-repos-ed .rpk-byname .input {
+.pset-repos-ed .rpk-byname .input {
   min-width: 0;
 }
-.pcard-repos-foot {
+.pset-repos-foot {
   margin-top: 10px;
-}
-.pcard dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 14px;
-  margin: 14px 0 0;
-}
-.pcard dt {
-  color: var(--color-muted-2);
-}
-.pcard dd {
-  margin: 0;
-  color: var(--color-ink-warm);
-  text-align: right;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.pcard dd.mono {
-  font-size: 0.6875rem;
-}
-/* The default model: a compact select in its row, saved on change. Its dd
-   does not clip, so the control's border and focus ring stay whole. */
-.pcard dl:has(dd.pcard-model) {
-  align-items: center;
-}
-.pcard dd.pcard-model,
-.pcard dd.pcard-color,
-.pcard dd.pcard-flaky {
-  overflow: visible;
-}
-/* The flaky tests' count opens their list under the facts. */
-.pcard dd.pcard-flaky .btn {
-  height: 22px;
-  margin-right: -8px;
-  font-size: inherit;
 }
 .flaky {
   display: grid;
@@ -323,20 +444,18 @@
 .flaky-last {
   text-align: right;
 }
-/* The badge colour: nine swatches in the facts' row, right-aligned like
-   the other values; auto shows the derived colour, outlined dashed. */
+/* The badge colour: nine swatches; auto shows the derived colour, outlined
+   dashed. */
 .swatches {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  gap: 4px;
-  padding: 4px 4px 4px 0;
-  vertical-align: middle;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px;
 }
 .swatch {
   flex: 0 0 auto;
-  width: 13px;
-  height: 13px;
+  width: 16px;
+  height: 16px;
   border-radius: 3px;
   background: var(--color-track);
   box-shadow: 0 0 0 1px transparent;
@@ -358,39 +477,18 @@
   outline: 2px solid var(--color-accent-strong);
   outline-offset: 3px;
 }
-.pcard dd.pcard-model .input {
+/* The default model: a compact select, saved on change. */
+.pset-model .input {
   display: block;
   width: auto;
   max-width: 100%;
-  height: 26px;
-  margin-left: auto;
+  height: 28px;
   padding: 0 6px;
   border-radius: 6px;
   font-size: inherit;
   text-overflow: ellipsis;
 }
-/* What of the project runs, beside what is released. */
-.pcard-dep {
-  display: grid;
-  gap: 10px;
-  margin: 12px 0 0;
-  padding-top: 12px;
-  border-top: 1px solid var(--color-border);
-}
-.pcard-dep.none,
-.pcard-dep .none {
-  margin-bottom: 0;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-}
-.pcard-dep .none {
-  margin: 0;
-}
-/* A card's rename, under its header. */
-.pcard-rename {
-  margin-top: 12px;
-}
-.pcard-err {
+.prow-err {
   margin: 10px 0 0;
   color: var(--color-danger);
   font-size: 0.75rem;
@@ -415,12 +513,91 @@
   color: var(--color-muted);
   font-size: 0.75rem;
 }
-.pcard-foot {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: auto;
-  padding-top: 12px;
+/* Narrow: the columns' line goes. Under the name what to deploy, in the
+   repository's place where the project has targets, then the figures as a
+   second line. The targets stack with it (deploy.css). */
+@container plist (max-width: 728px) {
+  .plist-cols {
+    display: none;
+  }
+  .plist-cols + .prow {
+    border-top: 0;
+  }
+  .prow-h {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 12px;
+    padding: 9px 84px 9px 12px;
+  }
+  .prow-id {
+    flex: 1 1 100%;
+  }
+  .prow-h.tog .repo {
+    display: none;
+  }
+  .prow-h > :is(.prow-dep, .prow-open) {
+    margin-left: 38px;
+  }
+  .prow-dep {
+    flex: 1 1 100%;
+    font-size: 0.75rem;
+  }
+  .prow-dep:has(> .dep-nil),
+  .prow-dep:not(:has(> .prow-lab + *)),
+  .prow-at:empty {
+    display: none;
+  }
+  .prow-open,
+  .prow-at,
+  .prow-flaky {
+    color: var(--color-muted);
+    font-size: 0.75rem;
+  }
+  .prow-wide {
+    display: none;
+  }
+  .prow-narrow {
+    display: inline;
+  }
+  .prow-flaky .prow-lab {
+    position: static;
+    margin-right: 5px;
+    clip: auto;
+    color: var(--color-muted-2);
+  }
+  /* Taps reach past the line, which stays as low as its words. */
+  .prow-flaky .btn {
+    margin: -8px 0 -8px -9px;
+  }
+  .prow-act {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+  }
+  .prow-act .icon-btn {
+    width: 36px;
+    height: 36px;
+  }
+  .prow-act .icon-btn:only-child {
+    margin-right: 40px;
+  }
+  .prow-b {
+    padding: 0 12px 12px;
+  }
+  .pset {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .prepos-row {
+    align-items: center;
+  }
+  .swatches {
+    gap: 12px;
+  }
+  .swatch {
+    width: 20px;
+    height: 20px;
+  }
 }
 .confirm {
   margin-top: 12px;
@@ -1432,22 +1609,15 @@ button.set-row-head:focus-visible {
   font-size: 0.75rem;
   line-height: 1.45;
 }
-/* A project's MCP servers: a checkbox each under the facts. */
-.pcard-mcp {
-  margin-top: 12px;
-  min-width: 0;
-}
-.pcard-mcp-h {
-  color: var(--color-muted-2);
-}
-.pcard-mcp ul {
+/* A project's MCP servers: a checkbox each in its settings. */
+.pset-mcp ul {
   display: grid;
   gap: 6px;
   margin: 6px 0 0;
   padding: 0;
   list-style: none;
 }
-.pcard-mcp label.check {
+.pset-mcp label.check {
   position: relative;
   display: flex;
   align-items: flex-start;
@@ -1455,15 +1625,15 @@ button.set-row-head:focus-visible {
   min-width: 0;
   cursor: pointer;
 }
-.pcard-mcp li,
-.pcard-mcp .check .grow {
+.pset-mcp li,
+.pset-mcp .check .grow {
   flex: 1 1 auto;
   min-width: 0;
 }
-.pcard-mcp .check .t {
+.pset-mcp .check .t {
   color: var(--color-ink-warm);
 }
-.pcard-mcp .check .d {
+.pset-mcp .check .d {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1471,8 +1641,8 @@ button.set-row-head:focus-visible {
   font-family: var(--font-mono);
   font-size: 0.6875rem;
 }
-.pcard-mcp-none {
-  margin: 4px 0 0;
+.pset-mcp-none {
+  margin: 0;
   color: var(--color-muted);
   font-size: 0.75rem;
 }

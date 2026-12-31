@@ -13,7 +13,7 @@ export const projects = {
   name: "Name",
   // The name follows the first repository until the owner types one.
   namePlaceholder: "Named after the first repository",
-  nameHint: "Shown in the sidebar and on the project's card.",
+  nameHint: "Shown in the sidebar and in the list of projects.",
   repos: "Repositories",
   create: "Create project",
   creating: "Creating…",
@@ -73,12 +73,18 @@ export const projects = {
   // github_not_connected on a repository: not found as a public one.
   notFoundPublic:
     "A repository was not found among the public ones. If it is not public, connect GitHub first.",
-  // Cards.
+  // The list's columns, with openCount, lastActivity and flaky below.
+  colProject: "Project",
+  colDeploy: "Deploy",
+  // On a narrow screen a row has no columns: the count says what it counts.
+  openShort: "{{n}} open",
+  // The button that opens a row to them.
+  targetsOf: "Deploy targets of {{name}}",
   repoCount_one: "{{n}} repository",
   repoCount_other: "{{n}} repositories",
   reposIn: "Repositories in {{name}}",
   reposEmpty: "No repository",
-  // Editing a project's repositories on its card.
+  // Editing a project's repositories in its settings.
   reposEdit: "Edit the repositories of {{name}}",
   reposDone: "Done",
   repoRemoveConfirm:
@@ -116,7 +122,7 @@ export const projects = {
   colorPurple: "Purple",
   colorRose: "Rose",
   // The project's setup scripts (Project.setup).
-  setupRunningLabel: "Setting up",
+  setupRunningLabel: "Setup running",
   setupRunningNote: "The setup scripts of this project are running.",
   setupFailedLabel: "Setup failed",
   setupFailed:
@@ -139,14 +145,12 @@ export const projects = {
   // While a setup runs the log follows it; a failed read is tried again.
   setupLogNewerFailed: "Newer lines could not be read.",
   delete: "Delete",
-  // The card's settings, folded away: it shows how the project stands.
-  edit: "Edit",
+  // The project's settings, folded away: its row shows how it stands.
   editOf: "Edit {{name}}",
-  editDone: "Done",
   editDoneOf: "Done editing {{name}}",
   openCount: "Open sessions",
   lastActivity: "Last activity",
-  // Renaming from the card's header.
+  // Renaming in the settings.
   rename: "Rename {{name}}",
   renameLabel: "New name of {{name}}",
   save: "Save",

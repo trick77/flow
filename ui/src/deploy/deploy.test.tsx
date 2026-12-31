@@ -5,6 +5,7 @@ import {
   render,
   renderHook,
   screen,
+  within,
 } from "@testing-library/react";
 
 import type {
@@ -17,6 +18,7 @@ import { clearReads } from "../shell/lastRead";
 import { deployTarget } from "../test/deploys";
 import { json, routeFetch, type Answer } from "../test/routeFetch";
 import { DeployLines } from "./DeployLine";
+import { DeployTable } from "./DeployTable";
 import { deployView, releasedBy } from "./model";
 import {
   GIVE_UP_MS,
@@ -464,6 +466,32 @@ describe("useDeploys' last targets", () => {
     expect(first.result.current.listed?.targets).toEqual([target()]);
     first.unmount();
     expect(mount().seen[0]).toBeNull();
+  });
+});
+
+describe("DeployTable", () => {
+  it("tells no health from healthy, and an old failure from a new one", () => {
+    const targets = [
+      upToDate({ health: undefined }),
+      upToDate({
+        service: "web",
+        lastDeploy: { id: "r", state: "failed" },
+      }),
+    ];
+    const deploys = { listed: null, failed: false, runs: {}, start: () => {} };
+    render(<DeployTable targets={targets} deploys={deploys} />);
+    const [none, ok] = screen.getAllByRole("row").slice(1);
+    expect(none).toHaveTextContent("No health reported");
+    expect(none).not.toHaveTextContent(en.healthy);
+    expect(within(none).getByRole("img")).toHaveClass("dep-none");
+    expect(within(ok).getByRole("img")).toHaveClass("dep-ok");
+    expect(ok).toHaveTextContent(en.healthyLater);
+    // The same in a session, where the dot has no name.
+    cleanup();
+    render(<DeployLines targets={targets} deploys={deploys} />);
+    const line = screen.getAllByRole("group")[0];
+    expect(line).toHaveTextContent("No health reported");
+    expect(line.querySelector(".dep-dot")).toHaveClass("dep-none");
   });
 });
 
