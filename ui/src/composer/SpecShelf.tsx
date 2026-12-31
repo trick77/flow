@@ -88,7 +88,7 @@ export function SpecChip({
       <span className="spec-attach-v">{facts(spec)}</span>
       <button
         type="button"
-        className="spec-attach-x"
+        className="icon-btn"
         aria-label={remove}
         title={remove}
         disabled={disabled}

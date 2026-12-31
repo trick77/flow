@@ -23,11 +23,11 @@
   gap: 6px;
   max-width: 100%;
   min-width: 0;
-  height: 28px;
+  height: var(--ctl-h-sm);
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-ink-warm);
-  font-size: 0.75rem;
+  font-size: var(--ctl-fs-sm);
   white-space: nowrap;
   transition: background-color 0.12s;
 }
@@ -153,36 +153,9 @@ button.picker[aria-disabled="true"]:hover {
   color: var(--color-muted-2);
   font-size: 0.75rem;
 }
-/* Text buttons with a 24px hit area: touch must not hit Interrupt & send
-   for the × next to it. */
-.q-act {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-}
-.q-act:hover:not(:disabled) {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.q-act:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.q-x {
-  padding: 0;
-}
-.q-x svg.i {
-  width: 12px;
-  height: 12px;
+.q-meta .icon-btn svg.i {
+  width: 14px;
+  height: 14px;
 }
 /* Interrupt & send asks first: under its bubble, where the .queue gap spaces
    it, or for a draft right above the box. */
@@ -219,7 +192,7 @@ button.picker[aria-disabled="true"]:hover {
   max-width: 260px;
   gap: 7px;
   padding: 0 10px 0 12px;
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs-sm);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -413,11 +386,11 @@ button.picker[aria-disabled="true"]:hover {
   padding: 6px 8px 0;
 }
 .pop-act {
-  height: 24px;
+  height: var(--ctl-h-sm);
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted);
-  font-size: 0.75rem;
+  font-size: var(--ctl-fs-sm);
 }
 .pop-act:hover {
   background: var(--color-active);
@@ -473,7 +446,7 @@ button.picker[aria-disabled="true"]:hover {
 }
 .rchip.every {
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
 }
 /* The ways to choose otherwise, quiet under the chips. */
 .rpick-more {
@@ -512,7 +485,7 @@ button.picker[aria-disabled="true"]:hover {
 .rchip.rpick-btn {
   color: var(--color-ink-warm);
   font-family: var(--font-sans);
-  font-size: 0.8125rem;
+  font-size: var(--ctl-fs);
 }
 .rpick-btn svg.i {
   width: 14px;
@@ -540,14 +513,14 @@ button.picker[aria-disabled="true"]:hover {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 34px;
+  height: var(--ctl-h);
   padding: 0 12px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 8px;
+  border-radius: var(--ctl-r);
   background: var(--color-card);
   color: var(--color-ink-warm);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--ctl-fs-sm);
   cursor: pointer;
   transition:
     background-color 0.12s,
@@ -662,7 +635,7 @@ button.picker[aria-disabled="true"]:hover {
   padding: 0 10px 0 8px;
   background: var(--color-bash);
   color: var(--color-sel);
-  font-size: 0.75rem;
+  font-size: var(--ctl-fs-sm);
   font-weight: 600;
 }
 .send.run:not(:disabled):hover {
@@ -862,10 +835,8 @@ button.picker[aria-disabled="true"]:hover {
   gap: 6px;
   flex: 0 0 auto;
 }
-.idea-take.btn.sm {
+.idea-take {
   flex: 0 0 auto;
-  height: 26px;
-  padding: 0 10px;
 }
 /* Muted until its row is pointed at or focused; the one of the spec in the
    box is a state and stays as it is. */
@@ -886,14 +857,6 @@ button.picker[aria-disabled="true"]:hover {
 .idea-row:focus-within .idea-acts {
   opacity: 1;
   pointer-events: auto;
-}
-.idea-acts .icon-btn {
-  width: 26px;
-  height: 26px;
-}
-.idea-acts .icon-btn svg.i {
-  width: 15px;
-  height: 15px;
 }
 /* Two classes: the page's :focus-visible ring loads later and would add a
    second frame around the field's own. */
@@ -1057,7 +1020,7 @@ button.picker[aria-disabled="true"]:hover {
   align-self: flex-start;
   max-width: calc(100% - 28px);
   margin: 14px 14px 0;
-  padding: 5px 6px 5px 10px;
+  padding: 1px 2px 1px 10px;
   border: 1px solid var(--color-rain-line);
   border-radius: 9px;
   background: var(--color-rain-tint);
@@ -1082,22 +1045,9 @@ button.picker[aria-disabled="true"]:hover {
   color: var(--color-muted);
   white-space: nowrap;
 }
-.spec-attach-x {
-  display: grid;
-  flex: 0 0 auto;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: 5px;
-  color: var(--color-muted);
-}
-.spec-attach-x:not(:disabled):hover {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.spec-attach-x svg.i {
-  width: 12px;
-  height: 12px;
+.spec-attach .icon-btn svg.i {
+  width: 14px;
+  height: 14px;
   color: inherit;
 }
 .spec-attach + .sr + textarea {
@@ -1167,41 +1117,22 @@ button.picker[aria-disabled="true"]:hover {
   gap: 8px;
   margin-bottom: 14px;
 }
-.kind-in {
+.seg.kind-in {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
-  padding: 3px;
-  border: 1px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-panel);
 }
-.kind-tab {
+/* Wide enough for a main choice, narrow enough to leave the (i) its room
+   beside the switch on a phone. */
+.kind-in button {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-width: 132px;
-  height: 34px;
-  padding: 0 18px;
-  border-radius: 9px;
-  color: var(--color-muted);
-  font-size: 0.875rem;
-  font-weight: 500;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
+  gap: 6px;
+  min-width: 112px;
 }
-.kind-tab:not(:disabled):hover {
-  color: var(--color-ink);
-}
-.kind-tab svg.i {
-  width: 15px;
-  height: 15px;
-}
-.kind-tab[aria-selected="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
-  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+.kind-in button svg.i {
+  width: 14px;
+  height: 14px;
 }
 .kind-spec[aria-selected="true"] svg.i {
   color: var(--color-rain);
@@ -1384,26 +1315,7 @@ button.picker[aria-disabled="true"]:hover {
   position: absolute;
   top: 50%;
   left: calc(100% + 8px);
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 50%;
-  color: var(--color-muted);
   transform: translateY(-50%);
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.kind-i:hover,
-.kind-i[aria-expanded="true"] {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.kind-i svg.i {
-  width: 14px;
-  height: 14px;
 }
 /* The panel behind the (i), a popover: KindInfo sets its top, left, width
    and max-height. Header fixed; the body scrolls only when the viewport is
@@ -1429,7 +1341,6 @@ button.picker[aria-disabled="true"]:hover {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  height: 24px;
 }
 .kinfo-h h3 {
   margin: 0;
@@ -1438,22 +1349,12 @@ button.picker[aria-disabled="true"]:hover {
   font-weight: 600;
   line-height: 1.25rem;
 }
-.kinfo-x {
-  display: grid;
-  place-items: center;
-  width: 24px;
-  height: 24px;
+.kinfo-top .icon-btn {
   margin-right: -6px;
-  border-radius: 6px;
-  color: var(--color-muted);
 }
-.kinfo-x:hover {
+/* The shared hover is darker than a popover's ground. */
+:is(.kinfo, .bg-pop) :is(.btn, .icon-btn):not(:disabled):hover {
   background: var(--color-track);
-  color: var(--color-ink);
-}
-.kinfo-x svg.i {
-  width: 14px;
-  height: 14px;
 }
 .kinfo-body {
   flex: 1 1 auto;
@@ -1475,40 +1376,14 @@ button.picker[aria-disabled="true"]:hover {
 }
 /* The tabs under the title, one diagram each; the hint shares their line,
    right-aligned. */
-.ktab-row {
+.kinfo-tabs {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 4px;
 }
-.ktabs {
-  display: inline-flex;
-  min-width: 0;
-  max-width: 100%;
-  padding: 2px;
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
-  background: var(--color-panel);
-}
-.ktab {
-  height: 26px;
-  padding: 0 12px;
-  border-radius: 7px;
-  color: var(--color-muted);
-  font-size: 0.8125rem;
-  font-weight: 500;
+.kinfo-tabs [role="tab"] {
   white-space: nowrap;
-  transition:
-    background-color 0.12s,
-    color 0.12s;
-}
-.ktab:hover {
-  color: var(--color-ink);
-}
-.ktab[aria-selected="true"] {
-  background: var(--color-active);
-  color: var(--color-ink-bright);
-  box-shadow: inset 0 0 0 1px var(--color-border-strong);
 }
 .khint {
   margin: 0 0 0 auto;
@@ -1590,22 +1465,7 @@ button.picker[aria-disabled="true"]:hover {
 .kd-top .grow {
   flex: 1 1 auto;
 }
-.kd-back {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 24px;
-  padding: 0 8px;
-  border-radius: 6px;
-  color: var(--color-muted);
-  font-size: 0.75rem;
-  white-space: nowrap;
-}
-.kd-back:hover {
-  background: var(--color-track);
-  color: var(--color-ink);
-}
-.kd-back svg.i {
+.kd-top .btn svg.i {
   width: 12px;
   height: 12px;
 }
@@ -1651,7 +1511,7 @@ button.picker[aria-disabled="true"]:hover {
     padding: 10px 12px 20px;
   }
   /* The tabs take the row; the hint wraps under them. */
-  .ktab-row {
+  .kinfo-tabs {
     flex-wrap: wrap;
     gap: 6px 12px;
     margin-top: 8px;
@@ -1659,15 +1519,12 @@ button.picker[aria-disabled="true"]:hover {
   .khint {
     margin-left: 0;
   }
-  .ktabs {
-    display: flex;
+  .kinfo-tabs .seg {
     flex: 1 1 100%;
   }
-  .ktab {
+  .kinfo-tabs [role="tab"] {
     flex: 1 1 auto;
     min-width: 0;
-    padding: 0 8px;
-    font-size: 0.75rem;
   }
   .kd-rows {
     grid-template-columns: 1fr;
@@ -1747,10 +1604,6 @@ button.picker[aria-disabled="true"]:hover {
      tell plan from auto. */
   .picker .long {
     display: none;
-  }
-  .kind-tab {
-    min-width: 0;
-    padding: 0 22px;
   }
   /* .composer: index.css's .comp-bar loads after this file and would win. */
   .composer .comp-bar {
@@ -1852,10 +1705,10 @@ button.picker[aria-disabled="true"]:hover {
 .comp-actions {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   flex: 0 0 auto;
-  border-radius: 8px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted);
   transition: background-color 0.12s;
 }
@@ -1920,9 +1773,9 @@ button.picker[aria-disabled="true"]:hover {
 .ctx-ring {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  border-radius: var(--ctl-r-sm);
   --ctx-tone: var(--color-muted);
 }
 .ctx-ring:hover,
@@ -2100,12 +1953,12 @@ button.picker[aria-disabled="true"]:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 28px;
+  height: var(--ctl-h-sm);
   max-width: 100%;
   padding: 0 9px;
-  border-radius: 8px;
+  border-radius: var(--ctl-r-sm);
   color: var(--color-ink-warm);
-  font-size: 0.75rem;
+  font-size: var(--ctl-fs-sm);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -2180,21 +2033,11 @@ button.picker[aria-disabled="true"]:hover {
 .bg-pop-h .grow {
   flex: 1 1 auto;
 }
-.bg-stop-all {
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: 6px;
-  color: var(--color-ink-dim);
-  font-size: 0.6875rem;
+.bg-pop-h .btn {
   letter-spacing: 0;
 }
-.bg-stop-all:not(:disabled):hover {
+.bg-pop-h .btn:not(:disabled):hover {
   border-color: var(--color-danger);
-  color: var(--color-ink);
-}
-.bg-stop-all:disabled {
-  opacity: 0.5;
 }
 .bg-tasks {
   margin: 0;
@@ -2314,15 +2157,14 @@ button.bg-task-open:focus-visible {
   align-items: center;
   flex: 0 0 auto;
   gap: 6px;
-  min-height: 22px;
-  margin-top: 8px;
+  /* The stop's height without one too: the row keeps its size on hover. */
+  min-height: var(--ctl-h-sm);
+  /* In line with the label, whose middle is 18px down. */
+  margin-top: calc(18px - var(--ctl-h-sm) / 2);
   color: var(--color-muted);
   font-size: 0.75rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.bg-el {
-  line-height: 22px;
 }
 /* The stop takes the clock's place on hover and focus; where nothing
    hovers, and on a phone, both show. */
@@ -2334,23 +2176,10 @@ button.bg-task-open:focus-visible {
     display: none;
   }
 }
-.bg-stop {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  color: var(--color-ink-icon);
-}
-.bg-stop:not(:disabled):hover {
-  background: var(--color-track);
+.icon-btn.bg-stop:not(:disabled):hover {
   color: var(--color-danger);
 }
-.bg-stop:disabled {
-  opacity: 0.5;
-}
-.bg-stop svg.i {
+.icon-btn.bg-stop svg.i {
   width: 12px;
   height: 12px;
   fill: currentColor;
@@ -2374,32 +2203,12 @@ button.bg-task-open:focus-visible {
   padding: 8px 10px 8px 6px;
   border-bottom: 1px solid var(--color-border-strong);
 }
-.bg-back {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  color: var(--color-ink-icon);
-}
-.bg-back:hover {
-  background: var(--color-active);
-  color: var(--color-ink);
-}
-.bg-back svg.i {
-  width: 16px;
-  height: 16px;
-}
 .bg-out-t {
   display: flex;
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
   padding-top: 4px;
-}
-.bg-out-h .bg-stop {
-  margin-top: 3px;
 }
 .bg-out-text {
   height: min(50vh, 420px);
@@ -2453,9 +2262,9 @@ button.bg-task-open:focus-visible {
 .usage-btn {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
+  border-radius: var(--ctl-r-sm);
   color: var(--color-muted);
 }
 .usage-btn:hover,

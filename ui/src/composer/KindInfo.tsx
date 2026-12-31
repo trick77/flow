@@ -125,7 +125,7 @@ export function KindInfo({
   // selection stay, they live here).
   useEffect(() => {
     panel.current
-      ?.querySelector<HTMLElement>('.ktab[aria-selected="true"]')
+      ?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       ?.focus();
   }, [sheet]);
 
@@ -342,16 +342,16 @@ export function KindInfo({
           <h3 id={titleId}>{t("kindInfoTitle")}</h3>
           <button
             type="button"
-            className="kinfo-x"
+            className="icon-btn"
             aria-label={t("kindInfoClose")}
             onClick={onClose}
           >
             <Icon name="x" />
           </button>
         </div>
-        <div className="ktab-row">
+        <div className="kinfo-tabs">
           <div
-            className="ktabs"
+            className="seg sm"
             role="tablist"
             aria-label={t("kindInfoTabs")}
             onKeyDown={onTabKey}
@@ -365,7 +365,6 @@ export function KindInfo({
                 id={tabId(k)}
                 type="button"
                 role="tab"
-                className="ktab"
                 aria-selected={k === tab}
                 aria-controls={paneId(k)}
                 tabIndex={k === tab ? 0 : -1}
@@ -440,7 +439,7 @@ export function KindInfo({
                           <span className="grow" />
                           <button
                             type="button"
-                            className="kd-back"
+                            className="btn sm ghost"
                             aria-label={t("kindInfoBackLabel")}
                             tabIndex={shown ? undefined : -1}
                             onClick={clear}

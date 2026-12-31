@@ -110,7 +110,7 @@ export function KindSwitch({
     <div className="kind">
       <div className="kind-row" ref={wrap} onBlur={onBlur}>
         <div
-          className="kind-in"
+          className="seg kind-in"
           role="tablist"
           aria-label={t("kindLabel")}
           onKeyDown={onKeyDown}
@@ -123,7 +123,7 @@ export function KindSwitch({
               }}
               type="button"
               role="tab"
-              className={`kind-tab kind-${k.kind}`}
+              className={`kind-${k.kind}`}
               aria-selected={kind === k.kind}
               tabIndex={kind === k.kind ? 0 : -1}
               disabled={disabled}
@@ -137,7 +137,7 @@ export function KindSwitch({
         <button
           ref={info}
           type="button"
-          className="kind-i"
+          className="icon-btn lg kind-i"
           aria-label={t("kindInfoOpen")}
           aria-expanded={shown}
           aria-controls={panelId}

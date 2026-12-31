@@ -216,7 +216,7 @@ export function BackgroundChip({
   const stopButton = (task: Listed): ReactNode =>
     canStop(task) ? (
       <button
-        className="bg-stop"
+        className="icon-btn bg-stop"
         type="button"
         disabled={stops.stopping.has(task.taskId)}
         aria-label={t("bgStop", { name: task.label })}
@@ -277,7 +277,7 @@ export function BackgroundChip({
                 <span className="grow" />
                 {allStoppable && (
                   <button
-                    className="bg-stop-all"
+                    className="btn sm"
                     type="button"
                     aria-label={t("bgStopAllAria")}
                     disabled={stopAll.length === 0}
