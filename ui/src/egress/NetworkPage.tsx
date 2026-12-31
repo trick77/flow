@@ -53,11 +53,11 @@ type T = ReturnType<typeof useTranslation<"egress">>["t"];
 type NameOf = (id?: string) => string | undefined;
 
 const statePill = {
-  locked: "pill-ok",
-  not_locked: "pill-sun",
-  proxy_down: "pill-err",
-  unknown: "pill-mute",
-  off: "pill-mute",
+  locked: "ok",
+  not_locked: "sun",
+  proxy_down: "err",
+  unknown: "mute",
+  off: "mute",
 } as const satisfies Record<EgressState, string>;
 
 const stateText = {
@@ -85,12 +85,12 @@ const modeText = {
 } as const satisfies Record<EgressMode, readonly [string, string]>;
 
 const resultPill = {
-  builtin: "pill-mute",
-  allowed: "pill-ok",
-  unlisted: "pill-cold",
-  blocked: "pill-err",
-  refused: "pill-err",
-  waiting: "pill-sun",
+  builtin: "mute",
+  allowed: "ok",
+  unlisted: "cold",
+  blocked: "err",
+  refused: "err",
+  waiting: "sun",
 } as const satisfies Record<EgressResult, string>;
 
 const resultText = {
@@ -373,7 +373,7 @@ export function NetworkPage({
         {error ? (
           <div className="row-inline">
             <p className="page-error">{t("loadFailed")}</p>
-            <button type="button" className="btn sm" onClick={load}>
+            <button type="button" className="btn" onClick={load}>
               <Icon name="reload" />
               {t("retry")}
             </button>
@@ -482,7 +482,7 @@ export function NetworkPage({
       <div className="eg-find">
         <Icon name="search" />
         <input
-          className="input"
+          className="input eg-find-in"
           type="search"
           autoComplete="off"
           placeholder={t("find")}
@@ -741,7 +741,7 @@ function Head({
         <div>
           <span className="eg-k">{t("lock")}</span>
           <span
-            className={`label-pill ${statePill[o.state]}`}
+            className={`pill ${statePill[o.state]}`}
             title={locked ? hint : undefined}
           >
             {t(stateText[o.state])}
@@ -769,6 +769,7 @@ function Head({
             {t("unknownHosts")}
           </span>
           <Segment
+            size="sm"
             label={t("unknownHosts")}
             options={modes.map((m) => [m, t(modeText[m][0])] as const)}
             value={o.mode}
@@ -856,7 +857,7 @@ function GroupRow({
 
 function NewChip() {
   const { t } = useTranslation("egress");
-  return <span className="label-pill pill-new eg-kind">{t("new")}</span>;
+  return <span className="pill mute eg-kind">{t("new")}</span>;
 }
 
 // ConfirmRemove asks before a rule goes: Remove, or Unblock for a block.
@@ -1087,7 +1088,7 @@ function RuleTable({
             >
               <td>
                 <code className="eg-host">{a.host}</code>
-                <span className="label-pill pill-sun eg-kind">
+                <span className="pill sun eg-kind">
                   {t("hourUntil", { time: formatTime(new Date(a.until)) })}
                   &ensp;·&ensp;
                   <MinutesLeft key={a.until} until={a.until} ahead={ahead} />
@@ -1120,9 +1121,7 @@ function RuleTable({
           <tr key={`own-${a.name}-${a.address}`}>
             <td>
               <code className="eg-host">{a.address}</code>
-              <span className="label-pill pill-mute eg-kind">
-                {t("address")}
-              </span>
+              <span className="pill mute eg-kind">{t("address")}</span>
               <span className="eg-sub">{t("ownFrom", { name: a.name })}</span>
             </td>
             <td>{t("none")}</td>
@@ -1138,9 +1137,7 @@ function RuleTable({
               <td>
                 <code className="eg-host">{r.pattern}</code>
                 {r.kind === "net" && (
-                  <span className="label-pill pill-mute eg-kind">
-                    {t("address")}
-                  </span>
+                  <span className="pill mute eg-kind">{t("address")}</span>
                 )}
                 {fresh && <NewChip />}
                 {r.description && (
@@ -1256,7 +1253,7 @@ function AddRule({
         />
         <button
           type="submit"
-          className={`btn sm ${deny ? "danger" : "primary"}`}
+          className={`btn ${deny ? "danger" : "primary"}`}
           disabled={busy || pattern.trim() === ""}
         >
           {t(deny ? "block" : "allow")}
@@ -1318,7 +1315,7 @@ function WaitingRows({
               <span className="eg-sub">{t("port", { port: ask.port })}</span>
             </td>
             <td>
-              <span className={`label-pill ${resultPill.waiting}`}>
+              <span className={`pill ${resultPill.waiting}`}>
                 {t(resultText.waiting)}
               </span>
               <AskLeft at={ask.expiresAt} />
@@ -1404,7 +1401,7 @@ function HostTable({
         <span className="eg-sub">{t("port", { port: e.port })}</span>
       </td>
       <td>
-        <span className={`label-pill ${resultPill[e.result]}`}>
+        <span className={`pill ${resultPill[e.result]}`}>
           {t(resultText[e.result])}
         </span>
       </td>
@@ -1474,7 +1471,7 @@ function HostTable({
           </td>
           <td>
             {one && (
-              <span className={`label-pill ${resultPill[one]}`}>
+              <span className={`pill ${resultPill[one]}`}>
                 {t(resultText[one])}
               </span>
             )}
@@ -1565,12 +1562,12 @@ const standingOrder = [
 type Standing = (typeof standingOrder)[number];
 
 const standingPill = {
-  decide: "pill-sun",
-  hour: "pill-ok",
-  allowed: "pill-ok",
-  blocked: "pill-err",
-  builtin: "pill-mute",
-  seen: "pill-mute",
+  decide: "sun",
+  hour: "ok",
+  allowed: "ok",
+  blocked: "err",
+  builtin: "mute",
+  seen: "mute",
 } as const satisfies Record<Standing, string>;
 
 const standingText = {
@@ -1825,7 +1822,7 @@ function FoundTable({
           )}
         </td>
         <td>
-          <span className={`label-pill ${standingPill[f.standing]}`}>
+          <span className={`pill ${standingPill[f.standing]}`}>
             {f.allowance
               ? t("standsHour", {
                   time: formatTime(new Date(f.allowance.until)),
@@ -1877,7 +1874,7 @@ function FoundTable({
               })
             : t("nothing")}
         </span>
-        <button type="button" className="btn sm ghost" onClick={onClear}>
+        <button type="button" className="btn ghost" onClick={onClear}>
           {t("clearFind")}
         </button>
       </div>

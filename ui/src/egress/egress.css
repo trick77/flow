@@ -25,9 +25,6 @@
   align-items: center;
   gap: 8px;
 }
-.eg-status .log-seg button {
-  height: 24px;
-}
 .eg-k {
   color: var(--color-ink-bright);
 }
@@ -60,8 +57,8 @@
   color: var(--color-muted);
   pointer-events: none;
 }
-.eg-find .input {
-  height: 36px;
+/* Room for the icon in the field. */
+.eg-find .eg-find-in {
   padding-left: 34px;
 }
 .eg-found {
@@ -182,14 +179,6 @@
 }
 .is-waiting > td:first-child::before {
   background: var(--color-sun);
-}
-.eg-table .pill-new {
-  height: 16px;
-  padding: 0 6px;
-  background: color-mix(in srgb, var(--color-accent) 16%, transparent);
-  color: var(--color-accent-strong);
-  font-size: 0.625rem;
-  letter-spacing: 0.02em;
 }
 /* Under a pill: the time left, or why a host stands there. */
 .eg-table .eg-left {
@@ -329,10 +318,6 @@
 }
 .eg-add-row .eg-port {
   flex: 0 0 90px;
-}
-.eg-add-row .btn.sm {
-  height: 34px;
-  padding: 0 14px;
 }
 
 /* a project's delete dialog */

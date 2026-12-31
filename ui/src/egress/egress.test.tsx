@@ -639,7 +639,7 @@ describe("NetworkPage", () => {
       ).toEqual({ host: "w.example", port: 443 });
       expect(screen.getByText(en.emptyUnapproved)).toBeInTheDocument();
       fireEvent.click(tab(/Allowed 2/));
-      expect(rowOf("w.example")).toHaveTextContent("until 12:00 · 60 min left");
+      expect(rowOf("w.example")).toHaveTextContent("Until 12:00 · 60 min left");
       await pass(17 * 60_000);
       expect(rowOf("w.example")).toHaveTextContent("43 min left");
 
@@ -744,7 +744,7 @@ describe("NetworkPage", () => {
     const shown = () =>
       hostsShown().map((h) => [
         h,
-        rowOf(h).querySelector("td:nth-child(2) .label-pill")?.textContent,
+        rowOf(h).querySelector("td:nth-child(2) .pill")?.textContent,
         buttonsOf(h),
       ]);
     expect(shown()).toEqual([
