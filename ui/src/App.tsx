@@ -83,7 +83,12 @@ import { useSchedules } from "./schedules/useSchedules";
 import { useSignalNotice } from "./signals/useSignalNotice";
 import { useSignals } from "./signals/useSignals";
 import { ErrorBoundary, Fallback, ViewBoundary } from "./shell/ErrorBoundary";
-import { ArchiveConfirm, forgetSends, type Echo } from "./shell/SessionView";
+import {
+  ArchiveConfirm,
+  forgetSends,
+  holdsSends,
+  type Echo,
+} from "./shell/SessionView";
 import {
   cancelWarmView,
   forgetView,
@@ -739,8 +744,11 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   );
   // The sticky "Sandbox updated" while its rebuild by itself is unseen.
   useSandboxUpdateNotice(sandbox);
-  // A deploy leaves an open tab on the old code: it reloads.
-  useStaleBuild();
+  // A deploy leaves an open tab on the old code: it reloads, but not over a
+  // message of any session that is still being sent or failed.
+  useStaleBuild(
+    () => anyFirstPending || Object.keys(drafts).length > 0 || holdsSends(),
+  );
   // The sticky "New signal" while signals the owner has not been told of
   // are in the list.
   useSignalNotice(

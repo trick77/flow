@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { onStreamOpened } from "../api";
@@ -76,9 +76,15 @@ function holding(): boolean {
 // The reload waits for a moment the owner loses nothing by it: a hidden tab,
 // or the page coming back into sight, with no text, attachment or modal
 // dialog in it. Until then a sticky notice offers it: a page in use is not
-// pulled away under the owner.
-export function useStaleBuild(): void {
+// pulled away under the owner. unsaved says whether the page keeps something
+// of the owner's that no box shows (a message not sent): it holds the reload
+// back too.
+export function useStaleBuild(unsaved?: () => boolean): void {
   const { t } = useTranslation("shell");
+  const kept = useRef(unsaved);
+  useEffect(() => {
+    kept.current = unsaved;
+  });
   const title = t("staleBuild");
   const body = t("staleBuildBody");
   const label = t("staleBuildReload");
@@ -95,7 +101,7 @@ export function useStaleBuild(): void {
     // returning: the page came back into sight (or was not in it).
     const act = (returning: boolean) => {
       const away = document.visibilityState === "hidden";
-      if ((returning || away) && !holding()) {
+      if ((returning || away) && !holding() && !kept.current?.()) {
         reload();
         return;
       }

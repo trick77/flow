@@ -509,6 +509,9 @@ const BRIDGE_MS = 2_000;
 // The sessions forgetSends was called for: a send of one that ends later is
 // kept no more, nobody would take it.
 const forgotten = new Set<string>();
+// The tracked sends whose POST has not ended, those that queue (never in the
+// store) among them.
+const openPosts = new Set<Promise<SendOutcome>>();
 
 function updateSends(sessionId: string, fn: (s: Sends) => Sends): void {
   if (forgotten.has(sessionId)) return;
@@ -576,7 +579,9 @@ export function trackSend(
       last: e,
     }));
   }
+  openPosts.add(outcome);
   void outcome.then((r) => {
+    openPosts.delete(outcome);
     if (r.ok) {
       updateSends(sessionId, (s) =>
         pending(s, id)
@@ -600,6 +605,16 @@ export function trackSend(
     }));
   });
   return !running;
+}
+
+// holdsSends: a reload now would lose a message, one whose POST is still open
+// or a failed one no composer has taken back yet.
+export function holdsSends(): boolean {
+  if (openPosts.size > 0) return true;
+  for (const s of sendStore.values()) {
+    if (s.list.some((x) => x.failed)) return true;
+  }
+  return false;
 }
 
 // keepFailed keeps a send that was never tracked (a shell command, an answer,
@@ -637,6 +652,7 @@ export function clearSends(): void {
   dropTimers.clear();
   sendStore.clear();
   forgotten.clear();
+  openPosts.clear();
 }
 
 // useSends is the session's sends. The ones the log holds go: from there on

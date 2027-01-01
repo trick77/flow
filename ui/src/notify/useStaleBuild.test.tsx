@@ -2,7 +2,14 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 
 import { streamAppEvents } from "../api";
 import { forgetBackoffs } from "../api/stream";
+import type { SendOutcome } from "../composer/Composer";
 import { resources } from "../i18n/resources";
+import {
+  clearSends,
+  holdsSends,
+  takeFailed,
+  trackSend,
+} from "../shell/SessionView";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { routeFetch, type FetchCall } from "../test/routeFetch";
 import { Notifications } from "./Notifications";
@@ -11,8 +18,8 @@ import { useStaleBuild } from "./useStaleBuild";
 
 const enShell = resources.en.shell;
 
-function Harness() {
-  useStaleBuild();
+function Harness({ unsaved }: { unsaved?: () => boolean }) {
+  useStaleBuild(unsaved);
   return <Notifications />;
 }
 
@@ -138,6 +145,44 @@ describe("useStaleBuild", () => {
     box("feedback already sent", true);
     comeBack();
     expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  describe("a message of another session, in no box", () => {
+    const echo = { messageId: "m1", text: "a long message", ts: "" };
+    afterEach(() => clearSends());
+
+    it.each([false, true])(
+      "holds the reload back while sent and once failed (turn running: %s)",
+      async (running) => {
+        serves("b");
+        visibility = "hidden";
+        let end!: (o: SendOutcome) => void;
+        const post = new Promise<SendOutcome>((r) => (end = r));
+        trackSend("s1", echo, post, running);
+        render(<Harness unsaved={holdsSends} />);
+        await screen.findByText(enShell.staleBuild);
+        await act(async () => {
+          end({ ok: false, error: "internal", returned: false });
+          await post;
+        });
+        comeBack();
+        expect(reload).not.toHaveBeenCalled();
+        // A composer took it back and it was sent.
+        act(() => takeFailed("s1", "m1"));
+        comeBack();
+        expect(reload).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it("lets the reload go once it is sent", async () => {
+      serves("b");
+      visibility = "hidden";
+      const post = Promise.resolve<SendOutcome>({ ok: true });
+      trackSend("s1", echo, post, false);
+      await act(async () => void (await post));
+      render(<Harness unsaved={holdsSends} />);
+      await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+    });
   });
 
   it("takes a failed ask for nothing", async () => {
