@@ -112,6 +112,22 @@ describe("reduceStream with a batch", () => {
       ).toEqual(single);
     }
   });
+
+  it("leaves the finished blocks of the state passed in alone", () => {
+    const before = feed([
+      ["assistant.text", { blockId: "b0", text: "Zero" }, { seq: 1 }],
+      ["assistant.text_delta", { blockId: "b2", text: "Half" }],
+    ]);
+    const after = reduceStream(before, {
+      type: "events",
+      events: [
+        mk("assistant.text", { blockId: "b1", text: "One" }, { seq: 2 }),
+        mk("turn.ended", { outcome: "lost", durationMs: 0 }, { seq: 3 }),
+      ],
+    });
+    expect(after.done).toEqual({ b0: true, b1: true, b2: true });
+    expect(before.done).toEqual({ b0: true });
+  });
 });
 
 describe("restoreStream", () => {

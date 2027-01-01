@@ -105,7 +105,11 @@ export function reduceStream(
     next = { ...state };
     delete next.reading;
   }
-  for (const e of batch) next = step(next, e, appended);
+  // One copy of done for the whole batch: a copy per block makes reading a
+  // long log back quadratic.
+  let copy: StreamState["done"] | undefined;
+  const ownDone = () => (copy ??= { ...state.done });
+  for (const e of batch) next = step(next, e, appended, ownDone);
   if (appended.length === 0) return next;
   const events = state.events.concat(appended);
   // An empty log starts a line of its own: emptyStream is shared.
@@ -114,11 +118,13 @@ export function reduceStream(
 }
 
 // step applies one frame but for the events array: a durable event goes to
-// appended, the caller adds them all at once.
+// appended, the caller adds them all at once. ownDone gives the batch's own
+// copy of done, the only one to write to.
 function step(
   state: StreamState,
   e: TypedEvent,
   appended: TypedEvent[],
+  ownDone: () => StreamState["done"],
 ): StreamState {
   if (isDurable(e.kind)) {
     const seq = e.seq ?? state.lastSeq + 1;
@@ -128,14 +134,15 @@ function step(
     if (e.kind === "assistant.text") {
       const id = e.data.blockId;
       next.live = state.live.filter((b) => b.blockId !== id);
-      next.done = { ...state.done, [id]: true };
+      next.done = ownDone();
+      next.done[id] = true;
     }
     // A turn that ended (lost, interrupted, the agent gone mid-stream) writes
     // no more of its open blocks: what was half streamed is not live text
     // under the turns that follow. Late deltas for them are stale.
     if (e.kind === "turn.ended" && state.live.length > 0) {
       next.live = [];
-      next.done = { ...state.done };
+      next.done = ownDone();
       for (const b of state.live) next.done[b.blockId] = true;
     }
     return next;
