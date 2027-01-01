@@ -1,9 +1,10 @@
-// Package redact blanks secrets in text bound for a log a reader may browse: bearer tokens, the userinfo of URLs and
-// tokens with a known prefix (GitHub, Anthropic, sk- keys, Flow's own).
+// Package redact blanks secrets in text bound for a log a reader may browse: bearer tokens, Basic credentials,
+// X-Api-Key values, the userinfo of URLs, JWTs and tokens with a known prefix (GitHub, Anthropic, sk- keys, Flow's own).
 package redact
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"regexp"
@@ -12,29 +13,64 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/trick77/ship/kit/logging"
 )
 
 // Mask stands in for every secret found.
 const Mask = "[redacted]"
 
-var (
-	bearer   = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/\-]+=*`)
-	userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#@:]*:[^\s/?#@]*@`)
-	prefixed = regexp.MustCompile(`\b(?:ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|sk-ant-)[A-Za-z0-9_\-]+`)
-	// skKey is the sk- key shape of DeepSeek, OpenAI-style providers and Anthropic; the length keeps words like sk-x.
-	skKey = regexp.MustCompile(`\bsk-[A-Za-z0-9_\-]{20,}`)
-	// flowToken is Flow's API token shape only: flow_ and 32 random bytes as lowercase base32 without padding.
-	// Identifiers that merely start with flow_ (__Host-flow_session) stay.
-	flowToken = regexp.MustCompile(`\bflow_[a-z2-7]{52}\b`)
+const (
+	// start is where a token may begin: at a word boundary, or right behind a JSON escape, whose last character is a
+	// word character too (\nghp_…). It is a group, the escape is kept.
+	start = `(\\(?:[bfnrt]|u[0-9A-Fa-f]{4})|\b)`
+	// headerSep stands between a header's name and its value: the text of a request, JSON (encoded twice too), or a
+	// JSON list of values.
+	headerSep = `(?:\\*["'])?[ \t]*[:=][ \t]*(?:\[?\\*["'])?`
 )
 
-// String is s with every bearer token, URL userinfo (scheme and host kept) and prefixed token replaced by Mask.
+var (
+	bearer   = regexp.MustCompile(start + `(?i:bearer)\s+[A-Za-z0-9._~+/\-]+=*`)
+	userinfo = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.\-]*://)[^\s/?#@:]*:[^\s/?#@]*@`)
+	// userOnly is userinfo without a colon: in a web URL a token, in others (ssh://git@host) a mere user name.
+	userOnly = regexp.MustCompile(`((?i:https?)://)[A-Za-z0-9._~%!$&*+=\-]+@`)
+	prefixed = regexp.MustCompile(start + `(?:ghp_|gho_|ghs_|ghu_|ghr_|github_pat_|sk-ant-)[A-Za-z0-9_\-]+`)
+	// skKey is the sk- key shape of DeepSeek, OpenAI-style providers and Anthropic; the length keeps words like sk-x.
+	skKey = regexp.MustCompile(start + `sk-[A-Za-z0-9_\-]{20,}`)
+	// flowToken is the shape of Flow's API and signal tokens only: flow_ or flowsig_ and 32 random bytes as lowercase
+	// base32 without padding. Identifiers that merely start with flow_ (__Host-flow_session) stay.
+	flowToken = regexp.MustCompile(start + `flow(?:sig)?_[a-z2-7]{52}\b`)
+	jwt       = regexp.MustCompile(start + `eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*`)
+	basicAuth = regexp.MustCompile(`((?i:authorization)` + headerSep + `\[?)(?i:basic)\s+[A-Za-z0-9+/_\-]+=*`)
+	// basicWord may be prose ("basic authentication"): isBasic decides.
+	basicWord = regexp.MustCompile(start + `(?i:basic)\s+([A-Za-z0-9+/]+)=*`)
+	// apiKey's value may stand in brackets, as Go prints a header; a Mask there matches as a whole.
+	apiKey = regexp.MustCompile(`((?i:x-api-key)` + headerSep + `)(?:\[[^\s"'\\,;()\[\]{}<>]+\]|[^\s"'\\,;()\[\]{}<>]+)`)
+)
+
+// String is s with every bearer token, Basic credential, X-Api-Key value, URL userinfo (scheme and host kept), JWT
+// and prefixed token replaced by Mask. What kit's redaction masks on stderr is masked here too.
 func String(s string) string {
+	s = logging.Redact(s)
 	s = userinfo.ReplaceAllString(s, "${1}"+Mask+"@")
-	s = bearer.ReplaceAllLiteralString(s, Mask)
-	s = flowToken.ReplaceAllLiteralString(s, Mask)
-	s = skKey.ReplaceAllLiteralString(s, Mask)
-	return prefixed.ReplaceAllLiteralString(s, Mask)
+	s = userOnly.ReplaceAllString(s, "${1}"+Mask+"@")
+	for _, re := range []*regexp.Regexp{basicAuth, apiKey, bearer, flowToken, skKey, prefixed, jwt} {
+		s = re.ReplaceAllString(s, "${1}"+Mask)
+	}
+	return basicWord.ReplaceAllStringFunc(s, func(m string) string {
+		if g := basicWord.FindStringSubmatch(m); isBasic(g[2]) {
+			return g[1] + Mask
+		}
+		return m
+	})
+}
+
+// isBasic reports whether b64, base64 without padding, is a Basic credential: text with the colon behind the user.
+func isBasic(b64 string) bool {
+	b, _ := base64.RawStdEncoding.DecodeString(b64) // of a cut value, what decodes
+	return bytes.IndexByte(b, ':') >= 0 && utf8.Valid(b) && !bytes.ContainsFunc(b, unicode.IsControl)
 }
 
 const (
