@@ -1352,6 +1352,7 @@ Indexes:
 
 Go types:
 
+- `archivesearch.Hit` (internal/archivesearch): Hit is an archived session found.
 - `sessions.Session` (internal/sessions): Session is what Flow keeps of a session: the sidebar's fields and how far Flow has followed its log.
 - `usage.GroupMember` (internal/usage): GroupMember is one session of a build's spec and build group.
 - `usage.SessionFact` (internal/usage): SessionFact is what a window report needs of a session's live row.
