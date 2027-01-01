@@ -338,7 +338,10 @@ write the address there.
   the same parentless session of the caller's project, also after the turn ended, or `invalid_request` when it is
   taken. The source session's log gets a `child.started` card carrying `kind`; the new session's first message has
   origin `handoff`, `fromSession` the source session, and the Flow note that the brief below is that session's
-  agent's. A refusal is an API error code and one sentence, as the other child-session rules.
+  agent's. A refusal is an API error code and one sentence, as the other child-session rules. The sidecar lets the main
+  thread's handoff call through without asking the owner wherever Claude Code asks it (measured: plan mode; in auto
+  its classifier decides): the owner's own turn is the go (owner decision: no click for a session the owner just asked
+  for). A subagent's call is asked.
 - **Implementer sessions.** What an orchestrator of `orchestrated-opencode` or `orchestrated-mimo` starts without
   `role`. The start is refused (`provider_unavailable`, naming the provider) before any row when the key of the
   composition's implementer model is not stored. `repos`
