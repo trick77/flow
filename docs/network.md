@@ -230,8 +230,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   works meanwhile), flowd's own git calls too. Docker gets none: Way 2 carries it. Way 2, everything else
   (`internal/egressd`, flowd as root in the sandbox's netns): flowd's DNS on `<sandbox address>:53` answers A for a
   name under an ICANN TLD with a fake address from `198.18.0.0/15`, stable per name (map on `/run/flow`, so a flowd
-  restart keeps it; an address a connection used is held 24 h, one never used is free again 5 min after it was
-  last handed out), AAAA and every other type empty, anything else NXDOMAIN (compose service names leak to it:
+  restart keeps it; an address is held 24 h after the last connection through it and in any case 5 min after it was
+  last handed out, one never used only those 5 min), AAAA and every other type empty, anything else NXDOMAIN (compose service names leak to it:
   measured); an nftables table `flow_egress` (google/nftables, replaced whole, so restarts are idempotent) redirects
   TCP to the pool to flowd's listener on 7435 (nat output and prerouting) and rejects UDP to it (QUIC falls back);
   the listener reads `SO_ORIGINAL_DST`, maps the address back to its name and opens `CONNECT name:port` at Flow

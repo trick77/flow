@@ -18,9 +18,10 @@ import (
 // PoolPrefix holds the fake addresses: the benchmark network, never a real host (Flow's proxy refuses it).
 var PoolPrefix = netip.MustParsePrefix("198.18.0.0/15")
 
-// Reuse rules: an address a connection went through stays its name's for UsedHold after the last one (a client's
-// cache must never land on another host); one never connected to is free again FreshHold after it was last handed
-// out (a loop over random names must not drain the pool). AnswerTTL is the TTL DNS answers carry, well below both.
+// Reuse rules: an address stays its name's for UsedHold after the last connection through it and for FreshHold after
+// it was last handed out, whichever ends later (a client's cache must never land on another host); one never
+// connected to has FreshHold only (a loop over random names must not drain the pool). AnswerTTL is the TTL DNS
+// answers carry, well below both.
 const (
 	UsedHold  = 24 * time.Hour
 	FreshHold = 5 * time.Minute
@@ -111,10 +112,7 @@ func (p *Pool) Addr(name string) (netip.Addr, error) {
 }
 
 func (p *Pool) held(e *poolEntry, now time.Time) bool {
-	if !e.Used.IsZero() {
-		return now.Sub(e.Used) < UsedHold
-	}
-	return now.Sub(e.Seen) < FreshHold
+	return now.Sub(e.Used) < UsedHold || now.Sub(e.Seen) < FreshHold
 }
 
 // Name is the name a fake address stands for, marking it used (held UsedHold from now); ok false for an address no
