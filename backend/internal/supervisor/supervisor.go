@@ -281,6 +281,30 @@ func (s *Supervisor) forgetLog(id string) {
 	delete(s.releases, id)
 }
 
+// forgetGone drops what is kept in memory of every session whose log directory is gone: a cleanup job removes it in a
+// process of its own, and a read between the session's drop and that caches it once more.
+func (s *Supervisor) forgetGone() {
+	ids := map[string]bool{}
+	s.mu.Lock()
+	for id := range s.logs {
+		ids[id] = true
+	}
+	for id := range s.releases {
+		ids[id] = true
+	}
+	for key := range s.notices {
+		id, _, _ := strings.Cut(key, " ") // noticeKey
+		ids[id] = true
+	}
+	s.mu.Unlock()
+	for id := range ids {
+		if _, err := os.Lstat(s.p(layout.SessionLogDir(id))); errors.Is(err, os.ErrNotExist) {
+			s.forgetLog(id)
+			s.forgetNotices(id)
+		}
+	}
+}
+
 // hostRelease is the release a host process (pid) runs from.
 type hostRelease struct {
 	pid     int

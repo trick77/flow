@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -110,6 +111,39 @@ func TestProjectCleanup_removesTheProjectsWork(t *testing.T) {
 	}
 	if again, err := r.api.StartJob(ctx, spec); err != nil || !again.Done || again.Lines != st.Lines {
 		t.Errorf("asked again: %+v, %v", again, err)
+	}
+}
+
+// A read between a session's drop and the job that removes its log caches the reader once more: the janitor drops
+// it, and keeps a session's whose log is there.
+func TestJanitor_forgetsSessionsWhoseLogIsGone(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	s := New(Options{Root: root, Units: newUnits(), Run: &fakeRun{}, Log: slog.New(slog.DiscardHandler)})
+	ctx := context.Background()
+	for _, id := range []string{"s1", "s2"} {
+		writeSpecFile(t, root, id)
+		if err := s.dropSession(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Session(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		s.warnRefusedLog(id, errEventLog)
+	}
+	if err := removeTreeNoFollow(root, layout.SessionLogDir("s1")); err != nil { // the job's part (runCleanup)
+		t.Fatal(err)
+	}
+	if _, err := s.Janitor(ctx, flowdproto.JanitorOptions{SkipReleases: true, SkipDocker: true, SkipDisk: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.logs["s2"]; len(s.logs) != 1 || !ok {
+		t.Errorf("cached readers %v, want s2's alone", slices.Collect(maps.Keys(s.logs)))
+	}
+	if _, ok := s.notices[noticeKey("s2", refusedLogKey)]; len(s.notices) != 1 || !ok {
+		t.Errorf("notice times %v, want s2's alone", slices.Collect(maps.Keys(s.notices)))
 	}
 }
 

@@ -45,15 +45,17 @@ var homeCaches = []string{layout.GoModCache, layout.NPMCache, layout.GoBuildCach
 // Docker prune of minutes or a cache removal.
 var releasesMu, dockerMu, diskMu sync.Mutex
 
-// Janitor implements flowdproto.API: the releases nothing runs from and the OpenCode session deletes archives left
-// marked (unless o.SkipReleases), Docker's stopped containers, volumes, networks, images and build cache nobody
-// needs any more (pruneDocker, unless o.SkipDocker), the home volume's build caches over o.CacheLimitBytes while
-// nothing runs in the sandbox and what an earlier pass left in their trash (pruneCaches, unless o.SkipDisk). Every
-// step is best effort: one that fails is logged and the others run. Flow delivers releases from outside under its
-// sandbox lock and makes the releases call under the same lock, so no release is pushed while the pass decides
-// what to keep; the Docker and cache call it makes without.
+// Janitor implements flowdproto.API: what flowd keeps in memory of sessions whose log is gone (forgetGone), the
+// releases nothing runs from and the OpenCode session deletes archives left marked (unless o.SkipReleases),
+// Docker's stopped containers, volumes, networks, images and build cache nobody needs any more (pruneDocker, unless
+// o.SkipDocker), the home volume's build caches over o.CacheLimitBytes while nothing runs in the sandbox and what an
+// earlier pass left in their trash (pruneCaches, unless o.SkipDisk). Every step is best effort: one that
+// fails is logged and the others run. Flow delivers releases from outside under its sandbox lock and makes the
+// releases call under the same lock, so no release is pushed while the pass decides what to keep; the Docker and
+// cache call it makes without.
 func (s *Supervisor) Janitor(ctx context.Context, o flowdproto.JanitorOptions) (flowdproto.JanitorReport, error) {
 	r := flowdproto.JanitorReport{ReleasesRemoved: []string{}}
+	s.forgetGone()
 	if !o.SkipReleases {
 		releasesMu.Lock()
 		s.pruneReleases(ctx, &r)
