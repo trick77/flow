@@ -10,6 +10,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/runs"
 )
 
 // input is a schedule the service takes, its interval a preview's: no gate is asked.
@@ -220,7 +221,7 @@ func TestUpdate_keepsAnEditSavedMeanwhile(t *testing.T) {
 	}
 }
 
-// Report takes the outcomes of a running target's session only, its summary cut to MaxSummaryLength.
+// Report takes the outcomes of a running target's session only, its summary cut to runs.MaxSummaryLength.
 func TestReport(t *testing.T) {
 	r := newWorkerRig(t)
 	addSchedule(t, r.st, "sc1", "p1")
@@ -236,7 +237,7 @@ func TestReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	if got := target(t, r.st, first.ID); !strings.HasPrefix(got.Summary, "All current. x") ||
-		len([]rune(got.Summary)) != MaxSummaryLength {
+		len([]rune(got.Summary)) != runs.MaxSummaryLength {
 		t.Errorf("summary of %d characters: %q", len([]rune(got.Summary)), got.Summary)
 	}
 }

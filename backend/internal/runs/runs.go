@@ -7,6 +7,7 @@ package runs
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -29,6 +30,23 @@ const (
 	OutcomeChanged = "changed"
 	OutcomeNothing = "nothing"
 )
+
+// MaxSummaryLength is how many characters of a reported sentence are kept.
+const MaxSummaryLength = 500
+
+// CheckReport is what both areas take of an agent's report (report_run): an outcome that is OutcomeChanged or
+// OutcomeNothing (else invalid, field outcome), and the summary as it is stored, on one line and cut to
+// MaxSummaryLength.
+func CheckReport(outcome, summary string) (string, error) {
+	if outcome != OutcomeChanged && outcome != OutcomeNothing {
+		return "", apitypes.Invalid("outcome")
+	}
+	summary = strings.Join(strings.Fields(summary), " ")
+	if r := []rune(summary); len(r) > MaxSummaryLength {
+		summary = string(r[:MaxSummaryLength])
+	}
+	return summary, nil
+}
 
 // The error codes of a target that failed for a reason of the run's own; a failed create's is the create's
 // (apitypes.ErrorCode), a failed turn's the turn's.

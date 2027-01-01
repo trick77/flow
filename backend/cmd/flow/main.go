@@ -611,11 +611,13 @@ func scheduleService(base context.Context, cfg config.Config, db *sql.DB, svc *s
 	return sched, api
 }
 
-// reportRun is the sessions' ReportRun on sched: a run.report stored on the session's open target.
-func reportRun(sched *schedules.Service) func(ctx context.Context, sessionID, outcome, summary string) error {
+// reportHook is the sessions' ReportRun or SignalReport on an area's report: a run.report stored on the session's open
+// target. notFound is the area's error for a session without one.
+func reportHook(report func(ctx context.Context, sessionID, outcome, summary string) error, notFound error) func(
+	ctx context.Context, sessionID, outcome, summary string) error {
 	return func(ctx context.Context, sessionID, outcome, summary string) error {
-		err := sched.Report(ctx, sessionID, outcome, summary)
-		if errors.Is(err, schedules.ErrNotFound) {
+		err := report(ctx, sessionID, outcome, summary)
+		if errors.Is(err, notFound) {
 			return sessions.ErrNoScheduleRun
 		}
 		return err
@@ -643,17 +645,6 @@ func signalService(db *sql.DB, svc *sessions.Service, ps projects.Store, notes *
 	api := &signals.API{Service: sig, Publish: publish}
 	sig.Publish, sig.Removed = api.PublishUpdated, api.PublishRemoved
 	return sig, api
-}
-
-// signalReport is the sessions' SignalReport on sig: a run.report stored on the session's open signal.
-func signalReport(sig *signals.Service) func(ctx context.Context, sessionID, outcome, summary string) error {
-	return func(ctx context.Context, sessionID, outcome, summary string) error {
-		err := sig.Report(ctx, sessionID, outcome, summary)
-		if errors.Is(err, signals.ErrNotFound) {
-			return sessions.ErrNoScheduleRun
-		}
-		return err
-	}
 }
 
 // logModelOn names a model in use, its provider and the variable llmwire read the key from (none for a provider that
@@ -776,9 +767,9 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 		failed bool, code string) bool {
 		return sched.SessionEnded(ctx, sessionID, failed, code) || sig.SessionEnded(ctx, sessionID, failed, code)
 	})
-	svc.ReportRun = reportRun(sched)
+	svc.ReportRun = reportHook(sched.Report, schedules.ErrNotFound)
 	svc.ReserveScheduleSpec = sched.ReserveSpec
-	svc.SignalReport = signalReport(sig)
+	svc.SignalReport = reportHook(sig.Report, signals.ErrNotFound)
 	svc.SignalDeployed = sig.Deployed
 	svc.SignalMCPServer = sig.MCPServerID
 	// Before the control loop and the first spec: the deploy tool's requests and its switch at each host start.

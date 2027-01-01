@@ -20,9 +20,6 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
-// MaxSummaryLength is how many characters of a reported sentence are kept.
-const MaxSummaryLength = 500
-
 // Sessions is what the signals need of the sessions area (*sessions.Service is one).
 type Sessions interface {
 	runs.Sessions
@@ -357,20 +354,16 @@ func (s *Service) Acknowledge(ctx context.Context, id string) error {
 	return nil
 }
 
-// Report stores what the agent of a signal's session reports of its run (report_run): outcome is OutcomeChanged or
-// OutcomeNothing (else invalid, field outcome), summary one sentence, cut to MaxSummaryLength. A later report
-// replaces an earlier one. ErrNotFound when the session has no open signal: no signal started it, or its run is
-// over.
+// Report stores what the agent of a signal's session reports of its run (report_run), as runs.CheckReport takes it.
+// A later report replaces an earlier one. ErrNotFound when the session has no open signal: no signal started it, or
+// its run is over.
 //
 // The target is the one on the session's row, as for SessionEnded: an agent can report before the create that
 // started it has answered, and its target, still pending then, names no session yet.
 func (s *Service) Report(ctx context.Context, sessionID, outcome, summary string) error {
-	if outcome != OutcomeChanged && outcome != OutcomeNothing {
-		return apitypes.Invalid("outcome")
-	}
-	summary = strings.Join(strings.Fields(summary), " ")
-	if r := []rune(summary); len(r) > MaxSummaryLength {
-		summary = string(r[:MaxSummaryLength])
+	summary, err := runs.CheckReport(outcome, summary)
+	if err != nil {
+		return err
 	}
 	st, err := s.Sessions.RunState(ctx, sessionID)
 	if errors.Is(err, sessions.ErrNotFound) || err == nil && st.SignalTargetID == nil {
