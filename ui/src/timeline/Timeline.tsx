@@ -402,8 +402,6 @@ function useFollow(
   const content = useRef<HTMLDivElement>(null);
   const dock = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
-  // The view rests at a card's start: a following view would pull it down.
-  const held = useRef(false);
   // Which card holds the view.
   const heldCardRef = useRef<WaitingEntry | undefined>(undefined);
   // The owner has not scrolled since that rest: sizes may re-align the card.
@@ -429,7 +427,6 @@ function useFollow(
   // pin follows again from the bottom, whatever input came before.
   const pin = useCallback(() => {
     stick.current = true;
-    held.current = false;
     heldCardRef.current = undefined;
     pending.current = false;
     follow();
@@ -464,11 +461,9 @@ function useFollow(
       untouched.current = true;
       if (Math.abs(max - target) > BOTTOM_PX) {
         stick.current = false;
-        held.current = true;
         heldCardRef.current = entry;
       } else {
         stick.current = true;
-        held.current = false;
         heldCardRef.current = undefined;
       }
     },
@@ -502,7 +497,6 @@ function useFollow(
       lastTop.current = sc.scrollTop;
       mark();
       stick.current = atBottom(sc);
-      held.current = false;
       heldCardRef.current = undefined;
       untouched.current = false;
       pending.current = false;
@@ -538,7 +532,6 @@ function useFollow(
       evaluate.current(false);
       if (atBottom(sc) && !rollingDown()) {
         stick.current = true;
-        held.current = false;
         heldCardRef.current = undefined;
       }
       follow();
@@ -558,7 +551,6 @@ function useFollow(
       if (el.clientHeight === 0) return;
       if (atBottom(el)) {
         stick.current = true;
-        held.current = false;
         heldCardRef.current = undefined;
       } else if (el.scrollTop < lastTop.current) {
         stick.current = false;
@@ -577,7 +569,6 @@ function useFollow(
     // Toggles that open content in the flow; a picker's popover does not.
     if (target.closest(OPENS)) {
       stick.current = false;
-      held.current = false;
       heldCardRef.current = undefined;
       untouched.current = false;
     }
@@ -590,7 +581,6 @@ function useFollow(
     if (!el || el.scrollTop <= 0) return;
     if (target !== undefined && nestedScrolls(target, el, true)) return;
     stick.current = false;
-    held.current = false;
     heldCardRef.current = undefined;
   }, []);
   // touch: the owner's own scroll input, either way; a rest no longer realigns.
@@ -651,7 +641,6 @@ function useFollow(
       const el = scroller.current;
       const top = el?.scrollTop ?? 0;
       const wasStick = stick.current;
-      const wasHeld = held.current;
       const wasHeldCard = heldCardRef.current;
       const wasUntouched = untouched.current;
       touch();
@@ -667,14 +656,12 @@ function useFollow(
         if (!sc) return;
         if (sc.scrollTop === top) {
           stick.current = wasStick;
-          held.current = wasHeld;
           heldCardRef.current = wasHeldCard;
           untouched.current = wasUntouched;
           return;
         }
         if (atBottom(sc)) {
           stick.current = true;
-          held.current = false;
           heldCardRef.current = undefined;
         }
       };
