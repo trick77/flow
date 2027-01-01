@@ -261,8 +261,10 @@ func (m *Manager) bringUpLimits() (int, flowdproto.Limits) {
 
 // bringInAll takes every project in at a bring-up, several at a time (bringUpLimits), each under its own lock. Every job is
 // asked for again: a new instance holds no results and runs them; a kept one only answers. A project that fails is
-// logged and blocked on its own. flowd gone is the sandbox's trouble: it ends the other projects' waits and is the
-// answer (jobs already started run on, the next bring-up finds them).
+// logged and blocked on its own; one that could not be settled (a store error) keeps its rows, which may say done for
+// an instance before this one, so its next ProjectReady asks for every job again (markRecheck). flowd gone is the
+// sandbox's trouble: it ends the other projects' waits and is the answer (jobs already started run on, the next
+// bring-up finds them).
 func (m *Manager) bringInAll(ctx context.Context, api flowdproto.API, instance string, naming stepNaming) error {
 	ps, err := m.Projects.List(ctx)
 	if err != nil {
@@ -292,14 +294,20 @@ func (m *Manager) bringInAll(ctx context.Context, api flowdproto.API, instance s
 	return g.Wait()
 }
 
-// bringInNaming is bringIn naming the steps naming says.
+// bringInNaming is bringIn naming the steps naming says. A recheck that could not settle the project is left to its
+// next ProjectReady (markRecheck).
 func (m *Manager) bringInNaming(ctx context.Context, api flowdproto.API, p projects.Project, recheck bool,
-	naming stepNaming) error {
+	naming stepNaming) (err error) {
 	unlock, err := m.projectLock(ctx, p.ID)
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	defer func() { // under the lock: no ProjectReady runs between the failure and its mark
+		if recheck && err != nil && !errors.Is(err, ErrSetupFailed) {
+			m.markRecheck(p.ID)
+		}
+	}()
 	if _, err := m.Projects.Get(ctx, p.ID); errors.Is(err, projects.ErrNotFound) {
 		m.Log.Debug("project deleted before its setup", "project", p.ID)
 		return nil
@@ -563,8 +571,12 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 	defer cancel()
 	// The mark dates from the fetch's start, not the sync's end: a long setup script does not stretch the window.
 	began := freshNow()
-	fetched, err := m.syncProject(wctx, api, p, false, namesScripts)
+	recheck := m.needsRecheck(projectID)
+	fetched, err := m.syncProject(wctx, api, p, recheck, namesScripts)
 	m.markFresh(projectID, repos, gen, began, fetched && err == nil)
+	if recheck && err != nil && !errors.Is(err, ErrSetupFailed) {
+		m.markRecheck(projectID)
+	}
 	switch {
 	case err == nil:
 		return nil
@@ -575,10 +587,12 @@ func (m *Manager) ProjectReady(ctx context.Context, api flowdproto.API, projectI
 }
 
 // freshMark is a ProjectReady whose sync ended clean: when its fetch began (the window counts from the fetch, not
-// from the scripts' end), and the repository rows (ids, sorted) it covered.
+// from the scripts' end), and the repository rows (ids, sorted) it covered. recheck marks the opposite, a project its
+// bring-up could not settle (markRecheck): never fresh.
 type freshMark struct {
-	at    time.Time
-	repos []string
+	at      time.Time
+	repos   []string
+	recheck bool
 }
 
 // freshNow is the clock of the fresh marks. A var for tests.
@@ -607,7 +621,7 @@ func (m *Manager) isFresh(projectID string, repos []projects.Repo) bool {
 	m.mu.Lock()
 	mk, ok := m.fresh[projectID]
 	m.mu.Unlock()
-	return ok && freshNow().Sub(mk.at) < m.HostFreshFor && slices.Equal(mk.repos, repoIDs(repos))
+	return ok && !mk.recheck && freshNow().Sub(mk.at) < m.HostFreshFor && slices.Equal(mk.repos, repoIDs(repos))
 }
 
 // freshGeneration is the count of dropFresh calls: a sync that began before one leaves no mark.
@@ -630,6 +644,24 @@ func (m *Manager) markFresh(projectID string, repos []projects.Repo, gen uint64,
 		m.fresh = map[string]freshMark{}
 	}
 	m.fresh[projectID] = freshMark{at: at, repos: repoIDs(repos)}
+}
+
+// markRecheck has the project's next ProjectReady ask for every setup job again, whatever the rows say. The next
+// bring-up drops the mark (dropFresh), as it asks for every job itself.
+func (m *Manager) markRecheck(projectID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.fresh == nil {
+		m.fresh = map[string]freshMark{}
+	}
+	m.fresh[projectID] = freshMark{recheck: true}
+}
+
+// needsRecheck reports markRecheck's mark.
+func (m *Manager) needsRecheck(projectID string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.fresh[projectID].recheck
 }
 
 // forgetFresh drops a project's mark (deleted, its setup retried).
@@ -682,7 +714,7 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 			return err
 		}
 	}
-	if n > 0 {
+	if n > 0 && !m.needsRecheck(projectID) {
 		// The retried rows read none until their job runs: a session's start must wait for it, not pass on a mark.
 		m.forgetFresh(projectID)
 	}

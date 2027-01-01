@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -455,6 +456,63 @@ func TestSetup_projectsAtOnce(t *testing.T) {
 	}
 	if log, err = r.m.SetupLog(ctx, 0); err != nil || len(log.Lines) != 2*len(ids) {
 		t.Errorf("log at the end: %d lines, %v", len(log.Lines), err)
+	}
+}
+
+// failingGets is a projects store that fails its next Gets, as a locked database does.
+type failingGets struct {
+	projects.Store
+	fails *atomic.Int32
+}
+
+func (s failingGets) Get(ctx context.Context, id string) (projects.Project, error) {
+	if s.fails.Add(-1) >= 0 {
+		return projects.Project{}, errors.New("database is locked")
+	}
+	return s.Store.Get(ctx, id)
+}
+
+// A project the bring-up of a new instance could not read still has the done rows of the instance before: its next
+// session start runs the script there, once.
+func TestSetup_unreadProjectIsSetUpBeforeItsSession(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	ctx := t.Context()
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// The instance goes, and flowd's job results with it.
+	r.m.Forget()
+	if err := r.rt.Stop(ctx, InstanceName, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.rt.Delete(ctx, InstanceName); err != nil {
+		t.Fatal(err)
+	}
+	r.d.fake = flowdfake.New()
+	r.d.fake.SetRelease(r.release(t))
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	fails := &atomic.Int32{}
+	fails.Store(1)
+	r.m.Projects = failingGets{Store: r.ps, fails: fails}
+	api, err := r.m.Ensure(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(r.d.fake.JobSpecs()); n != 0 || fails.Load() != 0 {
+		t.Fatalf("the bring-up read the project: %d jobs, %d failures left", n, fails.Load())
+	}
+	for range 2 {
+		if err := r.m.ProjectReady(ctx, api, pid, true); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(r.d.fake.JobSpecs()); n != 1 {
+			t.Errorf("%d setup jobs on the new instance, want 1", n)
+		}
+	}
+	if r.m.needsRecheck(pid) {
+		t.Error("the settled project is still marked")
 	}
 }
 
