@@ -147,21 +147,28 @@ func (s *Supervisor) prepare(configPath string) error {
 		s.o.Log.Error("writing the Claude settings layer", "path", layout.Settings, logging.Err(err))
 	}
 	// opencode serve reads its config and plugin only at its start, and the unit outlives flowd: a release that
-	// changes either owes it a restart, which the worker carries out once no turn runs.
-	changed := s.differs(filepath.Join(openCodePluginDir, "server.js"), openCodePlugin) ||
-		s.differs(openCodeConfigPath, OpenCodeConfig)
-	if err := s.writeOpenCodePlugin(); err != nil {
-		s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, logging.Err(err))
-	}
-	if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
-		s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, logging.Err(err))
-	}
-	if changed {
+	// changes either owes it a restart, which the worker carries out once no turn runs. The marker comes before the
+	// files (syncOpenCode): once they are written, no later start sees the change. One that cannot be written leaves
+	// the files there as they are, for the next start to owe; a missing file is written all the same.
+	plugin := filepath.Join(openCodePluginDir, "server.js")
+	owed := true
+	if s.differs(plugin, openCodePlugin) || s.differs(openCodeConfigPath, OpenCodeConfig) {
 		s.ocMu.Lock()
 		_, err := s.oweRestart()
 		s.ocMu.Unlock()
 		if err != nil {
 			s.o.Log.Error("owing opencode serve a restart for its changed config", logging.Err(err))
+			owed = false
+		}
+	}
+	if owed || s.missing(plugin) {
+		if err := s.writeOpenCodePlugin(); err != nil {
+			s.o.Log.Error("writing the OpenCode admission plugin", "path", openCodePluginDir, logging.Err(err))
+		}
+	}
+	if owed || s.missing(openCodeConfigPath) {
+		if err := writeRootFile(s.p(openCodeConfigPath), OpenCodeConfig, 0o644); err != nil {
+			s.o.Log.Error("writing the OpenCode config", "path", openCodeConfigPath, logging.Err(err))
 		}
 	}
 	if err := s.unpackSidecar(); err != nil {
@@ -228,6 +235,12 @@ func (s *Supervisor) writeDocs(files fs.FS) error {
 func (s *Supervisor) differs(p, content string) bool {
 	b, err := os.ReadFile(s.p(p))
 	return err != nil || string(b) != content
+}
+
+// missing reports whether nothing is at p (in the sandbox).
+func (s *Supervisor) missing(p string) bool {
+	_, err := os.Lstat(s.p(p))
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // rootOnly makes the config 0600 (and root's, when flowd is root): it holds the token Flow authenticates with.

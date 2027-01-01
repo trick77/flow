@@ -208,6 +208,29 @@ func TestPrepare_openCodeRestartOnChange(t *testing.T) {
 	if !prepare() {
 		t.Error("changed plugin: no restart owed")
 	}
+	// A start that cannot note the restart leaves the files as they are: the next one finds the change and owes it.
+	if err := os.WriteFile(root+openCodePluginDir+"/server.js", []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cred := root + layout.Credentials
+	if err := os.RemoveAll(cred); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cred, nil, 0o600); err != nil { // a file in the directory's place
+		t.Fatal(err)
+	}
+	if err := s.prepare(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(cred); err != nil {
+		t.Fatal(err)
+	}
+	if !prepare() {
+		t.Error("changed plugin, its restart not noted by the start before: no restart owed")
+	}
+	if s.differs(openCodePluginDir+"/server.js", openCodePlugin) {
+		t.Error("the plugin is still the old one")
+	}
 }
 
 // The OpenCode config keeps share links and self-update off, loads the admission plugin, names the skills
