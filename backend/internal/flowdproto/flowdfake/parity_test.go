@@ -37,6 +37,13 @@ const (
 	unavailable = "unavailable"
 )
 
+// reply is what a side says to a step: its answer, and for a message or report it took whether that waits in the queue
+// or was handed into the running turn.
+type reply struct {
+	answer          string
+	queued, steered bool
+}
+
 // step is one thing done to the session: a command, or one of the starts and stops flowd does around the host.
 type step struct {
 	id   string
@@ -77,6 +84,20 @@ var differs = map[string]string{
 	"duplicate, stopped":                           "the host's process answers in its last moments; the fake's is gone, as for flowd that cannot dial it",
 }
 
+// queuedDiffers are the rows whose message the host answers as queued and the fake does not: the fake has no agent to
+// wait for, the message's turn ran inside Command. Everything else of them is compared; one that no longer differs in
+// this fails the test.
+var queuedDiffers = map[string]bool{
+	"message.send interrupting, " + inTurn:             true,
+	"message.send interrupting, " + onPermission:       true,
+	"message.send interrupting, " + onQuestion:         true,
+	"message.send interrupting, " + onPlan:             true,
+	"an interrupting message goes ahead of the queue":  true,
+	"a report behind a held queue":                     true,
+	"a held start leaves the queue, a message runs it": true,
+	"a message with a queue behind an open plan":       true,
+}
+
 // The fake answers every command as the real host does, and logs the same events for it.
 func TestParity(t *testing.T) {
 	rows := append(stateRows(), sequenceRows()...)
@@ -92,10 +113,21 @@ func TestParity(t *testing.T) {
 			t.Errorf("differs names no row: %q", name)
 		}
 	}
+	for name := range queuedDiffers {
+		if !seen[name] {
+			t.Errorf("queuedDiffers names no row: %q", name)
+		}
+	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			t.Parallel()
-			diffs := parity(t, r)
+			diffs, queued := parity(t, r)
+			switch {
+			case !queuedDiffers[r.name]:
+				diffs = append(diffs, queued...)
+			case len(queued) == 0:
+				t.Error("no longer differs in queued, take it off queuedDiffers")
+			}
 			reason, listed := differs[r.name]
 			switch {
 			case !listed && len(diffs) > 0:
@@ -107,8 +139,8 @@ func TestParity(t *testing.T) {
 	}
 }
 
-// parity runs the row's steps against both and returns where they part.
-func parity(t *testing.T, r row) []string {
+// parity runs the row's steps against both and returns where they part, apart from the rest where in queued.
+func parity(t *testing.T, r row) (diffs, queued []string) {
 	t.Helper()
 	spec := flowdproto.SessionSpec{ID: paritySession, Name: "demo", ProjectDir: "p", Provider: event.ProviderClaude,
 		Model: "opus", Effort: event.EffortHigh, Mode: event.PermissionModeAuto, ParentID: "parent"}
@@ -116,7 +148,6 @@ func parity(t *testing.T, r row) []string {
 		r.spec(&spec)
 	}
 	fake, hosted := newFakeSide(t, spec), newHostSide(t, spec)
-	var diffs []string
 	differ := func(format string, args ...any) { diffs = append(diffs, fmt.Sprintf(format, args...)) }
 	if f, h := fake.logged(), hosted.logged(); !slices.Equal(f, h) {
 		differ("the start\nfake %v\nhost %v", f, h)
@@ -124,8 +155,14 @@ func parity(t *testing.T, r row) []string {
 	for i, s := range r.steps {
 		what := fmt.Sprintf("step %d (%s %s)", i+1, s.kind, s.id)
 		fa, ha := fake.do(s), hosted.do(s)
-		if want := cmp.Or(s.answer, taken); fa != want || ha != want {
-			differ("%s, want %s: fake %s, host %s", what, want, fa, ha)
+		if want := cmp.Or(s.answer, taken); fa.answer != want || ha.answer != want {
+			differ("%s, want %s: fake %s, host %s", what, want, fa.answer, ha.answer)
+		}
+		if fa.queued != ha.queued {
+			queued = append(queued, fmt.Sprintf("%s: fake queued=%t, host queued=%t", what, fa.queued, ha.queued))
+		}
+		if fa.steered != ha.steered {
+			differ("%s: fake steered=%t, host steered=%t", what, fa.steered, ha.steered)
 		}
 		f, h := fake.logged(), hosted.logged()
 		if !slices.Equal(f, h) {
@@ -138,7 +175,7 @@ func parity(t *testing.T, r row) []string {
 			differ("%s names no closing event, the host logged %v", what, h)
 		}
 	}
-	return diffs
+	return diffs, queued
 }
 
 // shown is an event as the two logs are compared: its kind, its command, and what of its data the host decides. Texts
@@ -187,26 +224,27 @@ func newFakeSide(t *testing.T, spec flowdproto.SessionSpec) *fakeSide {
 	return s
 }
 
-func (s *fakeSide) do(st step) string {
+func (s *fakeSide) do(st step) reply {
 	s.t.Helper()
 	switch {
 	case st.kill:
 		s.f.KillUnit(paritySession)
-		return taken
+		return reply{answer: taken}
 	case st.start != "":
 		s.spec.ResumeReason = st.start
 		if _, err := s.f.EnsureSession(s.t.Context(), s.spec); err != nil {
 			s.t.Fatal(err)
 		}
-		return taken
+		return reply{answer: taken}
 	case st.by != nil:
 		if err := st.by(s.f); err != nil {
 			s.t.Fatal(err)
 		}
-		return taken
+		return reply{answer: taken}
 	}
 	res, err := s.f.Command(s.t.Context(), command(s.t, st))
-	return answer(s.t, res.Duplicate, err, flowdproto.ErrInvalid, flowdproto.ErrUnavailable)
+	return reply{answer: answer(s.t, res.Duplicate, err, flowdproto.ErrInvalid, flowdproto.ErrUnavailable),
+		queued: res.Queued, steered: res.Steered}
 }
 
 func (s *fakeSide) logged() []string {
@@ -342,18 +380,18 @@ func (s *hostSide) end() {
 	s.cancel = nil
 }
 
-func (s *hostSide) do(st step) string {
+func (s *hostSide) do(st step) reply {
 	s.t.Helper()
 	if st.kill {
 		s.end()
-		return taken
+		return reply{answer: taken}
 	}
 	if st.start != "" {
 		s.end()
 		s.start(st.start)
 		s.mark() // Pump runs what is queued before it takes the first draft
 		s.play()
-		return taken
+		return reply{answer: taken}
 	}
 	c := command(s.t, st)
 	dup, err := s.h.Command(c)
@@ -363,7 +401,15 @@ func (s *hostSide) do(st step) string {
 	}
 	// flowd's own errors for the two carry no flowdproto one: the refusals it makes of the codes stand for them.
 	down := errors.Unwrap(supervisor.CommandRefusal(c, hostproto.CodeShutdown))
-	got := answer(s.t, dup, err, err, down)
+	got := reply{answer: answer(s.t, dup, err, err, down)}
+	if err == nil { // as the host's socket server fills its response, before the agent reacts
+		switch d := st.data.(type) {
+		case event.MessageSend:
+			got.queued, got.steered = s.h.Queued(d.MessageID), s.h.Steered(d.MessageID)
+		case event.ChildReport:
+			got.queued = s.h.Queued(c.ID)
+		}
+	}
 	if !st.unanswered && err == nil {
 		s.play()
 	}
