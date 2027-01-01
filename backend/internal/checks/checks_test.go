@@ -182,6 +182,13 @@ func TestStore(t *testing.T) {
 		runs[0].Steps[1] != (event.CheckStep{Name: "go test", Status: fail}) {
 		t.Fatalf("read back %+v %+v %v", runs, failed, err)
 	}
+	// The host logs a run again under a new seq when its record outlived the first event.
+	again := runs[0]
+	again.Seq = 9
+	if added, err := s.Insert(t.Context(), again, failed[again.ID], KeepRuns); err != nil || added ||
+		count("check_runs") != 2 {
+		t.Fatalf("a run logged twice: added %v, %d runs, %v", added, count("check_runs"), err)
+	}
 	for i := range 3 {
 		r := Run{ProjectID: "p1", SessionID: "s-keep", Seq: int64(i + 1), Repo: "o/r", Head: "h",
 			StartedAt: t0.Add(time.Hour + time.Duration(i)*time.Minute), Result: event.CheckResultPass,

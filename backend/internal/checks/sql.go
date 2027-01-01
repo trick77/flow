@@ -16,7 +16,8 @@ type SQL struct{ DB *sql.DB }
 var _ Store = SQL{}
 
 // Insert implements Store, in one transaction. The project's existence is part of the statement: a project deleted
-// meanwhile inserts nothing instead of failing on the foreign key.
+// meanwhile inserts nothing instead of failing on the foreign key. Neither does a run the session has under another
+// seq: the host logs a run again when its record outlived the first event (a failed removal, a host killed before it).
 func (s SQL) Insert(ctx context.Context, r Run, failed []Failure, keep int) (added bool, err error) {
 	steps, err := json.Marshal(r.Steps)
 	if err != nil {
@@ -34,7 +35,9 @@ func (s SQL) Insert(ctx context.Context, r Run, failed []Failure, keep int) (add
 	var id int64
 	err = tx.QueryRowContext(ctx, `INSERT INTO check_runs
 			(project_id, session_id, seq, repo, head, dirty, started_at, ended_at, result, steps)
-		SELECT id, ?, ?, ?, ?, ?, ?, ?, ?, ? FROM projects WHERE id = ?
+		SELECT p.id, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 FROM projects p WHERE p.id = ?10 AND NOT EXISTS
+			(SELECT 1 FROM check_runs c WHERE c.project_id = p.id AND c.session_id = ?1 AND c.repo = ?3 AND
+			c.head = ?4 AND c.started_at = ?6)
 		ON CONFLICT (session_id, seq) DO NOTHING RETURNING id`,
 		r.SessionID, r.Seq, r.Repo, r.Head, r.Dirty, store.Format(r.StartedAt), store.Format(r.EndedAt),
 		string(r.Result), string(steps), r.ProjectID).Scan(&id)
