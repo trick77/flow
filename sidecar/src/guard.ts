@@ -1,7 +1,7 @@
 // Merge guard (docs/course.md, "Course and merge guard"): before a
-// Bash call that may merge runs, the PreToolUse hook asks the session host
-// over its own socket (op course_check) and denies the call with the host's
-// sentence when a stamp is missing. Only an orchestrator or spec session's
+// shell call (Bash, Monitor) that may merge runs, the PreToolUse hook asks
+// the session host over its own socket (op course_check) and denies the call
+// with the host's sentence when a stamp is missing. Only an orchestrator or spec session's
 // host hands the socket in the start spec (guardSocket); a spec session's
 // course has no review or gate, so its host lets every merge through at once
 // (the spec guard below refuses them).
@@ -19,6 +19,7 @@ import { createConnection } from "node:net";
 import type {
   HookCallback,
   HookCallbackMatcher,
+  HookInput,
   HookJSONOutput,
 } from "@anthropic-ai/claude-agent-sdk";
 
@@ -142,13 +143,27 @@ export async function check(
     : { deny: false };
 }
 
-// guardHook denies a Bash call the host refuses; subagents' calls too, a
+// SHELL_MATCHER: the guards' tools, a Monitor runs its command in the same
+// shell. Claude Code gives a matcher that names only Bash a Monitor's command
+// as a Bash call since 2.1.314 (hooks reference, "Match Monitor commands"),
+// one that names Monitor the call's own input: shellCommand reads both.
+const SHELL_MATCHER = "Bash|Monitor";
+
+// shellCommand is the command a shell tool's PreToolUse is about to run;
+// undefined for any other input, a Monitor on a WebSocket among them.
+function shellCommand(input: HookInput): string | undefined {
+  if (input.hook_event_name !== "PreToolUse") return undefined;
+  if (input.tool_name !== "Bash" && input.tool_name !== "Monitor") {
+    return undefined;
+  }
+  return str(obj(input.tool_input)?.command);
+}
+
+// guardHook denies a shell call the host refuses; subagents' calls too, a
 // merge is a merge whoever runs it.
 export function guardHook(socket: string): HookCallback {
   return async (input, _id, o): Promise<HookJSONOutput> => {
-    if (input.hook_event_name !== "PreToolUse") return {};
-    if (input.tool_name !== "Bash") return {};
-    const command = str(obj(input.tool_input)?.command);
+    const command = shellCommand(input);
     if (command === undefined || !mayMerge(command)) return {};
     const v = await check(socket, command, o.signal, input.cwd);
     return v.deny ? deny(v.reason ?? UNREACHABLE) : {};
@@ -505,13 +520,10 @@ export function specRefuses(command: string): boolean {
   return false;
 }
 
-// specGuardHook denies the Bash calls specRefuses.
+// specGuardHook denies the shell calls specRefuses.
 export function specGuardHook(): HookCallback {
   return (input): Promise<HookJSONOutput> => {
-    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
-      return Promise.resolve({});
-    }
-    const command = str(obj(input.tool_input)?.command);
+    const command = shellCommand(input);
     if (command === undefined || !specRefuses(command)) {
       return Promise.resolve({});
     }
@@ -521,7 +533,11 @@ export function specGuardHook(): HookCallback {
 
 // specGuardMatcher is the spec guard's matcher; a failed hook blocks the call.
 export function specGuardMatcher(): HookCallbackMatcher {
-  return { matcher: "Bash", hooks: [specGuardHook()], onFailure: "block" };
+  return {
+    matcher: SHELL_MATCHER,
+    hooks: [specGuardHook()],
+    onFailure: "block",
+  };
 }
 
 // Irreversible guard: every session and its subagents, in every mode, has
@@ -597,13 +613,10 @@ export function irreversibleRefuses(command: string): boolean {
   return false;
 }
 
-// irreversibleHook denies the Bash calls irreversibleRefuses.
+// irreversibleHook denies the shell calls irreversibleRefuses.
 export function irreversibleHook(): HookCallback {
   return (input): Promise<HookJSONOutput> => {
-    if (input.hook_event_name !== "PreToolUse" || input.tool_name !== "Bash") {
-      return Promise.resolve({});
-    }
-    const command = str(obj(input.tool_input)?.command);
+    const command = shellCommand(input);
     if (command === undefined || !irreversibleRefuses(command)) {
       return Promise.resolve({});
     }
@@ -614,7 +627,11 @@ export function irreversibleHook(): HookCallback {
 // irreversibleMatcher is the irreversible guard's matcher; a failed hook
 // blocks the call.
 export function irreversibleMatcher(): HookCallbackMatcher {
-  return { matcher: "Bash", hooks: [irreversibleHook()], onFailure: "block" };
+  return {
+    matcher: SHELL_MATCHER,
+    hooks: [irreversibleHook()],
+    onFailure: "block",
+  };
 }
 
 // The spec guard's two course rules (docs/course.md, "Course and merge
@@ -756,7 +773,7 @@ export function fromSpecMatcher(): HookCallbackMatcher {
 // guardMatcher blocks the call when the hook itself fails: fail closed.
 export function guardMatcher(socket: string): HookCallbackMatcher {
   return {
-    matcher: "Bash",
+    matcher: SHELL_MATCHER,
     hooks: [guardHook(socket)],
     timeout: GUARD_HOOK_TIMEOUT_S,
     onFailure: "block",

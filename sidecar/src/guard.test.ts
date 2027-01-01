@@ -1,6 +1,9 @@
 import { readFileSync } from "node:fs";
 
-import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallbackMatcher,
+  HookInput,
+} from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -50,10 +53,16 @@ describe("mayMerge", () => {
   });
 });
 
-function pre(command: string): HookInput {
+// The tools that run a shell command; covers reads a matcher as the SDK does,
+// names separated by `|`.
+const SHELL_TOOLS = ["Bash", "Monitor"];
+const covers = (m: HookCallbackMatcher, name: string): boolean =>
+  m.matcher?.split("|").includes(name) === true;
+
+function pre(command: string, toolName = "Bash"): HookInput {
   return {
     hook_event_name: "PreToolUse",
-    tool_name: "Bash",
+    tool_name: toolName,
     tool_input: { command },
     tool_use_id: "tu1",
     session_id: "s",
@@ -86,8 +95,8 @@ async function pastDeadline<T>(ask: () => Promise<T>): Promise<T> {
 }
 
 describe("guardHook", () => {
-  it("denies with the host's sentence", async () => {
-    const p = guardHook(f.path)(pre("gh pr merge 3"), "tu1", opts());
+  it.each(SHELL_TOOLS)("denies %s with the host's sentence", async (name) => {
+    const p = guardHook(f.path)(pre("gh pr merge 3", name), "tu1", opts());
     const c = await f.next();
     // The hook's cwd goes along: the host checks the gate of the repository
     // the command merges in.
@@ -106,11 +115,14 @@ describe("guardHook", () => {
     });
   });
 
-  it("never asks for a command that cannot merge", async () => {
-    expect(
-      await guardHook("/nonexistent.sock")(pre("make"), "t", opts()),
-    ).toEqual({});
-  });
+  it.each(SHELL_TOOLS)(
+    "never asks for a %s command that cannot merge",
+    async (name) => {
+      expect(
+        await guardHook("/nonexistent.sock")(pre("make", name), "t", opts()),
+      ).toEqual({});
+    },
+  );
 
   it("fails closed", async () => {
     const out = await guardHook("/nonexistent.sock")(
@@ -371,6 +383,13 @@ describe("specGuardHook", () => {
     expect(specRefuses(cmd)).toBe(false);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});
   });
+
+  it("reads a Monitor's command too", async () => {
+    const run = (cmd: string) =>
+      specGuardHook()(pre(cmd, "Monitor"), "tu1", opts());
+    expect(await run("git push")).toEqual(deny);
+    expect(await run("tail -f app.log")).toEqual({});
+  });
 });
 
 describe("irreversibleHook", () => {
@@ -460,6 +479,13 @@ describe("irreversibleHook", () => {
     expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual({});
   });
 
+  it("reads a Monitor's command too", async () => {
+    const run = (cmd: string) =>
+      irreversibleHook()(pre(cmd, "Monitor"), "tu1", opts());
+    expect(await run("git reset --hard")).toEqual(deny);
+    expect(await run("tail -f app.log")).toEqual({});
+  });
+
   it("leaves other tools alone", async () => {
     const write = {
       ...pre("git reset --hard"),
@@ -499,19 +525,21 @@ describe("buildOptions for any session", () => {
     const parsed = parseStartSpec({ ...start, ...extra });
     if (typeof parsed === "string") throw new Error(parsed);
     const o = buildOptions(parsed, state);
-    const reasons = await Promise.all(
-      (o.hooks?.PreToolUse ?? [])
-        .filter((m) => m.matcher === "Bash")
-        .flatMap((m) => m.hooks)
-        .map((h) => h(pre("git reset --hard"), "tu1", opts())),
-    );
-    expect(reasons).toContainEqual({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: IRREVERSIBLE_REFUSED,
-      },
-    });
+    for (const name of SHELL_TOOLS) {
+      const reasons = await Promise.all(
+        (o.hooks?.PreToolUse ?? [])
+          .filter((m) => covers(m, name))
+          .flatMap((m) => m.hooks)
+          .map((h) => h(pre("git reset --hard", name), "tu1", opts())),
+      );
+      expect(reasons).toContainEqual({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: IRREVERSIBLE_REFUSED,
+        },
+      });
+    }
   });
 });
 
@@ -609,7 +637,9 @@ describe("buildOptions for a spec session", () => {
       permissionMode: "acceptEdits",
     });
     // The irreversible guard's and the spec guard's.
-    const bash = o.hooks?.PreToolUse?.filter((m) => m.matcher === "Bash");
+    const bash = o.hooks?.PreToolUse?.filter((m) =>
+      SHELL_TOOLS.every((name) => covers(m, name)),
+    );
     expect(bash).toHaveLength(2);
     expect(
       await bash![1].hooks[0](pre("git commit -m x"), "tu1", opts()),
@@ -660,10 +690,12 @@ describe("buildOptions for a spec session", () => {
       for (const m of ["ExitPlanMode", "SendMessage"]) {
         expect(o.hooks?.PreToolUse?.some((h) => h.matcher === m)).toBe(false);
       }
-      // A guard socket alone brings the merge guard's Bash hook, never the
+      // A guard socket alone brings the merge guard's shell hook, never the
       // spec guard's; the irreversible guard's is there either way.
       expect(
-        o.hooks?.PreToolUse?.filter((h) => h.matcher === "Bash").length,
+        o.hooks?.PreToolUse?.filter((h) =>
+          SHELL_TOOLS.every((name) => covers(h, name)),
+        ).length,
       ).toBe("guardSocket" in extra ? 2 : 1);
     },
   );
