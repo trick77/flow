@@ -254,6 +254,56 @@ func TestService_failedReloadIsRetried(t *testing.T) {
 	})
 }
 
+// A request that ends right after its rule change is stored: the change still decides, open questions included.
+func TestService_storedRuleHoldsWhenTheRequestEnds(t *testing.T) {
+	const host = "a.example.com"
+	r := newSvc(t, ModeAsk)
+	held := r.hold(t.Context(), host, 443, Origin{}, time.Hour)
+	r.nextEvent(t, apitypes.AppEventKindEgressAsked)
+	sql := r.svc.Store
+	for _, step := range []struct {
+		name   string
+		change func(ctx context.Context) error
+		want   Verdict
+	}{
+		{"put", func(ctx context.Context) error {
+			_, err := r.svc.Put(ctx, RuleRow{Pattern: host, Verdict: Deny})
+			return err
+		}, Deny},
+		{"allow global", func(ctx context.Context) error {
+			_, err := r.svc.AllowGlobal(ctx, host, 443)
+			return err
+		}, Allow},
+		{"remove", func(ctx context.Context) error {
+			rules, err := sql.Rules(t.Context())
+			if err != nil || len(rules) != 1 {
+				t.Fatalf("stored rules %+v, %v; want one", rules, err)
+			}
+			return r.svc.Remove(ctx, rules[0].ID)
+		}, AskOwner},
+	} {
+		ctx, cancel := context.WithCancel(t.Context())
+		r.svc.Store = &reloadStore{RuleStore: sql, wrote: cancel}
+		if err := step.change(ctx); err != nil {
+			t.Errorf("%s: %v", step.name, err)
+		}
+		if ctx.Err() == nil {
+			t.Fatalf("%s: the request did not end at the write", step.name)
+		}
+		if v := Decide(host, 443, r.svc.Policy()); v != step.want {
+			t.Errorf("%s: decides %s, want %s", step.name, v, step.want)
+		}
+		if step.name == "put" {
+			if n := len(r.svc.Asks()); n != 0 {
+				t.Fatalf("put: %d questions open, want it settled", n)
+			}
+			if v := waittest.Recv(t, "verdict", held); v != Deny {
+				t.Errorf("held connection: %s", v)
+			}
+		}
+	}
+}
+
 // A rule put again replaces the verdict and keeps the first asker; the project's delete takes the rules it asked.
 func TestSQL_rules(t *testing.T) {
 	ctx := t.Context()
