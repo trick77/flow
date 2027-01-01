@@ -140,6 +140,24 @@ func (s SQL) list(ctx context.Context, q string, args ...any) ([]Session, error)
 	return out, rows.Err()
 }
 
+// texts runs a query of one text column; nil when there are no rows.
+func (s SQL) texts(ctx context.Context, q string, args ...any) ([]string, error) {
+	rows, err := s.DB.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
 // Get implements Store.
 func (s SQL) Get(ctx context.Context, id string) (Session, error) {
 	se, err := scan(s.DB.QueryRowContext(ctx, `SELECT `+cols+` FROM sessions WHERE id = ?`, id))
@@ -185,22 +203,9 @@ func (s SQL) RevisionSent(ctx context.Context, id string, at time.Time) error {
 
 // Branches implements Store.
 func (s SQL) Branches(ctx context.Context, projectID string) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT branch FROM sessions WHERE project_id = ?
+	return s.texts(ctx, `SELECT branch FROM sessions WHERE project_id = ?
 		UNION SELECT w.branch FROM session_worktrees w JOIN sessions s ON s.id = w.session_id WHERE s.project_id = ?`,
 		projectID, projectID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []string
-	for rows.Next() {
-		var b string
-		if err := rows.Scan(&b); err != nil {
-			return nil, err
-		}
-		out = append(out, b)
-	}
-	return out, rows.Err()
 }
 
 // ByClientID implements Store.
@@ -393,23 +398,10 @@ func (s SQL) HelperTitle(ctx context.Context, id, title string) (bool, error) {
 // ScheduleTitle implements Store. One statement by the schedule, not a list of sessions read before: a session
 // created meanwhile is in it as soon as its row is.
 func (s SQL) ScheduleTitle(ctx context.Context, scheduleID, title string) ([]string, error) {
-	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?
+	return s.texts(ctx, `UPDATE sessions SET title = ?, updated_at = ?
 		WHERE archived_at IS NULL AND title_source = 'parent' AND title <> ?
 			AND schedule_target_id IN (SELECT t.id FROM schedule_run_targets t WHERE t.schedule_id = ?)
 		RETURNING id`, title, store.Format(time.Now()), title, scheduleID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // OwnerWrote implements Store. updated_at stays: nothing a browser shows changes.
@@ -799,7 +791,7 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time, keep []strin
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.DB.QueryContext(ctx, `UPDATE sessions SET settled_at = ?
+	return s.texts(ctx, `UPDATE sessions SET settled_at = ?
 		WHERE parent_id IS NULL AND archived_at IS NULL AND settled_at IS NULL AND pinned = 0 AND unseen = 0
 		AND status IN ('idle', 'done', 'failed') AND last_activity_at < ? AND (unsettled_at IS NULL OR unsettled_at < ?)
 		AND NOT (status = 'done' AND owner_ask_seq > 0 AND owner_ask_seq = turn_end_seq AND turn_interrupted = 0)
@@ -807,19 +799,6 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time, keep []strin
 		AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
 			AND c.status NOT IN ('idle', 'done', 'failed'))
 		RETURNING id`, store.Format(now), b, b, string(kept))
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 // RecapDue implements Store. A live row is due while a finished turn no entry covers waits: quiet with no turn
