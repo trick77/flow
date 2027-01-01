@@ -78,6 +78,8 @@ type Manager struct {
 	pub     atomic.Pointer[flowdproto.Egress]
 	wantPub atomic.Pointer[flowdproto.Egress] // want, for ForUnits without the lock
 	lastErr error
+	// halfDone: the last engage or disengage failed on the way, so listeners, rules and resolvers may not be engaged's.
+	halfDone bool
 	// reloadPending: the drop-in changed and networkd has not read it yet (kept in reloadMarker too).
 	reloadPending bool
 	dnsUDP        *dns.Server
@@ -257,7 +259,7 @@ func (m *Manager) loop() {
 func (m *Manager) sync(ctx context.Context) bool {
 	m.mu.Lock()
 	want := cloneEgress(m.want)
-	running := want != nil && equal(m.engaged, want) && m.dnsUDP != nil && m.stopInt != nil
+	running := want != nil && equal(m.engaged, want) && !m.halfDone && m.dnsUDP != nil && m.stopInt != nil
 	if running {
 		m.lastErr = nil // a failed switch to another setting, which Flow took back
 	}
@@ -302,7 +304,9 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 	if err != nil {
 		return fmt.Errorf("sandbox address %q: %w", want.Address, err)
 	}
-	if m.dnsUDP == nil || m.stopInt == nil || !equal(m.engaged, want) {
+	restart := m.dnsUDP == nil || m.stopInt == nil || m.halfDone || !equal(m.engaged, want)
+	m.halfDone = true
+	if restart {
 		// The new listeners need the old ones' ports (53 on the address, the interception port): stopped first. One
 		// that fails to start leaves the rules and resolvers of an engaged setting in place, pointing at nothing: no
 		// DNS, no way out, until a retry engages. Fails closed on purpose: disengaging would let the sandbox go
@@ -319,6 +323,7 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 	if err := m.setResolvers(ctx, []string{addr.String()}); err != nil {
 		return fmt.Errorf("resolvers: %w", err)
 	}
+	m.halfDone = false
 	changed := !equal(m.engaged, want)
 	m.engaged = cloneEgress(want)
 	m.pub.Store(cloneEgress(want))
@@ -335,6 +340,7 @@ func (m *Manager) engage(ctx context.Context, want *flowdproto.Egress) error {
 // disengage: resolvers back first (when flowd switched them), then the rules, then the listeners.
 func (m *Manager) disengage(ctx context.Context) bool {
 	ok := true
+	m.halfDone = true
 	if err := m.revertResolvers(ctx); err != nil {
 		m.o.Log.Error("resolvers back", logging.Err(err))
 		ok = false
@@ -352,6 +358,7 @@ func (m *Manager) disengage(ctx context.Context) bool {
 		return false // the listeners stay while the sandbox may still be sent to them
 	}
 	m.stopListeners()
+	m.halfDone = false
 	if m.engaged != nil {
 		m.engaged = nil
 		m.pub.Store(nil)

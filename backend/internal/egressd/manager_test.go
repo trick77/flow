@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,15 +19,25 @@ import (
 )
 
 type fakeFirewall struct {
-	mu sync.Mutex
-	on bool
+	mu     sync.Mutex
+	on     bool
+	broken bool
 }
 
 func (f *fakeFirewall) Apply(netip.Prefix, uint16) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.broken {
+		return errors.New("nft busy")
+	}
 	f.on = true
 	return nil
+}
+
+func (f *fakeFirewall) setBroken(broken bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.broken = broken
 }
 
 func (f *fakeFirewall) Remove() error {
@@ -264,6 +275,58 @@ func TestManager_retriesAFailedReload(t *testing.T) {
 	n.setBroken(false)
 	newManagerRig(t, dir, true, r.fw, n.options)
 	waittest.For(t, "networkd reads the removal after a restart", func() bool { _, has := n.state(); return has == "" })
+}
+
+// A change that failed half way leaves the earlier setting engaged by name only: pushed again before the retry, it is
+// put in place again.
+func TestManager_halfDoneChangeTakenBackIsDoneAgain(t *testing.T) {
+	// Only the pushes and the test's own syncs run.
+	noRetry := func(o *Options) { o.Retry = time.Hour }
+	t.Run("off", func(t *testing.T) {
+		n := &networkd{}
+		r := newManagerRig(t, t.TempDir(), true, nil, n.options, noRetry)
+		r.m.Set(1, on)
+		waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+		n.setBroken(true)
+		r.m.Set(2, nil)
+		waittest.For(t, "rules gone, resolvers failed", func() bool {
+			calls, _ := n.state()
+			return calls >= 1 && !r.fw.state()
+		})
+		n.setBroken(false)
+		r.m.Set(3, on)
+		if !r.m.sync(t.Context()) {
+			t.Fatal("the setting pushed again is not settled")
+		}
+		if _, has := n.state(); !r.fw.state() || r.dropIn() == "" || has == "" {
+			t.Errorf("status %+v, but rules %v, drop-in %q, networkd has %q", r.m.Status(t.Context(), ""),
+				r.fw.state(), r.dropIn(), has)
+		}
+	})
+	t.Run("another proxy", func(t *testing.T) {
+		var opened atomic.Int32
+		r := newManagerRig(t, t.TempDir(), true, nil, noRetry, func(o *Options) {
+			listen := o.ListenIntercept
+			o.ListenIntercept = func() (net.Listener, error) {
+				opened.Add(1)
+				return listen()
+			}
+		})
+		r.m.Set(1, on)
+		waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+		r.fw.setBroken(true)
+		r.m.Set(2, &flowdproto.Egress{Proxy: "172.30.0.9:3128", Address: on.Address})
+		waittest.For(t, "the switch failed", func() bool { return r.m.Status(t.Context(), "").Error != "" })
+		r.fw.setBroken(false)
+		r.m.Set(3, on)
+		if !r.m.sync(t.Context()) {
+			t.Fatal("the setting pushed again is not settled")
+		}
+		// An interceptor keeps the proxy it was opened for: the first setting's, the switch's, the first's again.
+		if got := opened.Load(); got != 3 {
+			t.Errorf("interceptor opened %d times, want 3: it still sends to the other proxy", got)
+		}
+	})
 }
 
 // An interception listener that fails for good is closed and opened again; until then Status does not call it healthy.
