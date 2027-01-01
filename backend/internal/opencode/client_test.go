@@ -290,6 +290,28 @@ func TestMessagesSinceIdle_pages(t *testing.T) {
 	}
 }
 
+// A stream break in a turn longer than the walk of maxMessagePages reaches: its record is still read to the prompt, so
+// the turn ends the way it did and not as lost.
+func TestCatchUp_turnLongerThanTheWalk(t *testing.T) {
+	t.Parallel()
+	pages := []string{`{"data":[{"id":"msg_idle","type":"idle","outcome":"succeeded"}],"cursor":{"next":"more"}}`}
+	for i := range maxMessagePages {
+		pages = append(pages, fmt.Sprintf(`{"data":[{"id":"msg_a%d","type":"assistant","time":{"completed":2},`+
+			`"content":[{"type":"text","text":"a step"}]}],"cursor":{"next":"more"}}`, i))
+	}
+	r := newDownRun(t, map[string][]string{
+		"GET /message":        append(pages, `{"data":[{"id":"msg_1","type":"user"}],"cursor":{}}`),
+		"GET /session/active": {`{"data":{}}`},
+	})
+	r.turn = &turn{message: "m1", prompt: "msg_1", anchor: "msg_1", live: true}
+	r.catchingUp = true
+	r.catchUp(t.Context())
+	said := r.said(t)
+	if want := append(slices.Repeat([]string{"assistant.text"}, maxMessagePages), "ended completed"); !slices.Equal(said, want) {
+		t.Errorf("said %v, want %v", said, want)
+	}
+}
+
 // A job's result is the newest synthetic entry that names the job, by its job id or its shell's, on whatever page.
 func TestJobResult(t *testing.T) {
 	t.Parallel()

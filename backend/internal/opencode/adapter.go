@@ -874,7 +874,7 @@ func (r *run) catchUp(ctx context.Context) {
 		return
 	}
 	t := r.turn
-	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
+	msgs, found, err := r.turnRecord(ctx, t)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 		r.resyncRetryC = time.After(r.a.cfg.Reconnect)
@@ -905,6 +905,15 @@ func (r *run) catchUp(ctx context.Context) {
 		r.armDelivery()
 	}
 	r.pendingRequests(ctx, r.a.cfg.Reconnect)
+}
+
+// turnRecord reads the turn's entries since its anchor. A live turn's anchor was delivered, so the list holds it
+// however long the turn is.
+func (r *run) turnRecord(ctx context.Context, t *turn) ([]Message, bool, error) {
+	if t.live {
+		return r.a.cfg.Client.MessagesSinceDelivered(ctx, r.sid, t.anchor)
+	}
+	return r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
 }
 
 // coverCatchUp settles a cover turn the stream broke under before its report run was seen delivered, once the stream is
@@ -1090,7 +1099,7 @@ func (r *run) fromRecord(ctx context.Context, msgs []Message) {
 		// Nothing executes: either the server restarted over this turn, which never gets its end entry, or the
 		// execution ended between the record read and this check. Only the second of the two has an end to end the
 		// turn from, so the list is read once more.
-		again, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
+		again, found, err := r.turnRecord(ctx, t)
 		if err != nil {
 			r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 			r.stayCatchingUp()
@@ -1221,7 +1230,7 @@ func (r *run) endFromRecord(ctx context.Context) bool {
 		// A run the server started whose trigger was never seen delivered has nothing to find its record by.
 		return false
 	}
-	msgs, found, err := r.a.cfg.Client.MessagesSince(ctx, r.sid, t.anchor)
+	msgs, found, err := r.turnRecord(ctx, t)
 	if err != nil {
 		r.a.cfg.Log.Warn("opencode message list not read", "message", t.message, logging.Err(err))
 	}
@@ -3041,7 +3050,7 @@ func (r *run) childRecord(ctx context.Context, id string) ([]Message, error) {
 	}
 	// The walk goes from the newest entry back: newer is the entry that follows the one it is at.
 	var newer *Message
-	msgs, _, err := r.a.cfg.Client.walk(ctx, id, func(m Message) bool {
+	msgs, _, err := r.a.cfg.Client.walk(ctx, id, maxMessagePages, func(m Message) bool {
 		stop := m.Type == "idle" && newer != nil &&
 			(newer.Type != "synthetic" || cmp.Or(newer.Metadata.JobID, newer.Metadata.ShellID, newer.Metadata.ChildID) == "")
 		newer = &m

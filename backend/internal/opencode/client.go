@@ -966,6 +966,10 @@ const messagePageLimit = 50
 // there must not make the walk read a whole long session.
 const maxMessagePages = 20
 
+// maxTurnPages bounds the walk to an entry known to be in the list (MessagesSinceDelivered): only the turn's own length
+// lies before it, and one long turn can hold thousands of steps.
+const maxTurnPages = 400
+
 // messagePage is one answer of the message list.
 type messagePage struct {
 	Data   []Message `json:"data"`
@@ -982,7 +986,13 @@ type messagePage struct {
 // entries, or the walk hits its bound; no entries come with it, since what lies before an entry that is not there
 // cannot be placed.
 func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string) ([]Message, bool, error) {
-	return c.walkBack(ctx, sessionID, func(m Message) bool { return m.ID == messageID })
+	return c.walkBack(ctx, sessionID, maxMessagePages, func(m Message) bool { return m.ID == messageID })
+}
+
+// MessagesSinceDelivered is MessagesSince for an entry the server is known to have delivered, so the list holds it: it
+// walks back further.
+func (c *Client) MessagesSinceDelivered(ctx context.Context, sessionID, messageID string) ([]Message, bool, error) {
+	return c.walkBack(ctx, sessionID, maxTurnPages, func(m Message) bool { return m.ID == messageID })
 }
 
 // MessagesSinceIdle returns the entries of the execution running now, oldest first: the entries newer than the newest
@@ -991,7 +1001,7 @@ func (c *Client) MessagesSince(ctx context.Context, sessionID, messageID string)
 // reached (a list that ends first, an empty page, the page bound); an idle entry at the very top gives true with no
 // entries, an execution that ended already.
 func (c *Client) MessagesSinceIdle(ctx context.Context, sessionID string) ([]Message, bool, error) {
-	return c.walkBack(ctx, sessionID, func(m Message) bool { return m.Type == "idle" })
+	return c.walkBack(ctx, sessionID, maxMessagePages, func(m Message) bool { return m.Type == "idle" })
 }
 
 // MessagesOfLastExecution returns the entries of the session's newest execution, oldest first, whether it still runs or
@@ -1000,7 +1010,7 @@ func (c *Client) MessagesSinceIdle(ctx context.Context, sessionID string) ([]Mes
 // as the page bound reaches back.
 func (c *Client) MessagesOfLastExecution(ctx context.Context, sessionID string) ([]Message, error) {
 	newest := true
-	msgs, _, err := c.walk(ctx, sessionID, func(m Message) bool {
+	msgs, _, err := c.walk(ctx, sessionID, maxMessagePages, func(m Message) bool {
 		top := newest
 		newest = false
 		return m.Type == "idle" && !top
@@ -1016,7 +1026,7 @@ func (c *Client) JobResult(ctx context.Context, sessionID, job string) (Message,
 		return Message{}, false, nil // an entry without metadata names no job either
 	}
 	var result Message
-	_, found, err := c.walk(ctx, sessionID, func(m Message) bool {
+	_, found, err := c.walk(ctx, sessionID, maxMessagePages, func(m Message) bool {
 		if m.Type != "synthetic" || (m.Metadata.JobID != job && m.Metadata.ShellID != job) {
 			return false
 		}
@@ -1027,9 +1037,9 @@ func (c *Client) JobResult(ctx context.Context, sessionID, job string) (Message,
 }
 
 // walkBack reads the message list from its newest end until an entry matches stop, and returns the entries above that
-// one, oldest first; false when the walk ends without a match (see MessagesSince).
-func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {
-	msgs, found, err := c.walk(ctx, sessionID, stop)
+// one, oldest first; false when the walk ends without a match, after pages at the latest (see MessagesSince).
+func (c *Client) walkBack(ctx context.Context, sessionID string, pages int, stop func(Message) bool) ([]Message, bool, error) {
+	msgs, found, err := c.walk(ctx, sessionID, pages, stop)
 	if err != nil || !found {
 		return nil, false, err
 	}
@@ -1037,11 +1047,11 @@ func (c *Client) walkBack(ctx context.Context, sessionID string, stop func(Messa
 }
 
 // walk is walkBack that also returns the entries it passed when no entry matched: the whole list, or as much of it as
-// the page bound reaches back, oldest first.
-func (c *Client) walk(ctx context.Context, sessionID string, stop func(Message) bool) ([]Message, bool, error) {
+// the bound of pages reaches back, oldest first.
+func (c *Client) walk(ctx context.Context, sessionID string, pages int, stop func(Message) bool) ([]Message, bool, error) {
 	var newer []Message
 	cursor := ""
-	for page := 0; page < maxMessagePages; page++ {
+	for range pages {
 		q := url.Values{}
 		q.Set("limit", strconv.Itoa(messagePageLimit))
 		if cursor == "" {
