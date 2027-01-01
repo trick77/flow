@@ -3,7 +3,6 @@ package supervisor
 import (
 	"context"
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"strings"
@@ -42,8 +41,8 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 		return out, invalid("session %s: spec names a directory flowd did not make", id)
 	}
 	// Worktrees in a directory another session claims are not this session's to rename.
-	b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
-	if err != nil || strings.TrimSpace(string(b)) != id {
+	owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
+	if err != nil || owner != id {
 		return out, invalid("session %s: session directory not claimed by it", id)
 	}
 	running := false
