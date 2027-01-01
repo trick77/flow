@@ -2,6 +2,7 @@ package sessions
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"testing"
 
@@ -108,6 +109,22 @@ func TestLogDrop_childFinalRecap(t *testing.T) {
 				t.Errorf("child: recap %q, dropped %v, drops %v", c.Recap, c.LogDropped, r.sb.api.SessionLogDrops())
 			}
 		})
+	}
+}
+
+// A create whose first message failed is undone with the log its host wrote: no row is left for a sweep to find it by.
+func TestLogDrop_undoneCreate(t *testing.T) {
+	r := newRig(t)
+	r.svc.Sandboxes = &fakeSandboxesAPI{api: &failingCommand{Fake: r.sb.api}}
+	if w := create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
+		"message":{"clientId":"c1","text":"go"}}`); w.Code < http.StatusInternalServerError {
+		t.Fatalf("failing message: %d %s", w.Code, w.Body)
+	}
+	if list, err := r.svc.Store.List(t.Context(), ListFilter{}); err != nil || len(list) != 0 {
+		t.Fatalf("rows %v, %v, want none", list, err)
+	}
+	if left := r.sb.api.SessionStates(); len(left) != 0 || len(r.sb.api.SessionLogDrops()) != 1 {
+		t.Errorf("session logs left %v, drops %v", left, r.sb.api.SessionLogDrops())
 	}
 }
 

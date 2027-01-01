@@ -982,11 +982,12 @@ func (s *Service) undoRetried(ctx context.Context, se Session, err error) (apity
 
 // undoCreate takes a session whose create failed with err, or was cut off and never retried, back out and returns err:
 // in the sandbox first (host unit, worktrees, the directory's claim; EnsureSession may have got that far before
-// failing), through the no-start path so a stopped sandbox stays stopped, then the row. A retry then neither finds a
-// half-made session nor its leftovers. One in use after all (halfMade) stays, and so does one the sandbox may still
-// hold, as it could not be asked or the remove failed: its host may work on the message, its directory stays claimed.
-// Its create stays pending, so a retry finishes it and dropHalfMade undoes it; without a clientId to retry it by it
-// is archived, and Sweep cleans up. asked false: flowd was never asked for the session, so nothing of it is there.
+// failing), through the no-start path so a stopped sandbox stays stopped, then the row and the log. A retry then
+// neither finds a half-made session nor its leftovers. One in use after all (halfMade) stays, and so does one the
+// sandbox may still hold, as it could not be asked or the remove failed: its host may work on the message, its
+// directory stays claimed. Its create stays pending, so a retry finishes it and dropHalfMade undoes it; without a
+// clientId to retry it by it is archived, and Sweep cleans up. asked false: flowd was never asked for the session, so
+// nothing of it is there.
 func (s *Service) undoCreate(ctx context.Context, se Session, err error, asked bool) (apitypes.Session, error) {
 	ctx = context.WithoutCancel(ctx)
 	if se.CreatePending {
@@ -1003,6 +1004,7 @@ func (s *Service) undoCreate(ctx context.Context, se Session, err error, asked b
 	if left == nil {
 		left = s.stop(ctx, api, se.ID, true)
 	}
+	removed := asked && left == nil
 	if !asked || errors.Is(left, sandboxes.ErrNotFound) { // or no sandbox at all
 		left = nil
 	}
@@ -1025,6 +1027,13 @@ func (s *Service) undoCreate(ctx context.Context, se Session, err error, asked b
 	} else {
 		s.setWorktreesUnsure(se.ID, false) // the row is gone or never started again
 		s.unfollow(se.ID)                  // one a cut-off create left is followed since Flow's start
+		if removed {
+			// No sweep finds the log once the row is gone.
+			if lerr := api.DropSessionLog(ctx, se.ID, s.historyOf(ctx, se)); lerr != nil &&
+				!errors.Is(lerr, flowdproto.ErrNotFound) {
+				s.Log.Warn("dropping a failed session's log", "session", se.ID, logging.Err(lerr))
+			}
+		}
 		if s.Hub != nil {
 			s.Hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionRemoved, SessionID: se.ID})
 		}

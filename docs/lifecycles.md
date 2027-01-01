@@ -180,7 +180,9 @@ pass closes it, also while recaps are off: one start without the helper model mu
 needs. Not so a child's: while recaps are off its open pass does not hold its log, which goes once the parent's went, and
 the drop closes the pass, so a later switch to recaps finds no pass open on a log that is gone. Three callers, each re-reading that rule: the archive itself (after the follower ended), the close of the final
 recap pass, and `sessions.Service.Sweep` after its cleanups (every bring-up and every `SweepEvery` while warm), which
-retries what failed and catches rows archived before the column existed. A sweep drops at most 50 logs, longest
+retries what failed and catches rows archived before the column existed. Beside that rule: a create that failed and is
+undone drops its log at once, after its remove in the sandbox worked and its row is gone; one try, a failure only logs,
+as no row is left for a sweep to find it by. A sweep drops at most 50 logs, longest
 archived first (the next one takes the rest), and stops at the first failure that is not `cleanup_incomplete` (flowd
 away, no route, a removal error) with one warning; the rows stay due. `cleanup_incomplete` sets `cleanup_pending`
 again, so the next sweep retries the cleanup and then the log. But for that child, never before the final pass closed: that pass closes
