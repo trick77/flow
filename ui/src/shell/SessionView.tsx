@@ -35,7 +35,6 @@ import type {
 import { ChatButton } from "../chat";
 import type { MessageSpec, PermissionMode } from "../contract/events.gen";
 import { Composer } from "../composer";
-import {} from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
 import type { FailedSend, KeptDraft, SendOutcome } from "../composer/Composer";
 import { useComposerBox, useComposerFocus } from "../composer/useComposerFocus";
