@@ -122,7 +122,7 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   `assistant.text`, `assistant.thinking`, `assistant.text_delta`, `tool.started`, `tool.finished`,
   `provider.passthrough`, `notice`, `permission.requested`, `permission.resolved`, `question.asked`,
   `question.resolved`, `plan.proposed`, `plan.resolved`, the todo and schedule events,
-  `child.started`, `child.reported`, `live.snapshot`, `mcp.status` (a server's error may echo its headers). The
+  `child.started`, `child.reported`, `live.snapshot`, `course.refused`, `mcp.status` (a server's error may echo its headers). The
   owner's messages stay as written (`message.user`, `message.queued`: the host rebuilds its queue from the log and
   delivers queued messages from it), as do settings, worktree and status events; a message of origin
   `parent_session` (the `create_session` prompt included), `peer_session` or `handoff` the host masks with the

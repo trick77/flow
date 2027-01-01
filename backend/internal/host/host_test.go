@@ -900,6 +900,14 @@ func TestMask_contentEvents(t *testing.T) {
 		t.Errorf("the commit stands %d times in %s, want 2", n, course.Data)
 	}
 
+	// The merge guard logs the command it refused as the agent typed it.
+	f.out <- draft(event.KindCourseRefused, event.CourseRefused{Command: "GH_TOKEN=" + secretValue + " gh pr merge 12",
+		Missing: []event.CourseStepId{event.CourseStepIdGate}, Head: head})
+	evs = r.waitKind(event.KindCourseRefused, 1)
+	refused := last(t, evs, event.KindCourseRefused)
+	isMasked(t, refused, secretValue)
+	isPlain(t, refused, head)
+
 	token := "ghu_" + strings.Repeat("a1B2", 9)
 	f.out <- finished("t2", token)
 	evs = r.waitKind(event.KindToolFinished, 2)
