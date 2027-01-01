@@ -359,21 +359,6 @@ func TestBundle(t *testing.T) {
 	}
 }
 
-// fakeUnits is a sandbox without session or terminal units, for flowd's Hello.
-type fakeUnits struct{}
-
-func (fakeUnits) Start(context.Context, string, []string, []string) error {
-	return errors.New("no units")
-}
-func (fakeUnits) StartRoot(context.Context, string, []string, []string) error {
-	return errors.New("no units")
-}
-func (fakeUnits) State(context.Context, string) (flowdproto.UnitState, error) {
-	return flowdproto.UnitMissing, nil
-}
-func (fakeUnits) List(context.Context, string) ([]string, error) { return nil, nil }
-func (fakeUnits) Stop(context.Context, string) error             { return nil }
-
 // realDialer reaches one real flowd (the supervisor's HTTP server) whatever the endpoint's address.
 type realDialer struct {
 	url string
@@ -496,11 +481,12 @@ func TestDeliver_oldReleaseStillAnswers(t *testing.T) {
 	}
 }
 
-// installedFlowd is a real flowd running from this build's release, as one delivered before does.
+// installedFlowd is a real flowd running from this build's release, as one delivered before does. It has no Units: a
+// push wakes flowd's worker for opencode serve, which nothing stops, and with units it would still write the unit's
+// files below root while the test's end removes it.
 func (r *rig) installedFlowd(t *testing.T, log *slog.Logger) *supervisor.Supervisor {
 	t.Helper()
 	root := t.TempDir()
 	return supervisor.New(supervisor.Options{Version: "test", Root: root,
-		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Units: fakeUnits{}, Run: supervisor.ExecRunner{},
-		Log: log})
+		Exe: filepath.Join(root, layout.Release(r.release(t)), "flowd"), Run: supervisor.ExecRunner{}, Log: log})
 }

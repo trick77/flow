@@ -45,9 +45,7 @@ func TestFollower_endsTheAnswer(t *testing.T) {
 			if !got.Unread() {
 				t.Errorf("row %+v: want unread until seen", got)
 			}
-			if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
-				t.Errorf("unit after the answer: %+v, %v", st, err)
-			}
+			h.waitStopped(t, c.ID)
 			if h.published() < 2 { // create, then the end
 				t.Errorf("%d chats.updated, want the create's and the end's", h.published())
 			}
@@ -476,7 +474,5 @@ func TestFollower_restartWaitsForItsQuestion(t *testing.T) {
 	if got.Failed || got.AnsweredSeq == 0 || got.AnsweredSeq != got.FollowedSeq || got.WaitingMsg != "" {
 		t.Errorf("row %+v: the crash's lost end cut the answer off", got)
 	}
-	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
-		t.Errorf("unit after the answer: %+v, %v", st, err)
-	}
+	h.waitStopped(t, c.ID)
 }

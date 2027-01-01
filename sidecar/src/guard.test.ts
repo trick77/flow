@@ -154,8 +154,8 @@ describe("guardHook", () => {
       "a session with a guard socket",
       { guardSocket: "/g.sock" },
       [
-        { matcher: "Bash", waits: false },
-        { matcher: "Bash", waits: true },
+        { matcher: "Bash|Monitor", waits: false },
+        { matcher: "Bash|Monitor", waits: true },
       ],
     ],
     [
@@ -168,9 +168,9 @@ describe("guardHook", () => {
         },
       },
       [
-        { matcher: "Bash", waits: false },
-        { matcher: "Bash", waits: true },
-        { matcher: "Bash", waits: false },
+        { matcher: "Bash|Monitor", waits: false },
+        { matcher: "Bash|Monitor", waits: true },
+        { matcher: "Bash|Monitor", waits: false },
         { matcher: "ExitPlanMode", waits: true },
         { matcher: "SendMessage", waits: false },
         { matcher: "AskUserQuestion|ExitPlanMode", waits: false },
@@ -180,7 +180,7 @@ describe("guardHook", () => {
       "a build from a spec",
       { fromSpec: true },
       [
-        { matcher: "Bash", waits: false },
+        { matcher: "Bash|Monitor", waits: false },
         { matcher: "EnterPlanMode", waits: false },
       ],
     ],

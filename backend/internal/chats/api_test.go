@@ -231,9 +231,7 @@ func TestChatHandlers_followerOutlivesTheRequest(t *testing.T) {
 	if got.AnsweredSeq == 0 {
 		t.Errorf("row %+v: no answer recorded", got)
 	}
-	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
-		t.Errorf("unit after the answer: %+v, %v", st, err)
-	}
+	h.waitStopped(t, c.ID)
 	// The next question, its request's context cancelled the same way.
 	if w := ask(`{"text":"And?"}`, "/api/chats/"+c.ID+"/messages", c.ID); w.Code != http.StatusNoContent {
 		t.Fatalf("ask: %d %s", w.Code, w.Body)
