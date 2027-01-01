@@ -277,9 +277,9 @@ const COURSE_EVIDENCE: Partial<Record<Now["why"], Evidence>> = {
 // waitOn is the evidence that the row waits on the owner; undefined: it does
 // not, and a step still open or an unknown is no evidence. The one place that
 // decides it: section, status, counters read it. A card keeps its word over
-// all else. For the rest work that still runs goes first (a turn, background
-// tasks, a child, a release in CI) but for a refused merge, and a failed turn
-// says failed.
+// all else. For the rest work that still runs goes first: a turn and
+// background tasks before a refused merge too, a child and a release in CI
+// only after it. A failed turn says failed.
 export function waitOn(row: Row): Evidence | undefined {
   const s = row.session;
   const busy = row.children.filter(childBusy);

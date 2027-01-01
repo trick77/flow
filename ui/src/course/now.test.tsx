@@ -227,10 +227,30 @@ describe("now", () => {
       step("mock_review", "running"),
     );
     expect(now(bg("done", looking), [])).toMatchObject({ mode: "rest" });
-    const refused = course(step("gate", "missing"), step("merge", "refused"));
-    expect(now(bg("done", refused), [])).toMatchObject({
+    // A refused merge waits only once no task runs, as in the sidebar.
+    const refused = course(
+      step("gate", "missing"),
+      step("merge", "refused", { at: TURN }),
+    );
+    for (const status of ["done", "idle"] as const) {
+      expect(now({ ...bg(status, refused), backgroundTasks: 0 }, [])).toEqual({
+        mode: "you",
+        why: "refused",
+        step: refused.steps[1],
+        since: TURN,
+      });
+      expect(now(bg(status, refused), [])).toEqual({
+        mode: "work",
+        why: "background",
+        step: refused.steps[1],
+      });
+    }
+    // No task's end wakes a failed turn.
+    expect(now(bg("failed", refused), [])).toEqual({
       mode: "you",
       why: "refused",
+      step: refused.steps[1],
+      since: TURN,
     });
     // A merge, release or deploy keeps its buttons beside a dev server,
     // until the owner's go stands.
