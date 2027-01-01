@@ -12,6 +12,7 @@ import { formatDate, formatDateTime } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
 import { copyText } from "./clipboard";
+import { Confirm } from "./Confirm";
 import { SettingRow } from "./SettingRow";
 
 // MAX_NAME is the backend's bound on a token's name, after trimming.
@@ -322,26 +323,16 @@ function TokenRow({
         )}
       </div>
       {confirming && (
-        <div className="confirm" role="alertdialog" aria-label={token.name}>
+        <Confirm
+          label={token.name}
+          action={busy ? t("tokenRevoking") : t("tokenRevoke")}
+          cancel={t("cancel")}
+          busy={busy}
+          onConfirm={revoke}
+          onCancel={() => setConfirming(false)}
+        >
           {t("confirmRevoke", { name: token.name })}
-          <div className="row-inline">
-            <button
-              type="button"
-              className="btn sm danger"
-              disabled={busy}
-              onClick={revoke}
-            >
-              {busy ? t("tokenRevoking") : t("tokenRevoke")}
-            </button>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setConfirming(false)}
-            >
-              {t("cancel")}
-            </button>
-          </div>
-        </div>
+        </Confirm>
       )}
     </div>
   );
