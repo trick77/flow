@@ -254,8 +254,9 @@ func (s *snapshot) entries() []entry {
 func (v *Values) Mask(payload []byte) []byte { return v.MaskFields(payload, nil) }
 
 // MaskFields is Mask that leaves alone every string that is the value of a key for which keep reports true, or an
-// element of an array that is such a key's value. A nil keep keeps nothing.
-func (v *Values) MaskFields(payload []byte, keep func(key string) bool) []byte {
+// element of an array that is such a key's value. A nil keep keeps nothing. Below a key in free, whose value is
+// another program's JSON, keep does not count.
+func (v *Values) MaskFields(payload []byte, keep func(key string) bool, free ...string) []byte {
 	s := v.load()
 	if (s == nil || !s.blind) && !rawShapeHit(payload) && !s.probeHit(payload) {
 		return payload
@@ -265,26 +266,28 @@ func (v *Values) MaskFields(payload []byte, keep func(key string) bool) []byte {
 	}
 	set := s.entries()
 	// stack holds per open container the key its strings belong to: an object's current key, or for an array the
-	// key it is the value of.
+	// key it is the value of. free is set below a key in free.
 	type frame struct {
-		obj bool
-		key string
+		obj  bool
+		key  string
+		free bool
 	}
 	var stack []frame
-	owner := func() string {
+	owner := func() frame {
 		if len(stack) == 0 {
-			return ""
+			return frame{}
 		}
-		return stack[len(stack)-1].key
+		return stack[len(stack)-1]
 	}
+	below := func(f frame) bool { return f.free || slices.Contains(free, f.key) }
 	var out []byte
 	last := 0
 	for i := 0; i < len(payload); i++ {
 		switch payload[i] {
 		case '{':
-			stack = append(stack, frame{obj: true})
+			stack = append(stack, frame{obj: true, free: below(owner())})
 		case '[':
-			stack = append(stack, frame{key: owner()})
+			stack = append(stack, frame{key: owner().key, free: below(owner())})
 		case '}', ']':
 			stack = stack[:len(stack)-1]
 		case '"':
@@ -295,7 +298,7 @@ func (v *Values) MaskFields(payload []byte, keep func(key string) bool) []byte {
 				if keep != nil {
 					stack[len(stack)-1].key = keyString(tok)
 				}
-			case keep == nil || !keep(owner()):
+			case keep == nil || owner().free || !keep(owner().key):
 				if q, ok := maskToken(set, tok); ok {
 					out = append(out, payload[last:i]...)
 					out = append(out, q...)
