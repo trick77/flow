@@ -2062,6 +2062,10 @@ func (s *Supervisor) removeWorktree(ctx context.Context, checkout string, w flow
 	deleteBranch bool) error {
 	rel := path.Clean(w.Path)
 	dir := s.p(rel)
+	if _, err := os.Lstat(filepath.Join(checkout, ".git")); errors.Is(err, os.ErrNotExist) {
+		// The repository was removed from outside: no git knows the worktree or its branch any more.
+		return removeTreeNoFollow(s.o.Root, rel)
+	}
 	if _, err := os.Stat(dir); err == nil {
 		if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", "--force", dir); err != nil {
 			// git runs as the agent user: a file a container wrote into its bind mount (root's) stops it. flowd

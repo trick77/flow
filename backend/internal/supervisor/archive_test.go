@@ -255,6 +255,34 @@ func TestStopWithRemove_failedStepKeepsLogForRetry(t *testing.T) {
 	}
 }
 
+// A main checkout removed from outside, whole or its .git alone, does not hold the archive up: the worktree and the
+// claim go, and the log can be dropped.
+func TestStopWithRemove_withoutTheMainCheckout(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []string{"", "/.git"} {
+		r := newRig(t)
+		ctx := context.Background()
+		if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+			t.Fatal(err)
+		}
+		checkout := layout.Checkout(testPD, "toolkit")
+		if err := os.RemoveAll(filepath.Join(r.root, checkout+gone)); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.api.StopSession(ctx, "s1", true); err != nil {
+			t.Errorf("archive without %s%s: %v", checkout, gone, err)
+		}
+		for _, p := range []string{layout.Worktree(testPD, "demo", "toolkit"), layout.SessionClaim(testPD, "demo")} {
+			if there(r.root, p) {
+				t.Errorf("archive without %s%s left %s", checkout, gone, p)
+			}
+		}
+		if err := r.api.DropSessionLog(ctx, "s1", flowdproto.SessionHistory{}); err != nil {
+			t.Errorf("log drop without %s%s: %v", checkout, gone, err)
+		}
+	}
+}
+
 // Session passes on whether the running host takes messages of other sessions (a host from before says nothing) and
 // the release its unit's ExecStart names, "" when that cannot be read.
 func TestSession_peerMessagesAndRelease(t *testing.T) {
