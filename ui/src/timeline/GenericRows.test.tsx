@@ -1,3 +1,7 @@
+/// <reference types="node" />
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
 import type { TypedEvent } from "../contract/events.gen";
@@ -152,33 +156,24 @@ describe("generic rows", () => {
 // Every notice code an adapter or flowd emits has a sentence (docs/events.md,
 // "Notice codes"): none shows as a raw code.
 describe("notice texts", () => {
-  const codes = [
-    "context_compacted",
-    "context_compaction_failed",
-    "rate_limited",
-    "rate_limit_warning",
-    "api_retry",
-    "auth_required",
-    "provider_error",
-    "mode_change_failed",
-    "plan_refused",
-    "model_change_failed",
-    "effort_change_failed",
-    "draft_too_large",
-    "request_too_large",
-    "sidecar_translate_failed",
-    "sidecar_bad_command",
-    "sidecar_command_skipped",
-    "sidecar_shutting_down",
-    "sidecar_busy",
-    "sidecar_reply_not_pending",
-    "github_token_expired",
-    "github_disconnected",
-    "message_may_not_have_run",
-    "reply_failed",
-    "interrupt_failed",
-    "agents_missing",
-  ];
+  const doc = readFileSync(
+    join(process.cwd(), "..", "docs", "events.md"),
+    "utf8",
+  );
+  const section = doc.split("\n## Notice codes\n")[1]?.split("\n## ")[0] ?? "";
+  const codes = section
+    .split("\n")
+    .filter((line) => line.startsWith("| `"))
+    // The first column, which may hold two codes.
+    .flatMap((line) => [...line.split("|")[1].matchAll(/`([^`]+)`/g)])
+    .map((match) => match[1])
+    // A marker for the host: readers show no row for it.
+    .filter((code) => code !== "provider_session");
+
+  it("finds the codes in the table", () => {
+    expect(codes.length).toBeGreaterThanOrEqual(28);
+  });
+
   it.each(codes)("%s", (code) => {
     const state = reduceStream(emptyStream, {
       type: "event",

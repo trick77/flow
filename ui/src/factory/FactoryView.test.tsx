@@ -20,7 +20,16 @@ import {
 } from "./model";
 import { planningOf, withPlanning } from "./planning";
 
-const now = new Date();
+// The view's today is the fixture's, whenever the tests run.
+const now = new Date("2026-11-26T15:00:00+01:00");
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(now);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 const at = (h: number, m: number) =>
   new Date(
     now.getFullYear(),

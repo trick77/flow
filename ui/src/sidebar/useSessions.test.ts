@@ -77,6 +77,33 @@ describe("useSessions", () => {
     expect(loads()).toBe(2);
   });
 
+  it("keeps a change that arrives while a load is under way", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const calls = routeFetch({
+      "GET /api/sessions": (() =>
+        new Promise<Response>(
+          (resolve) => (answer = resolve),
+        )) as unknown as () => Response,
+      "GET /api/projects": json(200, { items: [] }),
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url === "/api/sessions")).toBe(true),
+    );
+    act(() =>
+      FakeEventSource.forUrl("/api/events")[0].emit("app", {
+        kind: "session.updated",
+        session: { ...s("a"), title: "new" },
+      }),
+    );
+    // The answer was made before the change.
+    await act(async () =>
+      answer(json(200, { items: [{ ...s("a"), title: "old" }] })),
+    );
+    await waitFor(() => expect(result.current.reads).toBe(1));
+    expect(result.current.sessions.map((x) => x.title)).toEqual(["new"]);
+  });
+
   it("tries a failed load again after a wait, and no more once unmounted", async () => {
     vi.useFakeTimers();
     const calls = routeFetch({

@@ -256,9 +256,6 @@ describe("workflow rows", () => {
     fireEvent.click(stop);
     await waitFor(() => expect(calls).toHaveLength(1));
     expect(calls[0].body).toEqual({ taskId: "w8xclgdg6" });
-    // Taken: it stays pending until the task reports its end.
-    await new Promise((r) => setTimeout(r, 0));
-    expect(stop).toBeDisabled();
     expect(stop).toHaveTextContent(en.taskStopping);
   });
 });

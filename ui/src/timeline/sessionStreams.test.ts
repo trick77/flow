@@ -329,6 +329,73 @@ describe("session streams", () => {
     expect(openCount()).toBe(1);
   });
 
+  it("drops the live text a read-back held when it reconnects", () => {
+    const { result } = view();
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      es.emit("flow", status(1));
+      es.emit("flow", delta("Hal"));
+      es.fail(false);
+      es.open();
+      es.emit("flow", status(2));
+      es.caughtUp(2);
+    });
+    expect(seqs(result.current)).toEqual([1, 2]);
+    expect(result.current.live).toEqual([]);
+  });
+
+  it("shows the gap whole and the open text again after a reconnect", () => {
+    const { result, renders } = view();
+    const es = FakeEventSource.last();
+    act(() => {
+      es.open();
+      es.emit("flow", status(1));
+      es.caughtUp(1);
+    });
+    act(() => {
+      es.emit("flow", delta("Hel"));
+      vi.advanceTimersByTime(16);
+    });
+    act(() => {
+      es.fail(false);
+      es.open();
+    });
+    // The gap comes from the log, past a live batch's window.
+    act(() => {
+      es.emit("flow", status(2));
+      vi.advanceTimersByTime(100);
+    });
+    act(() => {
+      es.emit("flow", status(3));
+      es.caughtUp(3);
+    });
+    expect(new Set(renders.map((s) => s.lastSeq))).toEqual(new Set([0, 1, 3]));
+    act(() => {
+      es.emit(
+        "flow",
+        mk("live.snapshot", { blocks: [{ blockId: "b", text: "Hello wo" }] }),
+      );
+      es.emit("flow", delta("rld"));
+      vi.advanceTimersByTime(16);
+    });
+    expect(result.current.live).toEqual([
+      { blockId: "b", text: "Hello world" },
+    ]);
+  });
+
+  it("holds a view's read-back 5 s at most, however long the log", () => {
+    const { result } = view();
+    const es = FakeEventSource.last();
+    act(() => es.open());
+    for (let seq = 1; seq <= 50; seq++) {
+      // Too close together to end the hold on a pause.
+      feed(es, seq);
+      act(() => vi.advanceTimersByTime(100));
+    }
+    expect(result.current.lastSeq).toBe(50);
+  });
+
   it("is one connection under StrictMode, with every event once", () => {
     const onStatus = vi.fn();
     const es0 = warm();

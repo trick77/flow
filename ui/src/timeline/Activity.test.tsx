@@ -186,6 +186,7 @@ describe("a background task's stop in the timeline", () => {
   });
 
   it.each([
+    ["once its turn ended", opencodeCaps, jobTurn, true],
     [
       "none during the owner's turn",
       opencodeCaps,
