@@ -757,41 +757,36 @@ func TestRecap_archivedShort(t *testing.T) {
 	}
 }
 
-// A child is never due, live with a finished turn or archived with its final pass open; its parent is.
-func TestRecapDue_noChild(t *testing.T) {
+// A live child is never due, with a finished turn or in a long one; an archived one is, its parent live or archived.
+func TestRecapDue_child(t *testing.T) {
 	r, now, _, _ := recapRig(t)
 	ctx := t.Context()
-	par := newSession(t, r)
-	for _, archived := range []bool{false, true} {
-		id := newSession(t, r)
-		childOf(t, r, par, id)
-		if err := r.svc.Store.ApplyMirror(ctx, id, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {
+	par, finished, running, archived := newSession(t, r), newSession(t, r), newSession(t, r), newSession(t, r)
+	done := Mirror{LastSeq: 1000, TurnEnded: true, At: *now}
+	for id, m := range map[string]Mirror{par: done, finished: done, archived: done,
+		running: {LastSeq: 1000, TurnStarted: true, At: now.Add(-time.Hour)}} {
+		if err := r.svc.Store.ApplyMirror(ctx, id, m); err != nil {
 			t.Fatal(err)
 		}
-		if archived {
-			if err := r.svc.Store.Archive(ctx, id, false); err != nil {
-				t.Fatal(err)
-			}
-			if !row(t, r, id).RecapClosed {
-				t.Error("a child's archive left its recap open")
-			}
-			if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_closed = 0 WHERE id = ?`,
-				id); err != nil {
-				t.Fatal(err)
-			}
+		if id != par {
+			childOf(t, r, par, id)
 		}
 	}
-	if err := r.svc.Store.ApplyMirror(ctx, par, Mirror{LastSeq: 1000, TurnEnded: true, At: *now}); err != nil {
-		t.Fatal(err)
-	}
-	if due, err := r.svc.Store.RecapDue(ctx, *now, now.Add(-DefaultRecapEvery)); err != nil || len(due) != 1 || due[0].ID != par {
-		t.Errorf("due live %v %v", due, err)
-	}
-	if err := r.svc.Store.Archive(ctx, par, false); err != nil {
-		t.Fatal(err)
-	}
-	if due, err := r.svc.Store.RecapDue(ctx, *now, now.Add(-DefaultRecapEvery)); err != nil || len(due) != 1 || due[0].ID != par {
-		t.Errorf("due archived %v %v", due, err)
+	for _, id := range []string{archived, par} {
+		if err := r.svc.Store.Archive(ctx, id, false); err != nil {
+			t.Fatal(err)
+		}
+		due, err := r.svc.Store.RecapDue(ctx, *now, now.Add(-DefaultRecapEvery))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, se := range due {
+			ids = append(ids, se.ID)
+		}
+		if len(ids) != 2 || !slices.Contains(ids, par) || !slices.Contains(ids, archived) {
+			t.Errorf("due %v, want the parent %s and the archived child %s", ids, par, archived)
+		}
 	}
 }
 

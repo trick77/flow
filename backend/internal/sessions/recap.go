@@ -552,7 +552,8 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 
 // recapClose ends an archived session's final recap pass; its failure state goes with it, it is never due again.
 // A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new. Once
-// closed nothing reads the log any more: it is dropped through api (dropLogOf; a failure is left to Sweep).
+// closed nothing reads the log any more: it is dropped through api (dropLogOf; a failure, and a child's
+// whose parent still has its own, is left to Sweep).
 func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id string) {
 	if err := r.store.CloseRecap(ctx, id); err != nil {
 		r.recapStoreFailed(ctx, id, err)

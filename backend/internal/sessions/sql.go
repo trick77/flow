@@ -810,16 +810,17 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time, keep []strin
 // running, or its pending stamp is not after pendingBefore, also mid-turn. A turn running since pendingBefore is due
 // itself while it logged past the cursor and neither an entry nor a look (recap_pending_at) is that recent: the arm
 // recapInTurn repeats. Not one a sandbox stop cut off (status failed, turn_started_at kept): it runs no more. An archived row is due by recap_closed alone: its final pass reads the log to its end,
-// whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
+// whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at. A child is due archived only: no
+// helper call while it is live.
 func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error) {
 	pending := store.Format(pendingBefore)
 	return s.list(ctx, `SELECT `+cols+` FROM sessions
-		WHERE parent_id IS NULL AND (
-			(archived_at IS NULL AND turn_end_seq > recap_seq AND
-				((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
-			OR (archived_at IS NULL AND turn_started_at <= ? AND status <> 'failed' AND last_seq > recap_seq AND
-				(recap_at IS NULL OR recap_at <= ?) AND (recap_pending_at IS NULL OR recap_pending_at <= ?))
-			OR (archived_at IS NOT NULL AND recap_closed = 0))
+		WHERE (archived_at IS NULL AND parent_id IS NULL AND (
+				(turn_end_seq > recap_seq AND
+					((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
+				OR (turn_started_at <= ? AND status <> 'failed' AND last_seq > recap_seq AND
+					(recap_at IS NULL OR recap_at <= ?) AND (recap_pending_at IS NULL OR recap_pending_at <= ?))))
+			OR (archived_at IS NOT NULL AND recap_closed = 0)
 		ORDER BY last_activity_at, id`, store.Format(quietBefore), pending, pending, pending, pending)
 }
 
@@ -918,10 +919,9 @@ func (s SQL) MarkSeen(ctx context.Context, id string, seq int64) error {
 // Archive implements Store. A row without a recap has no entries either: its cursor goes back to 0, so the stages
 // skipped as too short while it was live count in the final pass. Accepted: a stage the live pass skipped for an
 // input fault goes to the helper again and its failure ladder restarts; rare, and bounded by the same skip.
-// A child gets no recap: its final pass is closed at once, so nothing reads its log once that is dropped.
 func (s SQL) Archive(ctx context.Context, id string, cleanupPending bool) error {
 	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET archived_at = ?, cleanup_pending = ?,
-		recap_closed = (parent_id IS NOT NULL), recap_seq = CASE WHEN recap = '' THEN 0 ELSE recap_seq END
+		recap_closed = 0, recap_seq = CASE WHEN recap = '' THEN 0 ELSE recap_seq END
 		WHERE id = ? AND archived_at IS NULL`,
 		store.Format(time.Now()), cleanupPending, id)
 	return affected(res, err, "session "+id)
@@ -946,12 +946,12 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 	return affected(res, err, "archived session "+id)
 }
 
-// LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child is
-// due once its parent's log was dropped (logDue), whatever its own recap columns say: RecapDue never lists it.
+// LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child
+// is due only once its parent's log was dropped too (logDue).
 func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
 	return s.list(ctx, `SELECT `+cols+` FROM sessions
-		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0
-			AND (parent_id IS NULL AND recap_closed = 1
+		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0 AND recap_closed = 1
+			AND (parent_id IS NULL
 				OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = sessions.parent_id AND p.log_dropped = 1))
 		ORDER BY archived_at, id LIMIT ?`, limit)
 }

@@ -191,7 +191,7 @@ type Store interface {
 	// though the row said so. A live session is ErrNotFound.
 	CleanupAgain(ctx context.Context, id string) error
 	// LogsDue lists up to limit archived sessions whose log directory is due to go, longest archived first: cleanup
-	// done, log not dropped yet, and the final recap pass closed (a child has none, so its counts as closed).
+	// done, log not dropped yet, the final recap pass closed and, for a child, its parent's log dropped.
 	LogsDue(ctx context.Context, limit int) ([]Session, error)
 	// LogDropped marks an archived session's log directory removed (log_dropped 1).
 	LogDropped(ctx context.Context, id string) error
@@ -202,8 +202,8 @@ type Store interface {
 	// recap_seq), either no turn running and their last activity not after quietBefore, or their pending stamp not
 	// after pendingBefore (also mid-turn); the live sessions whose running turn (not one a stop cut off: status
 	// failed) started not after pendingBefore, with events past the cursor and neither recap_at nor recap_pending_at after pendingBefore (recapInTurn); and the
-	// archived sessions whose final recap pass is open (recap_closed 0), whatever their seqs. Never a child: it gets
-	// no recap. Longest quiet first.
+	// archived sessions whose final recap pass is open (recap_closed 0), whatever their seqs. A child only
+	// archived, never live. Longest quiet first.
 	RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error)
 	// AddRecap moves a session's recap cursor from after to to and, in the same transaction, appends an entry
 	// covering (after, to] when entry is not "" and replaces the recap when recap is not "" (recap_at = now with either). It
