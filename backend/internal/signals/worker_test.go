@@ -521,6 +521,43 @@ func TestPass_waitingHoldsNoSlot(t *testing.T) {
 	})
 }
 
+// endsMeanwhile runs read after each read of a session's facts, before the caller has them.
+type endsMeanwhile struct {
+	*fakeSessions
+	read func(id string)
+}
+
+func (f endsMeanwhile) SignalFacts(ctx context.Context, id string) (sessions.SignalFacts, error) {
+	out, err := f.fakeSessions.SignalFacts(ctx, id)
+	f.read(id)
+	return out, err
+}
+
+// A target that ends while the pass reads its progress leaves no shown state behind, and one that goes on keeps its.
+func TestPass_endedTargetLeavesNoShownState(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newWorkerRig(t)
+		r.push("k1", finding("trick77/toolkit", "CVE-1"), finding("dev/alpha", "CVE-2"))
+		r.pass()
+		one, two := r.only("trick77/toolkit"), r.only("dev/alpha")
+		r.svc.Sessions = endsMeanwhile{r.fs, func(id string) {
+			if id == *one.SessionID {
+				r.fs.set(id, func(st *sessions.RunState) { st.Status, st.TurnOpen = "failed", false })
+				r.svc.SessionEnded(t.Context(), id, true, "provider_error")
+			}
+		}}
+		r.pass()
+		if got := r.target(one.ID); got.Status != StatusFailed {
+			t.Fatalf("the target did not end: %+v", got)
+		}
+		r.svc.mu.Lock()
+		defer r.svc.mu.Unlock()
+		if _, ok := r.svc.shown[two.ID]; !ok || len(r.svc.shown) != 1 {
+			t.Errorf("shown state of %v, want the running target %s alone", r.svc.shown, two.ID)
+		}
+	})
+}
+
 // A failed run's finalize ends the plan review sessions of its session too.
 func TestFinalize_endsReviews(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

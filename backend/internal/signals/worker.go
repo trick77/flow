@@ -3,6 +3,7 @@ package signals
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -73,7 +74,23 @@ func (s *Service) worker() runs.Worker[Target] {
 // end: one try a pass. Pending targets start after that, so a slot freed in this pass is taken in it.
 func (s *Service) pass(ctx context.Context) error {
 	w := s.worker()
-	return s.loop.Pass(ctx, w.ArchiveNothing, w.Reconcile, w.StartPending, s.prune)
+	return s.loop.Pass(ctx, w.ArchiveNothing, w.Reconcile, w.StartPending, s.forgetEndedViews, s.prune)
+}
+
+// forgetEndedViews drops the shown fingerprints of targets that do not run any more: one whose session's note ended it
+// (SessionEnded) beside this pass may have been written again after its forgetView. Only the pass writes them, so none
+// of a running target is missing from the list.
+func (s *Service) forgetEndedViews(ctx context.Context) error {
+	running, err := s.Store.RunningTargets(ctx)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.shown, func(id, _ string) bool {
+		return !slices.ContainsFunc(running, func(t Target) bool { return t.ID == id })
+	})
+	return nil
 }
 
 // Active reports whether a signal works now (runs.Worker.Active).
