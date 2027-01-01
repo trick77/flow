@@ -355,8 +355,8 @@ what it is to change, not its subject; a plan rejected or expired is no item. An
 the old recap. Failures never reach the owner and are counted per cursor, kept while
 the owner works on: after three of a kind in a row a session pauses (10 min, 1 h, 6 h). A stage the model fails on
 for its input (unusable, refused, filtered) is retried smaller and, after all pauses, skipped without an entry; a
-helper outage or a failed log read stays at 6 h and never drops a stage. A log flowd does not know moves the cursor
-without an entry. Rejected: a step before a sandbox stop or rebuild that
+helper outage, a failed log read or a failed store stays at 6 h and never drops a stage. A log flowd does not know
+moves the cursor without an entry. Rejected: a step before a sandbox stop or rebuild that
 recaps open sessions first. The logs survive a rebuild and the next pass catches up; it would only have covered the
 minutes of the rebuild.
 
@@ -538,7 +538,9 @@ schedules and signals each supply what differs. In order:
   five minutes and was answered seven hours later so has the whole limit to go on, and is given up when it then
   never ends. On the target because the session's row forgets that it waited with its next status, and so that a
   restart of Flow does not time out a session just answered. Not the session's last activity instead: that moves with
-  every event, and a session that never stops working would never be given up.
+  every event, and a session that never stops working would never be given up. After a start of Flow none is given up
+  for 5 minutes (one that ended meanwhile still reads as working until its log is mirrored), nor while the agent's
+  timers are unread, that for at most the limit counted from the start.
 - *Run end.* A run ends once none of its targets is open. A run in which every target failed, manual ones too,
   counts one failure; any other run resets the count. At three in a row Flow disables the schedule
   (`disabled_reason` `failures`), as a statement of its own guarded by `enabled = 1`.
@@ -659,9 +661,10 @@ a time (`signal_settings.last_delivery_at` follows every push):
   target is `unmatched`: finished at once, no session, a failed note ("no project holds <repo>") and a place on
   Signals until the owner acknowledges it.
 - A `running` target takes none: the findings wait in a fresh `pending` follow-up of that repository, which starts
-  when the running one ended. So does a finding whose push arrives while the session is being created: the prompt is
-  already built from what the target held, and `StartTarget` moves what missed it into a fresh follow-up in the
-  transaction that makes the target running. No finding is lost and none is worked on unseen. The partial unique
+  when the running one ended. So does a finding whose push arrives while the session is being created: what the prompt
+  holds is settled on the target before the create (`signal_findings.in_prompt`), and what missed it moves into a fresh
+  follow-up in the transaction that takes the target off `pending` (`StartTarget`, or `Finalize` when the session's
+  first turn ended before the create answered). No finding is lost and none is worked on unseen. The partial unique
   indexes on (repo) per status keep one running and one pending target per repository at all times.
 
 A target is `pending` → `running` → one of `changed`, `nothing`, `unreported`, `failed`, or `unmatched` at once; it

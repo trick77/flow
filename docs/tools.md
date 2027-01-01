@@ -646,7 +646,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   lost at its next start, which is the next question's — and never closes a later answer. The question the run
   waits for is its row's `waiting_msg` (the question's message id, cleared once its `message.user` is on file), so
   a follower a restart starts waits for the same one. A server restart resumes each follower from `followed_seq`:
-  nothing is metered twice and a turn end written while nobody followed is caught up.
+  nothing is metered twice and a turn end written while nobody followed is caught up. A resumed run whose question the
+  log does not hold (the server ended between the unit's start and the send) fails at a unit check, and its unit stops.
 - Five chats are kept: creating the sixth removes the oldest and cleans its sandbox up at once (stop with remove,
   then the log); its proposals go with its row (`ON DELETE CASCADE`); a cleanup the sandbox was down for keeps the
   removed row and is retried at the next create and at the server's start.
