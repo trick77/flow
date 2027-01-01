@@ -374,6 +374,10 @@ func Checkout(projectDir, repo string) string { return path.Join(ProjectWork(pro
 // session of the project greps it when asked about past work. It goes with the project's directory.
 func HistoryDir(projectDir string) string { return path.Join(ProjectWork(projectDir), ".history") }
 
+// HistoryIndex is the index of the archived sessions' threads in HistoryDir, a line per thread file. flowd derives it
+// whole from the files' heads at every log drop.
+func HistoryIndex(projectDir string) string { return path.Join(HistoryDir(projectDir), "INDEX.md") }
+
 // ChecksDir holds what Flow knows of the project's gate runs for its agents (FlakyTestsFile), beside .sessions. A
 // directory, not a file there: Claude Code reads a directory it is handed without asking (an additional directory),
 // a file outside its working directory only with a permission request. It goes with the project's directory.

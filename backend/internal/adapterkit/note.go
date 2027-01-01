@@ -7,8 +7,10 @@ package adapterkit
 // layout.SessionScratch, which flowd makes for every session and preview serves; in a worktree it is untracked, and
 // a push gate that tests the tree refuses the push until it is moved away. The one on what lies beside .sessions:
 // archived sessions' threads are text files (layout.HistoryDir) in the directory that holds .sessions, a grep away,
-// instead of a search tool whose description would cost on every request; the project's flaky tests lie there too
-// (layout.FlakyTestsFile, written by the checks area), read when the owner asks to fix them, again without a tool.
+// instead of a search tool whose description would cost on every request. Their index (layout.HistoryIndex), one line
+// per thread with its recap, is read first and the threads grepped after: a grep alone over-hits. The project's
+// flaky tests lie there too (layout.FlakyTestsFile, written by the checks area), read when the owner asks to fix them,
+// again without a tool.
 // The egress sentence: Flow's proxy refuses a host no rule names with a 403 (or a reset on the intercepted path); the agent
 // should say so instead of working around it. The land sentence: internal/land, a command and no tool, so it costs one
 // sentence and both providers run it alike. The last one: a request in plain text calls the owner only when the reply
@@ -16,8 +18,8 @@ package adapterkit
 const FlowNote = "`flow` MCP: `list_projects` when a task spans other repositories. Never ask for secrets in chat: " +
 	"`request_secret`. Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call " +
 	"`preview` and share its address as a Markdown link named for what it shows. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' " +
-	"parent directory: an untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past " +
-	"work; `.checks/flaky-tests.md`, the gate's flaky tests." +
+	"parent directory: an untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/INDEX.md`, a line per archived session, then grep " +
+	"`.history/*.md`; `.checks/flaky-tests.md`, the gate's flaky tests." +
 	" A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow." +
 	" Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
 	"sessions on the same files land one after another." +

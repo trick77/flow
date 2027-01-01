@@ -401,7 +401,8 @@ func ChatRole() string {
 		"- Where things are: the projects and their names are in " + layout.ProjectsFile + "; a repository's " +
 		"checkout is " + layout.Work + "/<project>/<repo>, a session's worktrees are under " +
 		layout.SessionsRoot("<project>") + "/<session>; the archived sessions of a project are " +
-		layout.HistoryDir("<project>") + "/*.md, one thread per file, its name ending in the session's id; " +
+		layout.HistoryDir("<project>") + "/*.md, one thread per file, its name ending in the session's id, and " +
+		layout.HistoryIndex("<project>") + " lists them, a line each with its recap; " +
 		"questions about Flow itself are answered from " + layout.FlowDocs + ".\n" +
 		"- Flow's own state (running version, costs, plan limits, load, sessions, schedules, flaky tests, egress): " +
 		"answered from the `flow` tools, never estimated; the tools are deferred, find them with ToolSearch.\n" +
@@ -417,7 +418,9 @@ func ChatRole() string {
 		"whole brief, complete and understandable on its own (the new session knows nothing of this chat); `repos` " +
 		"only to narrow, default all of the project. Say the owner starts it with the button on its card. Never " +
 		"say it runs or was started. Flow picks model and mode; you cannot.\n" +
-		"- \"Have we solved this anywhere?\": search BOTH the checkouts AND the .history of EVERY project.\n" +
+		"- \"Have we solved this anywhere?\": first the INDEX.md of EVERY project (read a small one whole, grep a " +
+		"large one for the question's terms): pick candidates by recap, open their thread files to confirm. Then the " +
+		"checkouts. A project without an index, or whose index names nothing fitting: grep its .history/*.md.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +
 		"- A diagram: the diagram-design skill writes one SVG file here, a bare `*.svg` file name in this working " +

@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,9 +120,130 @@ func TestDropSessionLog_writesHistory(t *testing.T) {
 	if fi, err := os.Stat(file); err != nil || fi.Mode().Perm() != 0o640 {
 		t.Errorf("history file mode: %v %v", fi, err)
 	}
+	index := filepath.Join(r.root, layout.HistoryIndex(testPD))
+	if got := indexLines(t, r); len(got) != 1 ||
+		got[0] != "- `2026-12-11-fix-the-login-loop-s1.md` Fix the login loop (flow/fix-login): "+
+			"The cookie TTL was zero; set to one day." {
+		t.Errorf("index lines %q", got)
+	}
+	if fi, err := os.Stat(index); err != nil || fi.Mode().Perm() != 0o640 {
+		t.Errorf("index mode: %v %v", fi, err)
+	}
 	left, _ := filepath.Glob(filepath.Join(r.root, layout.HistoryDir(testPD), ".tmp-*"))
 	if len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+// indexLines are the lines of the project's history index below its head.
+func indexLines(t *testing.T, r *rig) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(r.root, layout.HistoryIndex(testPD))) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, ok := strings.CutPrefix(string(b), "# Archived sessions\n\n"+
+		"One line per archived session, newest first: thread file, title, (branch), recap.\n\n")
+	if !ok || !strings.HasSuffix(lines, "\n") {
+		t.Fatalf("index:\n%.2000s", b)
+	}
+	return strings.Split(strings.TrimSuffix(lines, "\n"), "\n")
+}
+
+// The index comes from the files that lie there, not from the drops: threads older than it are listed, a file is
+// never left out for its size or its missing head, and a drop retried under a new title leaves one line.
+func TestDropSessionLog_indexFromFiles(t *testing.T) {
+	r := archivedForHistory(t)
+	dir := filepath.Join(r.root, layout.HistoryDir(testPD))
+	if err := os.Mkdir(dir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range map[string]string{
+		"2026-12-10-b-evening-o1.md": "# Evening\n\n- Archived: 2026-12-10 20:00 UTC\n\n## Thread\n\n## Recap\n\nnot one\n",
+		"2026-12-10-a-morning-o2.md": "# Morning\n\n- Branch: flow/m\n- Archived: 2026-12-10 08:00 UTC\n\n" +
+			"## Recap\n\nTwo\nlines.\n\n## Thread\n",
+		"2026-12-09-long-o3.md": "# Long\n\n- Archived: 2026-12-09 08:00 UTC\n\n## Recap\n\n" +
+			"x" + strings.Repeat("ü", 40<<10) + "\n\n## Thread\n",
+		"2026-12-08-undated-o4.md": "# Undated\n\n## Thread\n",
+		"notes.md":                 "just some notes\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("2026-12-10-a-morning-o2.md", filepath.Join(dir, "link.md")); err != nil {
+		t.Fatal(err)
+	}
+	others := []string{
+		"- `2026-12-10-b-evening-o1.md` Evening",
+		"- `2026-12-10-a-morning-o2.md` Morning (flow/m): Two lines.",
+		"- `2026-12-09-long-o3.md` Long: x" + strings.Repeat("ü", 499) + "…",
+		"- `2026-12-08-undated-o4.md` Undated",
+		"- `link.md`",
+		"- `notes.md`",
+	}
+	specFile := filepath.Join(r.root, layout.SessionSpecFile("s1"))
+	spec, err := os.ReadFile(specFile) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []struct{ title, line string }{
+		{"First title", "- `2026-12-11-first-title-s1.md` First title"},
+		{"Second title", "- `2026-12-11-second-title-s1.md` Second title"},
+	} {
+		// A drop whose log removal failed leaves the log directory as it was: put back for the second one.
+		if err := os.MkdirAll(filepath.Dir(specFile), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(specFile, spec, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		historyLog(t, r, "s1", ev(t, event.KindMessageUser, event.UserMessage{Text: "hello", Origin: event.MessageOriginUser}, ""))
+		if err := r.api.DropSessionLog(context.Background(), "s1", flowdproto.SessionHistory{Title: d.title,
+			ArchivedAt: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := indexLines(t, r), append([]string{d.line}, others...); !slices.Equal(got, want) {
+			t.Errorf("index after %q:\n%.4000q\nwant\n%.4000q", d.title, got, want)
+		}
+	}
+}
+
+// Sessions of one project dropped at once are all in the index: no drop replaces it with a listing taken before
+// another's thread file was there.
+func TestDropSessionLog_indexConcurrentDrops(t *testing.T) {
+	r := newRig(t)
+	ctx := context.Background()
+	ids := make([]string, 16)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("c%02d", i)
+		if _, err := r.api.EnsureSession(ctx, sessionSpec(ids[i], "demo-"+ids[i], "trick77/toolkit")); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.api.StopSession(ctx, ids[i], true); err != nil {
+			t.Fatal(err)
+		}
+		historyLog(t, r, ids[i], ev(t, event.KindMessageUser, event.UserMessage{Text: "hello", Origin: event.MessageOriginUser}, ""))
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for _, id := range ids {
+		wg.Go(func() {
+			<-start
+			if err := r.api.DropSessionLog(ctx, id, flowdproto.SessionHistory{Title: "Work",
+				ArchivedAt: time.Date(2026, 12, 11, 15, 0, 0, 0, time.UTC)}); err != nil {
+				t.Errorf("drop of %s: %v", id, err)
+			}
+		})
+	}
+	close(start)
+	wg.Wait()
+	want := make([]string, len(ids))
+	for i, id := range ids {
+		want[i] = "- `2026-12-11-work-" + id + ".md` Work"
+	}
+	if got := indexLines(t, r); !slices.Equal(got, want) {
+		t.Errorf("index %q, want %q", got, want)
 	}
 }
 
