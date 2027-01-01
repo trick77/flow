@@ -366,6 +366,36 @@ func TestLand_pushedBeforeTheHook(t *testing.T) {
 	}
 }
 
+// The gate came to master after the branch left it: the rebase brings ship.yaml into a clone without a hook.
+func TestLand_rebasedOntoAGateWithoutHook(t *testing.T) {
+	r := newRig(t)
+	hook := filepath.Join(r.clone, ".git", "hooks", "pre-push")
+	if err := os.Rename(hook, hook+".off"); err != nil {
+		t.Fatal(err)
+	}
+	r.git(r.clone, "rm", "-q", "ship.yaml")
+	r.commit(r.clone, "no gate yet")
+	r.git(r.clone, "push", "-q", "origin", "master")
+	dir := r.openUngated(1, map[string]string{"a.txt": "mine\n"})
+	r.write(dir, "c.txt", "c\n")
+	r.commit(dir, "more")
+	r.foreign(map[string]string{"ship.yaml": "x: 1\n"})
+	pushed := r.git(r.origin, "rev-parse", "pr1")
+	wantErr(t, r.land(dir, 1), "no pre-push hook")
+	if now := r.git(r.origin, "rev-parse", "pr1"); now != pushed || len(r.merges()) != 0 {
+		t.Fatalf("pushed %s over %s, merges %v", now, pushed, r.merges())
+	}
+	if err := os.Rename(hook+".off", hook); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.land(dir, 1); err != nil {
+		t.Fatal(err)
+	}
+	if g := r.gates(); !slices.Equal(g, []string{"pr1"}) || !slices.Equal(r.merges(), []int{1}) {
+		t.Fatalf("gates %v, merges %v", g, r.merges())
+	}
+}
+
 // Two sessions on the same file: the second waits, tells its place, and each goes through the gate once at most.
 func TestLand_sameFilesOneAfterAnother(t *testing.T) {
 	r := newRig(t)

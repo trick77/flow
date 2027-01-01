@@ -441,6 +441,10 @@ func (l *lander) push(ctx context.Context, p pull, head, repo string) (string, e
 	if err := l.migrations(ctx, base); err != nil {
 		return "", err
 	}
+	// The rebase may have brought the gate: ready saw the tree before it.
+	if err := l.gated(ctx); err != nil {
+		return "", err
+	}
 	head, err := l.git(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return "", err
