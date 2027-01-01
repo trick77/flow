@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -106,6 +107,151 @@ func (s *putFailStore) PutRule(ctx context.Context, r RuleRow, ended ...Allowanc
 		return RuleRow{}, errors.New("store down")
 	}
 	return s.RuleStore.PutRule(ctx, r, ended...)
+}
+
+// reloadStore is a RuleStore whose rule reads fail while failing is on, and which runs wrote after each rule write.
+type reloadStore struct {
+	RuleStore
+	failing atomic.Bool
+	reads   atomic.Int32
+	wrote   func()
+}
+
+func (s *reloadStore) Rules(ctx context.Context) ([]RuleRow, error) {
+	s.reads.Add(1)
+	if s.failing.Load() {
+		return nil, errors.New("store down")
+	}
+	return s.RuleStore.Rules(ctx)
+}
+
+func (s *reloadStore) PutRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error) {
+	defer s.wrote()
+	return s.RuleStore.PutRule(ctx, r, ended...)
+}
+
+func (s *reloadStore) PutGlobalRule(ctx context.Context, r RuleRow, ended ...Allowance) (RuleRow, error) {
+	defer s.wrote()
+	return s.RuleStore.PutGlobalRule(ctx, r, ended...)
+}
+
+func (s *reloadStore) DeleteRule(ctx context.Context, id int64) error {
+	defer s.wrote()
+	return s.RuleStore.DeleteRule(ctx, id)
+}
+
+// A request gone right after its change was stored, or a rule gone from the store already: the policy is the store's
+// all the same.
+func TestService_changeIsReadBackWithoutTheRequest(t *testing.T) {
+	const host = "a.example"
+	for _, c := range []struct {
+		name   string
+		change func(ctx context.Context, r *svcRig, allow RuleRow) error
+		err    error
+		want   Verdict
+	}{
+		{"put", func(ctx context.Context, r *svcRig, _ RuleRow) error {
+			_, err := r.svc.Put(ctx, RuleRow{Pattern: host, Verdict: Deny})
+			return err
+		}, nil, Deny},
+		{"global allow", func(ctx context.Context, r *svcRig, _ RuleRow) error {
+			_, err := r.svc.AllowGlobal(ctx, "b.example", 443)
+			return err
+		}, nil, Allow},
+		{"remove", func(ctx context.Context, r *svcRig, allow RuleRow) error {
+			return r.svc.Remove(ctx, allow.ID)
+		}, nil, Deny},
+		{"remove a rule already gone", func(ctx context.Context, r *svcRig, allow RuleRow) error {
+			if err := (SQL{DB: r.db}).DeleteRule(ctx, allow.ID); err != nil {
+				return err
+			}
+			return r.svc.Remove(ctx, allow.ID)
+		}, ErrNotFound, Deny},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newSvc(t, ModeStrict)
+			allow, err := r.svc.Put(t.Context(), RuleRow{Pattern: host, Verdict: Allow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			r.svc.Store = &reloadStore{RuleStore: SQL{DB: r.db}, wrote: cancel}
+			if err := c.change(ctx, r, allow); !errors.Is(err, c.err) {
+				t.Errorf("error %v, want %v", err, c.err)
+			}
+			stored, err := SQL{DB: r.db}.Rules(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := r.svc.RuleList(); !slices.Equal(got, stored) {
+				t.Errorf("rules in memory %+v, stored %+v", got, stored)
+			}
+			if v := Decide(host, 443, r.svc.Policy()); v != c.want {
+				t.Errorf("%s: %s, want %s", host, v, c.want)
+			}
+		})
+	}
+}
+
+// A failed read back is tried again until one succeeds, each time it happens; a later change read back ends the
+// tries, and so does Close.
+func TestService_failedReloadIsRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvc(t, ModeOff)
+		st := &reloadStore{RuleStore: SQL{DB: r.db}, wrote: func() {}}
+		r.svc.Store = st
+		put := func(host string, failing bool) {
+			t.Helper()
+			st.failing.Store(failing)
+			if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: host, Verdict: Deny}); (err != nil) != failing {
+				t.Fatalf("put %s: %v, want an error: %t", host, err, failing)
+			}
+		}
+		decides := func(host string, want Verdict) {
+			t.Helper()
+			if v := Decide(host, 443, r.svc.Policy()); v != want {
+				t.Errorf("%s: %s, want %s", host, v, want)
+			}
+		}
+		// quiet lets an hour pass, in which no read may come.
+		quiet := func(when string) {
+			t.Helper()
+			before := st.reads.Load()
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if n := st.reads.Load() - before; n != 0 {
+				t.Errorf("%s: %d more reads", when, n)
+			}
+		}
+		for _, host := range []string{"a.example", "b.example"} {
+			put(host, true)
+			before := st.reads.Load()
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if n := st.reads.Load() - before; n < 2 {
+				t.Fatalf("%s: %d reads in an hour of failures, want it tried on", host, n)
+			}
+			decides(host, Unlisted)
+			st.failing.Store(false)
+			time.Sleep(reloadRetryMax)
+			synctest.Wait()
+			decides(host, Deny)
+			quiet("after the retry succeeded")
+		}
+		put("c.example", true)
+		put("d.example", false)
+		decides("c.example", Deny)
+		quiet("after a later change was read back")
+
+		put("e.example", true)
+		r.svc.Close()
+		quiet("after Close")
+		if _, err := r.svc.Put(t.Context(), RuleRow{Pattern: "f.example", Verdict: Deny}); err == nil {
+			t.Fatal("the read back did not fail")
+		}
+		quiet("after a change past Close")
+	})
 }
 
 // A rule put again replaces the verdict and keeps the first asker; the project's delete takes the rules it asked.
