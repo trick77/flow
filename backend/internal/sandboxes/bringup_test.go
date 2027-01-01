@@ -195,6 +195,41 @@ func TestWarmEnv_pushesAfterAFlowdRestart(t *testing.T) {
 	}
 }
 
+// A push that fails while flowd runs on with the older set is tried again by PushEnv itself; one still owed after it
+// goes with the next WarmEnv, which hands flowd out all the same while it cannot be pushed.
+func TestPushEnv_failedPushIsSentAgain(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	rev, fails := int64(1), 0
+	r.m.Env = func(context.Context) (flowdproto.Env, error) {
+		if fails > 0 {
+			fails--
+			return flowdproto.Env{}, errors.New("database is locked")
+		}
+		return flowdproto.Env{Revision: rev}, nil
+	}
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rev, fails = 2, 1
+	r.m.PushEnv(ctx)
+	if got := r.d.fake.Env().Revision; got != 2 {
+		t.Errorf("after PushEnv: flowd holds revision %d, want 2", got)
+	}
+	rev, fails = 3, 2
+	if r.m.pushWarm(ctx) { // PushEnv's last try
+		t.Fatal("the push did not fail")
+	}
+	for _, want := range []int64{2, 3} {
+		if _, err := r.m.WarmEnv(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := r.d.fake.Env().Revision; got != want {
+			t.Errorf("after WarmEnv: flowd holds revision %d, want %d", got, want)
+		}
+	}
+}
+
 // Warmed (which finishes archives made while the sandbox was stopped) hears of every bring-up that greeted flowd,
 // with that flowd, and not of a call served from the cached connection.
 func TestWarmed_afterEveryBringUp(t *testing.T) {
@@ -399,7 +434,7 @@ func TestCredentialPush_logsNoSecret(t *testing.T) {
 	}
 	// A push flowd refuses is logged without the set.
 	refuseEnv.Store(true)
-	r.m.PushEnv(ctx)
+	r.m.pushWarm(ctx) // one try of PushEnv
 	if out := logged.String(); strings.Contains(out, secret) || strings.Contains(out, "FAKE-0000") {
 		t.Errorf("a log holds the secret:\n%s", out)
 	} else if !strings.Contains(out, "credential stored") || !strings.Contains(out, "cannot apply the set") {

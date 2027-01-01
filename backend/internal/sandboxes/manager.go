@@ -184,6 +184,9 @@ type Manager struct {
 	// first push).
 	pushMu         sync.Mutex
 	pushedProjects []flowdproto.ProjectRef
+	// envWant counts the environment pushes asked for (pushWarm), envHave is the last of them flowd's set covers
+	// (pushEnv): below envWant one is owed (guarded by mu).
+	envWant, envHave int64
 	// volMu guards volReady and workReady: the home volume, the work volume exists.
 	volMu     sync.Mutex
 	volReady  bool
@@ -1242,6 +1245,9 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 	if m.Env == nil {
 		return nil
 	}
+	m.mu.Lock()
+	covers := m.envWant // read before the set: a change after this one is not in it
+	m.mu.Unlock()
 	e, err := m.Env(ctx)
 	if err != nil {
 		return err
@@ -1260,7 +1266,20 @@ func (m *Manager) pushEnv(ctx context.Context, api flowdproto.API) error {
 		g := *m.Egress
 		e.Egress = &g
 	}
-	return api.PutEnv(ctx, e)
+	if err := api.PutEnv(ctx, e); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	m.envHave = max(m.envHave, covers)
+	m.mu.Unlock()
+	return nil
+}
+
+// envOwed reports whether an environment push asked for did not reach flowd.
+func (m *Manager) envOwed() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.envHave < m.envWant
 }
 
 // projectRefs lists every project with its repositories in the store's order. None is marked current: a session's
@@ -1314,11 +1333,36 @@ func sameProjectRef(a, b flowdproto.ProjectRef) bool {
 // PushEnv pushes the current set to the sandbox when it is warm, never starting it (a stopped sandbox gets it at its
 // next bring-up). Called when a credential changes and when the project list changed (PushProjects); failures are
 // logged, never with the set's values. The stored state is not filtered on: a sandbox in setup has had its set pushed
-// already and turns warm with it, so the push waits for that bring-up (the lock) and follows it.
-func (m *Manager) PushEnv(ctx context.Context) { _ = m.pushWarm(ctx) }
+// already and turns warm with it, so the push waits for that bring-up (the lock) and follows it. A failed push is
+// tried again here, after envRetry doubling up to envRetryMax (about 25 s in all); one still owed then goes with the
+// next WarmEnv, bring-up or push.
+func (m *Manager) PushEnv(ctx context.Context) {
+	for wait := envRetry; !m.pushWarm(ctx) && wait <= envRetryMax; wait *= 2 {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.base().Done():
+			return
+		case <-time.After(wait):
+		}
+		if !m.envOwed() {
+			return // another push went through meanwhile
+		}
+	}
+}
 
-// pushWarm is PushEnv; done says flowd has the set or, with the sandbox not warm, gets it at its next bring-up.
+// envRetry and envRetryMax are PushEnv's first and last wait before it tries again.
+const (
+	envRetry    = 200 * time.Millisecond
+	envRetryMax = 64 * envRetry
+)
+
+// pushWarm is one try of PushEnv; done says flowd has the set or, with the sandbox not warm, gets it at its next
+// bring-up.
 func (m *Manager) pushWarm(ctx context.Context) (done bool) {
+	m.mu.Lock()
+	m.envWant++
+	m.mu.Unlock()
 	api, err := m.ensure(ctx, false, true) // Warm, waiting for a bring-up
 	if err == nil {
 		err = m.pushEnv(ctx, api)
@@ -1393,7 +1437,8 @@ func (m *Manager) Warm(ctx context.Context) (flowdproto.API, error) {
 }
 
 // WarmEnv is Warm for a flowd that holds the environment: one that restarted on its own (a crash, systemd) lost it
-// while the cached connection still works, so it gets the set again. No lock: flowd ignores an older revision.
+// while the cached connection still works, so it gets the set again; so does one a push is owed to (envOwed), whose
+// older set serves on when that push fails too. No lock: flowd ignores an older revision.
 func (m *Manager) WarmEnv(ctx context.Context) (flowdproto.API, error) {
 	api, err := m.Warm(ctx)
 	if err != nil {
@@ -1403,13 +1448,17 @@ func (m *Manager) WarmEnv(ctx context.Context) (flowdproto.API, error) {
 	if err != nil {
 		return nil, fmt.Errorf("greeting flowd: %w", err)
 	}
-	if h.EnvRevision != 0 {
+	if h.EnvRevision != 0 && !m.envOwed() {
 		return api, nil
 	}
 	if err := m.pushEnv(ctx, api); err != nil {
+		if h.EnvRevision != 0 {
+			m.Log.Warn("environment push", "sandbox", InstanceName, logging.Err(err))
+			return api, nil
+		}
 		return nil, fmt.Errorf("environment push: %w", err)
 	}
-	m.Log.Info("environment pushed after a flowd restart", "sandbox", InstanceName)
+	m.Log.Info("environment pushed again", "sandbox", InstanceName, "after_restart", h.EnvRevision == 0)
 	return api, nil
 }
 
