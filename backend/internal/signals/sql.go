@@ -50,43 +50,11 @@ const (
 // SQL is the signals' store on Flow's database.
 type SQL struct{ DB *sql.DB }
 
-// querier is what *sql.DB and *sql.Tx share.
-type querier interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 func notFound(err error, what string) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: %s", ErrNotFound, what)
 	}
 	return err
-}
-
-// changed reports whether a statement changed a row.
-func changed(res sql.Result, err error) (bool, error) {
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
-}
-
-func collect[T any](rows *sql.Rows, err error, scan func(interface{ Scan(...any) error }) (T, error)) ([]T, error) {
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []T
-	for rows.Next() {
-		v, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }
 
 const settingsCols = `enabled, token_hash, token_prefix, mcp_server_id, last_delivery_at`
@@ -141,7 +109,7 @@ func (s SQL) SetShip(ctx context.Context, projectID string, ship bool) error {
 	return setShip(ctx, s.DB, projectID, ship)
 }
 
-func setShip(ctx context.Context, q querier, projectID string, ship bool) error {
+func setShip(ctx context.Context, q store.Querier, projectID string, ship bool) error {
 	_, err := q.ExecContext(ctx, `INSERT INTO signal_projects (project_id, ship) VALUES (?, ?)
 		ON CONFLICT (project_id) DO UPDATE SET ship = excluded.ship`, projectID, ship)
 	return err
@@ -158,7 +126,7 @@ func (s SQL) SetToken(ctx context.Context, hash, prefix string) error {
 // without release and deploy.
 func (s SQL) Switches(ctx context.Context) (map[string]bool, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT project_id, ship FROM signal_projects`)
-	out, err := collect(rows, err, func(sc interface{ Scan(...any) error }) (ProjectSwitch, error) {
+	out, err := store.Collect(rows, err, func(sc interface{ Scan(...any) error }) (ProjectSwitch, error) {
 		var p ProjectSwitch
 		return p, sc.Scan(&p.ProjectID, &p.Ship)
 	})
@@ -237,7 +205,7 @@ func (s SQL) Targets(ctx context.Context, filter string) ([]Target, error) {
 	q := `SELECT ` + targetCols + ` FROM signal_targets t` + where +
 		` ORDER BY t.created_at DESC, t.rowid DESC`
 	rows, err := s.DB.QueryContext(ctx, q)
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // Target is one signal; ErrNotFound for none.
@@ -259,7 +227,7 @@ func (s SQL) PendingTargets(ctx context.Context, limit int) ([]Target, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+targetCols+` FROM signal_targets t WHERE t.status = 'pending'
 		AND NOT EXISTS (SELECT 1 FROM signal_targets r WHERE r.status = 'running' AND r.repo = t.repo COLLATE NOCASE)
 		ORDER BY t.created_at, t.rowid LIMIT ?`, limit)
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // AnyPending reports whether a target waits for its session, whether a target of its repository still runs or not.
@@ -273,7 +241,7 @@ func (s SQL) AnyPending(ctx context.Context) (bool, error) {
 func (s SQL) RunningTargets(ctx context.Context) ([]Target, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+targetCols+` FROM signal_targets t WHERE t.status = 'running'
 		ORDER BY t.created_at, t.rowid`)
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // TakePrompt settles which findings the prompt of a pending target's session holds, before that session is made, and
@@ -314,7 +282,7 @@ func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, a
 		return "", false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err = changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = 'running', session_id = ?, ship = ?,
+	ok, err = store.Changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = 'running', session_id = ?, ship = ?,
 		started_at = ? WHERE id = ? AND status = 'pending'`, sessionID, ship, store.Format(at), id))
 	if err != nil || !ok {
 		return "", false, err
@@ -354,14 +322,14 @@ func (s SQL) TargetWaited(ctx context.Context, id string, at time.Time) error {
 
 // FailTarget fails a target that got no session, with an error code; it reports whether it did.
 func (s SQL) FailTarget(ctx context.Context, id, code string, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = 'failed', error = ?, finished_at = ?
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = 'failed', error = ?, finished_at = ?
 		WHERE id = ? AND status = 'pending'`, code, store.Format(at), id))
 }
 
 // Report stores what the agent of the target's session reports of its run (an Outcome* constant and one sentence)
 // on the open target; a later report replaces it. ErrNotFound for no such target and for one that ended.
 func (s SQL) Report(ctx context.Context, id, outcome, summary string) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET reported_outcome = ?, summary = ?
+	ok, err := store.Changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET reported_outcome = ?, summary = ?
 		WHERE id = ? AND status IN ('pending','running')`, outcome, summary, id))
 	if err == nil && !ok {
 		return fmt.Errorf("%w: open signal %s", ErrNotFound, id)
@@ -399,7 +367,7 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (followUp string,
 		cost = sql.NullFloat64{Float64: *f.CostUSD, Valid: true}
 	}
 	if f.SessionID == "" {
-		ok, err = changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
+		ok, err = store.Changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
 			duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
 			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
 		return "", ok, err
@@ -409,7 +377,7 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (followUp string,
 		return "", false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err = changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
+	ok, err = store.Changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
 		duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
 		started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending','running')`,
 		f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
@@ -428,7 +396,7 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (followUp string,
 func (s SQL) NothingToArchive(ctx context.Context) ([]Target, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+targetCols+` FROM signal_targets t
 		WHERE t.archive_pending = 1 AND t.session_id IS NOT NULL`)
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // ArchiveDone marks a nothing target's session archived.
@@ -453,13 +421,13 @@ func (s SQL) Flip(ctx context.Context, id, status, code string) (bool, error) {
 	default:
 		return false, fmt.Errorf("signals: %q is no flip status", status)
 	}
-	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, archive_pending = 0
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, archive_pending = 0
 		WHERE id = ? AND status = 'nothing'`, status, code, id))
 }
 
 // Acknowledge marks one signal as seen by the owner. ErrNotFound for none.
 func (s SQL) Acknowledge(ctx context.Context, id string, at time.Time) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET acknowledged_at = ? WHERE id = ?`,
+	ok, err := store.Changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET acknowledged_at = ? WHERE id = ?`,
 		store.Format(at), id))
 	if err == nil && !ok {
 		return fmt.Errorf("%w: signal %s", ErrNotFound, id)
@@ -494,7 +462,7 @@ func (s SQL) Findings(ctx context.Context, targetIDs []string) (map[string][]Fin
 	}
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+findingCols+` FROM signal_findings f
 		WHERE f.target_id IN (SELECT value FROM json_each(?)) ORDER BY f.rowid`, string(ids))
-	list, err := collect(rows, err, scanFinding)
+	list, err := store.Collect(rows, err, scanFinding)
 	for _, f := range list {
 		out[f.TargetID] = append(out[f.TargetID], f)
 	}
@@ -506,7 +474,7 @@ func (s SQL) Texts(ctx context.Context, targetID string) ([]Text, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT x.vuln_id, x.plain, x.written_at, x.received_at FROM signal_texts x
 		WHERE x.vuln_id IN (SELECT f.vuln_id FROM signal_findings f WHERE f.target_id = ?) ORDER BY x.vuln_id`,
 		targetID)
-	return collect(rows, err, scanText)
+	return store.Collect(rows, err, scanText)
 }
 
 func scanText(sc interface{ Scan(...any) error }) (Text, error) {
@@ -522,7 +490,7 @@ func (s SQL) Deliveries(ctx context.Context, targetID string) ([]Delivery, error
 	rows, err := s.DB.QueryContext(ctx, `SELECT d.id, d.idempotency_key, d.received_at, d.payload
 		FROM signal_deliveries d WHERE d.id IN (SELECT f.delivery_id FROM signal_findings f WHERE f.target_id = ?)
 		ORDER BY d.received_at, d.rowid`, targetID)
-	return collect(rows, err, scanDelivery)
+	return store.Collect(rows, err, scanDelivery)
 }
 
 func scanDelivery(sc interface{ Scan(...any) error }) (Delivery, error) {
@@ -566,7 +534,7 @@ func (s SQL) Ingest(ctx context.Context, key string, raw []byte, at time.Time, g
 	}
 	defer func() { _ = tx.Rollback() }()
 	deliveryID := store.NewID()
-	ok, err := changed(tx.ExecContext(ctx, `INSERT INTO signal_deliveries (id, idempotency_key, received_at, payload)
+	ok, err := store.Changed(tx.ExecContext(ctx, `INSERT INTO signal_deliveries (id, idempotency_key, received_at, payload)
 		VALUES (?, ?, ?, ?) ON CONFLICT (idempotency_key) DO NOTHING`, deliveryID, key, store.Format(at), string(raw)))
 	if err != nil || !ok {
 		return out, err
@@ -619,7 +587,7 @@ func (s SQL) Ingest(ctx context.Context, key string, raw []byte, at time.Time, g
 // ingestText keeps an explanation unless a newer one is there (a retried delivery can arrive after its successor):
 // the ids of the targets that show it, none when nothing changed.
 func ingestText(ctx context.Context, tx *sql.Tx, x Text, at time.Time) ([]string, error) {
-	ok, err := changed(tx.ExecContext(ctx, `INSERT INTO signal_texts (vuln_id, plain, written_at, received_at)
+	ok, err := store.Changed(tx.ExecContext(ctx, `INSERT INTO signal_texts (vuln_id, plain, written_at, received_at)
 		VALUES (?, ?, ?, ?) ON CONFLICT (vuln_id) DO UPDATE SET plain = excluded.plain,
 			written_at = excluded.written_at, received_at = excluded.received_at
 		WHERE excluded.written_at >= signal_texts.written_at`, x.VulnID, x.Plain, store.Format(x.WrittenAt),
@@ -628,7 +596,7 @@ func ingestText(ctx context.Context, tx *sql.Tx, x Text, at time.Time) ([]string
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT target_id FROM signal_findings WHERE vuln_id = ?`, x.VulnID)
-	return collect(rows, err, scanID)
+	return store.Collect(rows, err, scanID)
 }
 
 func scanID(sc interface{ Scan(...any) error }) (string, error) {
@@ -682,7 +650,7 @@ func (s SQL) Prune(ctx context.Context, now time.Time, keep time.Duration) ([]st
 	defer func() { _ = tx.Rollback() }()
 	rows, err := tx.QueryContext(ctx, `DELETE FROM signal_targets WHERE finished_at IS NOT NULL AND finished_at < ?
 		RETURNING id`, store.Format(now.Add(-keep)))
-	ids, err := collect(rows, err, scanID)
+	ids, err := store.Collect(rows, err, scanID)
 	if err != nil {
 		return nil, err
 	}
