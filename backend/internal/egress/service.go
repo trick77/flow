@@ -1028,6 +1028,8 @@ func (s *Service) SetMode(ctx context.Context, m Mode) error {
 	if !m.Valid() {
 		return ErrInvalid{Field: "mode"}
 	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
 	if err := s.Store.SetMode(ctx, m); err != nil {
 		return err
 	}

@@ -716,6 +716,55 @@ func TestService_changesSettleOpenQuestions(t *testing.T) {
 	}
 }
 
+// heldModeStore is a RuleStore that holds the SetMode of mode hold back after its write until release closes.
+type heldModeStore struct {
+	RuleStore
+	hold           Mode
+	wrote, release chan struct{}
+}
+
+func (s *heldModeStore) SetMode(ctx context.Context, m Mode) error {
+	err := s.RuleStore.SetMode(ctx, m)
+	if m == s.hold {
+		close(s.wrote)
+		<-s.release
+	}
+	return err
+}
+
+// Two mode changes at once leave the same mode in the store and in force.
+func TestService_concurrentModeChangesAgree(t *testing.T) {
+	r := newSvc(t, ModeAsk)
+	h := &heldModeStore{RuleStore: r.svc.Store, hold: ModeStrict, wrote: make(chan struct{}),
+		release: make(chan struct{})}
+	r.svc.Store = h
+	set := func(m Mode) <-chan error {
+		done := make(chan error, 1)
+		go func() { done <- r.svc.SetMode(t.Context(), m) }()
+		return done
+	}
+	first := set(ModeStrict)
+	waittest.Done(t, "strict written", h.wrote)
+	second := set(ModeOff)
+	// The first goes on once the second is through, or cannot be before it.
+	waittest.For(t, "the second change done or kept waiting", func() bool {
+		if !r.svc.writeMu.TryLock() {
+			return true
+		}
+		r.svc.writeMu.Unlock()
+		return len(second) == 1
+	})
+	close(h.release)
+	for _, done := range []<-chan error{first, second} {
+		if err := waittest.Recv(t, "mode set", done); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stored, err := h.Mode(t.Context()); err != nil || stored != r.svc.Mode() {
+		t.Errorf("stored mode %q, in force %q (%v)", stored, r.svc.Mode(), err)
+	}
+}
+
 // What the store holds is the policy after a restart.
 func TestService_loadReadsTheStore(t *testing.T) {
 	db := openDB(t)
