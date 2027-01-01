@@ -59,6 +59,33 @@ func TestWarm_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 	}
 }
 
+// An instance recorded stopped that something outside Flow started (Incus at the host's boot, `incus start`) is taken
+// up by the next Warm: recorded warm, its flowd given the environment.
+func TestWarm_takesUpAnInstanceStartedOutsideFlow(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.m.Env = func(context.Context) (flowdproto.Env, error) { return flowdproto.Env{}, nil }
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.m.Forget()
+	if err := r.rt.Stop(ctx, InstanceName, 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.m.Warm(ctx); !errors.Is(err, ErrNotWarm) {
+		t.Fatalf("Warm on a stopped instance: %v", err)
+	}
+	if err := r.rt.Start(ctx, InstanceName); err != nil {
+		t.Fatal(err)
+	}
+	pushes := r.d.fake.EnvPushes()
+	_, err := r.m.Warm(ctx)
+	if d := r.m.Describe(ctx); err != nil || d.State != "warm" || r.d.fake.EnvPushes() == pushes {
+		t.Errorf("Warm on the started instance: %v, state %s, %d environment pushes", err, d.State,
+			r.d.fake.EnvPushes()-pushes)
+	}
+}
+
 // slowHello is a flowd whose first Hellos time out, as in a loaded sandbox.
 type slowHello struct {
 	flowdproto.API

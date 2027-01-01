@@ -766,7 +766,13 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 			if errors.Is(serr, sandbox.ErrNotFound) || serr == nil && st.Status == sandbox.StatusStopped {
 				return nil, ErrNotWarm
 			}
-			return nil, fmt.Errorf("%w (recorded %s)", ErrMayRun, sb.State)
+			if sb.State != StateStopped || serr != nil || st.Status != sandbox.StatusRunning {
+				return nil, fmt.Errorf("%w (recorded %s)", ErrMayRun, sb.State)
+			}
+			// Started outside Flow (Incus at the host's boot, `incus start`): reconnected to like a warm one. Only in
+			// memory until flowd answered: a reconnect that fails leaves the row stopped, and the next call tries again.
+			m.Log.Info("sandbox was started outside Flow: taking it up", "sandbox", sb.Instance)
+			sb.State = StateWarm
 		}
 		// Only a stopped or gone instance stopped behind Flow's back. One between two states (starting, stopping,
 		// frozen, error) may run: answered at once, never waited for under the lock (a frozen one stays so, and every
@@ -1429,9 +1435,10 @@ var ErrNotWarm = errors.New("sandboxes: not warm")
 // stop.
 var ErrMayRun = errors.New("sandboxes: not warm, but its instance may still run")
 
-// Warm returns the flowd of a sandbox that is warm by Flow's records, reconnecting after Flow's own restart; it
-// never starts a stopped sandbox. ErrNotWarm: nothing runs; ErrMayRun: not warm, the instance may run (also at once
-// while a bring-up holds the lock). ErrNotFound: the sandbox was never brought up.
+// Warm returns the flowd of a sandbox that is warm by Flow's records, reconnecting after Flow's own restart, or
+// recorded stopped while its instance runs (started outside Flow); it never starts a stopped sandbox. ErrNotWarm:
+// nothing runs; ErrMayRun: not warm, the instance may run (also at once while a bring-up holds the lock).
+// ErrNotFound: the sandbox was never brought up.
 func (m *Manager) Warm(ctx context.Context) (flowdproto.API, error) {
 	return m.ensure(ctx, false, false)
 }
