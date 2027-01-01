@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
@@ -320,6 +321,52 @@ func TestJanitor_retriesOpenCodeDrops(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(root, layout.OpenCodeDrop))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "s-refused" {
 		t.Errorf("markers left %v, %v", entries, err)
+	}
+}
+
+// transportFunc is an http.RoundTripper of one function.
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// A serve that hangs is asked once per pass, not once per marker: every one would hold the sandbox's lock for as
+// long again. The markers stay for the next pass.
+func TestJanitor_hangingServeIsAskedOnce(t *testing.T) {
+	root := t.TempDir()
+	for p, text := range map[string]string{
+		layout.OpenCodeEnv:              "OPENCODE_PASSWORD=" + strings.Repeat("ab", 32) + "\n",
+		layout.OpenCodeDropMarker("s1"): "", layout.OpenCodeDropMarker("s2"): "", layout.OpenCodeDropMarker("s3"): "",
+	} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, p)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, p), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proc := fakeProc(t, nil)
+	asked := 0
+	prev := http.DefaultTransport
+	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		asked++
+		<-r.Context().Done()
+		return nil, r.Context().Err()
+	})
+	t.Cleanup(func() { http.DefaultTransport = prev })
+	synctest.Test(t, func(t *testing.T) {
+		s := New(Options{Root: root, Units: janitorUnits{openCode: flowdproto.UnitActive}, Run: &janitorRunner{},
+			Log: slog.New(slog.DiscardHandler)})
+		s.procs.procRoot = proc
+		r, err := s.Janitor(t.Context(), flowdproto.JanitorOptions{SkipDocker: true, SkipDisk: true})
+		if err != nil || r.OpenCodeDropped != 0 {
+			t.Errorf("janitor %+v, %v", r, err)
+		}
+	})
+	if asked != 1 {
+		t.Errorf("a hanging serve was asked %d times in one pass, want once", asked)
+	}
+	if left, err := os.ReadDir(filepath.Join(root, layout.OpenCodeDrop)); err != nil || len(left) != 3 {
+		t.Errorf("markers left %v, %v; want all three", left, err)
 	}
 }
 

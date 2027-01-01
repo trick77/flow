@@ -658,7 +658,8 @@ func lastLine(out string) string {
 }
 
 // retryOpenCodeDrops deletes the OpenCode session of every marker in layout.OpenCodeDrop on opencode serve and
-// removes the markers of those deleted; the count deleted. Serve is never started for this.
+// removes the markers of those deleted; the count deleted. The first delete serve does not answer in time ends the
+// pass, the rest waits for the next one. Serve is never started for this.
 func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 	if s.o.Units == nil {
 		return 0
@@ -687,6 +688,9 @@ func (s *Supervisor) retryOpenCodeDrops(ctx context.Context) int {
 		}
 		if err := s.deleteOpenCodeSession(ctx, id); err != nil {
 			s.areaLog("janitor").Warn("OpenCode session still not deleted", "session", id, logging.Err(err))
+			if errors.Is(err, context.DeadlineExceeded) {
+				break // serve hangs: Flow holds its sandbox lock over this call, and every further marker waits as long
+			}
 			continue
 		}
 		if err := os.Remove(s.p(layout.OpenCodeDropMarker(id))); err != nil && !errors.Is(err, fs.ErrNotExist) {
