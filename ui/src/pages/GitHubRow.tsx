@@ -10,6 +10,7 @@ import type {
 import { formatDate } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
+import { Confirm } from "./Confirm";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
 import { rowState, type RowState } from "./github";
 import { useDeviceFlow, type FlowState } from "./useDeviceFlow";
@@ -352,26 +353,16 @@ export function GitHubRow({
       )}
       <DeviceOutcome flow={flow} />
       {confirming && (
-        <div className="confirm" role="alertdialog" aria-label={t("github")}>
+        <Confirm
+          label={t("github")}
+          action={busy ? t("disconnecting") : t("disconnect")}
+          cancel={t("cancel")}
+          busy={busy}
+          onConfirm={remove}
+          onCancel={() => setConfirming(false)}
+        >
           {t("confirmDisconnect")}
-          <div className="row-inline">
-            <button
-              type="button"
-              className="btn sm danger"
-              disabled={busy}
-              onClick={remove}
-            >
-              {busy ? t("disconnecting") : t("disconnect")}
-            </button>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setConfirming(false)}
-            >
-              {t("cancel")}
-            </button>
-          </div>
-        </div>
+        </Confirm>
       )}
     </div>
   );

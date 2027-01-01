@@ -17,6 +17,7 @@ import type {
 import { formatDateTime, sentence } from "../i18n/format";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
+import { Confirm } from "./Confirm";
 
 type Listed =
   | { kind: "loading" }
@@ -235,26 +236,16 @@ function ServerRow({
         )}
       </div>
       {confirming && (
-        <div className="confirm" role="alertdialog" aria-label={server.name}>
+        <Confirm
+          label={server.name}
+          action={busy ? t("deployRemoving") : t("deployRemove")}
+          cancel={t("cancel")}
+          busy={busy}
+          onConfirm={remove}
+          onCancel={() => setConfirming(false)}
+        >
           {t("confirmRemoveServer", { name: server.name })}
-          <div className="row-inline">
-            <button
-              type="button"
-              className="btn sm danger"
-              disabled={busy}
-              onClick={remove}
-            >
-              {busy ? t("deployRemoving") : t("deployRemove")}
-            </button>
-            <button
-              type="button"
-              className="btn sm ghost"
-              onClick={() => setConfirming(false)}
-            >
-              {t("cancel")}
-            </button>
-          </div>
-        </div>
+        </Confirm>
       )}
       {view.error !== undefined ? (
         <p className="page-error" role="alert">
