@@ -48,6 +48,7 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/schedules"
 	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/signals"
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
 )
@@ -631,7 +632,7 @@ func TestSignalService_publishesFromTheStart(t *testing.T) {
 		t.Errorf("events %+v, want the unmatched target's", events)
 	}
 	// A report of a session no signal started is what the sessions' hook reads as no open run.
-	if err := signalReport(sig)(t.Context(), "s1", "changed", "x"); !errors.Is(err, sessions.ErrNoScheduleRun) {
+	if err := reportHook(sig.Report, signals.ErrNotFound)(t.Context(), "s1", "changed", "x"); !errors.Is(err, sessions.ErrNoScheduleRun) {
 		t.Errorf("report of none: %v", err)
 	}
 	// The MCP server check is the MCP servers area's.
