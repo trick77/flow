@@ -146,6 +146,83 @@ describe("guardHook", () => {
     expect((await p).deny).toBe(true);
   });
 
+  // A hook that itself throws or runs into its matcher's timeout must block
+  // the call. waits: the hook asks the host, so its matcher gives it longer
+  // than the guard's own deadline.
+  it.each<[string, object, { matcher: string; waits: boolean }[]]>([
+    [
+      "a session with a guard socket",
+      { guardSocket: "/g.sock" },
+      [
+        { matcher: "Bash", waits: false },
+        { matcher: "Bash", waits: true },
+      ],
+    ],
+    [
+      "a spec session with a mock-writer",
+      {
+        guardSocket: "/g.sock",
+        specSession: true,
+        agents: {
+          "mock-writer": { description: "d", prompt: "p", model: "inherit" },
+        },
+      },
+      [
+        { matcher: "Bash", waits: false },
+        { matcher: "Bash", waits: true },
+        { matcher: "Bash", waits: false },
+        { matcher: "ExitPlanMode", waits: true },
+        { matcher: "SendMessage", waits: false },
+        { matcher: "AskUserQuestion|ExitPlanMode", waits: false },
+      ],
+    ],
+    [
+      "a build from a spec",
+      { fromSpec: true },
+      [
+        { matcher: "Bash", waits: false },
+        { matcher: "EnterPlanMode", waits: false },
+      ],
+    ],
+  ])("blocks the call when a guard's hook fails: %s", (_, extra, want) => {
+    const parsed = parseStartSpec({
+      sessionId: "s",
+      resume: false,
+      cwd: "/w",
+      mode: "auto",
+      claudeExecutable: "/c",
+      settingsPath: "/s",
+      ...extra,
+    });
+    if (typeof parsed === "string") throw new Error(parsed);
+    const o = buildOptions(parsed, {
+      resume: false,
+      mode: "auto",
+      canUseTool: () => Promise.resolve({ behavior: "deny", message: "" }),
+      lostAgents: () => new Set<string>(),
+      sessionCrons: () => Promise.resolve(),
+      env: {},
+      stderr: () => {},
+      mockWriter: {
+        start: () => Promise.resolve(),
+        end: () => Promise.resolve(),
+        open: () => false,
+        wrote: () => {},
+        unseen: () => false,
+      },
+    });
+    const names = new Set(want.map((w) => w.matcher));
+    expect(
+      o.hooks?.PreToolUse?.filter((m) => names.has(m.matcher ?? "")).map(
+        (m) => ({
+          matcher: m.matcher,
+          waits: (m.timeout ?? 0) * 1000 > GUARD_DEADLINE_MS,
+          onFailure: m.onFailure,
+        }),
+      ),
+    ).toEqual(want.map((w) => ({ ...w, onFailure: "block" })));
+  });
+
   it("sends the whole command, a merge after a long heredoc included", async () => {
     const cmd = `git commit -F- <<EOF\n${"x".repeat(40 << 10)}\nEOF\ngh pr merge 5`;
     const p = guardHook(f.path)(pre(cmd), "tu1", opts());
@@ -619,6 +696,8 @@ describe("buildOptions for a spec session", () => {
     model: "inherit",
     tools: ["Read", "Write"],
     permissionMode: "acceptEdits" as const,
+    effort: "high",
+    disallowedTools: ["Agent"],
   };
 
   it("guards a spec session's shell and keeps the mock-writer's mode", async () => {
@@ -635,6 +714,8 @@ describe("buildOptions for a spec session", () => {
       model: "inherit",
       tools: ["Read", "Write"],
       permissionMode: "acceptEdits",
+      effort: "high",
+      disallowedTools: ["Agent"],
     });
     // The irreversible guard's and the spec guard's.
     const bash = o.hooks?.PreToolUse?.filter((m) =>
