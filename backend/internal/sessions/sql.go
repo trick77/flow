@@ -118,8 +118,13 @@ func (s SQL) List(ctx context.Context, f ListFilter) ([]Session, error) {
 		where = append(where, "cleanup_pending = 1")
 	}
 	// Only constant fragments are joined; every value is a parameter.
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE `+strings.Join(where, " AND ")+ //nolint:gosec // see above
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE `+strings.Join(where, " AND ")+
 		` ORDER BY last_activity_at DESC, id`, args...)
+}
+
+// list runs a query that selects cols and scans its rows; nil when there are none.
+func (s SQL) list(ctx context.Context, q string, args ...any) ([]Session, error) {
+	rows, err := s.DB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -148,79 +153,27 @@ func (s SQL) GetByShortID(ctx context.Context, short string) ([]Session, error) 
 	if len(short) != 12 || strings.Trim(short, "0123456789abcdef") != "" {
 		return nil, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE id LIKE '%-' || ? ORDER BY id`, short)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE id LIKE '%-' || ? ORDER BY id`, short)
 }
 
 // Children implements Store, oldest first.
 func (s SQL) Children(ctx context.Context, parentID string) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE parent_id = ? AND archived_at IS NULL
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE parent_id = ? AND archived_at IS NULL
 		ORDER BY created_at, id`, parentID)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // Linked implements Store.
 func (s SQL) Linked(ctx context.Context, id string) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE (spec_id = ? OR revision_of = ?)
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE (spec_id = ? OR revision_of = ?)
 		AND archived_at IS NULL ORDER BY created_at, id`, id, id)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // RevisionsDue implements Store, oldest approval first.
 func (s SQL) RevisionsDue(ctx context.Context) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE revision_of IS NOT NULL
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE revision_of IS NOT NULL
 		AND revision_sent_at IS NULL AND spec_approved_at IS NOT NULL AND archived_at IS NULL
 		AND EXISTS (SELECT 1 FROM sessions b WHERE b.id = sessions.revision_of AND b.archived_at IS NULL)
 		ORDER BY spec_approved_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // RevisionSent implements Store.
@@ -264,25 +217,12 @@ func (s SQL) CreateDone(ctx context.Context, id string) error {
 
 // HalfMade implements Store, oldest first.
 func (s SQL) HalfMade(ctx context.Context) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE create_pending = 1
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE create_pending = 1
 		AND archived_at IS NULL AND ended_at IS NULL
 		AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t
 			WHERE t.id = sessions.schedule_target_id AND t.status = 'pending')
 		AND NOT EXISTS (SELECT 1 FROM signal_targets t WHERE t.id = sessions.signal_target_id AND t.status = 'pending')
 		ORDER BY created_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // PlanCheckAt implements Store: the earliest review session that works in this one, archived and ended ones
@@ -673,21 +613,8 @@ func (s SQL) StuckReviews(ctx context.Context) ([]Session, error) {
 
 // oldestStatus lists the sessions not archived that where, a constant, keeps, oldest status first.
 func (s SQL) oldestStatus(ctx context.Context, where string) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions WHERE archived_at IS NULL AND `+where+ //nolint:gosec // see above
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE archived_at IS NULL AND `+where+
 		` ORDER BY status_at, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // MarkReported implements Store.
@@ -886,7 +813,7 @@ func (s SQL) SettleIdle(ctx context.Context, before, now time.Time, keep []strin
 // whatever was mirrored, and a turn a sandbox stop cut off keeps turn_started_at.
 func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time) ([]Session, error) {
 	pending := store.Format(pendingBefore)
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
+	return s.list(ctx, `SELECT `+cols+` FROM sessions
 		WHERE parent_id IS NULL AND (
 			(archived_at IS NULL AND turn_end_seq > recap_seq AND
 				((turn_started_at IS NULL AND last_activity_at <= ?) OR recap_pending_at <= ?))
@@ -894,19 +821,6 @@ func (s SQL) RecapDue(ctx context.Context, quietBefore, pendingBefore time.Time)
 				(recap_at IS NULL OR recap_at <= ?) AND (recap_pending_at IS NULL OR recap_pending_at <= ?))
 			OR (archived_at IS NOT NULL AND recap_closed = 0))
 		ORDER BY last_activity_at, id`, store.Format(quietBefore), pending, pending, pending, pending)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // AddRecap implements Store. updated_at and last_activity_at stay: a recap is no activity of the session. recap_at
@@ -1035,24 +949,11 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 // LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child is
 // due once its parent's log was dropped (logDue), whatever its own recap columns say: RecapDue never lists it.
 func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+cols+` FROM sessions
+	return s.list(ctx, `SELECT `+cols+` FROM sessions
 		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0
 			AND (parent_id IS NULL AND recap_closed = 1
 				OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = sessions.parent_id AND p.log_dropped = 1))
 		ORDER BY archived_at, id LIMIT ?`, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []Session
-	for rows.Next() {
-		se, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, se)
-	}
-	return out, rows.Err()
 }
 
 // LogDropped implements Store.
