@@ -6,20 +6,27 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"path"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/secret"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/ssewire"
 )
 
@@ -253,9 +260,10 @@ func (s *Supervisor) controlReplyRoute(w http.ResponseWriter, r *http.Request) {
 }
 
 // serveControl answers a control request on flowd.sock: the caller proves its session with the session's MCP token
-// (the env file is the record: it survives a flowd restart and goes with the session's host), the request waits for
-// Flow's reply, and the reply is the answer line. A caller that leaves, a hold that runs out (holdFor) or flowd
-// stopping drops the request, so no stream sends it again, and the streams tell Flow so (ControlEventDropped).
+// (the env file is the record: it survives a flowd restart and goes with the session's host), the request, the
+// session's secrets masked in it, waits for Flow's reply, and the reply is the answer line. A caller that leaves, a
+// hold that runs out (holdFor) or flowd stopping drops the request, so no stream sends it again, and the streams tell
+// Flow so (ControlEventDropped).
 func (s *Supervisor) serveControl(ctx context.Context, conn net.Conn, req flowdproto.SocketControl) {
 	if !layout.ValidName(req.Session) || req.Kind == "" {
 		writeControlAnswer(conn, flowdproto.ControlReply{Error: flowdproto.CodeInvalid})
@@ -267,7 +275,8 @@ func (s *Supervisor) serveControl(ctx context.Context, conn net.Conn, req flowdp
 	}
 	_ = conn.SetDeadline(time.Time{})
 	id := controlID()
-	p := s.ctl.add(flowdproto.ControlRequest{ID: id, Session: req.Session, Kind: req.Kind, Data: req.Data,
+	data := s.sessionSecrets(req.Session).MaskFields(req.Data, controlRef)
+	p := s.ctl.add(flowdproto.ControlRequest{ID: id, Session: req.Session, Kind: req.Kind, Data: data,
 		Created: time.Now().UTC()})
 	gone := make(chan struct{})
 	go func() {
@@ -291,6 +300,70 @@ func (s *Supervisor) serveControl(ctx context.Context, conn net.Conn, req flowdp
 		}
 		writeControlAnswer(conn, <-p.done) // the reply came in with the hold's end
 	}
+}
+
+// controlRef reports whether a key of a control request's data holds a reference or a fixed word Flow looks up as
+// it is; masking leaves its value alone. Everything else is text that ends up in Flow's database or another session.
+func controlRef(key string) bool {
+	switch key {
+	case "id", "ids", "session", "sessions", "wait", "project", "repos", "server", "service", "tool", "kind", "mode",
+		"role":
+		return true
+	}
+	return false
+}
+
+// sessionSecrets is the set of the session's secrets (layout.SecretFile) as they are now, staged ones left out; the
+// session's own host, which masks its events, cannot mask what goes to Flow past it. Read per request, so flowd keeps
+// no secret in memory. What cannot be read is logged and the request goes on: masking guards against a mistake of the
+// agent's. The directory is the agent's, its parent root's: every open goes through an os.Root on it, follows no link
+// and does not block on a FIFO, and only a regular file is read.
+func (s *Supervisor) sessionSecrets(session string) *redact.Values {
+	v := &redact.Values{}
+	warn := func(err error) {
+		if !errors.Is(err, os.ErrNotExist) {
+			s.o.Log.Warn("session secret not read for masking", "session", session, logging.Err(err))
+		}
+	}
+	root, err := os.OpenRoot(s.p(path.Dir(layout.SecretFile(session, "x"))))
+	if err != nil {
+		warn(err)
+		return v
+	}
+	defer func() { _ = root.Close() }()
+	entries, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
+		warn(err)
+	}
+	for _, de := range entries {
+		if !de.Type().IsRegular() {
+			continue
+		}
+		b, err := readSecret(root, de.Name())
+		if err != nil {
+			warn(err)
+			continue
+		}
+		v.Add(b)
+	}
+	return v
+}
+
+// readSecret reads the regular file name in root, at most flowdproto.MaxSecret of it.
+func readSecret(root *os.Root, name string) ([]byte, error) {
+	f, err := openLeafNoFollow(root, name, os.O_RDONLY|syscall.O_NONBLOCK)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	return io.ReadAll(io.LimitReader(f, flowdproto.MaxSecret))
 }
 
 func writeControlAnswer(conn net.Conn, a flowdproto.ControlReply) {
