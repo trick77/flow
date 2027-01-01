@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -45,6 +47,7 @@ import (
 	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/schedules"
 	"github.com/trick77/flow/internal/sessions"
+	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
 )
 
@@ -337,6 +340,73 @@ func TestNewServer_requestsOutliveTheShutdown(t *testing.T) {
 	}
 	if err := waittest.Recv(t, "the drain", served); err != nil {
 		t.Errorf("a stream held the drain: %v", err)
+	}
+}
+
+// incusCert writes a client certificate and its key, as host-setup's for Incus.
+func incusCert(t *testing.T) (crt, key string) {
+	t.Helper()
+	srv := httptest.NewTLSServer(http.NotFoundHandler())
+	defer srv.Close()
+	c := srv.TLS.Certificates[0]
+	k, err := x509.MarshalPKCS8PrivateKey(c.PrivateKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	crt, key = filepath.Join(dir, "client.crt"), filepath.Join(dir, "client.key")
+	for path, b := range map[string]*pem.Block{crt: {Type: "CERTIFICATE", Bytes: c.Certificate[0]},
+		key: {Type: "PRIVATE KEY", Bytes: k}} {
+		if err := os.WriteFile(path, pem.EncodeToMemory(b), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return crt, key
+}
+
+// Once the database is open serve logs a fatal error itself, stored too, and tells main so: one that fails the start
+// and one that comes from the listener.
+func TestServe_fatalIsLoggedOnceAndStored(t *testing.T) {
+	crt, key := incusCert(t)
+	taken, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = taken.Close() })
+	for name, env := range map[string]map[string]string{
+		"the start fails":   {"BACKEND_INCUS_SERVER_CERT": filepath.Join(t.TempDir(), "missing")},
+		"the port is taken": {"BACKEND_ADDR": taken.Addr().String()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "flow.db")
+			for _, vars := range []map[string]string{{"BACKEND_AUTH_MODE": "dev", "BACKEND_ADDR": "127.0.0.1:0",
+				"BACKEND_INCUS_URL": "https://127.0.0.1:1", "BACKEND_INCUS_CERT": crt, "BACKEND_INCUS_KEY": key,
+				"BACKEND_INCUS_SERVER_CERT": crt, "BACKEND_DB_PATH": path, "BACKEND_BACKUP_HOURS": "0",
+				"BACKEND_HELPER_MODEL": "", "BACKEND_DECISION_MODEL": "", "BACKEND_PREVIEW_DOMAIN": "",
+				"BACKEND_EGRESS_LISTEN": "", "BACKEND_EGRESS_PROXY": ""}, env} {
+				for k, v := range vars {
+					t.Setenv(k, v)
+				}
+			}
+			prev := slog.Default()
+			defer slog.SetDefault(prev)
+			logs := logstore.New(logstore.Options{})
+			slog.SetDefault(slog.New(logs.Handler(slog.DiscardHandler)))
+			err := serve(logs)
+			if !errors.As(err, new(fatalLogged)) {
+				t.Errorf("main would log it again: %v", err)
+			}
+			db, err := store.Open(t.Context(), path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = db.Close() }()
+			var stored int
+			if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM log_records WHERE msg = 'fatal'`).
+				Scan(&stored); err != nil || stored != 1 {
+				t.Errorf("%d fatal lines stored (%v), want 1", stored, err)
+			}
+		})
 	}
 }
 

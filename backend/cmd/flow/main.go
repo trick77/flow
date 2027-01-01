@@ -214,8 +214,9 @@ func serve(logs *logstore.Store) (err error) {
 	// API tokens live in the database: without one tokens stays nil and the guard refuses every bearer request.
 	var tokens auth.Tokens
 	if cfg.IncusURL != "" {
-		db, err := store.Open(base, cfg.DBPath, dbbackup.BeforeMigration(dbbackup.Dir(cfg.DBPath), 3))
-		if err != nil {
+		// Assigned, not declared: the deferred fatal line below reads serve's own err, which every return sets.
+		var db *sql.DB
+		if db, err = store.Open(base, cfg.DBPath, dbbackup.BeforeMigration(dbbackup.Dir(cfg.DBPath), 3)); err != nil {
 			return err
 		}
 		defer func() { _ = db.Close() }()
