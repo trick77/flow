@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,31 @@ func TestGenerated(t *testing.T) {
 	Golden(t, repoRoot, targets)
 }
 
-// A type both contracts define (PermissionMode, SessionStatus, Answer, ...) must be the same in both: the API
-// passes them through to and from events.
+// twins are the types both contracts define under two names: the events schema's to the API's.
+var twins = map[string]string{"CourseUpdated": "Course", "PullRequestRef": "OpenPull"}
+
+// shape is everything a property's schema says but its description, a ref as the API names the type. The loader
+// refuses inline enums and inline objects with properties, so there is no more to a property than this.
+func shape(s *Schema) string {
+	switch {
+	case s.Ref != "":
+		name := s.Ref[strings.LastIndex(s.Ref, "/")+1:]
+		if twin, ok := twins[name]; ok {
+			name = twin
+		}
+		return name
+	case s.Items != nil:
+		return s.Type + " of " + shape(s.Items)
+	case s.Values != nil:
+		return s.Type + " with values " + shape(s.Values)
+	case s.Type == "":
+		return "any"
+	}
+	return strings.TrimSpace(s.Type + " " + s.Format)
+}
+
+// A type both contracts define (PermissionMode, SessionStatus, Answer, ..., and the twins) must be the same in both:
+// the API passes them through to and from events.
 func TestSharedTypesAgree(t *testing.T) {
 	ev, err := Load(repoRoot, EventsSchema)
 	if err != nil {
@@ -32,20 +56,45 @@ func TestSharedTypesAgree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for name, twin := range twins {
+		if ev.Defs[name] == nil || api.Defs[twin] == nil {
+			t.Errorf("twins names %s and %s, not both defined", name, twin)
+		}
+	}
 	shared := 0
 	for _, name := range ev.Names() {
-		a, ok := api.Defs[name]
+		twin, renamed := twins[name]
+		if !renamed {
+			twin = name
+		}
+		a, ok := api.Defs[twin]
 		if !ok {
 			continue
 		}
 		shared++
 		e := ev.Defs[name]
+		if e.Type != a.Type {
+			t.Errorf("%s: type %s in the events schema, %s in the API", name, e.Type, a.Type)
+		}
 		if strings.Join(e.Enum, ",") != strings.Join(a.Enum, ",") {
 			t.Errorf("%s: enum %v in the events schema, %v in the API", name, e.Enum, a.Enum)
 		}
-		if strings.Join(e.Order, ",") != strings.Join(a.Order, ",") || strings.Join(e.Required, ",") != strings.Join(a.Required, ",") {
-			t.Errorf("%s: properties %v (required %v) in the events schema, %v (%v) in the API", name, e.Order,
-				e.Required, a.Order, a.Required)
+		eOrder, aOrder := e.Order, a.Order
+		if renamed { // the twins list the same properties in another order
+			eOrder, aOrder = slices.Sorted(slices.Values(eOrder)), slices.Sorted(slices.Values(aOrder))
+		}
+		if strings.Join(eOrder, ",") != strings.Join(aOrder, ",") || strings.Join(e.Required, ",") != strings.Join(a.Required, ",") {
+			t.Errorf("%s: properties %v (required %v) in the events schema, %v (%v) in the API", name, eOrder,
+				e.Required, aOrder, a.Required)
+		}
+		for _, p := range e.Order {
+			ep, ap := e.Properties[p], a.Properties[p]
+			if ap == nil {
+				continue // reported above
+			}
+			if es, as := shape(ep), shape(ap); es != as {
+				t.Errorf("%s.%s: %s in the events schema, %s in the API", name, p, es, as)
+			}
 		}
 	}
 	if shared < 5 {
