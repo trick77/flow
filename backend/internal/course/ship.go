@@ -230,16 +230,9 @@ func (f *Fold) pullMerged(m Merge, at time.Time) {
 	if !m.PRMerge || m.Auto {
 		return
 	}
-	pl := f.sh.pull
-	if pl == nil || (m.PR != 0 && m.PR != pl.Number) {
-		if m.PR == 0 {
-			return
-		}
-		pl = &event.CoursePull{Number: m.PR}
+	if pl := mergedPull(f.sh.pull, m, at); pl != f.sh.pull {
 		f.sh.pull, f.sh.pullRepo = pl, ""
 	}
-	end := at
-	pl.MergedAt, pl.Method = &end, event.CourseMergeMethod(m.Method)
 }
 
 // dispatchedRun is the run a dispatching command's output names: the last address in it. gh workflow run prints its
