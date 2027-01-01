@@ -142,7 +142,7 @@ What the owner changes on projects and the profile, and what tells the owner tha
   cost about 0.9 s a repository in waiting alone), each script with its share of one script's memory limit and at
   least 4 GiB (less memory: fewer at once), so together they stay within the sandbox's; a retry gets the full limit. Jobs of a project run in project order, one at a time, under the
   project's lock, never the sandbox's (a new project's clones and scripts never hold up the others): `PUT /v1/jobs/{id}`, then
-  `GET /v1/jobs/{id}` every 2 s (no call waits for the script, so the
+  `GET /v1/jobs/{id}` every 100 ms for the first 3 s, then every 2 s (no call waits for the script, so the
   5 min call timeout never cuts it; flowd away for a moment is waited out, the set pushed again, the start asked
   again, which is idempotent). The repository's project is in setup meanwhile; a bring-up's limit grows by each
   repository's script limit plus 2 min. Each job is a root unit `flow-job-<id>` running `flowd job` (multi-call): it opens the log `layout.JobLog` with
