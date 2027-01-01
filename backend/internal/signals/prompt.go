@@ -3,7 +3,10 @@ package signals
 import (
 	"fmt"
 	"slices"
+	"sort"
 	"strings"
+
+	"github.com/trick77/flow/internal/event"
 )
 
 // EcosystemComposeImage is the ecosystem of a finding that names a third-party image the repository's compose files
@@ -83,6 +86,17 @@ func Prompt(in PromptInput) string {
 	b.WriteString("8. Last: the flow tool `report_run`, `changed` or `nothing`, with one sentence naming PR, " +
 		"version and deploy.\n")
 	return b.String()
+}
+
+// fitting is how many of in's findings, from the first on, a prompt can name and still be a message a session takes
+// (event.TextFits): at least one, if there are any.
+func fitting(in PromptInput) int {
+	all := in.Findings
+	// The first count that is one too many.
+	return sort.Search(len(all), func(n int) bool {
+		in.Findings = all[:n+1]
+		return n > 0 && !event.TextFits(Prompt(in))
+	})
 }
 
 // cell is one table cell: the scanner's data, escaped so a pipe or a backtick in it cannot break the table or close

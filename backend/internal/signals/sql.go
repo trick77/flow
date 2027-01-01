@@ -277,18 +277,30 @@ func (s SQL) RunningTargets(ctx context.Context) ([]Target, error) {
 }
 
 // TakePrompt settles which findings the prompt of a pending target's session holds, before that session is made, and
-// answers them: all the target holds now, or, once settled, the same ones again (a start cut off and run again, whose
-// session may have its prompt already).
-func (s SQL) TakePrompt(ctx context.Context, id string) ([]Finding, error) {
-	if _, err := s.DB.ExecContext(ctx, `UPDATE signal_findings SET in_prompt = 1 WHERE target_id = ?1
-		AND NOT EXISTS (SELECT 1 FROM signal_findings p WHERE p.target_id = ?1 AND p.in_prompt = 1)`, id); err != nil {
-		return nil, err
-	}
+// answers them: the first fit(all) of those the target holds now, or, once settled, the same ones again (a start cut
+// off and run again, whose session may have its prompt already).
+func (s SQL) TakePrompt(ctx context.Context, id string, fit func([]Finding) int) ([]Finding, error) {
 	all, err := s.Findings(ctx, []string{id})
 	if err != nil {
 		return nil, err
 	}
-	return slices.DeleteFunc(all[id], func(f Finding) bool { return !f.InPrompt }), nil
+	list := all[id]
+	if slices.ContainsFunc(list, func(f Finding) bool { return f.InPrompt }) {
+		return slices.DeleteFunc(list, func(f Finding) bool { return !f.InPrompt }), nil
+	}
+	list = list[:fit(list)]
+	ids := make([]string, 0, len(list))
+	for i := range list {
+		list[i].InPrompt = true
+		ids = append(ids, list[i].ID)
+	}
+	in, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.DB.ExecContext(ctx, `UPDATE signal_findings SET in_prompt = 1
+		WHERE id IN (SELECT value FROM json_each(?))`, string(in))
+	return list, err
 }
 
 // StartTarget makes a pending target running with its session and the switch it starts under; it reports whether it

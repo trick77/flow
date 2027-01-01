@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -724,6 +725,50 @@ func TestStart_followUpWhenTheStartDidNotFinish(t *testing.T) {
 			})
 		})
 	}
+}
+
+// More findings than a message holds go out over several runs, one after the other: every prompt is one a session
+// takes, and every finding is in exactly one.
+func TestStart_splitsWhatNoMessageHolds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newWorkerRig(t)
+		var all []apitypes.RadarFinding
+		for i := range 300 {
+			f := finding("trick77/toolkit", "CVE-"+strconv.Itoa(i))
+			f.URL = "https://radar/" + strings.Repeat("a", 1900)
+			all = append(all, f)
+		}
+		r.push("k1", all...)
+		const want = 3
+		for range want {
+			r.pass()
+			last := r.targets("trick77/toolkit")
+			i := slices.IndexFunc(last, func(tg Target) bool { return tg.Status == StatusRunning })
+			if i < 0 {
+				t.Fatalf("nothing runs after %d starts: %+v", len(r.fs.starts), last)
+			}
+			r.report(last[i], OutcomeNothing, "All fixed already.")
+			r.endQuiet(last[i], "done")
+		}
+		r.pass()
+		if len(r.fs.starts) != want {
+			t.Fatalf("%d sessions started, want %d", len(r.fs.starts), want)
+		}
+		in := map[string]int{}
+		for i, s := range r.fs.starts {
+			if field, ok := sessions.ValidMessage(sessions.SignalClientID(s.TargetID), s.Prompt); !ok {
+				t.Errorf("start %d: no session takes its prompt (%s, %d bytes)", i, field, len(s.Prompt))
+			}
+			for _, f := range all {
+				in[f.VulnID] += strings.Count(s.Prompt, "| "+f.VulnID+" |")
+			}
+		}
+		for _, f := range all {
+			if in[f.VulnID] != 1 {
+				t.Errorf("%s is in %d prompts, want 1", f.VulnID, in[f.VulnID])
+			}
+		}
+	})
 }
 
 // What the work behind a report of nothing says the run really did: under the project's standing word without the

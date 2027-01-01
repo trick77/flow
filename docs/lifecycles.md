@@ -674,8 +674,9 @@ a time (`signal_settings.last_delivery_at` follows every push):
   when the running one ended. So does a finding whose push arrives while the session is being created: what the prompt
   holds is settled on the target before the create (`signal_findings.in_prompt`), and what missed it moves into a fresh
   follow-up in the transaction that takes the target off `pending` (`StartTarget`, or `Finalize` when the session's
-  first turn ended before the create answered). No finding is lost and none is worked on unseen. The partial unique
-  indexes on (repo) per status keep one running and one pending target per repository at all times.
+  first turn ended before the create answered). So do findings one message cannot hold (256 KiB encoded, hundreds to
+  thousands of them): the prompt takes the oldest that fit, one run after the other works off the rest. No finding is
+  lost and none is worked on unseen. The partial unique indexes on (repo) per status keep one running and one pending target per repository at all times.
 
 A target is `pending` → `running` → one of `changed`, `nothing`, `unreported`, `failed`, or `unmatched` at once; it
 keeps the project's name and its release and deploy switch as they were at the start, and outlives both its project

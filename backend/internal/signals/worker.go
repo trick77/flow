@@ -155,17 +155,21 @@ func (a area) Start(ctx context.Context, t Target) error {
 	if err != nil {
 		return err
 	}
-	list, err := s.Store.TakePrompt(ctx, t.ID)
-	if err != nil {
-		return err
-	}
 	// The session has this one repository, and works in its worktree: its directory in the session directory
 	// (layout.RepoDir), named for the repository alone.
 	dir, _ := layout.RepoDir(t.Repo)
+	in := PromptInput{Repo: t.Repo, Dir: dir, Ship: ship}
+	// What one message cannot hold waits in a follow-up, as a late finding does.
+	in.Findings, err = s.Store.TakePrompt(ctx, t.ID, func(all []Finding) int {
+		in.Findings = all
+		return fitting(in)
+	})
+	if err != nil {
+		return err
+	}
 	sessionID, code, err := runs.Create(ctx, func(ctx context.Context) (string, error) {
 		return s.Sessions.CreateForSignal(ctx, sessions.SignalStart{TargetID: t.ID, ProjectID: *t.ProjectID,
-			RepoID: repos[i].ID, Title: Title(t.Repo, list),
-			Prompt: Prompt(PromptInput{Repo: t.Repo, Dir: dir, Findings: list, Ship: ship})})
+			RepoID: repos[i].ID, Title: Title(t.Repo, in.Findings), Prompt: Prompt(in)})
 	})
 	if code != "" {
 		s.log().Warn("signal session not created", "signal", t.ID, "repo", t.Repo, logging.Err(err))
