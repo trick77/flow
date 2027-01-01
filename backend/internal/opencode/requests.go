@@ -78,7 +78,7 @@ type requests struct {
 	// settling: this code replied, and the server sends the answered frames of everything that reply settled before
 	// any other frame of the session. Nothing waiting is shown until one of those other frames arrives, or a prompt
 	// the answer covered would flash up only to expire. A new request frame ends it too, since it comes after them
-	// (add).
+	// (add), and so do the pending lists read after a stream break (pendingRequests).
 	settling bool
 	// replied are the ids this code answered itself: the server's reply frame for one of them is our own doing.
 	replied map[string]bool
@@ -812,7 +812,8 @@ func gone(err error) bool {
 
 // settle ends the state a reply leaves behind and shows what waited through it. The caller runs it for every frame of
 // the session that is not one of the request frames: the answered frames of everything the reply settled come first,
-// and only a frame after them says the reply's reach is over.
+// and only a frame after them says the reply's reach is over. Pending lists read after the reply say the same
+// (pendingRequests).
 func (q *requests) settle() []event.EventDraft {
 	if !q.settling {
 		return nil

@@ -1376,8 +1376,10 @@ func (r *run) executeRunning(ctx context.Context, t *turn) (runs, ok bool) {
 // break, its reply frame lost: it goes (requests.reconcile), or its card would block every later one. Every list is
 // read before anything is dropped, and everything stale is dropped before anything new is routed: either step shows
 // the next waiting request, and a stale one would flash up only to expire. A session whose lists could not be read
-// keeps what it has. retry says whether a failed read may be asked once more after the reconnect wait, since a server
-// the break left may not answer the first time.
+// keeps what it has. Lists read for every request held also end what a reply was settling (requests.settle): they were
+// read after it, and an agent that waits on a queued request sends no further frame to end it. retry says whether a
+// failed read may be asked once more after the reconnect wait, since a server the break left may not answer the first
+// time.
 func (r *run) pendingRequests(ctx context.Context, retry bool) {
 	t := r.turn
 	if t == nil {
@@ -1396,9 +1398,14 @@ func (r *run) pendingRequests(ctx context.Context, retry bool) {
 		}
 		lists[id] = l
 	}
+	settled := true
 	for _, id := range r.requests.sessions() {
 		l, ok := lists[id]
-		if ok && l.read() && !r.emitAll(r.requests.reconcile(id, l.ids())) {
+		if !ok || !l.read() {
+			settled = false
+			continue
+		}
+		if !r.emitAll(r.requests.reconcile(id, l.ids())) {
 			return
 		}
 	}
@@ -1407,6 +1414,9 @@ func (r *run) pendingRequests(ctx context.Context, retry bool) {
 		if !r.routePending(ctx, id, lists[id]) {
 			failed = true
 		}
+	}
+	if settled && !r.emitAll(r.requests.settle()) {
+		return
 	}
 	if failed && retry {
 		r.pendingRetryC = time.After(r.a.cfg.Reconnect)

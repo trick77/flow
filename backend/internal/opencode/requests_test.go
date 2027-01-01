@@ -303,6 +303,37 @@ func TestRequests_reconcileWhileSettling(t *testing.T) {
 	}
 }
 
+// The stream broke behind a reply while another prompt waited: the agent waits for that prompt and sends no further
+// frame, so the pending lists read after the break show it, once they were read.
+func TestPendingRequests_showsWhatWaitedBehindAReply(t *testing.T) {
+	t.Parallel()
+	r := newDownRun(t, map[string][]string{
+		"POST /reply":     {`{}`},
+		"GET /permission": {"", `{"data":[{"id":"per_3","action":"shell","resources":["uname"]}]}`},
+		"GET /form":       {`{"data":[]}`},
+	})
+	r.turn = &turn{message: "m1", prompt: "msg_1", live: true}
+	for _, id := range []string{"per_1", "per_2", "per_3"} {
+		r.requestFrame(t.Context(), askedFrameOf(t, r.sid, id, "shell", "uname", ""))
+	}
+	r.emitAll(r.requests.permissionReply(t.Context(),
+		event.PermissionReply{RequestID: "per_1", Decision: event.ReplyDecisionAllowOnce}))
+	if got := r.said(t); len(got) != 1 || !r.requests.settling {
+		t.Fatalf("sent %v, settling %v, want per_1 alone and its reply settling", got, r.requests.settling)
+	}
+	r.pendingRequests(t.Context(), true)
+	if got := r.said(t); len(got) != 0 {
+		t.Errorf("sent %v with the lists unread, want nothing", got)
+	}
+	r.pendingRequests(t.Context(), false)
+	if len(r.out) != 1 {
+		t.Fatalf("%d drafts once the lists were read, want the waiting prompt", len(r.out))
+	}
+	if p := permissionRequested(t, <-r.out); p.RequestID != "per_3" {
+		t.Errorf("shown %s, want per_3: per_2 is gone", p.RequestID)
+	}
+}
+
 // A shown prompt the server settles without this code: a rule or another prompt's "always". The owner's view closes
 // it as expired and the waiting one takes its place.
 func TestRequests_shownAnsweredElsewhere(t *testing.T) {
