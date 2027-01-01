@@ -281,6 +281,9 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 
 	fastSetupPoll(t)
 	r := newRig(t)
+	if _, err := r.m.Ensure(t.Context()); err != nil { // only a running instance's flowd is waited for
+		t.Fatal(err)
+	}
 	r.d.fake.HoldJobs = true
 	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
 	spec := flowdproto.JobSpec{ID: setupID("demo-b3324e", "trick77/toolkit", 0), Kind: flowdproto.JobSetup,
@@ -299,6 +302,56 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	cut := &cutOff{API: r.d.fake}
 	if _, err := r.m.RunJob(t.Context(), cut, flowdproto.JobSpec{ID: "setup-x"}); !errors.Is(err, errJobCutOff) {
 		t.Errorf("cut-off job: %v", err)
+	}
+}
+
+// downJobs answers a job call ErrUnavailable once the instance does not run.
+type downJobs struct {
+	flowdproto.API
+	rig *rig
+}
+
+func (d downJobs) StartJob(ctx context.Context, s flowdproto.JobSpec) (flowdproto.JobState, error) {
+	if !d.rig.rt.Reachable(InstanceName) {
+		return flowdproto.JobState{}, flowdproto.ErrUnavailable
+	}
+	return d.API.StartJob(ctx, s)
+}
+
+func (d downJobs) Job(ctx context.Context, id string) (flowdproto.JobState, error) {
+	if !d.rig.rt.Reachable(InstanceName) {
+		return flowdproto.JobState{}, flowdproto.ErrUnavailable
+	}
+	return d.API.Job(ctx, id)
+}
+
+// Dial makes downJobs the rig's dialer.
+func (d downJobs) Dial(e flowdproto.Endpoint) flowdproto.API {
+	return downJobs{API: d.rig.d.Dial(e), rig: d.rig}
+}
+
+// An instance that stops under a setup script ends the bring-up's wait, which holds the sandbox's lock, instead of
+// keeping it up to the script's time limit; the script stays running in its row, for the next look.
+func TestSetup_instanceStoppedEndsTheWait(t *testing.T) {
+	fastSetupPoll(t)
+	r := newRig(t)
+	r.m.Dialer = downJobs{rig: r}
+	r.d.fake.SetupScripts = map[string]bool{"trick77/toolkit": true}
+	r.d.fake.HoldJobs = true
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.m.Ensure(t.Context())
+		done <- err
+	}()
+	waittest.For(t, "script running", func() bool { return len(r.d.fake.JobSpecs()) == 1 })
+	if err := r.rt.Stop(t.Context(), InstanceName, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := waittest.Recv(t, "bring-up", done); code(err) != apitypes.ErrorCodeSandboxUnavailable {
+		t.Errorf("bring-up: %v", err)
+	}
+	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupStatus != projects.SetupRunning {
+		t.Errorf("row %+v", row)
 	}
 }
 

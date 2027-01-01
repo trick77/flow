@@ -697,7 +697,8 @@ func (m *Manager) RetrySetup(ctx context.Context, projectID string) error {
 }
 
 // waitJobRunning is RunJob telling running (nil: nobody) once, when flowd first reports the job running: a job that
-// answers done at once (a kept result) never tells it.
+// answers done at once (a kept result) never tells it. flowd away is waited out only while its instance is there: one
+// stopped or gone brings no flowd back, and the answer is ErrUnavailable at once.
 func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec flowdproto.JobSpec,
 	running func()) (flowdproto.JobState, error) {
 	began := time.Now()
@@ -710,6 +711,8 @@ func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec f
 			return st, fmt.Errorf("%w: job %s (its unit was stopped)", errJobCutOff, spec.ID)
 		case err != nil && !errors.Is(err, flowdproto.ErrUnavailable):
 			return st, err
+		case err != nil && m.instanceDown(ctx):
+			return st, fmt.Errorf("waiting for job %s, its sandbox is stopped or gone: %w", spec.ID, err)
 		}
 		if err == nil && running != nil {
 			running()
@@ -732,6 +735,15 @@ func (m *Manager) waitJobRunning(ctx context.Context, api flowdproto.API, spec f
 			st, err = api.Job(ctx, spec.ID)
 		}
 	}
+}
+
+// instanceDown says whether the sandbox's instance is stopped or gone. A look that fails or takes too long proves
+// nothing: false.
+func (m *Manager) instanceDown(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	st, err := m.Runtime.State(ctx, InstanceName)
+	return errors.Is(err, sandbox.ErrNotFound) || err == nil && st.Status == sandbox.StatusStopped
 }
 
 // noteDialed keeps the flowd a bring-up greets, so the setup log is read during the bring-up (which holds the
