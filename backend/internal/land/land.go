@@ -39,6 +39,8 @@ const (
 	// refuses until then.
 	mergeTries = 5
 	mergeWait  = 3 * time.Second
+	// lastLook bounds the question whether the merge of a landing told to stop went through: whoever stops it waits.
+	lastLook = 5 * time.Second
 	// netTries, netWait: a fetch fails when another session's moves the same ref of the shared clone meanwhile.
 	netTries = 4
 	netWait  = time.Second
@@ -173,6 +175,10 @@ func (l *lander) land(ctx context.Context, pr int, method string) error {
 	if err != nil {
 		return err
 	}
+	if p.State == "MERGED" {
+		l.say("#%d is merged already (%.8s)", pr, p.Head)
+		return nil
+	}
 	base := "origin/" + p.Base
 	if err := l.fetch(ctx, p.Base); err != nil {
 		return err
@@ -281,10 +287,20 @@ func (l *lander) stands(ctx context.Context, p pull) error {
 	return nil
 }
 
-// ready checks that this worktree can land the pull request; the pull request and the worktree's HEAD.
+// ready checks that this worktree can land the pull request; the pull request and the worktree's HEAD. One merged with
+// that very HEAD is landed: an earlier landing may have been cut off before it could tell.
 func (l *lander) ready(ctx context.Context, pr int) (p pull, head string, err error) {
 	if p, err = l.hub.view(ctx, pr); err != nil {
 		return p, "", err
+	}
+	if p.State == "MERGED" {
+		if head, err = l.git(ctx, "rev-parse", "HEAD"); err != nil {
+			return p, "", err
+		}
+		if head != p.Head {
+			return p, "", fmt.Errorf("#%d is merged at %.8s, this worktree is at %.8s", pr, p.Head, head)
+		}
+		return p, head, nil
 	}
 	branch, err := l.git(ctx, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
@@ -515,7 +531,7 @@ func (l *lander) merge(ctx context.Context, p pull, method string) error {
 			break
 		}
 		// The answer may have got lost, not the merge.
-		if now, verr := l.hub.view(ctx, p.Number); verr == nil && now.State == "MERGED" {
+		if l.merged(ctx, p.Number) {
 			err = nil
 			break
 		}
@@ -528,6 +544,18 @@ func (l *lander) merge(ctx context.Context, p pull, method string) error {
 	}
 	l.say("merged #%d (%.8s)", p.Number, p.Head)
 	return nil
+}
+
+// merged reports whether GitHub has the pull request as merged. A landing stopped while its merge was on the way asks
+// once more, for lastLook: the merge may have gone through.
+func (l *lander) merged(ctx context.Context, pr int) bool {
+	p, err := l.hub.view(ctx, pr)
+	if err != nil && ctx.Err() != nil {
+		look, cancel := context.WithTimeout(context.WithoutCancel(ctx), lastLook)
+		defer cancel()
+		p, err = l.hub.view(look, pr)
+	}
+	return err == nil && p.State == "MERGED"
 }
 
 func (l *lander) fetch(ctx context.Context, base string) error {

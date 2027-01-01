@@ -93,6 +93,10 @@ after another:
   head the branch never had, which a push would drop.
 - A conflict, a migration number the default branch took meanwhile, a red gate, uncommitted changes, a missing hook: it
   ends with the reason and gives its place up. The agent repairs and lands again, at the end of the queue.
+- A landing stopped while GitHub merges asks once more (5 s) before it says "not merged". A pull request merged already
+  counts as landed when its head is this worktree's HEAD: landing again makes up for a word that got lost. With any
+  other head it ends with the reason. Each such landing is a new merge for the course: after the release, it asks for
+  another.
 - A ticket counts while its process holds the file's lock. The kernel drops that with the process, so a landing killed
   while it waits or gates holds nobody up; no sign of life, and a place in the queue has no timeout. flowd has no part
   in the order: it restarts with every update of Flow, the landings go on.

@@ -599,13 +599,17 @@ func TestLand_refuses(t *testing.T) {
 	for state, change := range map[string]func(*pull){
 		"draft":  func(p *pull) { p.Draft = true },
 		"fork":   func(p *pull) { p.Fork = true },
-		"merged": func(p *pull) { p.State = "MERGED" },
+		"closed": func(p *pull) { p.State = "CLOSED" },
 	} {
 		was := *r.pulls[1]
 		change(r.pulls[1])
 		wantErr(t, r.land(dir, 1), state)
 		*r.pulls[1] = was
 	}
+	// Merged, but not with what this worktree holds.
+	r.pulls[1].State = "MERGED"
+	wantErr(t, r.land(other, 1), "is merged at")
+	r.pulls[1].State = "OPEN"
 	// Somebody else's commit on the branch must not be pushed over.
 	mac := filepath.Join(r.root, "mac-clone")
 	r.git(r.root, "clone", "-q", "-b", "pr1", r.origin, mac)
@@ -813,6 +817,49 @@ func TestRun_tellsHowItEnded(t *testing.T) {
 		if end := <-f.ends; end != want.end {
 			t.Errorf("told %q, want %q", end, want.end)
 		}
+	}
+}
+
+// cutHub is a GitHub that merges while the landing is stopped: cancel ends its context before the answer.
+type cutHub struct {
+	*rig
+	cancel context.CancelFunc
+}
+
+func (h cutHub) view(ctx context.Context, n int) (pull, error) {
+	if err := ctx.Err(); err != nil {
+		return pull{}, err // as gh under an ended context
+	}
+	return h.rig.view(ctx, n)
+}
+
+func (h cutHub) merge(ctx context.Context, n int, method, head string) error {
+	err := h.rig.merge(ctx, n, method, head)
+	h.cancel()
+	return errors.Join(err, context.Canceled)
+}
+
+// A landing stopped while GitHub merges says it merged, and so does one called again for the merged pull request: the
+// first one's word may not have got through.
+func TestRun_mergedAllTheSame(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	ctx, cancel := context.WithCancel(waittest.Context(t))
+	defer cancel()
+	for _, landing := range []struct {
+		name string
+		ctx  context.Context
+		hub  hub
+	}{{"stopped", ctx, cutHub{r, cancel}}, {"again", waittest.Context(t), r}} {
+		l, f, out := r.lander(dir)
+		l.hub = landing.hub
+		status := l.run(landing.ctx, 1, "--rebase")
+		if end := <-f.ends; status != 0 || end != "merged" || strings.Contains(out.String(), course.LandNotMerged) {
+			t.Errorf("%s: status %d, told %q\n%s", landing.name, status, end, out)
+		}
+	}
+	if got := r.merges(); !slices.Equal(got, []int{1}) {
+		t.Errorf("merges %v, want one", got)
 	}
 }
 
