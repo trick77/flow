@@ -263,6 +263,23 @@ describe("specGuardHook", () => {
     "git submodule foreach 'true; git push'",
     "cd x && /opt/flow/bin/flowd land 5",
     'echo "$(for f in a; do case $f in a) git push;; esac; done)"',
+    ">/dev/null git push",
+    "> /dev/null git push",
+    "2>>log gh pr merge 7",
+    "2>&1 git commit -m x",
+    ">&2 git push",
+    ">|log git push",
+    "&>/dev/null git push",
+    "<<<x git commit -F -",
+    "{fd}>log git push",
+    "X=1 >log sudo 2>log git push",
+    "X+=1 git push",
+    "coproc git push",
+    "coproc NAME { git push; }",
+    "function f { git push; }; f",
+    "function f() { git push; }; f",
+    "git --attr-source HEAD push",
+    "tee >(git push)",
   ])("denies %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(true);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual(deny);
@@ -293,6 +310,14 @@ describe("specGuardHook", () => {
     "cat <<EOF\na; git push\nEOF",
     "git status # then; git push",
     "for f in *.md; do grep -c 'a|git push' ${f}; done # x",
+    ">/dev/null git status",
+    "2>&1 git log",
+    "> git echo push",
+    "grep -E 'a|git push' notes.txt 2>&1",
+    "X+=1 git status",
+    "coproc git status",
+    "function push { git status; }; push",
+    "git --attr-source HEAD status",
   ])("allows %s", async (cmd) => {
     expect(specRefuses(cmd)).toBe(false);
     expect(await specGuardHook()(pre(cmd), "tu1", opts())).toEqual({});
@@ -341,6 +366,9 @@ describe("irreversibleHook", () => {
     'git -C "/a;b" reset --hard',
     "git --work-tree /w reset --hard",
     "git reset \\\n --hard",
+    ">/dev/null git reset --hard",
+    "git stash pop >& out.txt",
+    "git stash pop >| out.txt",
   ])("denies %s", async (cmd) => {
     expect(irreversibleRefuses(cmd)).toBe(true);
     expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual(deny);
