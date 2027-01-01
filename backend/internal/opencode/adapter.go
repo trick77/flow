@@ -418,9 +418,9 @@ type run struct {
 	stopAcked bool
 	// catchingUp: the stream broke with this turn open, and the message list is where its missing frames come from
 	// until they are read. resyncC ends the turn when that takes too long, resyncRetryC reads the list again;
-	// pendingRetryC asks the pending request lists once more after a read of them failed. giveUpAt is the instant resyncC
-	// fires, zero while it is not armed: the calls made meanwhile end with it (resync). giveUpLeft is what the catch-up's
-	// writes have left of giveUpWrites beyond that instant (writesEnd).
+	// pendingRetryC asks the pending request lists again after a read of them failed, pendingWait after it (retryPending).
+	// giveUpAt is the instant resyncC fires, zero while it is not armed: the calls made meanwhile end with it (resync).
+	// giveUpLeft is what the catch-up's writes have left of giveUpWrites beyond that instant (writesEnd).
 	catchingUp    bool
 	giveUpAt      time.Time
 	giveUpLeft    time.Duration
@@ -428,6 +428,7 @@ type run struct {
 	resyncTimer   *time.Timer
 	resyncRetryC  <-chan time.Time
 	pendingRetryC <-chan time.Time
+	pendingWait   time.Duration
 	// cancelledJobs are the background jobs a background stop cancelled whose result the server has not enqueued yet
 	// (stopJobs); muted are the inbox items that carry such a result and were not delivered yet. A cancelled job's
 	// result wakes the model: the run the server starts for a muted item is stopped instead of announced (muteRun).
@@ -615,9 +616,13 @@ func (r *run) loop() {
 				cancel()
 			}
 		case <-r.pendingRetryC:
-			r.pendingRetryC = nil
-			ctx, cancel := r.budget()
-			r.pendingRequests(ctx, false)
+			if r.catchingUp || !r.connected {
+				// The reconnect's catch-up comes first, and its budget is not spent here.
+				r.retryPending(r.pendingWait)
+				continue
+			}
+			ctx, cancel := r.pendingBudget()
+			r.pendingRequests(ctx, 2*r.pendingWait)
 			cancel()
 		case <-r.childRetryC:
 			r.childRetryC = nil
@@ -899,7 +904,7 @@ func (r *run) catchUp(ctx context.Context) {
 	if !t.live {
 		r.armDelivery()
 	}
-	r.pendingRequests(ctx, true)
+	r.pendingRequests(ctx, r.a.cfg.Reconnect)
 }
 
 // coverCatchUp settles a cover turn the stream broke under before its report run was seen delivered, once the stream is
@@ -1002,7 +1007,7 @@ func (r *run) coverSettled(ctx context.Context) {
 	r.coverBroke = false
 	r.catchingUp = false
 	r.stopGiveUp()
-	r.pendingRequests(ctx, true)
+	r.pendingRequests(ctx, r.a.cfg.Reconnect)
 }
 
 // coverReport takes a report run that began and ended in the break into the open cover turn while a child still runs,
@@ -1105,7 +1110,7 @@ func (r *run) fromRecord(ctx context.Context, msgs []Message) {
 		// and the end frame are what the turn waits for.
 		r.stopAgain(ctx)
 	}
-	r.pendingRequests(ctx, true)
+	r.pendingRequests(ctx, r.a.cfg.Reconnect)
 }
 
 // applyRecord hands the record to the turn and emits the rows the log lost in the break, and when the record holds the
@@ -1335,7 +1340,7 @@ func (r *run) resumeProviderRun(ctx context.Context) bool {
 	r.turn.anchor = msgs[0].ID
 	// The entries stop above the last idle one, so they hold no end: the run goes on live, and its end frame ends it.
 	r.applyRecord(ctx, msgs)
-	r.pendingRequests(ctx, true)
+	r.pendingRequests(ctx, r.a.cfg.Reconnect)
 	return true
 }
 
@@ -1377,10 +1382,11 @@ func (r *run) executeRunning(ctx context.Context, t *turn) (runs, ok bool) {
 // read before anything is dropped, and everything stale is dropped before anything new is routed: either step shows
 // the next waiting request, and a stale one would flash up only to expire. A session whose lists could not be read
 // keeps what it has. Lists read for every request held also end what a reply was settling (requests.settle): they were
-// read after it, and an agent that waits on a queued request sends no further frame to end it. retry says whether a
-// failed read may be asked once more after the reconnect wait, since a server the break left may not answer the first
-// time.
-func (r *run) pendingRequests(ctx context.Context, retry bool) {
+// read after it, and an agent that waits on a queued request sends no further frame to end it. A failed read is
+// tried again after wait, and on until the lists were read or the turn ended: the agent waits meanwhile, and no frame
+// repeats a request.
+func (r *run) pendingRequests(ctx context.Context, wait time.Duration) {
+	r.pendingRetryC = nil
 	t := r.turn
 	if t == nil {
 		return
@@ -1418,8 +1424,28 @@ func (r *run) pendingRequests(ctx context.Context, retry bool) {
 	if settled && !r.emitAll(r.requests.settle()) {
 		return
 	}
-	if failed && retry {
-		r.pendingRetryC = time.After(r.a.cfg.Reconnect)
+	if failed {
+		r.retryPending(wait)
+	}
+}
+
+// retryPending has the pending lists read again after wait, at most maxReconnect.
+func (r *run) retryPending(wait time.Duration) {
+	r.pendingWait = min(wait, maxReconnect)
+	r.pendingRetryC = time.After(r.pendingWait)
+}
+
+// pendingBudget is the context one such further read of the pending lists shares: the loop waits in it, with the
+// owner's stop and every frame behind it, and the read comes again. Twice JobListTimeout, so an active list that does
+// not answer (ownSessions) leaves the pending lists as long again. What the answers write gets giveUpWrites more, as in
+// a catch-up (resync).
+func (r *run) pendingBudget() (context.Context, context.CancelFunc) {
+	end := time.Now().Add(2 * r.a.cfg.JobListTimeout)
+	wctx, stopWrites := context.WithDeadline(r.ctx, end.Add(giveUpWrites))
+	ctx, stopReads := context.WithDeadline(context.WithValue(wctx, writesKey{}, wctx), end)
+	return ctx, func() {
+		stopReads()
+		stopWrites()
 	}
 }
 
@@ -1453,6 +1479,9 @@ func (l pendingLists) ids() map[string]bool {
 
 // readPending asks one session's two pending lists; t is the turn open, nil for none.
 func (r *run) readPending(ctx context.Context, id string, t *turn) (l pendingLists) {
+	if err := ctx.Err(); err != nil {
+		return pendingLists{permsErr: err, formsErr: err} // a call before this one took all the time there was
+	}
 	message := ""
 	if t != nil {
 		message = t.message
@@ -2053,7 +2082,7 @@ func (r *run) coverRunning(ctx context.Context) {
 	t := r.turn
 	for _, id := range ids {
 		if !r.pendingFor(ctx, id, t) {
-			r.pendingRetryC = time.After(r.a.cfg.Reconnect)
+			r.retryPending(r.a.cfg.Reconnect)
 		}
 	}
 }

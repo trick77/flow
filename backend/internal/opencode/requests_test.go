@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/trick77/flow/internal/contractfixture"
 	"github.com/trick77/flow/internal/event"
@@ -321,17 +323,119 @@ func TestPendingRequests_showsWhatWaitedBehindAReply(t *testing.T) {
 	if got := r.said(t); len(got) != 1 || !r.requests.settling {
 		t.Fatalf("sent %v, settling %v, want per_1 alone and its reply settling", got, r.requests.settling)
 	}
-	r.pendingRequests(t.Context(), true)
+	r.pendingRequests(t.Context(), time.Hour)
 	if got := r.said(t); len(got) != 0 {
 		t.Errorf("sent %v with the lists unread, want nothing", got)
 	}
-	r.pendingRequests(t.Context(), false)
+	r.pendingRequests(t.Context(), time.Hour)
 	if len(r.out) != 1 {
 		t.Fatalf("%d drafts once the lists were read, want the waiting prompt", len(r.out))
 	}
 	if p := permissionRequested(t, <-r.out); p.RequestID != "per_3" {
 		t.Errorf("shown %s, want per_3: per_2 is gone", p.RequestID)
 	}
+}
+
+// A prompt raised in a stream break is known from the pending lists alone: they are asked for until they were read,
+// however often that fails.
+func TestPendingRequests_askedForUntilRead(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const sid, perms = "ses_s1", "/api/session/ses_s1/permission"
+		s := newStuckServe(t)
+		s.answers = map[string]string{
+			"/api/session/" + sid + "/message": `{"data":[{"id":"` + promptID("m1") + `","type":"user"}]}`,
+			"/api/session/active":              `{"data":{"` + sid + `":{"type":"running"}}}`,
+			perms:                              `{`, // no list: the read fails
+		}
+		out, send, stop := s.start()
+		defer stop()
+		w := <-s.streams
+		s.push(w, "server.connected", nil)
+		send("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go"})
+		s.push(w, "session.execution.started", map[string]any{"sessionID": sid})
+		s.push(w, "session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": promptID("m1")})
+		_ = w.Close()
+		s.push(<-s.streams, "server.connected", nil)
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		for len(out) > 0 {
+			if d := <-out; d.Kind == event.KindPermissionRequested || d.Kind == event.KindTurnEnded {
+				t.Fatalf("%s with the list unread", d.Kind)
+			}
+		}
+		s.answers[perms] = `{"data":[{"id":"per_1","action":"shell","resources":["uname"]}]}`
+		// A command that does nothing: taking it orders the new answer before the loop's next read of it.
+		send("c1", event.CmdMessageRemove, event.MessageRemove{MessageID: "none"})
+		time.Sleep(maxReconnect)
+		synctest.Wait()
+		if len(out) != 1 {
+			t.Fatalf("%d drafts once the list can be read, want the prompt", len(out))
+		}
+		if p := permissionRequested(t, <-out); p.RequestID != "per_1" {
+			t.Errorf("shown %s, want per_1", p.RequestID)
+		}
+	})
+}
+
+// A server that takes the calls and answers none holds the loop only for a moment per read of the pending lists, however
+// many subagents there are: a frame behind it is handled, and the lists are still asked for again.
+func TestPendingRequests_unansweredRetryIsShort(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const sid = "ses_s1"
+		s := newStuckServe(t)
+		s.answers = map[string]string{
+			"/api/session/" + sid + "/message": `{"data":[{"id":"` + promptID("m1") + `","type":"user"}]}`,
+			"/api/session/active": `{"data":{"` + sid + `":{"type":"running"},"ses_a":{"type":"running"},` +
+				`"ses_b":{"type":"running"},"ses_c":{"type":"running"}}}`,
+			"/api/session/" + sid + "/form": `{`, // no list: the catch-up's read fails
+			"/api/info":                     `{"pid":1}`,
+		}
+		out, send, stop := s.start()
+		defer stop()
+		w := <-s.streams
+		s.push(w, "server.connected", nil)
+		send("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go"})
+		s.push(w, "session.execution.started", map[string]any{"sessionID": sid})
+		s.push(w, "session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": promptID("m1")})
+		for _, child := range []string{"ses_a", "ses_b", "ses_c"} {
+			s.startChild(w, sid, child)
+		}
+		_ = w.Close()
+		w = <-s.streams
+		s.push(w, "server.connected", nil)
+		for len(out) > 0 {
+			<-out
+		}
+
+		s.stuck.Store(true)
+		for range 60 {
+			if s.held.Load() > 0 {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		s.push(w, "permission.asked", map[string]any{"sessionID": sid, "id": "per_1", "action": "shell",
+			"resources": []string{"uname"}})
+		if s.held.Load() == 0 || len(out) > 0 {
+			t.Fatalf("%d calls held, %d drafts: the read does not hold the loop", s.held.Load(), len(out))
+		}
+		time.Sleep(10 * time.Second)
+		synctest.Wait()
+		if len(out) != 1 {
+			t.Fatalf("%d drafts behind the unanswered read, want the prompt", len(out))
+		}
+		if p := permissionRequested(t, <-out); p.RequestID != "per_1" {
+			t.Errorf("shown %s, want per_1", p.RequestID)
+		}
+		held := s.held.Load()
+		time.Sleep(2 * maxReconnect)
+		synctest.Wait()
+		if s.held.Load() == held {
+			t.Error("the lists were not asked for again")
+		}
+	})
 }
 
 // A shown prompt the server settles without this code: a rule or another prompt's "always". The owner's view closes
