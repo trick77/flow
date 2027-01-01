@@ -161,6 +161,7 @@ func (c Client) http() *http.Client {
 func (c Client) Inventory(ctx context.Context, baseURL, token string) (Inventory, error) {
 	var inv Inventory
 	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &inv, "v1", "inventory")
+	inv.blank(token)
 	return inv, err
 }
 
@@ -194,6 +195,7 @@ func (c Client) Start(ctx context.Context, baseURL, token, project, service, exp
 		return Run{}, false, err
 	}
 	code, err := c.do(ctx, http.MethodPost, baseURL, token, body, &r, "v1", "deploys")
+	r.blank(token)
 	return r, err == nil && code == http.StatusOK, err
 }
 
@@ -204,7 +206,38 @@ func (c Client) Status(ctx context.Context, baseURL, token, id string) (Run, err
 	}
 	var r Run
 	_, err := c.do(ctx, http.MethodGet, baseURL, token, nil, &r, "v1", "deploys", id)
+	r.blank(token)
 	return r, err
+}
+
+// blankToken takes the token out of text from the agent: an agent echoing the request must not put it into Flow's
+// answers, errors and logs.
+func blankToken(token string, texts ...*string) {
+	if token == "" {
+		return
+	}
+	for _, s := range texts {
+		*s = strings.ReplaceAll(*s, token, "…")
+	}
+}
+
+// blank covers every text field: an answer that failed to decode is filled in part, so callers run it on errors too.
+func (inv *Inventory) blank(token string) {
+	blankToken(token, &inv.Version, &inv.Host)
+	for i := range inv.Targets {
+		t := &inv.Targets[i]
+		blankToken(token, &t.Project, &t.Service, &t.Container, &t.Image, &t.ImageID, &t.Digest, &t.Version,
+			&t.Revision, &t.State, &t.Health, &t.Reason)
+		if t.LastDeploy != nil {
+			blankToken(token, &t.LastDeploy.ID, &t.LastDeploy.State)
+		}
+	}
+}
+
+// blank covers every text field, as Inventory's does.
+func (r *Run) blank(token string) {
+	blankToken(token, &r.ID, &r.Project, &r.Service, &r.State, &r.Error, &r.Log, &r.Before.ImageID, &r.Before.Digest,
+		&r.Before.Version, &r.After.ImageID, &r.After.Digest, &r.After.Version)
 }
 
 // do sends one request and reads its 2xx answer into out; the code is the answer's (0: none read). Each element of
@@ -255,17 +288,14 @@ func (c Client) do(ctx context.Context, method, baseURL, token string, body []by
 	return resp.StatusCode, nil
 }
 
-// statusErr maps a non-2xx answer. Text from the agent is redacted: an agent echoing the request must not put the
-// token into Flow's errors and logs.
+// statusErr maps a non-2xx answer, the agent's text without the token.
 func statusErr(code int, data []byte, token string) error {
 	var e struct {
 		Error  string `json:"error"`
 		Reason string `json:"reason"`
 	}
 	_ = json.Unmarshal(data, &e)
-	if token != "" {
-		e.Error, e.Reason = strings.ReplaceAll(e.Error, token, "…"), strings.ReplaceAll(e.Reason, token, "…")
-	}
+	blankToken(token, &e.Error, &e.Reason)
 	switch code {
 	case http.StatusUnauthorized:
 		return ErrUnauthorized
