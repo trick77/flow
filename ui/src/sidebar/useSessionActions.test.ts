@@ -148,6 +148,53 @@ describe("useSessionActions", () => {
     expect(result.current.actions.notice).toMatchObject(failure);
   });
 
+  describe("a change that fails late", () => {
+    // held is a route whose answer the test gives later.
+    const held = () => {
+      let end!: (r: Response) => void;
+      const gate = new Promise<Response>((r) => (end = r));
+      return {
+        route: (() => gate) as unknown as () => Response,
+        fail: async () => {
+          end(json(502, { code: "internal" }));
+          await flush();
+        },
+      };
+    };
+
+    it("leaves what the stream said since", async () => {
+      const first = held();
+      const { result, one } = await setup({
+        "PATCH /api/sessions/a": first.route,
+      });
+      act(() => result.current.actions.pin("a", true));
+      act(() =>
+        FakeEventSource.forUrl("/api/events")[0].emit("app", {
+          kind: "session.updated",
+          sessionId: "a",
+          session: s("a", { pinned: true }),
+        }),
+      );
+      await first.fail();
+      expect(result.current.actions.notice).toMatchObject({ error: true });
+      expect(one("a")?.pinned).toBe(true);
+    });
+
+    it("leaves a later change, whose own failure brings back the first value", async () => {
+      const first = held();
+      const second = held();
+      const { result, one } = await setup({
+        "PATCH /api/sessions/a": [first.route, second.route],
+      });
+      act(() => result.current.actions.pin("a", true));
+      act(() => result.current.actions.settle("a", true));
+      await first.fail();
+      expect(one("a")).toMatchObject({ pinned: false, settled: true });
+      await second.fail();
+      expect(one("a")).toMatchObject({ pinned: false, settled: false });
+    });
+  });
+
   it("renames with the title the server kept", async () => {
     const { result, one, sent } = await setup({
       "PATCH /api/sessions/a": json(200, {

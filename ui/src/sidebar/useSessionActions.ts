@@ -236,8 +236,8 @@ export function useSessionActions(
   }
 
   // change applies fields at once and sends update; a failure puts the
-  // fields back. by is the action it is sent for. Returns the fields as
-  // they were.
+  // fields back that nothing newer has set (patch). by is the action it is
+  // sent for. Returns the fields as they were.
   const change = (
     sessionId: string,
     fields: SessionPatch,
@@ -252,9 +252,9 @@ export function useSessionActions(
       (before as Record<string, unknown>)[k] =
         k === "pinned" || k === "settled" ? was[k] === true : was[k];
     }
-    patch(sessionId, fields);
+    const putBack = patch(sessionId, fields, before);
     updateSession(sessionId, update).catch((err: unknown) => {
-      patch(sessionId, before);
+      putBack();
       if (!quiet) report(err, by);
       else if (owner.current === by) end();
     });

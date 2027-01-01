@@ -31,6 +31,8 @@ export type SessionPatch = Partial<
   >
 >;
 
+const keysOf = (p: SessionPatch) => Object.keys(p) as (keyof SessionPatch)[];
+
 // The fields of a project the owner's own request sets (updateProject,
 // addProjectRepo, removeProjectRepo); a rename or an added repository also
 // turns a scratch project standard (kind).
@@ -170,7 +172,15 @@ export interface SessionsState extends Lists {
   // waiting for the stream to echo it (applyAnswer).
   apply: (e: Answer) => void;
   setSeen: (sessionId: string) => void;
-  patch: (sessionId: string, fields: SessionPatch) => void;
+  // patch sets fields of a session. before: the server has not answered yet,
+  // these are the fields' old values. The function it returns puts them back
+  // after a failure, but only where the stream, a load or a later change has
+  // not set the field since.
+  patch: (
+    sessionId: string,
+    fields: SessionPatch,
+    before?: SessionPatch,
+  ) => () => void;
   // hide takes a session out of the returned sessions until unhide (an
   // archive the owner can still undo); a reload does not bring it back.
   hide: (sessionId: string) => void;
@@ -261,6 +271,10 @@ export function useSessions(
   const generation = useRef(0);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
+  // Per session the old values of what patch set ahead of the server's
+  // answer, oldest first. What the server says of the session (a frame, a
+  // load) ends them.
+  const unanswered = useRef(new Map<string, SessionPatch[]>());
   // A load that failed, or only its projects or sandbox, is tried again after
   // retryWait (doubling up to RETRY_MAX_MS): the stream reopens only after a
   // drop, a list that failed on an open stream would stay empty. Any load
@@ -296,6 +310,7 @@ export function useSessions(
         if (gen !== generation.current) return;
         const replay = during.current ?? [];
         during.current = null;
+        unanswered.current.clear();
         setLists((prev) =>
           replay.reduce(replayChange, {
             sessions: sessions.items,
@@ -352,7 +367,11 @@ export function useSessions(
         if (e.kind === "connections.updated") {
           setConnectionsRev((r) => r + 1);
         }
+        if (e.kind === "session.updated" && e.session) {
+          unanswered.current.delete(e.session.id);
+        }
         if (e.kind === "session.removed") {
+          if (e.sessionId) unanswered.current.delete(e.sessionId);
           setRemovedRev((r) => r + 1);
           addRemoved(e.sessionId);
         }
@@ -451,13 +470,42 @@ export function useSessions(
   // patch applies the fields the owner just changed (the answer of an update):
   // only those, so an older answer cannot set back a newer status.
   const patch = useCallback(
-    (sessionId: string, fields: SessionPatch) =>
-      setLists((prev) => ({
-        ...prev,
-        sessions: prev.sessions.map((s) =>
-          s.id === sessionId ? { ...s, ...fields } : s,
-        ),
-      })),
+    (sessionId: string, fields: SessionPatch, before?: SessionPatch) => {
+      const set = (f: SessionPatch) =>
+        setLists((prev) => ({
+          ...prev,
+          sessions: prev.sessions.map((s) =>
+            s.id === sessionId ? { ...s, ...f } : s,
+          ),
+        }));
+      set(fields);
+      const open = unanswered.current.get(sessionId) ?? [];
+      if (!before) {
+        for (const b of open) {
+          for (const k of keysOf(fields)) delete b[k];
+        }
+        return () => undefined;
+      }
+      const mine = { ...before };
+      unanswered.current.set(sessionId, [...open, mine]);
+      return () => {
+        const all = unanswered.current.get(sessionId) ?? [];
+        const at = all.indexOf(mine);
+        if (at < 0) return;
+        const later = all.slice(at + 1);
+        unanswered.current.set(sessionId, [...all.slice(0, at), ...later]);
+        const back = { ...mine };
+        for (const k of keysOf(mine)) {
+          // A later change holds the field: should that one fail too, it is
+          // this one's old value that comes back.
+          const next = later.find((b) => k in b);
+          if (!next) continue;
+          Object.assign(next, { [k]: mine[k] });
+          delete back[k];
+        }
+        set(back);
+      };
+    },
     [],
   );
 
