@@ -135,6 +135,9 @@ func (c create) joins(p *event.ChildStarted) bool {
 	return !c.unit && len(c.got) > 0 && p.Mode == event.PermissionModePlan && p.Title == c.title
 }
 
+// queuedReport is a started session's report waiting in the host's queue: its message id and the session.
+type queuedReport struct{ id, session string }
+
 // send is a send_message call that started a unit: its session, and the steps it changed as they were before, put back
 // when the message was not delivered.
 type send struct {
@@ -270,6 +273,7 @@ type Fold struct {
 	unitsOpen  map[string]bool  // implementer Agent calls not finished, by tool id
 	creates    []create         // create_session calls waiting for their child.started, in order
 	children   map[string]bool  // implementer sessions started and not ended (done or failed), by session id
+	reports    []queuedReport   // done or failed reports of started sessions in the host's queue, oldest first
 	implement  map[string]Model // implementer sessions ever started, ended too, and their model: a message runs one again
 	review     reviewRound      // the code-review skill calls running side by side (one per worktree)
 	debt       reviewDebt       // the further review a heavy one's fixes need
@@ -989,11 +993,28 @@ func (f *Fold) apply(e event.Event) {
 		}
 	case *event.ChildReported:
 		// A started session reports on every stop; only done or failed ends its unit, waiting for the owner does not.
-		if !p.Peer && f.children[p.Session] && p.Outcome != event.ReportOutcomeNeedsUser {
-			delete(f.children, p.Session)
-			f.reviewWork(f.seq)
-			f.sessionEnded(p.Session, p.Outcome == event.ReportOutcomeFailed, at)
-			f.unitEnded(at)
+		if p.Peer || p.Outcome == event.ReportOutcomeNeedsUser {
+			break
+		}
+		// One out of the host's queue ended its unit when it was queued; one delivered at once has its command's id.
+		if i := slices.IndexFunc(f.reports, func(r queuedReport) bool { return r.session == p.Session }); i >= 0 && e.Cmd == "" {
+			f.reports = slices.Delete(f.reports, i, i+1)
+			break
+		}
+		f.childReported(at, event.ChildReport(*p))
+	case *event.MessageQueued:
+		// A started session's report that waits for the turn's end: its unit is over now. Until it is delivered the
+		// orchestrator may hand the session its next unit, which that report does not end.
+		r := p.Report
+		if r == nil || r.Peer || r.Outcome == event.ReportOutcomeNeedsUser ||
+			slices.ContainsFunc(f.reports, func(q queuedReport) bool { return q.id == p.MessageID }) {
+			break
+		}
+		f.reports = append(f.reports, queuedReport{p.MessageID, r.Session})
+		f.childReported(at, *r)
+	case *event.MessageDequeued:
+		if p.Reason == event.DequeueReasonRemoved { // withdrawn: no child.reported comes
+			f.reports = slices.DeleteFunc(f.reports, func(r queuedReport) bool { return r.id == p.MessageID })
 		}
 	case *event.GateStarted:
 		if p.Landing && (p.Failed || p.Merged) || p.Confirms {
@@ -1837,6 +1858,17 @@ func WaitedEnded(output string) []string {
 		}
 	}
 	return out
+}
+
+// childReported ends the unit of a started session that reported done or failed.
+func (f *Fold) childReported(at time.Time, r event.ChildReport) {
+	if !f.children[r.Session] {
+		return
+	}
+	delete(f.children, r.Session)
+	f.reviewWork(f.seq)
+	f.sessionEnded(r.Session, r.Outcome == event.ReportOutcomeFailed, at)
+	f.unitEnded(at)
 }
 
 // unitEnded marks units or fixes done once none runs.

@@ -99,6 +99,28 @@ func TestUnits_startedSession(t *testing.T) {
 	}
 }
 
+// A report that waits in the queue is of the unit before it: the session's next unit, handed out meanwhile, runs on when
+// it is delivered and ends with its own report.
+func TestUnits_queuedReportEndsOnlyItsUnit(t *testing.T) {
+	done := event.ChildReport{Session: "S", Outcome: event.ReportOutcomeDone, Summary: "unit 1"}
+	l := newLog(t).proposed().approved().session("c1", "S", "").
+		add(event.KindMessageQueued, event.MessageQueued{MessageID: "r1", Origin: event.MessageOriginChildReport,
+			FromSession: "S", Report: &done}).
+		send("s1", "S").
+		add(event.KindMessageDequeued, event.MessageDequeued{MessageID: "r1", Reason: event.DequeueReasonSent}).
+		add(event.KindChildReported, event.ChildReported(done))
+	if !l.f.unitRuns() {
+		t.Errorf("the first unit's report ended the second: %+v", l.f.Units())
+	}
+	if s, ok := stepOf(l.f.Steps(nil), event.CourseStepIdUnits); !ok || s.State != event.CourseStateRunning || s.Count != 2 {
+		t.Errorf("units step %+v, want the second running", s)
+	}
+	l.add(event.KindChildReported, event.ChildReported{Session: "S", Outcome: event.ReportOutcomeDone})
+	if l.f.unitRuns() {
+		t.Error("the second unit still runs after its own report")
+	}
+}
+
 func TestMocks_rounds(t *testing.T) {
 	l := newLog(t).proposed().approved().implement("m1", "mock").edit("m1", "e1", mockPage, 40, 0)
 	if u := l.f.Units(); u != nil {
