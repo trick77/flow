@@ -446,6 +446,8 @@ func TestWithOwner(t *testing.T) {
 	}{
 		{"nothing replaced", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, nil, "p2", "s"},
 		{"one project, by hand", RuleRow{}, nil, []RuleRow{p1new, p1}, "p1", "s-old"},
+		{"one project, a deny by hand", RuleRow{Verdict: Deny}, &p1, []RuleRow{p1new}, "", ""},
+		{"one project, a deny asked", RuleRow{Verdict: Deny, Asked: true}, nil, []RuleRow{p1new}, "p1", "s-new"},
 		{"one project, asked by it", RuleRow{ProjectID: "p1", SessionID: "s"}, nil, []RuleRow{p1}, "p1", "s"},
 		{"asked by another", RuleRow{ProjectID: "p2", SessionID: "s"}, nil, []RuleRow{p1}, "", ""},
 		{"a rule by hand among them", RuleRow{ProjectID: "p1", SessionID: "s"}, nil, []RuleRow{p1, hand}, "", ""},
@@ -461,6 +463,43 @@ func TestWithOwner(t *testing.T) {
 		if got.ProjectID != c.project || got.SessionID != c.sess {
 			t.Errorf("%s: %q %q", c.name, got.ProjectID, got.SessionID)
 		}
+	}
+}
+
+// A deny put by hand outlives the project whose rule it replaces, in place or as a pattern; one answered from a
+// question keeps the project and goes with it.
+func TestService_denyByHandOutlivesTheProject(t *testing.T) {
+	ctx := t.Context()
+	for _, c := range []struct {
+		name   string
+		before RuleRow
+		deny   RuleRow
+		stays  bool
+	}{
+		{"its allow turned", RuleRow{Pattern: "a.example", Verdict: Allow}, RuleRow{Pattern: "a.example"}, true},
+		{"a pattern over its deny", RuleRow{Pattern: "a.b.example", Verdict: Deny}, RuleRow{Pattern: "*.b.example"}, true},
+		{"its network", RuleRow{Pattern: "203.0.113.0/24", Verdict: Deny}, RuleRow{Pattern: "203.0.113.0/24"}, true},
+		{"answered", RuleRow{Pattern: "a.example", Verdict: Allow}, RuleRow{Pattern: "a.example", Asked: true}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newSvc(t, ModeOff)
+			c.before.ProjectID, c.before.SessionID, c.deny.Verdict = "p1", "s1", Deny
+			for _, row := range []RuleRow{c.before, c.deny} {
+				if _, err := r.svc.Put(ctx, row); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := (projects.SQL{DB: r.db}).Delete(ctx, "p1"); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.svc.Reload(ctx); err != nil {
+				t.Fatal(err)
+			}
+			rules := r.svc.RuleList()
+			if stays := len(rules) == 1 && rules[0].Pattern == c.deny.Pattern && rules[0].Verdict == Deny; stays != c.stays {
+				t.Errorf("rules after the project's delete %+v, want the deny kept: %t", rules, c.stays)
+			}
+		})
 	}
 }
 
