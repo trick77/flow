@@ -1268,7 +1268,8 @@ The prompt is posted under `msg_` + Flow's message id: the server refuses a bare
 answered with the same message without running it twice. A turn runs only from the `session.inbox.delivered` frame
 that names its prompt id, so the tail of an earlier execution is never its answer; without that frame the turn
 fails after two minutes. A prompt whose post got no definite answer is taken back at once (a
-404 counts as gone). One whose take-back failed may still sit queued after its turn failed as not started: the next
+404 counts as gone). The `DELETE` answers 204 for a delivered prompt too, so until its `session.inbox.cancelled` frame
+a prompt may still sit queued or run after its turn failed as not started, whatever the take-back answered: the next
 post takes it back first; a run the server starts for it before that is stopped at its first
 `session.inbox.delivered` naming it and ends as an interrupted provider turn (a stop that fails says nothing to the
 owner, the run goes on and the next post stops the session first); delivered into any other run it ran, which is only

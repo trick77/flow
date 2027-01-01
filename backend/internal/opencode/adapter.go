@@ -392,10 +392,10 @@ type run struct {
 	// unconfirmed interrupt, a prompt that may have been taken and started): the next post stops it first, so its tail
 	// cannot arrive as the new turn's frames. A stop does not reach a prompt still queued: unsure covers that one.
 	dirty bool
-	// unsure are the prompts of turns that ended as not started while the server may still hold them queued, whose
-	// cancel failed: the next post's stop does not reach a queued prompt, so the next post takes them back first
-	// (takeBackAllUnsure), and a run the server starts for one before that is stopped when its delivery names it
-	// (frame). A mark goes once taken back or delivered.
+	// unsure are the prompts of turns that ended as not started while the server may still hold them queued, or may have
+	// delivered them before the cancel: the next post's stop does not reach a queued prompt, so the next post takes them
+	// back first (takeBackAllUnsure), and a run the server starts for one before that is stopped when its delivery names
+	// it (frame). A mark goes with the prompt's cancelled frame, its delivery, or the next post's take-back.
 	unsure map[string]bool
 	// stale is the anchor of the last anchored turn that ended while its execution may still run: the record of a running
 	// execution that starts with it is that same run, already shown, and is not taken up again (resumeProviderRun).
@@ -1620,22 +1620,20 @@ func (r *run) deliveryTimeout() {
 	}
 	cancelled := r.cancelPrompt(ctx)
 	r.a.cfg.Log.Warn("opencode prompt not delivered", "message", t.message)
-	if !cancelled {
-		// The prompt may still be queued, and the turn ends as not started: a run the server starts for it is stopped
-		// when its delivery shows (frame).
-		r.unsureOf(t.prompt)
-	}
+	// The prompt may still be queued, or was delivered before the cancel: a run the server starts for it is stopped when
+	// its delivery shows (frame).
+	r.unsureOf(t.prompt)
 	if t.interrupted && cancelled {
-		// The owner stopped it and the prompt is gone: their decision stands. A cancel that failed stopped nothing, so
-		// the prompt may still run and the turn fails as not started.
+		// The owner stopped it and the server took the cancel: their decision stands. A cancel that failed stopped
+		// nothing, so the prompt may still run and the turn fails as not started.
 		r.endTurnWithTools(ctx, event.TurnOutcomeInterrupted, "")
 		return
 	}
 	r.endTurnWithTools(ctx, event.TurnOutcomeError, adapterkit.CodeStart)
 }
 
-// unsureOf remembers the prompt of a turn that ended as not started while the server may still hold it queued; the
-// caller tried to take it back already (cancelPrompt, takeBackUnsure) and failed.
+// unsureOf remembers the prompt of a turn that ended without having started while the server may still hold it queued
+// or have delivered it already.
 func (r *run) unsureOf(prompt string) {
 	if prompt == "" {
 		return
@@ -1646,22 +1644,26 @@ func (r *run) unsureOf(prompt string) {
 	r.unsure[prompt] = true
 }
 
-// takeBackUnsure takes a prompt that may still sit queued back from the server: one taken back (or already gone)
-// cannot run any more, so only a cancel that fails leaves it remembered (unsureOf).
-func (r *run) takeBackUnsure(prompt string) {
+// takeBackUnsure takes a prompt that may still sit queued back from the server, and remembers it (unsureOf) whatever
+// the answer: that is 204 for a prompt delivered already as well (cancelSteer), so only the prompt's cancelled frame
+// says that it cannot run any more. False when the call failed.
+func (r *run) takeBackUnsure(prompt string) bool {
+	r.unsureOf(prompt)
 	if err := r.a.cfg.Client.CancelPrompt(r.ctx, r.sid, prompt); err != nil {
 		r.a.cfg.Log.Warn("opencode prompt not taken back", "inbox", prompt, logging.Err(err))
-		r.unsureOf(prompt)
-		return
+		return false
 	}
-	delete(r.unsure, prompt)
+	return true
 }
 
 // takeBackAllUnsure takes back every remembered prompt before a new message is posted: one still queued would be
-// delivered with or before it and answered inside the new message's turn.
-func (r *run) takeBackAllUnsure() {
+// delivered with or before it and answered inside the new message's turn. One the server took back is forgotten, unless
+// the new message crosses an open run (cross), which may be that prompt's own, its delivery still to come.
+func (r *run) takeBackAllUnsure(cross bool) {
 	for _, p := range slices.Sorted(maps.Keys(r.unsure)) {
-		r.takeBackUnsure(p)
+		if r.takeBackUnsure(p) && !cross {
+			delete(r.unsure, p)
+		}
 	}
 }
 
@@ -1890,6 +1892,9 @@ func (r *run) frame(env Envelope) {
 	}
 	unsure := false
 	if env.SessionID == r.sid {
+		if env.Type == "session.inbox.cancelled" {
+			delete(r.unsure, inboxID(env.Data))
+		}
 		if id := inboxID(env.Data); env.Type == "session.inbox.delivered" && r.unsure[id] {
 			// A marked prompt is acted on at its delivery, whatever the run: only the first delivery into a run the
 			// server started can still be undone (stopped below); delivered anywhere else, it ran, and there is nothing
@@ -4703,7 +4708,7 @@ func (r *run) send(c event.Command) {
 	if !r.sessionStarted() {
 		return
 	}
-	r.takeBackAllUnsure()
+	r.takeBackAllUnsure(cross)
 	files, err := r.a.promptFiles(m.Attachments)
 	if err != nil {
 		// Never a prompt with the images silently dropped: the turn fails before anything is posted.
@@ -4728,8 +4733,8 @@ func (r *run) send(c event.Command) {
 		}
 		if !refused(err) {
 			// Anything but a definite refusal may still have been accepted: started already, the next post stops it;
-			// still queued, it is taken back here, and when that fails, before the next post or, should the server run it
-			// first, when its delivery shows (frame).
+			// still queued, it is taken back here, and when that fails, before the next post. A run of it is stopped when
+			// its delivery shows (frame).
 			r.dirty = true
 			r.takeBackUnsure(posted)
 		}

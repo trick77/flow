@@ -5766,6 +5766,45 @@ func TestSelfStopHandOverNotStopped(t *testing.T) {
 	}
 }
 
+// A prompt delivered before its take-back arrives runs, though the take-back answers 204 and the message was reported
+// not started: that run is stopped at its delivery, whichever way the message's turn ended.
+func TestTakenBackAfterDeliveryStopped(t *testing.T) {
+	t.Parallel()
+	for name, dropped := range map[string]bool{"post unanswered": true, "delivery not seen in time": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			f.dropPromptFor = func(int) bool { return dropped }
+			enqueueOnly(f)
+			interrupts := 0
+			f.beforeCancel = func() {
+				f.mu.Lock()
+				f.pending = nil
+				f.mu.Unlock()
+				interrupts = f.interruptCount()
+				f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+				f.push(delivered(f, "msg_m1"))
+			}
+			o := opts{serve: f}
+			if !dropped {
+				o.deliverTimeout = 50 * time.Millisecond
+			}
+			r := newRig(t, o)
+			r.send("m1", "one")
+			if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 1)); te.ErrorCode != adapterkit.CodeStart {
+				t.Fatalf("m1's turn.ended %+v, want not started", te)
+			}
+			r.waitKind(event.KindTurnStarted, 2)
+			waitFor(t, "the stop of m1's run", func() bool { return f.interruptCount() > interrupts })
+			f.push(jsonFrame("session.execution.interrupted", map[string]any{"sessionID": f.sid, "reason": "user"}))
+			te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2))
+			if te.Outcome != event.TurnOutcomeInterrupted {
+				t.Errorf("the run's turn.ended %+v, want interrupted", te)
+			}
+		})
+	}
+}
+
 // A stop in a cover turn after the last child ended and before its report run started: no child is left to stop, the
 // turn ends interrupted at once, and the report run the server starts next is stopped and not announced, whether the
 // child's result item was enqueued before the stop or after it.
