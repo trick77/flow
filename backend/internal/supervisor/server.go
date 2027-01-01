@@ -178,8 +178,8 @@ func (s *Supervisor) Handler(token string) http.Handler {
 	})
 }
 
-// events serves a session's log after a seq, then follows it; live frames from the host are interleaved without an
-// id.
+// events serves a session's log after a seq, then follows it; from stream.caught_up on, live frames from the host are
+// interleaved without an id.
 func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if _, err := s.readSpec(id); err != nil {
@@ -200,7 +200,6 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	wake := make(chan struct{}, 1)
 	live := make(chan event.Event, 256)
-	go s.subscribe(ctx, id, wake, live)
 	go func() {
 		t := time.NewTicker(Heartbeat)
 		defer t.Stop()
@@ -228,7 +227,10 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 		e, err := event.New(id, event.KindStreamCaughtUp, time.Now(), event.StreamCaughtUp{Seq: last})
 		if err == nil && send(sw, e) != nil {
 			cancel()
+			return
 		}
+		// Only now: a replayed turn.ended after the live.snapshot would end the block being written.
+		go s.subscribe(ctx, id, wake, live)
 	})
 	// A refused log ends every stream empty and the client reconnects: the journal says why, once per noticeEvery.
 	if errors.Is(err, errEventLog) || errors.Is(err, errPlantedPath) {

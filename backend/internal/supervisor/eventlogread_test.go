@@ -1,10 +1,17 @@
 package supervisor
 
 import (
+	"bufio"
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +19,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
+	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -84,6 +92,89 @@ func (r *logReadRig) refused(t *testing.T, id string, file bool) {
 		}
 	case <-time.After(waittest.HangGuard):
 		t.Fatal("Follow kept going on a refused log")
+	}
+}
+
+// The host's live.snapshot comes after the read-back: a replayed turn.ended behind it would end the block being
+// written. Several streams over a longer log, so that a subscription opened with the stream overtakes at least one.
+func TestEvents_liveFramesFollowTheReadBack(t *testing.T) {
+	root, err := os.MkdirTemp("", "ev") // unix socket paths are short
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
+	const id = "s1"
+	writeSpecFile(t, root, id)
+	w := writeLog(t, filepath.Join(root, layout.EventLog(id)), id)
+	for range 400 {
+		appendStatus(t, w, id)
+	}
+	snap, err := event.New(id, event.KindLiveSnapshot, time.Unix(0, 0),
+		event.LiveSnapshot{Blocks: []event.OpenBlock{{BlockID: "b9", Text: "half"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(root, layout.HostSocket(id))
+	if err := os.MkdirAll(filepath.Dir(sock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				var req hostproto.Request
+				dec := json.NewDecoder(conn)
+				if dec.Decode(&req) != nil {
+					return
+				}
+				enc := json.NewEncoder(conn)
+				_ = enc.Encode(hostproto.Response{ID: req.ID})
+				_ = enc.Encode(hostproto.Frame{Live: &snap})
+				_ = dec.Decode(&req) // until the subscriber hangs up
+			}()
+		}
+	}()
+	s := New(Options{Root: root, Run: &fakeRun{}, Log: slog.New(slog.DiscardHandler)})
+	srv := httptest.NewServer(s.Handler("t"))
+	t.Cleanup(srv.Close)
+
+	for range 5 {
+		ctx, cancel := context.WithCancel(waittest.Context(t))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/v1/sessions/"+id+"/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer t")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		caughtUp, snapshot := false, false
+		for sc := bufio.NewScanner(resp.Body); !snapshot && sc.Scan(); {
+			switch line := sc.Text(); {
+			case strings.Contains(line, string(event.KindStreamCaughtUp)):
+				caughtUp = true
+			case strings.Contains(line, string(event.KindLiveSnapshot)):
+				snapshot = true
+			}
+		}
+		cancel()
+		_ = resp.Body.Close()
+		if !snapshot {
+			t.Fatal("the stream ended without a live.snapshot")
+		}
+		if !caughtUp {
+			t.Fatal("live.snapshot came before stream.caught_up")
+		}
 	}
 }
 
