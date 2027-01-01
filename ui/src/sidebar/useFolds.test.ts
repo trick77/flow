@@ -19,4 +19,23 @@ describe("useFolds", () => {
     act(() => again.current.forget(["project:pa"]));
     expect(again.current.isFolded("project:pa")).toBe(false);
   });
+
+  it("keeps the folds another tab stored meanwhile", () => {
+    const one = renderHook(() => useFolds()).result;
+    const two = renderHook(() => useFolds()).result;
+    // What a tab opened now shows folded.
+    const stored = () => {
+      const { result, unmount } = renderHook(() => useFolds());
+      const { keys, isFolded } = result.current;
+      unmount();
+      return keys.filter((k) => isFolded(k)).sort();
+    };
+    act(() => one.current.toggle("project:a"));
+    act(() => two.current.toggle("project:b"));
+    expect(stored()).toEqual(["project:a", "project:b"]);
+    act(() => one.current.unfold("project:c"));
+    expect(stored()).toEqual(["project:a", "project:b"]);
+    act(() => one.current.forget(["project:a"]));
+    expect(stored()).toEqual(["project:b"]);
+  });
 });

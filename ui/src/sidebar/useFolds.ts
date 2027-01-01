@@ -20,6 +20,15 @@ function readFolds(): Folds {
   }
 }
 
+const without = (folds: Folds, keys: string[]): Folds =>
+  Object.fromEntries(Object.entries(folds).filter(([k]) => !keys.includes(k)));
+
+// storeFolds applies one change to what is stored now, not to this tab's
+// state: another tab may have stored folds of its own since.
+function storeFolds(change: (stored: Folds) => Folds) {
+  writeStored(STORAGE_KEYS.folds, JSON.stringify(change(readFolds())));
+}
+
 // useFolds is which sidebar sections, project heads and groups of started
 // sessions are folded, kept per browser. Keys: section:<SectionId>,
 // project:<projectId>, project:other, working (by status), settled,
@@ -41,27 +50,23 @@ export function useFolds(): {
   );
   const toggle = useCallback((key: string, byDefault = false) => {
     setFolds((prev) => {
-      const next = { ...prev, [key]: !(prev[key] ?? byDefault) };
-      writeStored(STORAGE_KEYS.folds, JSON.stringify(next));
-      return next;
+      const set = { [key]: !(prev[key] ?? byDefault) };
+      storeFolds((stored) => ({ ...stored, ...set }));
+      return { ...prev, ...set };
     });
   }, []);
   const unfold = useCallback((key: string) => {
     setFolds((prev) => {
       if (prev[key] === false) return prev;
-      const next = { ...prev, [key]: false };
-      writeStored(STORAGE_KEYS.folds, JSON.stringify(next));
-      return next;
+      storeFolds((stored) => ({ ...stored, [key]: false }));
+      return { ...prev, [key]: false };
     });
   }, []);
   const forget = useCallback((keys: string[]) => {
     setFolds((prev) => {
       if (!keys.some((k) => k in prev)) return prev;
-      const next = Object.fromEntries(
-        Object.entries(prev).filter(([k]) => !keys.includes(k)),
-      );
-      writeStored(STORAGE_KEYS.folds, JSON.stringify(next));
-      return next;
+      storeFolds((stored) => without(stored, keys));
+      return without(prev, keys);
     });
   }, []);
   const keys = useMemo(() => Object.keys(folds), [folds]);
