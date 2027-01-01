@@ -860,6 +860,21 @@ describe("Flow chat panel", () => {
 describe("useChats", () => {
   afterEach(() => vi.useRealTimers());
 
+  it("does not list an evicted chat again on a late answer", async () => {
+    const c1 = chat({ id: "c1" });
+    routeFetch({ "GET /api/chats": [json(200, [c1]), json(200, [])] });
+    const { result } = renderHook(() => useChats());
+    await waitFor(() => expect(result.current.chats).toEqual([c1]));
+    act(() => result.current.follower.onEvent({ kind: "chats.updated" }));
+    await waitFor(() => expect(result.current.chats).toEqual([]));
+    act(() => result.current.apply({ ...c1, unread: false }));
+    expect(result.current.chats).toEqual([]);
+    // One created here is unknown too, but listed.
+    const c2 = chat({ id: "c2" });
+    act(() => result.current.apply(c2, true));
+    expect(result.current.chats).toEqual([c2]);
+  });
+
   it("tries a load again that failed on reopen", async () => {
     vi.useFakeTimers();
     routeFetch({

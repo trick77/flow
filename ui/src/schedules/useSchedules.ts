@@ -80,6 +80,9 @@ export function useSchedules(): SchedulesState {
   const generation = useRef(0);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
+  // The schedules removed since the page loaded: an answer that comes after
+  // the removal (an edit's, a creation's) must not list one again.
+  const gone = useRef(new Set<string>());
 
   const retry = useRetry();
 
@@ -118,6 +121,9 @@ export function useSchedules(): SchedulesState {
     if (c.e.kind !== "schedule.updated" && c.e.kind !== "schedule.removed") {
       return;
     }
+    const id = c.e.scheduleId ?? "";
+    if (c.e.kind === "schedule.removed") gone.current.add(id);
+    else if (c.answer && gone.current.has(id)) return;
     during.current?.push(c);
     setSchedules((prev) => replay(prev, c));
     // The stream brings schedules again: a load that failed before is no

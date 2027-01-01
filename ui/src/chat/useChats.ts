@@ -84,6 +84,8 @@ export function useChats(): ChatsState {
     if (created) fresh.current.set(chat.id, started.current);
     setChats((prev) => {
       const known = prev.find((c) => c.id === chat.id);
+      // Evicted while its request was out.
+      if (!known && !created) return prev;
       // An answer is no stream event: one that comes back after the stream
       // has shown a newer state must not set it back.
       if (known && Date.parse(chat.updatedAt) < Date.parse(known.updatedAt)) {

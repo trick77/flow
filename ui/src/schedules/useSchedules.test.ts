@@ -123,6 +123,25 @@ describe("useSchedules", () => {
     expect(result.current.schedules).toEqual([renamed]);
   });
 
+  it("does not list a removed schedule again on a late answer", async () => {
+    const a = schedule({ id: "a" });
+    routeFetch({ "GET /api/schedules": items(a) });
+    const { result } = renderHook(() => useSchedules());
+    await waitFor(() => expect(result.current.schedules).toEqual([a]));
+    act(() =>
+      result.current.follower.onEvent({
+        kind: "schedule.removed",
+        scheduleId: "a",
+      }),
+    );
+    act(() => result.current.apply(updated({ ...a, name: "renamed" })));
+    expect(result.current.schedules).toEqual([]);
+    // One created here is unknown too, but listed.
+    const b = schedule({ id: "b" });
+    act(() => result.current.apply(updated(b)));
+    expect(result.current.schedules).toEqual([b]);
+  });
+
   it("says when the list could not be loaded, and recovers on the next load", async () => {
     vi.useFakeTimers();
     const a = schedule({ id: "a" });

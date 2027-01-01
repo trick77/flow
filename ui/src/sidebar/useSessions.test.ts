@@ -206,6 +206,43 @@ describe("useSessions", () => {
     expect(result.current.sessions.map((x) => x.id)).toEqual(["a", "b"]);
   });
 
+  it("does not list a removed session or project again on a late answer", async () => {
+    const p = { id: "p", name: "old", repos: [] as unknown } as Project;
+    routeFetch({
+      "GET /api/sessions": json(200, { items: [] }),
+      "GET /api/projects": json(200, { items: [p] }),
+      "GET /api/sandbox": json(200, { state: "warm" }),
+    });
+    const { result } = renderHook(() => useSessions(FakeEventSource));
+    await waitFor(() => expect(result.current.projects).toEqual([p]));
+    const stream = FakeEventSource.forUrl("/api/events")[0];
+    const answer = (id: string) =>
+      act(() =>
+        result.current.apply({
+          kind: "session.updated",
+          session: s(id),
+          sessionId: id,
+        }),
+      );
+    act(() => stream.emit("app", { kind: "session.removed", sessionId: "a" }));
+    answer("a");
+    expect(result.current.sessions).toEqual([]);
+    answer("b");
+    expect(result.current.sessions.map((x) => x.id)).toEqual(["b"]);
+
+    act(() => stream.emit("app", { kind: "project.removed", projectId: "p" }));
+    act(() =>
+      result.current.apply({
+        kind: "project.updated",
+        project: { ...p, name: "new" },
+        projectId: "p",
+        set: ["name"],
+        was: { name: "old" },
+      }),
+    );
+    expect(result.current.projects).toEqual([]);
+  });
+
   it("keeps the sandbox by sandbox.updated alone, never by an answer", async () => {
     routeFetch({
       "GET /api/sessions": json(200, { items: [] }),

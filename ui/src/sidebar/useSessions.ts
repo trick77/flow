@@ -100,7 +100,8 @@ export function applyAppEvent(lists: Lists, e: AppEvent): Lists {
 // applyAnswer changes the lists by the answer to the owner's own request.
 // An answer is no event: one that comes back after the stream has shown a
 // newer state must not set it back. So a project or session already known is
-// left as the stream keeps it (a creation's answer only adds it), and removals
+// left as the stream keeps it (a creation's answer only adds it), a change's
+// answer (e.set) for a project no longer listed adds nothing, and removals
 // are applied as they are (they cannot be stale). A known project takes only
 // the fields the request set (e.set; none named: the name) from the answer:
 // what the owner set shows at once. The rest of the answer may be older than
@@ -114,7 +115,7 @@ export function applyAnswer(lists: Lists, e: Answer): Lists {
     case "project.updated": {
       const answer = e.project;
       if (!lists.projects.some((p) => p.id === e.projectId)) {
-        return applyAppEvent(lists, e);
+        return e.set ? lists : applyAppEvent(lists, e);
       }
       if (!answer) return lists;
       const set = e.set ?? ["name"];
@@ -261,8 +262,11 @@ export function useSessions(
   const [connectionsRev, setConnectionsRev] = useState(0);
   const [removedRev, setRemovedRev] = useState(0);
   const [removed, setRemoved] = useState<ReadonlySet<string>>(noneHidden);
+  // The same ids, readable before the next render.
+  const gone = useRef(new Set<string>());
   const addRemoved = useCallback((id: string | undefined) => {
     if (!id) return;
+    gone.current.add(id);
     setRemoved((r) => (r.has(id) ? r : new Set(r).add(id)));
   }, []);
   const [logRev, setLogRev] = useState(0);
@@ -414,6 +418,9 @@ export function useSessions(
 
   const apply = useCallback(
     (e: Answer) => {
+      // Started here and removed before its answer came.
+      if (e.kind === "session.updated" && gone.current.has(e.sessionId ?? ""))
+        return;
       during.current?.push({ e, answer: true });
       setLists((prev) => applyAnswer(prev, e));
       setHidden((h) => withoutHidden(h, e));
