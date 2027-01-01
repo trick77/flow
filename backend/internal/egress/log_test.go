@@ -150,6 +150,47 @@ func TestRecorder_forget(t *testing.T) {
 	}
 }
 
+// heldAdd is a LogStore that holds its Add back, before it writes, until release closes.
+type heldAdd struct {
+	LogStore
+	writing, release chan struct{}
+}
+
+func (s *heldAdd) Add(ctx context.Context, rows []LogRow) error {
+	close(s.writing)
+	<-s.release
+	return s.LogStore.Add(ctx, rows)
+}
+
+// A list read while a flush writes has the new host in it: marked seen up to that read, the host was shown.
+func TestRecorder_entriesStayReadableDuringAFlush(t *testing.T) {
+	u := newUnRig(t, ModeOff)
+	h := &heldAdd{LogStore: u.rec.Store, writing: make(chan struct{}), release: make(chan struct{})}
+	u.rec.Store = h
+	u.record("new.example", 443, Unlisted, 0)
+	u.advance(time.Second)
+	done := make(chan error, 1)
+	go func() { done <- u.rec.Flush(t.Context()) }()
+	waittest.Done(t, "flush writing", h.writing)
+	u.record("later.example", 443, Unlisted, 0)
+	during := u.unapproved(t)
+	close(h.release)
+	if err := waittest.Recv(t, "flushed", done); err != nil {
+		t.Fatal(err)
+	}
+	var hosts []string
+	for _, e := range during.Entries {
+		hosts = append(hosts, e.Host)
+	}
+	slices.Sort(hosts)
+	if want := []string{"later.example", "new.example"}; !slices.Equal(hosts, want) {
+		t.Errorf("read during the flush: %v, want %v", hosts, want)
+	}
+	if left := u.rec.Pending(); len(left) != 1 || left[0].Host != "later.example" {
+		t.Errorf("pending after the flush %+v, want later.example alone", left)
+	}
+}
+
 // What is recorded when Run stops is flushed, not lost.
 func TestRecorder_runFlushesOnStop(t *testing.T) {
 	st := &chanStore{added: make(chan []LogRow, 64)}

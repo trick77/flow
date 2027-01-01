@@ -77,6 +77,8 @@ type Recorder struct {
 	wmu     sync.Mutex
 	mu      sync.Mutex
 	pending map[logKey]*LogRow
+	// writing is the rows a flush has taken from pending and not stored yet: Pending still has them.
+	writing []LogRow
 	dropped int
 	forgets []forget
 }
@@ -156,11 +158,13 @@ func (r *Recorder) Record(e Entry) {
 		Count: 1, FirstSeen: first, LastSeen: at}
 }
 
-// Pending is a copy of the rows recorded and not written yet.
+// Pending is a copy of the rows recorded and not written yet, those a running flush writes included; a key can be
+// there twice then.
 func (r *Recorder) Pending() []LogRow {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	out := make([]LogRow, 0, len(r.pending))
+	out := make([]LogRow, 0, len(r.pending)+len(r.writing))
+	out = append(out, r.writing...)
 	for _, row := range r.pending {
 		out = append(out, *row)
 	}
@@ -181,25 +185,26 @@ func (r *Recorder) flush(ctx context.Context) (wrote bool, _ error) {
 	ferr := r.storeForgets(ctx) // the pending rows are past every forget already: writing them stays right
 	r.mu.Lock()
 	r.forgets = slices.DeleteFunc(r.forgets, func(f forget) bool { return f.stored && time.Since(f.at) > forgetKeep })
-	batch, dropped := r.pending, r.dropped
-	r.pending, r.dropped = nil, 0
+	rows, dropped := make([]LogRow, 0, len(r.pending)), r.dropped
+	for _, row := range r.pending {
+		rows = append(rows, *row)
+	}
+	r.pending, r.writing, r.dropped = nil, rows, 0
 	r.mu.Unlock()
 	if dropped > 0 {
 		r.Log.Warn("egress log rows dropped, too many distinct targets between two writes", "dropped", dropped)
 	}
-	if len(batch) == 0 {
+	if len(rows) == 0 {
 		return false, ferr
 	}
-	rows := make([]LogRow, 0, len(batch))
-	for _, row := range batch {
-		rows = append(rows, *row)
-	}
-	if err := r.Store.Add(ctx, rows); err != nil {
-		r.mu.Lock()
+	err := r.Store.Add(ctx, rows)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.writing = nil
+	if err != nil {
 		for _, row := range rows {
 			r.mergeLocked(row)
 		}
-		r.mu.Unlock()
 		return false, errors.Join(ferr, err)
 	}
 	return true, ferr
