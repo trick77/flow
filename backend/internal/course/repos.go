@@ -274,15 +274,17 @@ func (f *Fold) sawDefault(repo, def string) {
 
 // merging is Merging with each segment's push judged against the default branch of the repository it runs in;
 // one the fold cannot place against every default it knows (a push to any of them merges, today's strict reading).
-// cwd is where the command started ("": not known). output is what it printed. A bare push merges when it took a default
-// branch along: its output names the branch, before it ran git does (headAt); Bare then says that such a push merges.
+// cwd is where the command started ("": not known). The command printed nothing: it has not run, or was refused
+// (mergingIn takes the output of one that ran). A bare push merges when it takes a default branch along: git names the
+// branch (headAt); Bare then says that such a push merges.
 // guard: the command has not run yet, so a bare push whose branch nobody can tell counts as one of the default. Of one
 // that ran, or was refused, no merge is made up.
-func (f *Fold) merging(command, cwd, output string, guard bool) (Merge, bool) {
-	return f.mergingIn(f.git, command, cwd, output, guard)
+func (f *Fold) merging(command, cwd string, guard bool) (Merge, bool) {
+	return f.mergingIn(f.git, command, cwd, "", guard)
 }
 
-// mergingIn is merging with the branches checked out where git says.
+// mergingIn is merging with the branches checked out where git says. output is what the command printed ("": it has not
+// run): the branch a push names there goes before the one git has checked out.
 func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Merge, bool) {
 	var m Merge
 	hid := hidden(command)

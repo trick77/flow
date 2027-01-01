@@ -1027,7 +1027,7 @@ func (f *Fold) apply(e event.Event) {
 	case *event.CourseRefused:
 		f.refusedCmd = p.Command
 		// A push --no-verify to a feature branch is refused for its gate, but no merge was tried.
-		if m, ok := f.merging(p.Command, "", "", false); ok && !m.PRMerge && !m.DefaultPush {
+		if m, ok := f.merging(p.Command, "", false); ok && !m.PRMerge && !m.DefaultPush {
 			break
 		}
 		f.reviewRefused(p.Missing)
@@ -2565,7 +2565,7 @@ type Verdict struct {
 // repository's). Where it merges is not known: the gate of every repository with commits of its own, but those whose
 // HEAD is still what their merge took.
 func (f *Fold) CheckIn(command, cwd string, git []Git) Verdict {
-	m, ok := f.merging(command, cwd, "", true)
+	m, ok := f.merging(command, cwd, true)
 	if !ok || f.spec {
 		return Verdict{} // a spec session's course has no review or gate to ask for
 	}
