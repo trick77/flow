@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -174,6 +175,48 @@ func TestReader_seeksAndFollows(t *testing.T) {
 	if len(seen) != 4 || seen[0] != 599 || seen[3] != 602 {
 		t.Errorf("followed %v", seen)
 	}
+}
+
+// A follow of a log that is removed (an archived session's) ends, after the events it has not yielded yet.
+func TestReader_followEndsOnceTheLogIsRemoved(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "s1")
+		path := filepath.Join(dir, "events.jsonl")
+		w, _, err := Open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		var seen []int64
+		done := make(chan error, 1)
+		go func() {
+			done <- NewReader(path).Follow(ctx, 0, nil, func(e event.Event) bool {
+				seen = append(seen, e.Seq)
+				return true
+			}, nil)
+		}()
+		time.Sleep(time.Minute) // a quiet log is no removed one
+		synctest.Wait()
+		if len(done) != 0 {
+			t.Fatalf("follow of a quiet log ended: %v", <-done)
+		}
+		_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "idle"}))
+		_ = w.Close()
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		select {
+		case err := <-done:
+			if err != nil || len(seen) != 1 {
+				t.Errorf("follow ended with %v after events %v, want nil after event 1", err, seen)
+			}
+		default:
+			t.Error("still following a minute after the log was removed")
+		}
+	})
 }
 
 // A reader made with NewReaderOpen opens the log only through its opener: a refusal fails Read and ends Follow at

@@ -240,8 +240,9 @@ const PollInterval = 250 * time.Millisecond
 const maxReadFailures = 10
 
 // Follow yields the events after seq after in order, then every new one as it is appended, until ctx ends or
-// yield returns false. wake (may be nil) makes it look at once. A missing file is waited for. caughtUp (may be nil)
-// is called once, the first time a read reaches the end of the log or finds no log, with the seq of the last event
+// yield returns false, or, read to its end, the file it follows is removed (an archived session's log): a caller that
+// wants more opens anew. wake (may be nil) makes it look at once. A missing file is waited for. caughtUp (may be nil) is
+// called once, the first time a read reaches the end of the log or finds no log, with the seq of the last event
 // yielded (after if none).
 func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, yield func(event.Event) bool,
 	caughtUp func(last int64)) error {
@@ -298,6 +299,9 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 			if err != nil || stop {
 				return err
 			}
+			if failed == 0 && removed(f) {
+				return nil
+			}
 		}
 		t := time.NewTimer(PollInterval)
 		select {
@@ -309,6 +313,16 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 		}
 		t.Stop()
 	}
+}
+
+// removed reports whether f has no name left in any directory.
+func removed(f *os.File) bool {
+	fi, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	return ok && st.Nlink == 0
 }
 
 // Read returns the events after seq after that are in the log now (at most limit, 0 for all).
