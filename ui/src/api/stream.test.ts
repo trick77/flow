@@ -80,6 +80,27 @@ describe("streamSessionEvents", () => {
     expect(got).toEqual([1, 2, 3]);
   });
 
+  it("doubles the backoff from failure to failure, an open starts it over", () => {
+    streamSessionEvents("s1", {
+      EventSource: FakeEventSource,
+      backoffMs: 100,
+      onEvent: () => {},
+    });
+    const count = () => FakeEventSource.instances.length;
+    FakeEventSource.last().fail(true);
+    vi.advanceTimersByTime(100);
+    expect(count()).toBe(2);
+    FakeEventSource.last().fail(true);
+    vi.advanceTimersByTime(199);
+    expect(count()).toBe(2);
+    vi.advanceTimersByTime(1);
+    expect(count()).toBe(3);
+    FakeEventSource.last().open();
+    FakeEventSource.last().fail(true);
+    vi.advanceTimersByTime(100);
+    expect(count()).toBe(4);
+  });
+
   it("tells listeners when the browser gives up, not while it retries", () => {
     const gaveUp = vi.fn();
     const off = onStreamGaveUp(gaveUp);
@@ -126,6 +147,12 @@ describe("streamSessionEvents", () => {
     app.open();
     expect(FakeEventSource.instances).toHaveLength(3);
     expect(FakeEventSource.last().url).toBe("/api/sessions/s1/events");
+    // Once per outage: one that fails again on its own waits its backoff out.
+    FakeEventSource.last().fail(true);
+    app.open();
+    expect(FakeEventSource.instances).toHaveLength(3);
+    vi.advanceTimersByTime(2000);
+    expect(FakeEventSource.instances).toHaveLength(4);
     closeSession();
     closeApp();
   });
