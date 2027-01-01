@@ -381,7 +381,10 @@ Order of switching on, each step only after the one before looks right:
    needs, block the rest, until nothing unexpected shows.
 3. The lock: `EGRESS_LOCK=1 sh deploy/host-setup.sh`. firewalld policy `flow-sb-egress` refuses everything the
    sandbox's address sends outside the sandbox subnet, DNS included, so Flow's proxy is its only way out (the
-   image builder is not locked). The manifest records it: later runs without `EGRESS_LOCK` keep it.
+   image builder is not locked). With a `BACKEND_SANDBOX_ADDRESS` of your own in `.env`, put it in front of the
+   call too: the script does not read `.env` and would lock the default address. The manifest records the lock and
+   its address: later runs without `EGRESS_LOCK` and `BACKEND_SANDBOX_ADDRESS` keep both, and a run that cannot
+   tell the address is refused. After changing the address in `.env`, run the script once with the new one.
 4. Mode `ask`: an unknown host waits for your answer in a banner (Always allow, Allow for 1 h, Block), or `strict`.
 
 The status line on the Network page: green "Egress lock active" (the sandbox cannot get past Flow), orange "Not
