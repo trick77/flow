@@ -84,6 +84,15 @@ func TestPushGated(t *testing.T) {
 	if push(t, dir).Gated {
 		t.Fatal("the committed deletion did not count")
 	}
+
+	// A tree git cannot read says nothing about the gate.
+	tree := strings.TrimSpace(git(t, dir, "rev-parse", "HEAD^{tree}"))
+	if err := os.Remove(filepath.Join(dir, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := Push(context.Background(), dir, "main"); err == nil {
+		t.Fatalf("an unreadable tree read as no gate: %+v", s)
+	}
 }
 
 func TestPush(t *testing.T) {

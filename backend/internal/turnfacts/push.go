@@ -43,11 +43,12 @@ func Push(ctx context.Context, dir, base string) (PushState, error) {
 		}
 	}
 	if s.Head != "" {
-		blob, err := answer(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"rev-parse", "--verify", "-q", "HEAD:ship.yaml"}})
+		// Not answer: ls-tree exits 0 without the file, so a failure is git's own and must not read as "no gate".
+		gate, err := runGit(ctx, gitCall{dir: dir, limit: 1 << 10, args: []string{"ls-tree", "--full-tree", "HEAD", "--", "ship.yaml"}})
 		if err != nil {
 			return PushState{}, err
 		}
-		out.Gated = blob != ""
+		out.Gated = len(gate) > 0
 	}
 	if out.Gated {
 		if out.Ran, err = GateRan(ctx, dir, s.Head); err != nil {
