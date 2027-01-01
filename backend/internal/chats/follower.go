@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sandboxwait"
 )
 
@@ -112,6 +113,11 @@ func (s *Service) run(ctx context.Context, f *follower, id string) {
 			if s.mirror(ctx, api, id, f) == passDone {
 				return
 			}
+		}
+		// Proven stopped (never ErrMayRun): the chat's unit went without a turn end, and only the next question starts
+		// it again, which a running chat refuses.
+		if errors.Is(err, sandboxes.ErrNotWarm) && s.fail(ctx, id, f) == nil {
+			return
 		}
 		if sandboxwait.NotRunning(err) {
 			next, wait = wait, min(wait*2, maxRetry)
@@ -440,9 +446,9 @@ func (s *Service) answered(ctx context.Context, id string, seq int64, failed boo
 	return nil
 }
 
-// fail records that the chat's run ended without a turn end (its unit died): the answer failed and the chat reads
-// unread until seen. The next question clears it. The follower's place goes with it (answered), and an error comes
-// back for a retry.
+// fail records that the chat's run ended without a turn end (its unit died or its sandbox stopped): the answer
+// failed and the chat reads unread until seen. The next question clears it. The follower's place goes with it
+// (answered), and an error comes back for a retry.
 func (s *Service) fail(ctx context.Context, id string, self *follower) error {
 	unlock := s.lock(id)
 	defer unlock()

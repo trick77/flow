@@ -641,7 +641,9 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   the server's start. A unit that died without a turn end is seen by the
   follower's periodic unit check (`Service.Check`): its stream goes on, `session.status` failed always follows a
   `turn.ended`, so the unit state is the only sign — and before it is judged the log is read to its end, so a turn
-  end already there is the answer's end and never a dead unit's. The chat then fails unread and the next question
+  end already there is the answer's end and never a dead unit's. A sandbox proven stopped
+  (`ErrNotWarm`, never `ErrMayRun`) ends the run too, without a look at the log, which cannot be read then; the next
+  question starts the sandbox. Either way the chat fails unread and the next question
   clears it; a turn end that arrived before the run's own question is history — the host logs a crash's open turn
   lost at its next start, which is the next question's — and never closes a later answer. The question the run
   waits for is its row's `waiting_msg` (the question's message id, cleared once its `message.user` is on file), so

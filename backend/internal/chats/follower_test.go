@@ -135,12 +135,38 @@ func TestFollower_restartBeforeTheTurnEnd(t *testing.T) {
 	}
 }
 
-// A sandbox that does not run keeps the chat running: the follower asks again and the answer lands once it is
-// back. Nothing is failed for a sandbox that is down.
+// A sandbox stopped during an answer fails the chat, and the next question starts it again: the turn the stop left
+// open is not that question's end.
+func TestFollower_sandboxStopped(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	h.sbx.setWarm(sandboxes.ErrMayRun)
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.fake.KillUnit(c.ID)
+	h.sbx.setWarm(sandboxes.ErrNotWarm)
+	if got := h.waitRow(t, c.ID, "the failure", func(c Chat) bool { return !c.Running }); !got.Failed || !got.Unread() {
+		t.Errorf("row %+v, want failed and unread", got)
+	}
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	h.sbx.setWarm(nil)
+	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running }); got.Failed {
+		t.Errorf("row %+v: the stopped answer failed the next one", got)
+	}
+}
+
+// A sandbox that is not warm but may run keeps the chat running: the follower asks again and the answer lands once it
+// is back.
 func TestFollower_sandboxDown(t *testing.T) {
 	h := newHarness(t)
 	h.fake.Script = askScript(t)
-	h.sbx.setWarm(sandboxes.ErrNotWarm)
+	h.sbx.setWarm(sandboxes.ErrMayRun)
 	h.start(t)
 	c, err := h.svc.Create(t.Context(), "Why?")
 	if err != nil {
@@ -426,7 +452,7 @@ func TestFollower_restartWaitsForItsQuestion(t *testing.T) {
 
 	// The next question's start logs that turn lost before the question lands. Its follower is kept from the log
 	// — the server goes down before that end was processed — and the row goes on as a crash leaves it.
-	h.sbx.setWarm(sandboxes.ErrNotWarm)
+	h.sbx.setWarm(sandboxes.ErrMayRun)
 	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
 	if err := h.svc.Ask(t.Context(), c.ID, "And?"); err != nil {
 		t.Fatal(err)
