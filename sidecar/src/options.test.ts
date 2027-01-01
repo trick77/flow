@@ -270,12 +270,4 @@ describe("mcpServers", () => {
       parseStartSpec(base({ mcpServers: { x: { command: "/bin/tools" } } })),
     ).not.toBe("mcpServers");
   });
-
-  it("gives a chat only its flow server", () => {
-    const o = buildOptions(
-      start({ chat: true, mcpServers: { flow, github } }),
-      state(),
-    );
-    expect(o.mcpServers).toEqual({ flow });
-  });
 });

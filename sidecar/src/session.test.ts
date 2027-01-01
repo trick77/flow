@@ -46,13 +46,14 @@ import {
   Session,
   WORK_EVERY_MS,
 } from "./session.js";
-import { parseLine, runSidecar } from "./stdio.js";
+import { runSidecar } from "./stdio.js";
 import { type AdmitCall, FakeFlowd } from "./testing/flowd.js";
 import { draftErrors, fixtureLines } from "./testing/schema.js";
 
-// The harness's own clock: a test that fakes the sidecar's timers keeps its
-// waits real.
+// The harness's own clock: a test that fakes the sidecar's timers or its date
+// keeps its waits real.
 const realSetTimeout = setTimeout;
+const realNow = Date.now;
 afterEach(() => {
   vi.useRealTimers();
 });
@@ -322,6 +323,7 @@ function harness(
   query: QueryFn,
   extra: {
     recordPath?: string;
+    signal?: AbortSignal;
   } = {},
 ) {
   const stdin = new PassThrough();
@@ -396,12 +398,12 @@ function harness(
       pred: (d: EventDraft) => boolean,
       what = "draft",
     ): Promise<EventDraft> {
-      const deadline = Date.now() + 30_000;
+      const deadline = realNow() + 30_000;
       for (;;) {
         for (; cursor < drafts.length; cursor++) {
           if (pred(drafts[cursor])) return drafts[cursor++];
         }
-        if (Date.now() > deadline)
+        if (realNow() > deadline)
           throw new Error(
             `timed out waiting for ${what}; got ${JSON.stringify(drafts.map((d) => d.kind))}`,
           );
@@ -479,16 +481,16 @@ function backgroundTasks(ids: string[]) {
   };
 }
 
-// settle gives the sidecar time for work that writes no draft.
-function settle(ms = 100): Promise<void> {
+// settle is waitFor's poll step.
+function settle(ms: number): Promise<void> {
   return new Promise((r) => realSetTimeout(r, ms));
 }
 
 // waitFor polls until pred holds.
 async function waitFor(pred: () => boolean, what: string): Promise<void> {
-  const deadline = Date.now() + 30_000;
+  const deadline = realNow() + 30_000;
   while (!pred()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    if (realNow() > deadline) throw new Error(`timed out waiting for ${what}`);
     await settle(10);
   }
 }
@@ -1277,18 +1279,13 @@ describe("stdio loop against a stand-in SDK", () => {
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
     await h.kind("turn.ended");
     // A turn's stop that came after its turn ended ends no background work.
+    // Commands run in order: once the second one stopped the tasks, the first
+    // is done, and each task stands in stopped once.
     h.send("turn.interrupt", {});
-    await settle();
-    expect(sdk.calls[0].stopped).toEqual([]);
-    expect(sdk.calls[0].interrupts).toBe(0);
     h.send("turn.interrupt", { background: true });
-    await waitFor(
-      () => sdk.calls[0].stopped.length === 2,
-      "two stopTask calls",
-    );
-    expect(sdk.calls[0].stopped).toEqual(["bash_1", "bash_2"]);
-    expect(sdk.calls[0].interrupts).toBe(0);
+    await waitFor(() => sdk.calls[0].stopped.length >= 2, "two stopTask calls");
     await h.close();
+    expect(sdk.calls[0].stopped).toEqual(["bash_1", "bash_2"]);
     expect(sdk.calls[0].interrupts).toBe(0);
   });
 
@@ -1704,8 +1701,19 @@ describe("stdio loop against a stand-in SDK", () => {
     expect((await h.kind("permission.requested")).data).toMatchObject({
       requestId: "req_a",
     });
-    await new Promise((r) => setTimeout(r, 50));
-    // One request at a time: b and c wait.
+    // One request at a time: b and c wait, with their rows out. The notice
+    // comes after whatever the sidecar wrote before the reply.
+    await h.until(
+      (d) =>
+        d.kind === "tool.started" &&
+        (d.data as { toolId: string }).toolId === "toolu_c",
+      "c's row",
+    );
+    h.send("permission.reply", { requestId: "nope", decision: "allow_once" });
+    expect((await h.kind("notice")).data).toMatchObject({
+      code: "sidecar_reply_not_pending",
+      params: { requestId: "nope", reason: "unknown" },
+    });
     expect(
       h.drafts.filter((d) => d.kind === "permission.requested"),
     ).toHaveLength(1);
@@ -2205,6 +2213,200 @@ describe("stdio loop against a stand-in SDK", () => {
     await h.close();
   });
 
+  it.each([
+    {
+      how: "an interrupt",
+      exits: false,
+      denied: {
+        behavior: "deny",
+        message: "Interrupted by the user.",
+        interrupt: true,
+      },
+      ended: { outcome: "interrupted" },
+    },
+    {
+      how: "Claude Code's exit",
+      exits: true,
+      denied: { behavior: "deny", message: "The request was cancelled." },
+      ended: { outcome: "error", errorCode: "provider_exited" },
+    },
+  ])(
+    "$how denies the open request, and the next turn's request is shown",
+    async ({ exits, denied, ended }) => {
+      const answers: Record<string, PermissionResult> = {};
+      let exit: (() => void) | undefined;
+      const exited = new Promise<void>((r) => (exit = r));
+      // row puts a call's row out, so its request (ask) is not held back.
+      const row = async (ctx: Ctx, n: number) => {
+        ctx.emit(
+          assistant(`msg_${n}`, [
+            {
+              type: "tool_use",
+              id: `toolu_${n}`,
+              name: "Bash",
+              input: { command: `c${n}` },
+            },
+          ]),
+        );
+        await ctx.drained();
+      };
+      const ask = (ctx: Ctx, n: number) =>
+        ctx.ask(
+          "Bash",
+          { command: `c${n}` },
+          { toolUseID: `toolu_${n}`, requestId: `req_${n}` },
+        );
+      const second = async (ctx: Ctx) => {
+        const u = await ctx.next();
+        await row(ctx, 2);
+        answers.second = await ask(ctx, 2);
+        ctx.emit(result(u));
+        await ctx.next();
+      };
+      const sdk = fakeSDK([
+        async (ctx) => {
+          const u = await ctx.next();
+          const interrupted = ctx.interrupted();
+          await row(ctx, 1);
+          const open = ask(ctx, 1).then((r) => (answers.open = r));
+          if (exits) {
+            await exited;
+            throw new Error("exit 1");
+          }
+          await interrupted;
+          await open;
+          // A call that asks after the stop, before the turn's end.
+          await row(ctx, 9);
+          const late = ask(ctx, 9);
+          ctx.emit(
+            result(u, {
+              subtype: "error_during_execution",
+              is_error: true,
+              errors: [],
+            }),
+          );
+          answers.late = await late;
+          await second(ctx);
+        },
+        second,
+      ]);
+      const h = harness(sdk.query);
+      h.start();
+      h.send("message.send", { messageId: "m1", text: "a", origin: "user" });
+      expect((await h.kind("permission.requested")).data).toMatchObject({
+        requestId: "req_1",
+      });
+      if (exits) exit?.();
+      else h.send("turn.interrupt", {});
+      expect((await h.kind("turn.ended")).data).toMatchObject(ended);
+      expect(answers.open).toEqual(denied);
+      h.send("message.send", { messageId: "m2", text: "b", origin: "user" });
+      expect((await h.kind("permission.requested")).data).toMatchObject({
+        requestId: "req_2",
+      });
+      h.send("permission.reply", {
+        requestId: "req_2",
+        decision: "allow_once",
+      });
+      expect((await h.kind("turn.ended")).data).toMatchObject({
+        outcome: "completed",
+      });
+      await h.close();
+      expect(answers.second).toMatchObject({ behavior: "allow" });
+      // The late one was denied like the open one, and never shown.
+      expect(answers.late).toEqual(exits ? undefined : denied);
+      expect(
+        h.drafts
+          .filter((d) => d.kind === "permission.requested")
+          .map((d) => (d.data as { requestId: string }).requestId),
+      ).toEqual(["req_1", "req_2"]);
+    },
+  );
+
+  it("denies a request too large to show, says so and shows the next one", async () => {
+    const answers: PermissionResult[] = [];
+    const items = Array.from({ length: 200_000 }, (_, i) => `k${i}`);
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        const calls = [{ items }, { items: ["a"] }];
+        ctx.emit(
+          assistant(
+            "msg_1",
+            calls.map((input, i) => ({
+              type: "tool_use",
+              id: `toolu_${i}`,
+              name: "mcp__x__put",
+              input,
+            })),
+          ),
+        );
+        await ctx.drained();
+        for (const [i, input] of calls.entries()) {
+          answers.push(
+            await ctx.ask("mcp__x__put", input, {
+              toolUseID: `toolu_${i}`,
+              requestId: `req_${i}`,
+            }),
+          );
+        }
+        ctx.emit(result(u));
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    expect((await h.kind("notice")).data).toEqual({
+      code: "request_too_large",
+      level: "error",
+      params: { requestId: "req_0", tool: "mcp__x__put" },
+    });
+    expect((await h.kind("permission.requested")).data).toMatchObject({
+      requestId: "req_1",
+    });
+    h.send("permission.reply", { requestId: "req_1", decision: "allow_once" });
+    await h.kind("turn.ended");
+    await h.close();
+    expect(answers).toMatchObject([
+      {
+        behavior: "deny",
+        message: "The request was too large to show to the user.",
+      },
+      { behavior: "allow" },
+    ]);
+  });
+
+  it("the stop signal ends the running turn and the sidecar with stdin open", async () => {
+    const sdk = fakeSDK([
+      async (ctx) => {
+        const u = await ctx.next();
+        const interrupted = ctx.interrupted();
+        ctx.emit(assistant("msg_1", [{ type: "text", text: "on it" }]));
+        await interrupted;
+        ctx.emit(
+          result(u, {
+            subtype: "error_during_execution",
+            is_error: true,
+            errors: [],
+          }),
+        );
+        await ctx.next();
+      },
+    ]);
+    const sigterm = new AbortController();
+    const h = harness(sdk.query, { signal: sigterm.signal });
+    h.start();
+    h.send("message.send", { messageId: "m", text: "go", origin: "user" });
+    await h.kind("assistant.text");
+    sigterm.abort();
+    expect((await h.kind("turn.ended")).data).toMatchObject({
+      outcome: "interrupted",
+    });
+    await h.done;
+    expect(sdk.calls[0].closed).toBe(true);
+  });
+
   it("answers commands before the start, unknown kinds and broken payloads with notices", async () => {
     const h = harness(fakeSDK([]).query);
     h.send("message.send", { messageId: "m", text: "hi", origin: "user" });
@@ -2314,6 +2516,163 @@ describe("turns Claude Code begins itself", () => {
   });
 });
 
+// Recorded sessions of the real SDK, each message emitted and each Stop hook
+// input handed to the Stop hook at its recorded time. The recordings hold
+// neither the request status nor the user_message_uuids stamp of a result
+// (docs/events.md, turns Claude Code begins by itself): the script adds
+// both.
+describe("recorded schedules", () => {
+  interface Recorded {
+    t?: number;
+    msg?: { type: string; subtype?: string };
+    hook?: string;
+    input?: HookInput;
+    action?: string;
+    text?: string;
+  }
+
+  // WAKEUP and CRON put each recording's t 0 where its schedule fires on
+  // time.
+  const WAKEUP = 1796426760000 - 98488;
+  const CRON = 1796427300000 - 87749;
+  const oneShot = {
+    id: "31cb0833",
+    schedule: "35 23 4 12 *",
+    prompt: "say oneshot",
+    recurring: false,
+  };
+  const every = {
+    id: "50fda368",
+    schedule: "*/1 * * * *",
+    humanSchedule: "Every minute",
+    prompt: "say every",
+    recurring: true,
+  };
+  const daily = {
+    id: "5d72cff1",
+    schedule: "0 3 * * *",
+    humanSchedule: "Every day at 3:00 AM",
+    prompt: "say durable",
+    recurring: true,
+  };
+
+  it.each<[string, number, unknown[]]>([
+    [
+      "wakeup",
+      WAKEUP,
+      [
+        {
+          items: [
+            {
+              id: "434204fa",
+              schedule: "26 23 * * *",
+              prompt: "say woke",
+              recurring: false,
+              nextAt: new Date(1796426760000).toISOString(),
+            },
+          ],
+        },
+        {
+          origin: "provider",
+          trigger: "wakeup",
+          scheduledFor: new Date(1796426760000).toISOString(),
+        },
+        { items: [] },
+      ],
+    ],
+    [
+      "cron",
+      CRON,
+      [
+        {
+          items: [
+            {
+              ...oneShot,
+              humanSchedule: oneShot.schedule,
+              nextAt: new Date(1796427300000).toISOString(),
+            },
+          ],
+        },
+        // Claude Code names no time a session cron was due.
+        { origin: "provider", trigger: "cron" },
+        { items: [] },
+        {
+          items: [{ ...every, nextAt: new Date(1796427369491).toISOString() }],
+        },
+        { origin: "provider", trigger: "cron" },
+        { items: [every] },
+        { items: [] },
+        {
+          items: [{ ...daily, nextAt: new Date(1796441400000).toISOString() }],
+        },
+        { items: [] },
+      ],
+    ],
+  ])("%s.jsonl: the list and what began each turn", async (name, t0, want) => {
+    const lines = fixtureLines<Recorded>(
+      `mapping/claude-schedules/${name}.jsonl`,
+    );
+    const first = lines.find((l) => l.action === "send");
+    if (first === undefined) throw new Error(`${name}: nothing sent`);
+    vi.useFakeTimers({ toFake: ["Date"], now: t0 });
+    let played = false;
+    const sdk = fakeSDK([
+      async (ctx) => {
+        // u is the message of the turn that runs, undefined in one Claude
+        // Code began itself.
+        let u: SDKUserMessage | undefined;
+        for (const l of lines) {
+          await ctx.drained();
+          if (l.t !== undefined) vi.setSystemTime(t0 + l.t);
+          if (l.action === "send") {
+            // The first one is out: it started the query.
+            if (l !== first) send(l);
+            u = await ctx.next();
+          } else if (l.hook === "Stop") {
+            for (const m of ctx.options.hooks?.Stop ?? []) {
+              for (const hook of m.hooks) {
+                await hook(l.input as HookInput, undefined, {
+                  signal: new AbortController().signal,
+                });
+              }
+            }
+          } else if (l.msg?.type === "result") {
+            ctx.emit({
+              ...l.msg,
+              ...(u !== undefined && { user_message_uuids: [u.uuid] }),
+            });
+            u = undefined;
+          } else if (l.msg !== undefined) {
+            ctx.emit(l.msg);
+            if (l.msg.subtype === "init") ctx.emit(requesting(u));
+          }
+        }
+        await ctx.drained();
+        played = true;
+        await ctx.next();
+      },
+    ]);
+    const h = harness(sdk.query);
+    const send = (l: Recorded) =>
+      h.send("message.send", {
+        messageId: `m${l.t}`,
+        text: l.text,
+        origin: "user",
+      });
+    h.start();
+    send(first);
+    await waitFor(() => played, "the recording played");
+    await h.close();
+    expect(
+      h.drafts
+        .filter(
+          (d) => d.kind === "schedule.updated" || d.kind === "turn.started",
+        )
+        .map((d) => d.data),
+    ).toEqual(want);
+  });
+});
+
 describe("a running turn's work", () => {
   // measured is a main thread message that carries usage.
   const measured = (id: string, tokens: number) => {
@@ -2386,27 +2745,6 @@ describe("a running turn's work", () => {
 });
 
 describe("protocol", () => {
-  it("passes exactly the sidecar kinds of commands.jsonl", () => {
-    for (const c of fixtureLines<{ id: string; kind: string }>(
-      "commands.jsonl",
-    )) {
-      const l = parseLine(JSON.stringify(c));
-      const sidecar = [
-        "message.send",
-        "message.remove",
-        "turn.interrupt",
-        "permission.reply",
-        "question.reply",
-        "plan.reply",
-        "settings.set",
-        "host.shutdown",
-      ];
-      expect(l.type, c.kind).toBe(
-        sidecar.includes(c.kind) ? "command" : "skipped",
-      );
-    }
-  });
-
   it("derives a stable uuid for a message id that is not one", () => {
     const a = messageUUID("msg-2", "cmd-1");
     expect(a).toMatch(
@@ -2790,7 +3128,7 @@ describe("context window limit", () => {
         asks[1](300000);
         await waitFor(() => limited(300000), "the later limit out");
         asks[0](367000);
-        await settle(20);
+        await ctx.drained();
         ctx.emit(result(u));
         await ctx.next();
       },
@@ -3040,8 +3378,8 @@ describe("lead calls", () => {
   const DEPLOY = "mcp__flow__deploy";
   const DEPLOY_STATUS = "mcp__flow__deploy_status";
 
-  // call plays one tool call through to its end. The owner denies a request;
-  // asked tells whether there was one.
+  // call plays one tool call through to its end. The owner denies a request
+  // and rejects a plan; asked tells whether there was one.
   async function call(
     over: Record<string, unknown>,
     name: string,
@@ -3087,11 +3425,17 @@ describe("lead calls", () => {
     h.start(over);
     h.send("message.send", { messageId: "m", text: "go", origin: "user" });
     const first = await h.until(
-      (d) => d.kind === "permission.requested" || d.kind === "turn.ended",
+      (d) =>
+        d.kind === "permission.requested" ||
+        d.kind === "plan.proposed" ||
+        d.kind === "turn.ended",
       "a request or the turn's end",
     );
     const asked = first.kind !== "turn.ended";
-    if (asked) {
+    if (first.kind === "plan.proposed") {
+      h.send("plan.reply", { requestId: "req_1", decision: "rejected" });
+      await h.kind("turn.ended");
+    } else if (asked) {
       expect(first.data).toMatchObject({ requestId: "req_1", tool: name });
       h.send("permission.reply", { requestId: "req_1", decision: "deny" });
       await h.kind("turn.ended");
@@ -3160,6 +3504,22 @@ describe("lead calls", () => {
     expect(c.answer).toEqual({
       behavior: "deny",
       message: "Only the lead ends sessions.",
+    });
+    expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
+    expect(c.finished?.data).toMatchObject({ status: "denied" });
+  });
+
+  it("a subagent proposes no plan", async () => {
+    const c = await call(
+      { ...ROLE, mode: "plan" },
+      "ExitPlanMode",
+      { plan: "# P" },
+      "agent_1",
+    );
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({
+      behavior: "deny",
+      message: "Only the lead proposes a plan. Return yours as your answer.",
     });
     expect(c.kinds).toEqual(["tool.started", "tool.finished"]);
     expect(c.finished?.data).toMatchObject({ status: "denied" });

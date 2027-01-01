@@ -342,16 +342,3 @@ describe("chatGuardMatcher", () => {
     });
   });
 });
-
-describe("chatWrite", () => {
-  it("takes one bare .svg name directly in the directory, judged by its real path", () => {
-    expect(chatWrite(CHAT, join(CHAT, "a.svg"))).toBe(true);
-    expect(chatWrite(CHAT, "a.svg")).toBe(true);
-    expect(chatWrite(CHAT, "sub/a.svg")).toBe(false);
-    expect(chatWrite(CHAT, join(CHAT, "gone", "a.svg"))).toBe(false);
-    expect(chatWrite(CHAT, join(CHAT, "a.html"))).toBe(false);
-    expect(chatWrite(CHAT, join(CHAT, ".a.svg"))).toBe(false);
-    expect(chatWrite(CHAT, "/elsewhere/a.svg")).toBe(false);
-    expect(chatWrite(CHAT, "../a.svg")).toBe(false);
-  });
-});

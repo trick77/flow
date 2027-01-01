@@ -300,6 +300,25 @@ describe("assistant text and thinking", () => {
       errorCode: "rate_limit",
     });
   });
+
+  it.each([
+    ["authentication_failed", "auth_required"],
+    ["oauth_org_not_allowed", "auth_required"],
+    ["cloud_credential_error", "auth_required"],
+    ["server_error", "provider_error"],
+  ] as const)(
+    "[docs only] assistant error %s is the notice %s",
+    (error, code) => {
+      const m = {
+        ...assistant("msg_E", [{ type: "text", text: "API Error" }]),
+        error,
+      };
+      expect(valid(translator().translate(m, turn()).drafts)[1]).toEqual({
+        kind: "notice",
+        data: { code, level: "error", params: { error } },
+      });
+    },
+  );
 });
 
 describe("tools", () => {
@@ -1101,6 +1120,11 @@ describe("turn results", () => {
       { subtype: "error_during_execution", errors: [] },
       "execution",
     ],
+    [
+      "structured output retries",
+      { subtype: "error_max_structured_output_retries", errors: [] },
+      "structured_output_retries",
+    ],
     ["API error", { is_error: true }, "provider_error"],
   ])("[docs only] error subtype %s becomes an error code", (_, over, code) => {
     const d = valid(translator().translate(result(over), turn()).drafts)[0];
@@ -1128,7 +1152,7 @@ describe("turn results", () => {
 describe("system messages and signals", () => {
   const base = { uuid: U, session_id: SID };
 
-  it("[docs only] api_retry, rate limits and auth errors are notices", () => {
+  it("[docs only] api_retry, rate limits, auth errors and a failed compaction are notices", () => {
     const tr = translator();
     const out = valid([
       ...tr.translate({
@@ -1162,13 +1186,23 @@ describe("system messages and signals", () => {
         output: [],
         error: "token expired",
       }).drafts,
+      ...tr.translate({
+        ...base,
+        type: "system",
+        subtype: "status",
+        status: null,
+        compact_result: "failed",
+        compact_error: "too long",
+      }).drafts,
     ]);
     expect(out.map((d) => (d.data as { code: string }).code)).toEqual([
       "api_retry",
       "rate_limited",
       "rate_limit_warning",
       "auth_required",
+      "context_compaction_failed",
     ]);
+    expect(out.at(-1)?.data).toMatchObject({ params: { error: "too long" } });
   });
 
   it("passes a warning's other limit windows on, hidden, beside the notice", () => {
