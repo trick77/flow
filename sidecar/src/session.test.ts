@@ -991,7 +991,7 @@ describe("stdio loop against a stand-in SDK", () => {
     // one that notes where a Bash call runs, last.
     const pre = o.hooks?.PreToolUse;
     expect(pre).toHaveLength(4);
-    expect(pre?.[0].matcher).toBe("Bash");
+    expect(pre?.[0].matcher).toBe("Bash|Monitor");
     expect(pre?.[1].matcher).toBe("Agent|Task");
     expect(pre?.[1].hooks).toHaveLength(1);
     expect(pre?.[2].matcher).toBe(
@@ -3307,7 +3307,7 @@ describe("a spec session's commit guard", () => {
         ctx.emit(init());
         // The spec guard: the Bash matcher after the irreversible guard's.
         const bash = ctx.options.hooks?.PreToolUse?.filter(
-          (m) => m.matcher === "Bash",
+          (m) => m.matcher === "Bash|Monitor",
         )[1];
         if (bash === undefined) throw new Error("no spec guard");
         got.before = await bash.hooks[0](COMMIT, "toolu_b", { signal });
