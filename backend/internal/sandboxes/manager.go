@@ -743,6 +743,10 @@ func (m *Manager) ensure(ctx context.Context, mayStart, wait bool) (flowdproto.A
 		}
 		m.remember(cachedAPI{})
 	}
+	// Flow is stopping: a bring-up runs for minutes without the caller's ctx and would be cut off half-made.
+	if berr := m.base().Err(); mayStart && berr != nil {
+		return nil, fmt.Errorf("no bring-up while Flow stops: %w", berr)
+	}
 	// A bring-up (or a reconnect) may find a new instance, or checkouts gone: no session start passes on a mark of the
 	// one before.
 	m.dropFresh()

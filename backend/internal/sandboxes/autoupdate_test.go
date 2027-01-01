@@ -511,6 +511,43 @@ func TestAutoUpdatePass_rebuilds(t *testing.T) {
 	}
 }
 
+// stoppingDelete is a runtime whose Delete of the sandbox's instance sees Flow's shutdown begin.
+type stoppingDelete struct {
+	*failingCreate
+	stop context.CancelFunc
+}
+
+func (s stoppingDelete) Delete(ctx context.Context, name string) error {
+	if name == InstanceName {
+		s.stop()
+	}
+	return s.failingCreate.Delete(ctx, name)
+}
+
+// A rebuild whose drop ends during Flow's shutdown begins no bring-up: it would run on for minutes past the
+// database's close.
+func TestRebuild_noBringUpOnceFlowStops(t *testing.T) {
+	r := newRig(t)
+	if _, err := r.m.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	base, stop := context.WithCancel(t.Context())
+	defer stop()
+	r.m.Base = base
+	rt := stoppingDelete{failingCreate: &failingCreate{Runtime: r.rt}, stop: stop}
+	r.m.Runtime = rt
+	if err := r.m.Rebuild(base); err != nil {
+		t.Fatal(err)
+	}
+	waitIdle(t, r.m)
+	if base.Err() == nil {
+		t.Fatal("the rebuild deleted no instance")
+	}
+	if n := rt.attempts.Load(); n != 0 {
+		t.Errorf("%d instances made after the shutdown began", n)
+	}
+}
+
 // The replacement is made while the sandbox runs on with its lock free; a moment no longer good afterwards leaves it
 // for a later pass, which takes it without a create of its own.
 func TestAutoUpdatePass_replacementAhead(t *testing.T) {
