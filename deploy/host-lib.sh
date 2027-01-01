@@ -291,6 +291,7 @@ egress_address() {
 # record_egress_address [ADDRESS] leaves ADDRESS as the one recorded, without it none.
 record_egress_address() {
 	[ -z "${1:-}" ] || record "egress-lock-address $1"
+	# shellcheck disable=SC2013 # read whole first: unrecord rewrites the manifest; an address has no blank
 	for old in $(sed -n 's/^egress-lock-address //p' "$MANIFEST" 2>/dev/null); do
 		[ "$old" = "${1:-}" ] || unrecord "egress-lock-address $old"
 	done
