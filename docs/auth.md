@@ -66,8 +66,12 @@ a redirect without a password prompt while the provider's own session lasts). To
   `SameSite=Lax`.
 - Sign-out (`POST /api/auth/logout`) is a public route that makes its own same-origin check, needs no valid
   session, and clears the cookie whatever its state; the provider's own session is left alone.
-- Every `/api/*` route except `/api/auth/session|login|callback|logout` (and kit's `/healthz`, `/readyz`) needs it; without
-  it the answer is `401 unauthenticated` as JSON, never a redirect: the UI shows its sign-in screen, whose button
+- Public, answering without the session cookie: `/api/auth/session|login|callback|logout`; `GET /api/version` (the
+  version, nothing else); `POST /api/signals/radar`, which checks its own bearer token against a stored hash instead
+  of cookie and `Origin` (deploy.md, "Signals (Radar)"). Outside `/api`, kit's `/healthz` and `/readyz`
+  answer only a direct caller on the same host, 404 to others.
+- Every other `/api/*` route needs the cookie or, on some GETs, an API token ("API tokens" below). Without either
+  the answer is `401 unauthenticated` as JSON, never a redirect: the UI shows its sign-in screen, whose button
   navigates to `/api/auth/login`. An event stream that ends makes the UI ask `/api/auth/session` (an EventSource
   never shows the status), so an expired session reaches the sign-in screen with only streams open.
 - The callback's calls to the provider (token exchange, key fetch) are bounded at 15 seconds, like discovery at
