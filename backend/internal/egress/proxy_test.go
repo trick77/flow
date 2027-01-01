@@ -233,6 +233,38 @@ func TestProxy_refusesTargets(t *testing.T) {
 	}
 }
 
+// A name with an empty label is a bad request, even where a resolver knows it; one trailing dot is the rooted name.
+func TestProxy_refusesEmptyLabels(t *testing.T) {
+	r := newRig(t, "127.0.0.1", func(p *Proxy) {
+		addr := []string{"93.184.216.34"}
+		p.Targets.Resolver = fakeResolver{"evil.example": addr, "evil.example.": addr, "x.bad.example.": addr,
+			".evil.example": addr, "evil..example": addr, "example.com": addr}
+		p.Policy = func() Policy {
+			return Policy{Mode: ModeOff, Rules: Rules{{Pattern: "evil.example"}, {Pattern: "*.bad.example"}}}
+		}
+	})
+	for _, tc := range []struct {
+		target string
+		code   int
+	}{
+		{"evil.example.:443", http.StatusForbidden},
+		{"evil.example..:443", http.StatusBadRequest},
+		{"x.bad.example..:443", http.StatusBadRequest},
+		{".evil.example:443", http.StatusBadRequest},
+		{"evil..example:443", http.StatusBadRequest},
+	} {
+		if _, _, code := r.connect(t, tc.target, ""); code != tc.code {
+			t.Errorf("%s: status %d, want %d", tc.target, code, tc.code)
+		}
+	}
+	if got := r.dials(); len(got) != 0 {
+		t.Errorf("dialed %v for refused targets", got)
+	}
+	if _, _, code := r.connect(t, "example.com.:443", ""); code != http.StatusOK {
+		t.Errorf("example.com.:443: status %d, want 200", code)
+	}
+}
+
 func TestProxy_foreignSourceIsClosedUnanswered(t *testing.T) {
 	r := newRig(t, "10.9.9.9", nil)
 	c, err := net.Dial("tcp4", r.addr)
