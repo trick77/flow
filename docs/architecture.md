@@ -125,9 +125,9 @@ against targeted escapes.
 
 ## Security rules that follow
 
-- Sign-in (`docs/auth.md`): OIDC through kit/auth, admitting only the configured subject or group; every API route
-  but the auth endpoints needs the session cookie and answers `unauthenticated` without it; state changes must come
-  from Flow's public origin.
+- Sign-in: OIDC through kit/auth, admitting only the configured subject or group; every API route not public needs
+  the session cookie or, on some GETs, an API token; state changes made with the cookie must come from Flow's public
+  origin. The public routes: `docs/auth.md`, "Session and requests".
 - Flow's API refuses requests whose `Origin`/`Referer` is a preview host (`preview_origin`); preview hosts get
   their own host-only cookie through a one-use ticket; the proxy strips that cookie and `Authorization`
   (previews.md, "Previews").
