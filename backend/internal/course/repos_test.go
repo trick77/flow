@@ -852,6 +852,70 @@ func TestCourse_aReadBeforeThePushEndedSaysNothing(t *testing.T) {
 	}
 }
 
+// A running gate in another repository tells since when: the earliest push still running, then the last one's start
+// until git is read again.
+func TestCourse_anothersRunningGateHasItsStart(t *testing.T) {
+	l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").
+		bashIn("c1", "cd ../b", "/w/s/a", event.ToolStatusOk)
+	git := []Git{{Repo: "o/a", Head: "a1"}, {Repo: "o/b", Head: "b1", Hook: true, Ahead: 1}}
+	push := func(id string) time.Time {
+		l.add(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash,
+			Command: "git push"})
+		return l.at
+	}
+	end := func(id string) {
+		l.add(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk, Cwd: "/w/s/b"})
+	}
+	since := func(name string, start time.Time) {
+		t.Helper()
+		s := repoStep(t, l.f.Steps(git), event.CourseStepIdGate, "o/b")
+		if s.State != event.CourseStateRunning || s.At == nil || !s.At.Equal(start) {
+			t.Errorf("%s: gate %+v, want running since %v", name, s, start)
+		}
+	}
+	first := push("p1")
+	second := push("p2")
+	since("two pushes running", first)
+	end("p1")
+	since("the later one still running", second)
+	end("p2")
+	since("ended, git not read since", second)
+}
+
+// A refusal that missed the code review stands by the review as shown, in the first repository and another alike: an
+// off or none one holds it only while there is work, shown as missing then.
+func TestCourse_aRefusalForTheReviewClosesAlikeInEveryRepository(t *testing.T) {
+	for _, c := range []struct {
+		review event.CourseState
+		work   bool
+		want   event.CourseState
+	}{
+		{event.CourseStateDone, false, event.CourseStatePending},
+		{event.CourseStateDone, true, event.CourseStatePending},
+		{event.CourseStateOff, false, event.CourseStatePending},
+		{event.CourseStateNone, false, event.CourseStatePending},
+		{event.CourseStateOff, true, event.CourseStateRefused},
+		{event.CourseStatePending, false, event.CourseStateRefused},
+		{event.CourseStateRunning, false, event.CourseStateRefused},
+		{event.CourseStateStale, false, event.CourseStateRefused},
+	} {
+		for _, repo := range []string{"o/a", "o/b"} {
+			l := twoTrees(t).proposed().approved().
+				bashIn("p1", "git push -u origin x", "/w/s/b", event.ToolStatusOk).
+				add(event.KindCourseRefused, event.CourseRefused{Command: "gh pr merge 1", Repo: repo, Head: "h1",
+					Missing: []event.CourseStepId{event.CourseStepIdCodeReview}})
+			l.f.steps[event.CourseStepIdCodeReview].state = c.review
+			git := []Git{{Repo: "o/a", Head: "h1"}, {Repo: "o/b", Head: "h1"}}
+			if c.work {
+				git[0].Ahead, git[1].Ahead = 1, 1
+			}
+			if s := repoStep(t, l.f.Steps(git), event.CourseStepIdMerge, repo); s.State != c.want {
+				t.Errorf("review %s, work %v: %s's merge %s, want %s", c.review, c.work, repo, s.State, c.want)
+			}
+		}
+	}
+}
+
 // The round is over only when every repository of the cycle with commits of its own merged.
 func TestCourse_theRoundWaitsForEveryRepository(t *testing.T) {
 	l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings)

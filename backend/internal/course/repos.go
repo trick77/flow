@@ -2,6 +2,7 @@ package course
 
 import (
 	"cmp"
+	"maps"
 	"net/url"
 	"path"
 	"regexp"
@@ -1655,8 +1656,9 @@ func (f *Fold) ciRelease(repo string, merge, release *event.CourseStep) {
 	}
 }
 
-// otherSteps is a repository's gate, merge and release as the strip shows them, given what git says now.
-func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
+// otherSteps is a repository's gate, merge and release as the strip shows them, given what git says now and the code
+// review's state as shown (satisfied where the course has no such step).
+func (f *Fold) otherSteps(o *other, git []Git, review event.CourseState) []event.CourseStep {
 	out := make([]event.CourseStep, 0, len(repoSteps))
 	mine := f.gitOf(git, o.repo)
 	for _, id := range repoSteps {
@@ -1672,7 +1674,11 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 			gated := len(ahead(mine)) > 0 && cs.State != event.CourseStateOff
 			switch {
 			case gated && (len(o.pushing) > 0 || o.pushRead):
-				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", nil
+				started := o.pushStart
+				if len(o.pushing) > 0 {
+					started = slices.MinFunc(slices.Collect(maps.Values(o.pushing)), time.Time.Compare)
+				}
+				cs.State, cs.Commit, cs.At = event.CourseStateRunning, "", &started
 			case o.merge.state == event.CourseStateDone && o.gateKept.holds(mine):
 				cs = o.gateKept.shown(cs)
 				cs.Repo = o.repo
@@ -1688,7 +1694,8 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 		out = append(out, cs)
 	}
 	f.ciRelease(o.repo, &out[1], &out[2])
-	// A refusal read against what it missed: once nothing it missed is still missing, the merge waits for the next try.
+	// A refusal read against what it missed, as settled does for the first repository: once nothing it missed is still
+	// missing, the merge waits for the next try.
 	if out[1].State == event.CourseStateRefused {
 		open := false
 		for _, id := range o.refusedFor {
@@ -1698,7 +1705,7 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 					out[0].State = event.CourseStateMissing
 				}
 			}
-			if id == event.CourseStepIdCodeReview && f.steps[event.CourseStepIdCodeReview].state != event.CourseStateDone {
+			if id == event.CourseStepIdCodeReview && !satisfied(review) {
 				open = true
 			}
 		}
@@ -1713,16 +1720,19 @@ func (f *Fold) otherSteps(o *other, git []Git) []event.CourseStep {
 // group names its repository.
 func (f *Fold) withOthers(out []event.CourseStep, git []Git) []event.CourseStep {
 	main := f.mainRepo()
-	at := len(out)
+	at, review := len(out), event.CourseStateNone
 	for i := range out {
 		if slices.Contains(repoSteps, out[i].ID) {
 			out[i].Repo = main
 			at = i + 1
 		}
+		if out[i].ID == event.CourseStepIdCodeReview {
+			review = out[i].State
+		}
 	}
 	var more []event.CourseStep
 	for _, o := range f.shown() {
-		more = append(more, f.otherSteps(o, git)...)
+		more = append(more, f.otherSteps(o, git, review)...)
 	}
 	return slices.Insert(out, at, more...)
 }
