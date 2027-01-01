@@ -221,7 +221,7 @@ export function isWorkflow(t: ToolTask | TaskRow | undefined): boolean {
 
 // What a running background task is: a shell command, a Monitor watch, a
 // workflow script, a subagent, or an OpenCode job of another kind.
-export type BackgroundKind = "shell" | "monitor" | "workflow" | "agent" | "job";
+export type BackgroundKind = TaskKind;
 
 // A background task that still runs (taskRuns on its row), turn open or not;
 // with foreground, the open turn's subagent call.
