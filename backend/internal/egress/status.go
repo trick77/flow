@@ -48,7 +48,10 @@ type Watch struct {
 	// asking lets one question to flowd run at a time (the ticker's, a bring-up's, the owner's): an older answer
 	// cannot land after a newer one.
 	asking sync.Mutex
-	mu     sync.Mutex
+	// changing is held from changed's read of the state until it is noted: an older read cannot land after a newer
+	// one. Taken before mu, and released before Alarm.
+	changing sync.Mutex
+	mu       sync.Mutex
 	// probe is the owner's check under way; nil: none runs.
 	probe   *probe
 	checked bool
@@ -298,6 +301,7 @@ func (w *Watch) Changed() { w.changed() }
 // changed logs a new state and raises the alarm for proxy_down and not_locked, once per bad state: unknown between
 // two equal bad states does not count as a change.
 func (w *Watch) changed() {
+	w.changing.Lock()
 	state, reason, _ := w.Status()
 	bad := state == apitypes.EgressStateProxyDown || state == apitypes.EgressStateNotLocked
 	w.mu.Lock()
@@ -311,6 +315,7 @@ func (w *Watch) changed() {
 		w.alarmed = ""
 	}
 	w.mu.Unlock()
+	w.changing.Unlock()
 	if !same {
 		log := w.Log
 		if log == nil {

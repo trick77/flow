@@ -5,9 +5,13 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -86,6 +90,65 @@ func TestWatch_alarmsOncePerBadStateAcrossRestarts(t *testing.T) {
 	want := []apitypes.EgressState{apitypes.EgressStateNotLocked, apitypes.EgressStateNotLocked}
 	if !slices.Equal(alarms, want) {
 		t.Errorf("alarms %v, want %v", alarms, want)
+	}
+}
+
+// A check that read an outage cannot land after the check that saw it end: the next outage would be no news.
+func TestWatch_overlappingChecksApplyInOrder(t *testing.T) {
+	var listening, hold atomic.Bool
+	listening.Store(true)
+	read, release := make(chan struct{}), make(chan struct{})
+	var mu sync.Mutex
+	var steps []string
+	step := func(s string) {
+		mu.Lock()
+		defer mu.Unlock()
+		steps = append(steps, s)
+	}
+	w := &Watch{On: true, Log: slog.New(slog.DiscardHandler),
+		Alarm: func(s apitypes.EgressState, _ string) { step(string(s)) },
+		Listening: func() (bool, error) {
+			on := listening.Load()
+			if hold.CompareAndSwap(true, false) {
+				close(read)
+				<-release
+			}
+			return on, nil
+		}}
+	changed := func() <-chan struct{} {
+		done := make(chan struct{})
+		go func() { w.Changed(); close(done) }()
+		return done
+	}
+	w.Check(t.Context(), &fakeStatus{st: withDirect(flowdproto.DirectRefused)})
+	listening.Store(false)
+	hold.Store(true)
+	old := changed()
+	waittest.Done(t, "the outage read", read)
+	listening.Store(true)
+	recovered := changed()
+	// The old check goes on once the recovery's is through, or cannot be before it.
+	waittest.For(t, "the recovery's check done or kept waiting", func() bool {
+		if !w.changing.TryLock() {
+			return true
+		}
+		w.changing.Unlock()
+		select {
+		case <-recovered:
+			return true
+		default:
+			return false
+		}
+	})
+	close(release)
+	waittest.Done(t, "the old check", old)
+	waittest.Done(t, "the recovery's check", recovered)
+	step("next outage")
+	listening.Store(false)
+	w.Changed()
+	// The held check's own outage may alarm; it must not swallow the next one's.
+	if down := string(apitypes.EgressStateProxyDown); !slices.Equal(steps, []string{down, "next outage", down}) {
+		t.Errorf("alarms %v, want one before and one after the recovery", steps)
 	}
 }
 
