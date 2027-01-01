@@ -11,7 +11,7 @@ import (
 	"github.com/trick77/flow/internal/sessions"
 )
 
-// API implements httpapi.Review: the per-repository diff (pull requests answer not_implemented).
+// API implements httpapi.Review: the per-repository diff.
 type API struct {
 	httpapi.NotImplemented
 	Sessions *sessions.Service
