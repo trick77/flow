@@ -2,7 +2,9 @@
 
 What happens to a sandbox, a session and an unattended run from start to end, and who decides it.
 
-**Sandbox.** One instance, `flow-sandbox`. none → `setup` (Incus create from the base image, limits, home
+## Sandbox
+
+One instance, `flow-sandbox`. none → `setup` (Incus create from the base image, limits, home
 and work volume, NIC on `flowbr0` with its configured address, start,
 push flowd, `Hello`, `PUT /v1/env`, clone every project's repos not yet on the work volume, run each `.flow/setup.sh` as a flowd job, see
 projects.md, Setup scripts) → `warm` → `stopping` → `stopped` (filesystem kept) → `setup` again on demand (no re-clone, an
@@ -17,7 +19,9 @@ that ends the instance's work (stopped, failed, the instance dropped) blanks eve
 a project's sync running under its own lock with its step. A session's start (`ProjectReady`) names no checkout: its fetch of a set-up project is no setup
 and publishes nothing; a script it really starts is named.
 
-**Session idle.** Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
+## Session idle
+
+Per session: a session's host stops after `BACKEND_SESSION_IDLE_STOP` (default 60 min, 0 off)
 without activity: a command (message, reply, interrupt, settings), a log event, a `Touch` (a preview request),
 attaching the session's terminal or typing in it (output alone does not count). An open turn at work keeps the host
 however long it logs nothing (a long tool call). Waiting for an approval, a question or a plan does not count, nor do
@@ -61,7 +65,9 @@ except when the provider refused that credential (limit, sign-in, billing) and h
 (`credentialFailed`): then they go with it. The session's secrets stay. An interrupt, a reply or a setting does not
 restart the host.
 
-**Janitor.** The sandbox is long-lived and fills its disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
+## Janitor
+
+The sandbox is long-lived and fills its disk unseen (measured: 6.0 GB in 51 flowd releases of ~480 MB
 in one dev sandbox). flowd's `POST /v1/janitor` removes every release under `/opt/flow/releases/` that nothing
 holds: not the `/opt/flow/bin` target, not flowd's own, none a live process runs from or names on its command line
 (`/proc/*/exe`, `/proc/*/cmdline`), none a loaded `flow-*` unit's `ExecStart` names, none younger than 15 minutes;
@@ -111,7 +117,9 @@ again. Never touched: running containers (no `container prune`, no `system prune
 share the project. Everything is best effort and logged. `/tmp` and `/var/tmp` are not the janitor's: the image
 has systemd-tmpfiles age them (files untouched for 7 and 14 days, `/etc/tmpfiles.d/tmp.conf`).
 
-**Server log.** Flow keeps its own log (`internal/logstore`). `http_request` lines are written for every host but
+## Server log
+
+Flow keeps its own log (`internal/logstore`). `http_request` lines are written for every host but
 preview hosts (see previews.md). stderr carries one ECS Logging JSON object per line (ship's `kit/logging`;
 `service.name` `flow`, `flow-egress-gate`, in the sandbox `flowd`; attrs without an ECS field under `labels`), redacted
 the same way; the table keeps Flow's own names. A tee on the slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
@@ -142,7 +150,9 @@ about it, `USER_UNIT=docker.service`; rootful `docker.service` on an
 older image) or `session:<id>`; newest `lines`, 500 default, up to 2000; `since`), redacted the same way; it never starts a
 sandbox, so a token reader cannot bring one up.
 
-**Session.** create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
+## Session
+
+create (DB row, name, branch) → worktrees on fresh `origin/<default>` → `PUT /v1/sessions/{id}` starts the
 host → `session.started` → turns → idle, the host alive until the 60 min idle stop (see "Session idle") → archive (`DELETE /api/sessions/{id}`)
 closes the session's terminal (a shell would keep its credential), stops the host and drops the session's work,
 then publishes `session.removed` and ends the session's follower. The owner archives main sessions only: a child is
@@ -219,7 +229,9 @@ A host whose log takes no event (a full work volume) ends by itself at once, its
 run by the next start that drains the queue, or on its sender's retry, never logged twice. flowd refuses
 a start with less than 16 MiB free on the work volume, the API's `work_volume_full`.
 
-**Create cut off.** A create with a first message is idempotent by the message's clientId. Its row says
+## Create cut off
+
+A create with a first message is idempotent by the message's clientId. Its row says
 `create_pending` from the insert until the message went out (or the mirror saw it, or another of the owner's, or
 the owner ran a shell command in the session); a message the create holds back for its attachments is the browser's to
 send, so that row says it only until the host runs. A create that fails is taken back out, sandbox first, then the row.
@@ -235,7 +247,9 @@ review round. A row nobody retried for 15 min is taken out like a failed create'
 the sandbox is warm (flowd is asked whether the log holds more than Flow has read), never when the session was used since or its schedule or signal target is still
 `pending`: that target's next start is the retry.
 
-**What an archive ends.** The session's host unit with everything in it (the agent and every process it started);
+## What an archive ends
+
+The session's host unit with everything in it (the agent and every process it started);
 every terminal of the session; for OpenCode, after the session is dropped on serve, the processes in
 `flow-opencode.service` whose working directory lies in the session directory; Docker containers whose compose
 `working_dir` label or a bind mount lies in the session directory, removed by ID (on a rootless image a daemon that
@@ -248,7 +262,9 @@ session may go on. A cleanup that fails after the host stopped leaves the sessio
 (a warning in the log), retried at each sandbox start and every 10 minutes while it runs (`Sweep`, never starting
 a stopped sandbox for it), one warning per session and failed try.
 
-**Session flags.** The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
+## Session flags
+
+The owner pins a session (`pinned`) or sets it aside (`settled_at`) through `PATCH
 /api/sessions/{id}`: both touch only the row, never start a sandbox or move `last_activity_at`, and exclude each
 other (setting one clears the other; both in one request is `invalid_request`). Set aside is not archived: host,
 agent and worktrees stay as they are. Setting aside a session already set aside keeps its `settled_at` (the Done
@@ -279,7 +295,9 @@ revision sent to its build is set aside so too (`settleSent`), the send kept on 
 the sidebar's list and come from `GET /api/sessions?archived=true`, each with its `archivedAt`, children left out
 (the UI adds `course=false`: it shows no archived session's course).
 
-**Session title (helper model).** Without an owner's title it is the first message's first line (`title_source`
+## Session title (helper model)
+
+Without an owner's title it is the first message's first line (`title_source`
 derived), and name, branch and worktree directories are made from it at creation. A build from a spec takes the
 spec's title instead, with or without a text of the owner's, and the helper is not asked: the plan is the task, the
 text a note to it. With a helper model
@@ -307,7 +325,9 @@ a new `title_source` value instead would have needed the sessions table rebuilt 
 server waits up to 5 s for it before the database closes, and it stores neither title nor row; the next start clears
 every `title_pending` left (nothing answers it any more).
 
-**A running turn in a few words (helper model).** While a turn runs, the sidebar leads the row with what the agent
+## A running turn in a few words (helper model)
+
+While a turn runs, the sidebar leads the row with what the agent
 does, in three or four words (`Doing`, task `doing`), then how long the turn runs. Sessions sums up the main agent's
 text and the descriptions of the subagent calls it starts (a subagent's own text does not count), at once for a turn's
 first text, then at most once a minute and only when it wrote something since. The words live in memory and go with
@@ -315,7 +335,9 @@ the turn; text a follower reads more than two minutes late is skipped (a restart
 asks for none and an answer with a path or a file extension is dropped. Always English, whatever the session's language: the
 sidebar's copy is. A folded row shows its running child's words.
 
-**Session recap (helper model).** A session's recap is append-only entries, one per stage, never rewritten, plus a
+## Session recap (helper model)
+
+A session's recap is append-only entries, one per stage, never rewritten, plus a
 recap text the model rebuilds from all entries on every call: a bad answer costs at most that call's recap, never an
 earlier stage. The recap says what the session is about, not what happened in it (owner decision); the entries are the account. A build from a spec is about the
 spec, not about what the owner typed with it (a note naming the deploy as the goal once made a deploy report of a
@@ -367,7 +389,9 @@ moves the cursor without an entry. Rejected: a step before a sandbox stop or reb
 recaps open sessions first. The logs survive a rebuild and the next pass catches up; it would only have covered the
 minutes of the rebuild.
 
-**Session usage.** `GET /api/sessions/{id}/usage` reads the usage ledger per session, never the log, so it needs no
+## Session usage
+
+`GET /api/sessions/{id}/usage` reads the usage ledger per session, never the log, so it needs no
 sandbox; the sessions it started are found by the rows' `parent_session_id`, so a deleted one still counts. An absent
 cost means the provider reported none, not zero; an OpenCode turn whose models all lack a cost counts as not reported,
 one where only some do keeps its cost as a lower bound, one without any model row keeps its 0. Per-model costs need
@@ -388,7 +412,9 @@ session's open work in the write that records the turn's own: the reported cost 
 spend lands in the next reported one as before. A `turn.work` that arrives after its turn's end is dropped, so nothing
 counts twice.
 
-**Usage across sessions.** `GET /api/usage?days=7|30|90` (default 30) reads the same ledger over a window: whole
+## Usage across sessions
+
+`GET /api/usage?days=7|30|90` (default 30) reads the same ledger over a window: whole
 local calendar days in the owner profile's time zone, ending today, a turn counted on the day it ended. One row set
 feeds every figure, so totals, models, days, projects, roles and sessions agree: a turn's model rows, or the turn's
 own figures when it has none, and one row per helper call. Helper calls are in the total here, where the session view
@@ -400,7 +426,9 @@ under the orchestrator. A turn whose ledger row names a parent stays `started` a
 live `parent_id`; without a live `works_in` it is not `implementer`. An absent cost means the provider reported none,
 not zero.
 
-**Schedules.** A schedule (`internal/schedules`) has the server start ordinary sessions with nobody there: at each
+## Schedules
+
+A schedule (`internal/schedules`) has the server start ordinary sessions with nobody there: at each
 slot of its cron, one session per project of the schedule, with every repository of the project, the schedule's
 name as title (kept equal to it, see "Schedule session titles" below), its provider, model, effort, Claude credential mode and mode, and its prompt as first message. The
 settings are checked on save as a session's create checks them (`sessions.CheckSettings`), with two more refusals:
@@ -417,7 +445,9 @@ process, a schedule in Flow's database. Limits: 50 schedules, 1 to 100 projects 
 the prompt's first line, without the tabs, control and invisible characters a name is refused for, then the helper
 model's, see "Schedule name" below), a prompt of 4000 that with the suffix still fits one log line, interval text of 200.
 
-**Schedule worker.** One loop (`RunSchedules`), a pass at start, then every 30 s and at once after a run the owner
+## Schedule worker
+
+One loop (`RunSchedules`), a pass at start, then every 30 s and at once after a run the owner
 asked for; one pass at a time, a failing step is logged and tried by the next pass. The loop and the rules a signal's
 run follows too (slots, when a run is over, its time limit, its outcome, archive and settle) are `internal/runs`';
 schedules and signals each supply what differs. In order:
@@ -585,7 +615,9 @@ leaves its target `pending`: the next start creates again under the same clientI
 first call made (if it made one), its first message sent if it was not ("Create cut off"), never a second. The
 worker stops before the other background work at shutdown: its pass starts sessions and sends notes, which the later waits cover.
 
-**Schedule interval (helper model).** The owner writes when in free text ("once a day, early in the morning"). The
+## Schedule interval (helper model)
+
+The owner writes when in free text ("once a day, early in the morning"). The
 helper model reads it into a five-field cron template, never into a time: a field the text leaves open is `~`, one
 it narrows `a~b`, and the server draws those once (`toolkit/cron`; a bare `~` within minute 0-59, hour 0-23, day
 1-28, month 1-12, weekday 0-6), so schedules written the same way do not all start at 07:00. Stored: the text, the
@@ -605,7 +637,9 @@ model call. Without a helper model no text is read and nothing previews (`provid
 no schedule gets a new interval, existing ones run and every other field can be edited. One call per reading, the
 first 200 characters, metered as task `schedule`; a helper that does not answer is `upstream`.
 
-**Schedule name (helper model).** `schedules.name_source` says who wrote the name: `owner` (typed), `prompt` (the
+## Schedule name (helper model)
+
+`schedules.name_source` says who wrote the name: `owner` (typed), `prompt` (the
 prompt's first line), `helper`, or '' for a schedule from before the column, which no migration renames. A save
 without a name stores the prompt's first line at once and never waits; with a helper model Flow then asks it once
 in the background, as for a session title (the same instruction, the prompt's first 2000 characters, 20 s, no
@@ -622,7 +656,9 @@ first line was derived, any other is the owner's. The dialog shows a name Flow w
 name only when one was typed. The calls end with the base context and are waited for with the worker
 (`WaitSchedules`), before the database closes.
 
-**Schedule session titles.** A run's session is created with the schedule's name as its title, and the title equals
+## Schedule session titles
+
+A run's session is created with the schedule's name as its title, and the title equals
 the name from then on: the helper's answer and every stored update, whether it changed the name or not and
 whatever fails after the save, are followed by one statement that gives it to the schedule's sessions, found by
 `schedule_target_id` → target → schedule, and a `session.updated` per session it changed (`RetitleForSchedule`).
@@ -639,7 +675,9 @@ before, and a target's start runs the sync again once its create has answered, s
 before and the session's row may not have been there for the change's own sync. That sync at each start also
 brings the titles up after a restart that cut one off. A name longer than a title (80 bytes) is cut as a title is.
 
-**Signals.** Radar's hook pushes vulnerabilities at Flow (`POST /api/signals/radar`, `internal/signals`) and Flow
+## Signals
+
+Radar's hook pushes vulnerabilities at Flow (`POST /api/signals/radar`, `internal/signals`) and Flow
 fixes them unattended: one session per affected repository, from the first prompt to a release and deploy. The route
 is public and checks its own token before anything else: `Authorization: Bearer <secret>`, the secret's sha256 hex
 compared with `signal_settings.token_hash` in constant time (a missing or wrong one is `unauthenticated`; an empty
@@ -739,7 +777,9 @@ pushes and explanations older than that with no finding left. Every change the p
 signal as the API answers it (`signal.removed` for a pruned one); read and publish are one step under a lock, as
 schedule events are.
 
-**Signal worker.** One loop (`Run`), a pass at start, then every 30 s and at once after a push (the ingest wakes
+## Signal worker
+
+One loop (`Run`), a pass at start, then every 30 s and at once after a push (the ingest wakes
 it); one pass at a time, a failing step logged and tried by the next pass. In order: the archives left over from
 `nothing` targets, the reconcile of running targets, the starts, and once a day the prune. It holds no state of its
 own between passes: everything a run knows is on the row, so nothing is lost to a restart.
@@ -786,7 +826,9 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
 - *Prune.* Once a day (first with the first pass): targets finished more than 90 days ago go with their findings
   (`signal.removed` per signal) and pushes and explanations older than that with no finding left.
 
-**System stats.** flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
+## System stats
+
+flowd's `GET /v1/stats` reports CPU pressure (PSI `some`/`full` avg10) and memory (current, max;
 0 no limit) of the sandbox's root cgroup, and the usage of its three filesystems (root, home volume, work volume; one
 that cannot be read is left out). With `?sizes=1` it adds directory sizes: the home volume's build caches, the
 Docker daemon's data root (rootless `~/.local/share/docker` or rootful `/var/lib/docker`, by the user unit as
@@ -818,7 +860,9 @@ operations list the counters `turn_error`, `turn_lost`, `provider_error`, `flow_
 counted: flowd restarts, reconnects, and waits for the sandbox, a rate limit, a provider's retry or a credential
 renewal.
 
-**Subscription limits.** The sidecar passes Claude's `rate_limit_event` through (hidden, no row) for every status but
+## Subscription limits
+
+The sidecar passes Claude's `rate_limit_event` through (hidden, no row) for every status but
 a refusal (`rejected`) or a warning (`allowed_warning`), which become notices; those name one window, so the message
 is passed through beside them when it has `unifiedWindows`, or the other windows would stand still meanwhile. The
 ledger's `Observe` reads both and keeps a row per change in `metering_limits`. From the passthrough's
