@@ -288,12 +288,6 @@ func (s *Service) lookup(ctx context.Context, short string, gen uint64) (lookup,
 		return l, nil
 	}
 	list, err := s.sessions.GetByShortID(ctx, short)
-	stale := false
-	if len(list) == 1 {
-		s.mu.Lock()
-		stale = s.forgottenLocked(list[0].ID, gen)
-		s.mu.Unlock()
-	}
 	if err != nil {
 		return lookup{}, err
 	}
@@ -301,18 +295,20 @@ func (s *Service) lookup(ctx context.Context, short string, gen uint64) (lookup,
 		s.log.WarnContext(ctx, "preview short id matches several sessions", "short", short, "sessions", len(list))
 	}
 	l = lookup{at: now}
+	// One hold from the check to the store: a Forget before it is seen, one after it finds the entry to drop.
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	stale := false
 	if len(list) == 1 {
+		stale = s.forgottenLocked(list[0].ID, gen)
 		l.id, l.archived = list[0].ID, over(list[0]) || stale
 	}
 	if l.archived {
-		s.Forget(l.id)
+		s.forgetLocked(l.id)
 	}
-	if stale {
-		return l, nil
+	if !stale {
+		s.shorts[short] = l
 	}
-	s.mu.Lock()
-	s.shorts[short] = l
-	s.mu.Unlock()
 	return l, nil
 }
 

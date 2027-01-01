@@ -397,6 +397,37 @@ func TestService_ForgetDuringLookup(t *testing.T) {
 	}
 }
 
+// The same with Forget running beside the lookup, at any point after its store read: once both returned, no live entry
+// is cached. Many rounds, since each meets the lookup at another point.
+func TestService_ForgetBesideLookup(t *testing.T) {
+	r := newRig(t)
+	r.store.m[idA] = sessions.Session{ID: idA}
+	h, _ := ParseHost(hostA, domain)
+	stale := 0
+	for range 20000 {
+		forgot := make(chan struct{})
+		*r.store.afterRead = func() {
+			go func() {
+				r.s.Forget(idA)
+				close(forgot)
+			}()
+		}
+		gen, end := r.s.begin()
+		if _, err := r.s.lookup(t.Context(), h.Short, gen); err != nil {
+			t.Fatal(err)
+		}
+		<-forgot
+		end()
+		r.s.mu.Lock()
+		stale += len(r.s.shorts)
+		clear(r.s.shorts)
+		r.s.mu.Unlock()
+	}
+	if stale > 0 {
+		t.Errorf("%d lookups cached although Forget had returned", stale)
+	}
+}
+
 // rec records a request for id as serve does: the log taken inside a begin window, the request added after it.
 func (r *rig) rec(id string, e previewRequest) {
 	gen, end := r.s.begin()
