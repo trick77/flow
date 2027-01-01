@@ -104,3 +104,54 @@
 {"case":"a commit message in a heredoc piped to a shell","command":"git commit -m \"$(cat <<'EOF'\nx;\ngh pr merge 5\nEOF\n)\" 2>&1 | sh","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"a here string","command":"cat <<<'EOF'\ngh pr merge 5\nEOF","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"behind a delimiter that is code itself","command":"cat <<\"cat <<'E'\"\nx\ncat <<'E'\ngh pr merge 5\nE","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a redirection on the refspec","command":"git push origin HEAD:master>/tmp/log","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a redirection on no-verify","command":"git push --no-verify>/tmp/log origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"a redirection on the verb","command":"gh pr merge>/tmp/log 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a redirection in front","command":">/tmp/log gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a redirection and an assignment in front","command":"2> /tmp/log GH_TOKEN=x gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a descriptor's redirection in front","command":">&2 gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a descriptor's redirection before the number","command":"gh pr merge 2>&1 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"a redirection on a cd","command":"cd /w/s/ship>/dev/null && gh pr merge 5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"prMerge":true,"pr":5}}
+{"case":"a redirection to a file named as the default branch","command":"git push origin feature>master 2>&1 | tail -3","defaults":["master"],"out":null}
+{"case":"a redirection to a file named gh","command":"echo x >gh pr merge 5","defaults":["master"],"out":null}
+{"case":"a quoted redirection sign","command":"echo 'x>' gh pr merge 5","defaults":["master"],"out":null}
+{"case":"a source with a colon","command":"git push origin \"${B:-HEAD}:master\"","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a source with a colon to a feature branch","command":"git push origin \"${B:-master}:feature\"","defaults":["master"],"out":null}
+{"case":"heads target","command":"git push origin HEAD:heads/master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"heads target of a feature branch","command":"git push origin HEAD:heads/fix/master","defaults":["master"],"out":null}
+{"case":"a wildcard of every branch","command":"git push origin 'refs/heads/*:refs/heads/*'","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a wildcard the default branch is in","command":"git push origin '+refs/heads/fix/*:refs/heads/m*'","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a wildcard of other branches","command":"git push origin 'refs/heads/fix/*:refs/heads/fix/*'","defaults":["master"],"out":null}
+{"case":"a wildcard of tags","command":"git push origin 'refs/tags/*:refs/tags/*'","defaults":["master"],"out":null}
+{"case":"the matching branches","command":"git push origin :","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"the matching branches, forced","command":"git push origin +:","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a feature branch deleted","command":"git push origin :feature","defaults":["master"],"out":null}
+{"case":"no-verify cut short","command":"git push --no-verif origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"no-verbose cut short","command":"git push --no-verb origin feature","defaults":["master"],"out":null}
+{"case":"mirror cut short","command":"git push --mirr","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"all cut short","command":"git push --al origin","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"branches cut short","command":"git push --branch origin","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"atomic is not all","command":"git push --atomic origin feature","defaults":["master"],"out":null}
+{"case":"behind timeout --signal","command":"timeout --signal KILL 60 gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind timeout --kill-after","command":"timeout --kill-after 10 600 git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"another command behind timeout --signal","command":"timeout --signal KILL 60 gh pr view 5 --json mergeable","defaults":["master"],"out":null}
+{"case":"behind sudo --user","command":"sudo --user flow gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind env --unset","command":"env --unset X gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind nice --adjustment","command":"nice --adjustment 5 git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"behind xargs --max-args","command":"echo 5 | xargs --max-args 1 gh pr merge","defaults":["master"],"out":{"prMerge":true}}
+{"case":"behind time -p","command":"time -p gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command behind time -p","command":"time -p echo gh pr merge 5","defaults":["master"],"out":null}
+{"case":"behind setsid","command":"setsid -w gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind stdbuf","command":"stdbuf -oL gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"behind stdbuf with a value of its own word","command":"stdbuf --output L git push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"behind ionice","command":"ionice -c 3 gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"other commands behind the wrappers","command":"setsid echo gh pr merge 5; stdbuf -oL git log merge; ionice -c 3 git push origin feature","defaults":["master"],"out":null}
+{"case":"behind find -exec","command":"find . -maxdepth 0 -exec gh pr merge 5 \\;","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"find for a name","command":"find . -name gh pr merge 5","defaults":["master"],"out":null}
+{"case":"another command behind find -exec","command":"find . -exec grep gh pr merge {} +","defaults":["master"],"out":null}
+{"case":"in a case","command":"case x in x) gh pr merge 5;; esac","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"in a case's second branch","command":"case $x in a|b) ls;; (c) git push origin HEAD:master;; esac","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"only named in a case","command":"case x in x) echo gh pr merge 5;; esac","defaults":["master"],"out":null}
+{"case":"a numbered line of text","command":"cat <<EOF\n1) gh pr merge 5\nEOF","defaults":["master"],"out":null}
+{"case":"in a function of one line","command":"land() { gh pr merge 5; }; land","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command in a function of one line","command":"land() { echo gh pr merge 5; }; land","defaults":["master"],"out":null}

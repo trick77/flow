@@ -208,16 +208,32 @@ const SPEC_KEYWORDS: ReadonlySet<string> = new Set([
 // SPEC_WRAPPERS are commands that run the command after them, with the
 // options of theirs that take a separate value, so `sudo -u root git push`
 // reaches git.
-const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ["env", new Set(["-u", "-C", "-S"])],
-  ["sudo", new Set(["-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"])],
-  ["nohup", new Set<string>()],
-  ["command", new Set<string>()],
-  ["exec", new Set(["-a"])],
-  ["time", new Set(["-f", "-o"])],
-  ["xargs", new Set(["-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"])],
-  ["nice", new Set(["-n"])],
-  ["timeout", new Set(["-s", "-k"])],
+// The host's merge reader knows the same ones
+// (backend/internal/course/merge.go, wrappers).
+const SPEC_WRAPPERS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries({
+    env: "-u -C -S --unset --chdir --split-string",
+    sudo: "-u -g -h -p -C -D -r -t -U -R -T --user --group --host --prompt --close-from --chdir --role --type --other-user --chroot --command-timeout",
+    nohup: "",
+    command: "",
+    exec: "-a",
+    time: "-f -o --format --output",
+    xargs:
+      "-I -n -L -P -d -E -s -a --max-args --max-procs --delimiter --max-chars --arg-file --process-slot-var",
+    nice: "-n --adjustment",
+    timeout: "-s -k --signal --kill-after",
+    setsid: "",
+    stdbuf: "-i -o -e --input --output --error",
+    ionice: "-c -n --class --classdata",
+  }).map(([name, valued]) => [name, new Set(valued.split(" "))]),
+);
+
+// FIND_RUNS are find's actions that run the command after them.
+const FIND_RUNS: ReadonlySet<string> = new Set([
+  "-exec",
+  "-execdir",
+  "-ok",
+  "-okdir",
 ]);
 
 // GIT_VALUED are git's own options that take the next word as their value.
@@ -312,6 +328,12 @@ function commandsOf(parts: Part[]): SimpleCommand[] {
         continue;
       }
       const wrapper = w.split("/").pop() ?? "";
+      if (wrapper === "find") {
+        const run = words.findIndex((a, j) => j > i && FIND_RUNS.has(a));
+        if (run < 0) break;
+        i = run + 1;
+        continue;
+      }
       const valued = SPEC_WRAPPERS.get(wrapper);
       if (valued === undefined) break;
       i++;

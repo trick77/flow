@@ -101,7 +101,7 @@ func Merging(command string, defaults []string) (Merge, bool) {
 				continue
 			}
 			// push's -n is --dry-run, not --no-verify.
-			m.NoVerify = m.NoVerify || slices.Contains(args, "--no-verify") || movesHooks(words)
+			m.NoVerify = m.NoVerify || slices.ContainsFunc(args, noVerify) || movesHooks(words)
 			m.DefaultPush = m.DefaultPush || pushesTo(args, defaults)
 			m.Bare = m.Bare || pushesHead(args)
 		case "flowd":
@@ -124,8 +124,19 @@ func Merging(command string, defaults []string) (Merge, bool) {
 }
 
 // hidden are the commands of a command line that segments cuts apart or leaves inside a word: one with a
-// separator in its quotes (X="a;b" git push), and what a substitution runs (out=$(git push), "$(gh pr merge 5)").
+// separator in its quotes (X="a;b" git push) or in a redirection before its last words (>&2 git push), what a
+// substitution runs (out=$(git push), "$(gh pr merge 5)"), and the first of a case's branch or of a function's body on
+// one line (case x in x) git push;; esac, f() { git push; }).
 func hidden(command string) []string { return hiddenIn(withoutText(command)) }
+
+var (
+	// caseHead begins a case: from there on a closing parenthesis may end a branch's pattern.
+	caseHead = regexp.MustCompile(`(?:^|[\s;&|({])case\s.*?\sin\s`)
+	// funcHead is what follows a function's name.
+	funcHead = regexp.MustCompile(`^\([ \t]*\)\s*[{(]`)
+	// midRedirect is the rest of a redirection (>&2, 2>&1, >|log) from its separator on, with a word behind it.
+	midRedirect = regexp.MustCompile(`^[&|][ \t]*[^\s;&|<>()]+[ \t]+[^\s;&|<>()#]`)
+)
 
 // hiddenIn is hidden for a piece of a command line too.
 func hiddenIn(command string) []string {
@@ -138,10 +149,24 @@ func hiddenIn(command string) []string {
 		}
 		from, quoted = to+1, false
 	}
+	cases := len(s)
+	if at := caseHead.FindStringIndex(s); at != nil {
+		cases = at[1]
+	}
 	for i := 0; i < len(s); i++ {
 		switch c := s[i]; {
 		case c == '\\':
 			i++
+		case !inDouble && (c == ')' && i >= cases || c == '(' && funcHead.MatchString(s[i:])):
+			cut(i)
+			if c == '(' {
+				i += strings.IndexByte(s[i:], ')')
+				from = i + 1
+			}
+			quoted = true // segments leaves the command from here on behind other words
+		case !inDouble && (c == '&' || c == '|') && i > 0 && (s[i-1] == '>' || s[i-1] == '<') &&
+			midRedirect.MatchString(s[i:]):
+			quoted = true
 		case c == '"':
 			inDouble = !inDouble
 		case c == '\'' && !inDouble:
@@ -194,17 +219,40 @@ func texts(words []shellWord) []string {
 // wrappers are commands that run the command after them, with their options that take the next word as a value. The
 // sidecar's guards know the same ones (guard.ts, SPEC_WRAPPERS).
 var wrappers = map[string][]string{
-	"env": {"-u", "-C", "-S"}, "command": nil, "exec": {"-a"}, "nohup": nil, "nice": {"-n"}, "time": {"-f", "-o"},
-	"sudo":    {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U"},
-	"xargs":   {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a"},
-	"timeout": {"-s", "-k"},
+	"env": {"-u", "-C", "-S", "--unset", "--chdir", "--split-string"}, "command": nil, "exec": {"-a"}, "nohup": nil,
+	"nice": {"-n", "--adjustment"}, "time": {"-f", "-o", "--format", "--output"},
+	"sudo": {"-u", "-g", "-h", "-p", "-C", "-D", "-r", "-t", "-U", "-R", "-T", "--user", "--group", "--host",
+		"--prompt", "--close-from", "--chdir", "--role", "--type", "--other-user", "--chroot", "--command-timeout"},
+	"xargs": {"-I", "-n", "-L", "-P", "-d", "-E", "-s", "-a", "--max-args", "--max-procs", "--delimiter",
+		"--max-chars", "--arg-file", "--process-slot-var"},
+	"timeout": {"-s", "-k", "--signal", "--kill-after"},
+	"setsid":  nil, "stdbuf": {"-i", "-o", "-e", "--input", "--output", "--error"},
+	"ionice": {"-c", "-n", "--class", "--classdata"},
 }
 
+// findRuns are find's actions that run the command after them.
+var findRuns = []string{"-exec", "-execdir", "-ok", "-okdir"}
+
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
 // launched drops what runs a command without being it: wrappers with their options, the assignments after env or
-// sudo, timeout's duration.
+// sudo, timeout's duration, find up to its -exec. Also what a segment may still begin with: an assignment behind a
+// redirection, and the -p of a time already skipped (adapterkit.SkipPrefix).
 func launched(words []string) []string {
 	for len(words) > 0 {
+		if words[0] == "-p" || assignment.MatchString(words[0]) {
+			words = words[1:]
+			continue
+		}
 		name := path.Base(words[0])
+		if name == "find" {
+			i := slices.IndexFunc(words, func(w string) bool { return slices.Contains(findRuns, w) })
+			if i < 0 {
+				return words
+			}
+			words = words[i+1:]
+			continue
+		}
 		valued, ok := wrappers[name]
 		if !ok {
 			return words
@@ -350,17 +398,19 @@ func pushedRefs(w []string) []string {
 	}
 	refs := refspecs(args)
 	for i, r := range refs {
-		r = strings.TrimPrefix(r, "+")
-		if _, dst, ok := strings.Cut(r, ":"); ok {
-			r = dst
-		}
-		refs[i] = r
+		refs[i] = refTarget(r)
 	}
 	return refs
 }
 
-// refspecs are the refspecs among a push's arguments: its words that are no option and no redirection, without the
-// first, the remote.
+// refTarget is the name a refspec sets on the remote: what follows its last colon (a ref holds none, a source built at
+// run time may: ${B:-HEAD}:master), or all of it.
+func refTarget(r string) string {
+	r = strings.TrimPrefix(r, "+")
+	return r[strings.LastIndexByte(r, ':')+1:]
+}
+
+// refspecs are the refspecs among a push's arguments: its words that are no option, without the first, the remote.
 func refspecs(args []string) []string {
 	var out []string
 	for i := 0; i < len(args); i++ {
@@ -368,10 +418,6 @@ func refspecs(args []string) []string {
 		case slices.Contains(pushValued, a):
 			i++
 		case strings.HasPrefix(a, "-"):
-		case redirect.MatchString(a):
-			if strings.HasSuffix(a, "<") || strings.HasSuffix(a, ">") {
-				i++ // its target is the next word
-			}
 		default:
 			out = append(out, a)
 		}
@@ -381,8 +427,6 @@ func refspecs(args []string) []string {
 
 // pushValued are git push's options that take the next word as their value.
 var pushValued = []string{"-o", "--push-option", "--receive-pack", "--exec", "--repo"}
-
-var redirect = regexp.MustCompile(`^\d*[<>]`)
 
 // pushedTags are the tags a git push's words send as a release: a pushed name refs/tags/<tag>, or one that reads as
 // a release (version); refs/tags/ taken off.
@@ -467,22 +511,32 @@ type shellWord struct {
 }
 
 // shellWords reads the words of the first command in a command line, up to an unquoted ;, &, |, newline or comment
-// (# before a digit is none: gh pr merge #77). A subshell's parentheses end a word and are in none. Not a shell: no
-// aliases, globs, brace or tilde expansion; enough to read a flag's quoted value.
+// (# before a digit is none: gh pr merge #77). A subshell's parentheses end a word and are in none; the same
+// goes for a redirection with its descriptor and its target. Not a shell: no aliases, globs, brace or tilde expansion;
+// enough to read a flag's quoted value.
 func shellWords(s string) []shellWord {
 	var out []shellWord
 	var b strings.Builder
 	open, readable := false, true
+	target := false // the next word is a redirection's target
 	flush := func() {
-		if open {
+		if open && !target {
 			out = append(out, shellWord{b.String(), readable})
 		}
+		target = target && !open
 		b.Reset()
 		open, readable = false, true
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
+		case c == '<' || c == '>':
+			if fd := descriptor(s[:i]); fd != "" && fd == b.String() {
+				open = false
+			}
+			flush()
+			i += len(redirection.FindString(s[i:])) - 1
+			target = true
 		case c == ' ' || c == '\t' || c == '\r' || c == '(' || c == ')':
 			flush()
 		case c == ';' || c == '&' || c == '|' || c == '\n':
@@ -542,6 +596,19 @@ func shellWords(s string) []shellWord {
 	}
 	flush()
 	return out
+}
+
+// redirection is a redirection's operator without its descriptor.
+var redirection = regexp.MustCompile(`^(?:<<<|<<-?|<[&>]?|>[>&|]?)`)
+
+// descriptor is the number s ends with when that is a word of its own, as a redirection's descriptor is (2>log); ""
+// when there is none.
+func descriptor(s string) string {
+	head := strings.TrimRight(s, "0123456789")
+	if head != "" && strings.IndexByte(" \t\r()", head[len(head)-1]) < 0 {
+		return ""
+	}
+	return s[len(head):]
 }
 
 // expands: the $ at i begins an expansion ($NAME, ${…}, $(…), $1, $?), not a literal dollar.
@@ -723,12 +790,12 @@ func pushes(command string) bool {
 // skipsGate: a push argument after which the pre-push gate does not judge a new HEAD.
 func skipsGate(a string) bool {
 	switch {
-	case a == "--no-verify" || a == "--dry-run" || a == "--delete":
+	case noVerify(a) || a == "--dry-run" || a == "--delete":
 		return true
 	case strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--"):
 		return strings.ContainsAny(a[1:], "nd") // short flags, combined or not (-n, -fn, -d)
 	case strings.HasPrefix(strings.TrimPrefix(a, "+"), ":"):
-		return true // :<dst> deletes dst
+		return !allBranches(a) // :<dst> deletes dst
 	}
 	return false
 }
@@ -842,17 +909,24 @@ func gitArgs(words []string, sub string) ([]string, bool) {
 }
 
 // pushesTo reports whether a push sends a default branch: a refspec <src>:<dst> with dst a default (or
-// refs/heads/<default>), a bare <default> one, or every branch (--all, --branches, --mirror).
+// heads/<default>, refs/heads/<default>, a wildcard it is in), a bare <default> one, or every branch (allBranches).
 func pushesTo(args, defaults []string) bool {
 	if slices.ContainsFunc(args, allBranches) {
 		return !slices.ContainsFunc(args, dryPush)
 	}
 	return slices.ContainsFunc(refspecs(args), func(r string) bool {
-		r = strings.TrimPrefix(r, "+")
-		if _, dst, ok := strings.Cut(r, ":"); ok {
-			r = dst
+		r = refTarget(r)
+		if before, after, ok := strings.Cut(r, "*"); ok {
+			return slices.ContainsFunc(defaults, func(d string) bool {
+				rest, ok := strings.CutPrefix("refs/heads/"+d, before)
+				return ok && strings.HasSuffix(rest, after)
+			})
 		}
-		r = strings.TrimPrefix(r, "refs/heads/")
+		if name, ok := strings.CutPrefix(r, "refs/heads/"); ok {
+			r = name
+		} else {
+			r = strings.TrimPrefix(r, "heads/")
+		}
 		return r != "" && slices.Contains(defaults, r)
 	})
 }
@@ -877,7 +951,19 @@ func pushesHead(args []string) bool {
 
 func dryPush(a string) bool { return a == "--dry-run" || a == "-n" }
 
-func allBranches(a string) bool { return a == "--all" || a == "--branches" || a == "--mirror" }
+// allBranches: a push argument that sends every branch; the refspec ":" those the remote has too.
+func allBranches(a string) bool {
+	return shortens(a, "--all", "--al") || shortens(a, "--branches", "--b") || shortens(a, "--mirror", "--m") ||
+		a == ":" || a == "+:"
+}
+
+func noVerify(a string) bool { return shortens(a, "--no-verify", "--no-veri") }
+
+// shortens: a is git's long option or a beginning of it, which git takes too; least is the shortest that no other
+// option of the command begins with.
+func shortens(a, option, least string) bool {
+	return strings.HasPrefix(option, a) && strings.HasPrefix(a, least)
+}
 
 // anyBranch is branchAfter's answer for a switch to the branch before (git checkout -): only git knows which.
 const anyBranch = "-"
@@ -909,7 +995,7 @@ func branchAfter(w []string, known func(name string) bool) string {
 			track = true
 		case a == "-" || strings.HasPrefix(a, "@{-"):
 			return anyBranch
-		case !strings.HasPrefix(a, "-") && !redirect.MatchString(a):
+		case !strings.HasPrefix(a, "-"):
 			names = append(names, a)
 		}
 	}
