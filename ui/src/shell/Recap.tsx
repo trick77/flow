@@ -1,16 +1,9 @@
-import {
-  useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-} from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { timeOf } from "../course/model";
 import { formatDateTime } from "../i18n/format";
-import { useEscapeClose } from "./useEscapeClose";
+import { useFloatingClose } from "./useEscapeClose";
 import { WayMeta, type WayView } from "./Way";
 
 // Recap is a session's own recap. pinned: the
@@ -172,38 +165,10 @@ export function RecapLine({ recap }: { recap: Recap }) {
   const button = useRef<HTMLButtonElement>(null);
   const panelId = useId();
 
-  // Floating: a mousedown outside closes it; pinned, it stays.
-  const floating = open && !pinned;
-  useEffect(() => {
-    if (!floating) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [floating]);
-
-  useEscapeClose(
-    wrap,
-    floating
-      ? () => {
-          setOpen(false);
-          button.current?.focus();
-        }
-      : undefined,
-  );
+  // Floating: Escape or a mousedown outside closes it; pinned, it stays.
+  const onKeyDown = useFloatingClose(wrap, button, open && !pinned, setOpen);
 
   if (!recap.text) return null;
-
-  // Floating: Escape closes only the panel and puts the focus back on the
-  // button.
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!floating || e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    setOpen(false);
-    button.current?.focus();
-  };
 
   return (
     <div className="recap-line" ref={wrap} onKeyDown={onKeyDown}>

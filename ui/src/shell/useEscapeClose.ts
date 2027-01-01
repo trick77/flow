@@ -1,4 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { UNSEEN } from "../composer/useShiftTabToggle";
 import { isComposingKey } from "./composingKey";
@@ -36,4 +42,35 @@ export function useEscapeClose(
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [open, root]);
+}
+
+// useFloatingClose closes a floating panel: a mousedown outside wrap, or
+// Escape, which puts the focus back on the button. It returns wrap's
+// onKeyDown: Escape pressed inside closes only the panel. wrap, button and
+// setOpen are stable (refs, a state setter).
+export function useFloatingClose(
+  wrap: RefObject<HTMLElement | null>,
+  button: RefObject<HTMLElement | null>,
+  floating: boolean,
+  setOpen: (open: boolean) => void,
+): (e: ReactKeyboardEvent) => void {
+  useEffect(() => {
+    if (!floating) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [floating, wrap, setOpen]);
+  const close = () => {
+    setOpen(false);
+    button.current?.focus();
+  };
+  useEscapeClose(wrap, floating ? close : undefined);
+  return (e) => {
+    if (!floating || e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
 }

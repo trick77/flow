@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type {
@@ -9,7 +9,7 @@ import type {
 } from "../api/types.gen";
 import { anyModelLabel, modelLabel } from "../composer/catalog";
 import { ORCHESTRATED, useAgentName } from "./agents";
-import { useEscapeClose } from "./useEscapeClose";
+import { useFloatingClose } from "./useEscapeClose";
 import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 
 // WayRole is a line of the way's roles: who works, on which model, and how.
@@ -281,31 +281,7 @@ export function WayMeta({
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const id = useId();
-  const floating = open && !inline;
-  useEffect(() => {
-    if (!floating) return;
-    const onDown = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    return () => document.removeEventListener("mousedown", onDown);
-  }, [floating]);
-  useEscapeClose(
-    wrap,
-    floating
-      ? () => {
-          setOpen(false);
-          button.current?.focus();
-        }
-      : undefined,
-  );
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!floating || e.key !== "Escape") return;
-    e.preventDefault();
-    e.stopPropagation();
-    setOpen(false);
-    button.current?.focus();
-  };
+  const onKeyDown = useFloatingClose(wrap, button, open && !inline, setOpen);
   return (
     <div
       className={inline ? "recap-way inline" : "recap-way"}
