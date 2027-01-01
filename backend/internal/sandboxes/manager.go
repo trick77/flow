@@ -1533,11 +1533,19 @@ func (m *Manager) Delete(ctx context.Context, projectID string, rows func(contex
 		return err
 	}
 	defer unlockProject()
+	// Read while they exist, only to forget their checkout errors: a failed read refuses no delete.
+	repos, err := m.Projects.Repos(ctx, projectID)
+	if err != nil {
+		m.Log.Warn("repositories of a deleted project", "project", projectID, logging.Err(err))
+	}
 	if err := rows(context.WithoutCancel(ctx)); err != nil {
 		return err
 	}
 	m.Log.Info("project removed from the sandbox", "project", projectID)
 	m.forgetFresh(projectID)
+	for _, r := range repos {
+		m.noteRepoErr(r.ID, nil)
+	}
 	m.cleanupIfWarm()
 	return nil
 }

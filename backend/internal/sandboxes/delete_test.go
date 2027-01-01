@@ -55,6 +55,25 @@ func TestDelete(t *testing.T) {
 	}
 }
 
+// A deleted project's checkout errors are forgotten with it.
+func TestDelete_forgetsCheckoutErrors(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	r.d.fake.SetRepoErr("trick77/toolkit", errors.New("repository not found"))
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if r.m.repoErr("r1") == "" {
+		t.Fatal("the failed checkout left no error")
+	}
+	if err := r.m.Delete(ctx, pid, func(ctx context.Context) error { return r.ps.Delete(ctx, pid) }); err != nil {
+		t.Fatal(err)
+	}
+	if e := r.m.repoErr("r1"); e != "" {
+		t.Errorf("error kept after the delete: %s", e)
+	}
+}
+
 // Delete and Rebuild answer sandbox_busy while a bring-up holds the lock, instead of waiting minutes for it.
 func TestDeleteAndRebuild_busy(t *testing.T) {
 	r := newRig(t)
