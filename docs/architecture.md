@@ -143,14 +143,11 @@ against targeted escapes.
 
 - Plan approval through `canUseTool` for `ExitPlanMode` is not documented in the SDK pages; mapping assumes allow =
   approve, deny with message = keep planning.
-- The SDK's todo tools differ by model: `TodoWrite` on older models, `TaskCreate`/`TaskUpdate` on newer ones
-  ([todo-tracking](https://code.claude.com/docs/en/agent-sdk/todo-tracking)); the sidecar keeps the list and emits
-  `todo.updated` for both.
-- OpenCode has two release lines (v1.19.6 marked latest, v2.4.2 newest, both 2026-11); Flow pins a v2.x for the
+- OpenCode has two release lines; Flow pins a v2.x (`deploy/image/versions.sh`) for the
   V2 API (`/api/*`, HTTP Basic user `opencode`, `OPENCODE_PASSWORD`; questions arrive as forms; no todo events).
   The OpenCode API facts were measured through recordings (`contract/fixtures/opencode/`): the older ones against
   opencode serve 2.4.1 on macOS; the runs the server starts by itself, the inbox frames, the job API and the
-  interrupt behaviour in `docs/events.md` against the image's 2.4.2 in a Linux sandbox (`background-shell.sse`,
+  interrupt behaviour in `docs/events.md` against 2.4.2 in a Linux sandbox (`background-shell.sse`,
   `background-shell.messages.json`); which list holds a subagent (active list, job list) against 2.7.0 on Linux with a
   local fake model (`subagent-woken.sse`, `subagent-persistent.sse`). The unit's systemd properties (`Restart=always`
   over the transient default, `StartLimitIntervalSec=0`, the optional `EnvironmentFile=-`) are not verified on a sandbox
