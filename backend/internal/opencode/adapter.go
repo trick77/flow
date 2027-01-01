@@ -401,8 +401,9 @@ type run struct {
 	// lastAnchor is the anchor of the last turn that ended: the record since it holds every background result that
 	// came after (checkIdle).
 	stale, lastAnchor string
-	// unchecked: the stream broke with no turn open, so an execution the server started meanwhile went unseen; the
-	// reconnect asks the active list, and only a session that runs (or a list that cannot be read) marks dirty.
+	// unchecked: the stream broke with no turn open, or the turn open at the break ended in its catch-up, so an
+	// execution the server started meanwhile went unseen; the reconnect asks the active list, and only a session that
+	// runs (or a list that cannot be read) marks dirty.
 	unchecked bool
 	// turn is the open turn, nil while none runs. deliverC and graceC are the two waits it may be in; deliverFails
 	// counts the delivery waits whose message list could not be read, since a server that does not answer is not a
@@ -862,8 +863,18 @@ func (r *run) broke(err error) {
 // prompt being in the list is what says the turn ran, whether or not its delivery frame was seen; a list that does not
 // hold it means the server still has it queued, unless the turn is live already. A run the server started is found by
 // its anchor, the inbox item it was delivered for, and is live from its start. A failed read is tried again after the
-// reconnect wait, while the catch-up's bound runs.
+// reconnect wait, while the catch-up's bound runs. A turn that ends here may have ended in the break, and an execution
+// the server started behind it there went unseen: with no turn open after it, the session is asked as after a break
+// with none (checkIdle).
 func (r *run) catchUp(ctx context.Context) {
+	if r.turn != nil {
+		defer func() {
+			if r.turn == nil {
+				r.unchecked = true
+				r.checkIdle(ctx)
+			}
+		}()
+	}
 	if r.coverBroke && r.coverOpen() {
 		r.coverCatchUp(ctx)
 		return

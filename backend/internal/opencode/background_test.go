@@ -1455,6 +1455,55 @@ func TestSubagentStopReadsJobList(t *testing.T) {
 	}
 }
 
+// The owner's turn ends in a stream break and the server starts a run for a background result behind it, which still
+// goes on: that run is announced, and its prompt is shown, whichever read of the record ended the owner's turn.
+func TestRunBehindTurnEndedInBreak(t *testing.T) {
+	t.Parallel()
+	for name, failedReads := range map[string]int{"read at the reconnect": 0, "read at the retry": 1} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFake(t)
+			h := newSteerHarness(t, f, 0)
+			h.live()
+			f.mu.Lock()
+			f.messageList = []map[string]any{ // newest first
+				recordStep("msg_run", "the run", 100, 10),
+				recordTrigger("msg_trigger"),
+				idleEntry("msg_idle", "succeeded"),
+				recordStep("msg_a1", "msg_a1", 100, 10),
+				{"id": "msg_m1", "type": "user"},
+			}
+			readable := f.messageCalls + failedReads
+			f.messageStatusFor = func(n int) int {
+				if n < readable {
+					return http.StatusInternalServerError
+				}
+				return 0
+			}
+			f.active = true
+			f.mu.Unlock()
+			f.closeStreams()
+			h.waitKind(event.KindTurnEnded, 1)
+			waitFor(t, "the new stream", func() bool { return f.connectedCount() == 2 })
+			h.frame("permission.asked", map[string]any{"id": "per_1", "action": "shell", "resources": []string{"uname"}})
+			waitFor(t, "a card or an answer for the run's prompt", func() bool {
+				decisions, _ := f.permissionReplies()
+				return len(decisions) > 0 || countDrafts(h.drafts(), event.KindPermissionRequested) > 0
+			})
+			if decisions, _ := f.permissionReplies(); len(decisions) > 0 {
+				t.Errorf("the run's prompt was answered %v unseen", decisions)
+			}
+			ds := h.drafts()
+			if n := countDrafts(ds, event.KindTurnStarted); n != 1 {
+				t.Errorf("%d turn.started, want the run's", n)
+			}
+			if n := countDrafts(ds, event.KindAssistantText); n != 2 {
+				t.Errorf("%d texts, want the turn's and the run's", n)
+			}
+		})
+	}
+}
+
 // A held subagent that did not take the plan rules would run its next round under the old ones: a change to plan stops
 // it, and the owner hears of a stop that fails. One that took them stays held.
 func TestSubagentHeldPlan(t *testing.T) {

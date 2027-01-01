@@ -1477,7 +1477,8 @@ Stream break in a provider turn: a trigger seen delivered is the anchor, and the
 up like any turn from the trigger's inbox id, a crossed message still queued included (settled as above). Without a
 trigger, a crossed message still queued makes the run its turn, caught up by its prompt, whose delivery bound waits
 while the session runs; with neither it ends as a catch-up that gave out (`turn.ended {error, adapter_exited}`, no
-`message_may_not_have_run`: no message of the owner's) and the next post stops what still runs. A break with no turn open: once back, the adapter asks
+`message_may_not_have_run`: no message of the owner's) and the next post stops what still runs. A break with no turn open, or one whose turn
+ends in its catch-up with none open after it (the server may have started a run behind it): once back, the adapter asks
 whether the session runs (`GET /api/session/active`). If it does and the message list since the last idle entry
 starts with a synthetic item, that run is announced with the item as its anchor and filled from the list (rows,
 usage, cost), its own frames go on from there, unless the item is the anchor of a turn that already ended while its
