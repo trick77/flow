@@ -406,24 +406,12 @@ function rewrite(
   });
 }
 
-// agentText reads Markdown as agents mean it. Off: HTML (tags are text, the
-// Markdown between them is not), reference definitions ("[WARN]: failed"
-// would vanish) and underlined headings (a list's first "-" would flash its
-// intro as a heading while it streams).
-const agentText: Plugin = function () {
-  const data = this.data() as { micromarkExtensions?: unknown[] };
-  (data.micromarkExtensions ??= []).push({
-    disable: {
-      null: ["setextUnderline", "htmlFlow", "htmlText", "definition"],
-    },
-  });
-  return (tree: Node, file: { toString(): string }) =>
-    rewrite(tree, file.toString(), 0);
-};
-
-// The same plugin with a caller's image hook: it decides which pictures stay
-// for the img renderer.
-function agentTextWith(image: ImageHook): Plugin {
+// agentTextWith is the plugin that reads Markdown as agents mean it. Off: HTML
+// (tags are text, the Markdown between them is not), reference definitions
+// ("[WARN]: failed" would vanish) and underlined headings (a list's first "-"
+// would flash its intro as a heading while it streams). A caller's image hook
+// decides which pictures stay for the img renderer.
+function agentTextWith(image?: ImageHook): Plugin {
   const plugin: Plugin = function () {
     const data = this.data() as { micromarkExtensions?: unknown[] };
     (data.micromarkExtensions ??= []).push({
@@ -436,6 +424,8 @@ function agentTextWith(image: ImageHook): Plugin {
   };
   return plugin;
 }
+
+const agentText = agentTextWith();
 
 // A single tilde is no strikethrough: "~4 min, ~5 min".
 const plugins: Options["remarkPlugins"] = [
