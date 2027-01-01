@@ -146,14 +146,16 @@ func (s *Service) deciding(id string) bool {
 // loggedRequest is what a session's log tells of a request to it.
 type loggedRequest struct {
 	queued, removed, read, ended bool
+	sentAt                       time.Time           // when it was taken off the queue to be read
 	outcome                      event.ReportOutcome // with ended, as reply
 	reply                        string
 }
 
 // settleFromLog answers those of the requests to session to that its log shows over: their turn ended, the owner
-// removed them, or they neither wait nor were ever read. The log is read from where the first of them begins. Not from
-// the row's turn_end_seq: a message queued before that turn's end and still waiting would count as lost. A log flowd
-// does not know has none of them.
+// removed them, or they neither wait nor were ever read. The host logs the message behind its dequeue, so a log read
+// between the two ends at the dequeue: one younger than requestStale is no loss yet. The log is read from where the
+// first of them begins. Not from the row's turn_end_seq: a message queued before that turn's end and still waiting
+// would count as lost. A log flowd does not know has none of them.
 func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to string, requests []Request) error {
 	found := map[string]*loggedRequest{}
 	after := int64(math.MaxInt64)
@@ -188,6 +190,9 @@ func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to stri
 		case *event.MessageDequeued:
 			if l := found[p.MessageID]; l != nil {
 				l.queued, l.removed = false, p.Reason == event.DequeueReasonRemoved
+				if !l.removed {
+					l.sentAt = e.TS
+				}
 			}
 		case *event.UserMessage:
 			if l := found[p.MessageID]; l != nil && !l.read {
@@ -205,11 +210,12 @@ func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to stri
 	if err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		return err
 	}
+	now := s.now()
 	for id, l := range found {
 		switch {
 		case l.ended:
-		case l.read || l.queued:
-			if err := s.Store.TouchRequest(ctx, id, s.now()); err != nil {
+		case l.read || l.queued || now.Sub(l.sentAt) < cmp.Or(s.requestStale, requestStale):
+			if err := s.Store.TouchRequest(ctx, id, now); err != nil {
 				return err
 			}
 			continue

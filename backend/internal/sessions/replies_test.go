@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"iter"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -559,6 +560,12 @@ func TestSweepRequests(t *testing.T) {
 		return ev(t, seq, 0, event.KindMessageDequeued, event.MessageDequeued{MessageID: id, Reason: why})
 	}
 	u := func(seq int64) event.Event { return userMessage(t, seq, "req-1", event.MessageOriginPeerSession) }
+	// The host has taken the message off the queue, its message.user is not logged: age before the sweep.
+	taken := func(age time.Duration) []event.Event {
+		e := d(2, "req-1", event.DequeueReasonSent)
+		e.TS = time.Now().Add(requestStale - age)
+		return []event.Event{q(1, "req-1"), e}
+	}
 	for name, tc := range map[string]struct {
 		evs            []event.Event
 		outcome, reply string // "": left alone
@@ -567,11 +574,13 @@ func TestSweepRequests(t *testing.T) {
 		"removed":       {[]event.Event{q(1, "req-1"), d(2, "req-1", event.DequeueReasonRemoved)}, "failed", replyRemoved},
 		"ended": {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "mine"), turnEnded(t, 4, event.TurnOutcomeCompleted)},
 			"done", "mine"},
-		"running": {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
+		"running":           {[]event.Event{u(1), turnStarted(t, 2), text(t, 3, "so far")}, "", ""},
+		"just taken":        {taken(0), "", ""},
+		"taken, never read": {taken(time.Hour), "failed", replyLost},
 	} {
 		for _, state := range []string{"sent", "started"} {
 			// With no message of it in the log the state changes nothing: one does.
-			if state == "started" && (name == "never arrived" || name == "removed") {
+			if state == "started" && !slices.ContainsFunc(tc.evs, func(e event.Event) bool { return e.Kind == event.KindMessageUser }) {
 				continue
 			}
 			t.Run(name+" "+state, func(t *testing.T) {
