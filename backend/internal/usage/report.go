@@ -48,7 +48,7 @@ func (a *API) GetUsage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // Report is what all sessions used in the last days calendar days: every row of the window [local midnight days-1

@@ -126,7 +126,7 @@ func (a *API) GetSessionUsage(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, err)
 		return
 	}
-	httpapi.WriteJSON(w, http.StatusOK, out)
+	httpapi.WriteReader(w, r, out)
 }
 
 // usage lists the turns only withTurns, the last tail of them (0: all); everything else covers all turns.

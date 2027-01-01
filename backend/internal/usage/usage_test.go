@@ -1,17 +1,21 @@
 package usage
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/httpapi"
 	"github.com/trick77/flow/internal/metering"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
@@ -428,6 +432,42 @@ func TestUsage_startedSessions(t *testing.T) {
 			Totals: apitypes.UsageTotals{Turns: 1, DurationMs: 1000, CostUSD: usd(1)},
 			Models: []apitypes.UsageModel{}},
 	})
+}
+
+// A title is what the owner typed first: a key in it reaches the owner's browser as written, an API token masked.
+func TestUsage_tokenReadsTitlesMasked(t *testing.T) {
+	r := newRig(t)
+	r.api.Now = func() time.Time { return t0.Add(time.Hour) }
+	key := "sk-" + strings.Repeat("dummy0", 6)
+	parent := "s1"
+	r.session(t, parent, "claude", "api_key")
+	r.session(t, "child", "claude", "api_key")
+	r.exec(t, `UPDATE sessions SET parent_id = 's1', title = ? WHERE id = 'child'`, "use "+key)
+	r.turn(t, metering.Turn{SessionID: "child", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude"})
+
+	for name, route := range map[string]http.HandlerFunc{
+		"getUsage": r.api.GetUsage, "getSessionUsage": r.api.GetSessionUsage,
+	} {
+		t.Run(name, func(t *testing.T) {
+			get := func(ctx context.Context) string {
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+				req.SetPathValue("sessionId", parent)
+				w := httptest.NewRecorder()
+				route(w, req)
+				if w.Code != http.StatusOK {
+					t.Fatalf("status %d: %s", w.Code, w.Body)
+				}
+				return w.Body.String()
+			}
+			if body := get(t.Context()); !strings.Contains(body, `"use `+key+`"`) {
+				t.Errorf("the owner's answer lacks the title as written: %s", body)
+			}
+			if body := get(httpapi.WithToken(t.Context())); strings.Contains(body, key) ||
+				!strings.Contains(body, `"use `+redact.Mask+`"`) {
+				t.Errorf("the token's answer does not mask the title: %s", body)
+			}
+		})
+	}
 }
 
 // Every session of a spec and build group lists the others, archived ones too, then the sessions they started; a
