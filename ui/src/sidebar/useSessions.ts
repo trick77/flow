@@ -261,9 +261,10 @@ export function useSessions(
   const generation = useRef(0);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
-  // A failed load is tried again after retryWait (doubling up to
-  // RETRY_MAX_MS): the stream reopens only after a drop, a list that failed
-  // on an open stream would stay empty. Any load cancels the pending retry.
+  // A load that failed, or only its projects or sandbox, is tried again after
+  // retryWait (doubling up to RETRY_MAX_MS): the stream reopens only after a
+  // drop, a list that failed on an open stream would stay empty. Any load
+  // cancels the pending retry.
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryWait = useRef(RETRY_BASE_MS);
   const live = useRef(false);
@@ -273,6 +274,11 @@ export function useSessions(
     during.current = [];
     if (retryTimer.current !== null) clearTimeout(retryTimer.current);
     retryTimer.current = null;
+    const retryLater = () => {
+      if (!live.current) return;
+      retryTimer.current = setTimeout(() => void load(), retryWait.current);
+      retryWait.current = Math.min(retryWait.current * 2, RETRY_MAX_MS);
+    };
     // The sidebar works without project names; the failure is kept for the
     // Projects page, which must not show "no projects" for it.
     let projectsFailed: ErrorCode | null = null;
@@ -297,20 +303,19 @@ export function useSessions(
             sandbox: sandboxNow ?? prev.sandbox,
           }),
         );
-        retryWait.current = RETRY_BASE_MS;
         setError(null);
         setProjectsError(projectsFailed);
         setLoaded(true);
         setReads((n) => n + 1);
+        if (projectItems === null || sandboxNow === null) retryLater();
+        else retryWait.current = RETRY_BASE_MS;
       },
       (err: unknown) => {
         if (gen !== generation.current) return;
         during.current = null;
         setError(errorCode(err));
         setLoaded(true);
-        if (!live.current) return;
-        retryTimer.current = setTimeout(() => void load(), retryWait.current);
-        retryWait.current = Math.min(retryWait.current * 2, RETRY_MAX_MS);
+        retryLater();
       },
     );
   }, []);

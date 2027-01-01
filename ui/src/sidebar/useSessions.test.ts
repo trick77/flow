@@ -112,6 +112,53 @@ describe("useSessions", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it.each(["projects", "sandbox"])(
+    "tries again when only the read of %s failed",
+    async (failing) => {
+      vi.useFakeTimers();
+      const project = { id: "p", name: "n" } as Project;
+      const before = {
+        projects: json(200, { items: [] }),
+        sandbox: json(200, { state: "warm" }),
+      };
+      const after = {
+        projects: json(200, { items: [project] }),
+        sandbox: json(200, { state: "stopped" }),
+      };
+      const answers = (part: "projects" | "sandbox") =>
+        part === failing
+          ? [before[part], json(503, { code: "internal" }), after[part]]
+          : before[part];
+      const calls = routeFetch({
+        "GET /api/sessions": json(200, { items: [s("a")] }),
+        "GET /api/projects": answers("projects"),
+        "GET /api/sandbox": answers("sandbox"),
+      });
+      const loads = () => calls.filter((c) => c.url === "/api/sessions").length;
+      const { result } = renderHook(() => useSessions(FakeEventSource));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(() => result.current.reload());
+      // The session list is applied, the failed part keeps its old value.
+      expect(result.current.sessions.map((x) => x.id)).toEqual(["a"]);
+      expect(result.current.projects).toEqual([]);
+      expect(result.current.sandbox?.state).toBe("warm");
+
+      await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+      expect(loads()).toBe(3);
+      expect({
+        projects: result.current.projects,
+        sandbox: result.current.sandbox?.state,
+      }).toEqual(
+        failing === "projects"
+          ? { projects: [project], sandbox: "warm" }
+          : { projects: [], sandbox: "stopped" },
+      );
+      // All read: no retry is left.
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(loads()).toBe(3);
+    },
+  );
+
   it("counts log frames once per window", async () => {
     routeFetch({
       "GET /api/sessions": json(200, { items: [s("a")] }),
