@@ -472,6 +472,58 @@ func TestPass_waitingAndStuck(t *testing.T) {
 	}
 }
 
+// After a downtime past RunMax no run is given up before Flow knows how its session stands: one that ended
+// meanwhile ends as reported. One whose state never gets known, or that still works, times out all the same.
+func TestPass_downtimePastRunMax(t *testing.T) {
+	const downtime = DefaultRunMax + time.Hour
+	for name, tc := range map[string]struct {
+		// back is the session as Flow's first pass finds it, learned how a pass later than that finds it.
+		back, learned func(*sessions.RunState)
+		later         time.Duration
+		want, code    string
+	}{
+		"timers not read yet": {
+			back:    func(st *sessions.RunState) { st.Status, st.TurnOpen, st.ScheduledKnown = "done", false, false },
+			learned: func(st *sessions.RunState) { st.ScheduledKnown = true },
+			later:   time.Hour, want: StatusChanged},
+		"end not mirrored yet": {
+			back:    func(*sessions.RunState) {},
+			learned: func(st *sessions.RunState) { st.Status, st.TurnOpen = "done", false },
+			later:   DefaultTick, want: StatusChanged},
+		"timers never read": {
+			back:    func(st *sessions.RunState) { st.Status, st.TurnOpen, st.ScheduledKnown = "done", false, false },
+			learned: func(*sessions.RunState) {},
+			later:   DefaultRunMax, want: StatusFailed, code: CodeTimeout},
+		"still working": {
+			back:    func(*sessions.RunState) {},
+			learned: func(*sessions.RunState) {},
+			later:   time.Hour, want: StatusFailed, code: CodeTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			addSchedule(t, r.st, "sc1", "p1")
+			r.pass()
+			p1 := r.of(r.runs("sc1")[0], "p1")
+			r.report(p1, OutcomeChanged, "Bumped two deps.")
+			r.advance(downtime)
+			r.fs.set(*p1.SessionID, tc.back)
+			r.svc = r.service()
+			r.pass()
+			if got := target(t, r.st, p1.ID); got.Status != StatusRunning {
+				t.Fatalf("the first pass ended it %s %q", got.Status, got.Error)
+			}
+			r.advance(tc.later / 2)
+			r.pass()
+			r.fs.set(*p1.SessionID, tc.learned)
+			r.advance(tc.later / 2)
+			r.pass()
+			if got := target(t, r.st, p1.ID); got.Status != tc.want || got.Error != tc.code {
+				t.Errorf("ended as %s %q, want %s %q", got.Status, got.Error, tc.want, tc.code)
+			}
+		})
+	}
+}
+
 // A session that proposes a plan keeps its target running while its turn waits. Once Flow stopped its host (idle)
 // the plan stays open with no turn, and nobody may ever answer: the target ends, unreported and no failure, the
 // owner is told, the session is left as it is, and the schedule's next run starts and does not put it away.

@@ -21,6 +21,34 @@ type Loop struct {
 	kick chan struct{}
 	// passing lets one pass run at a time.
 	passing sync.Mutex
+	// since is when the first Reconcile since Flow started looked, by the worker's clock; guarded by passing.
+	since time.Time
+}
+
+// catchUp is how long after Flow's start no target is given up for its age: a session that ended while Flow was down
+// still shows as working until its follower has mirrored the end.
+const catchUp = 5 * time.Minute
+
+// loopKey is the context key under which Pass hands its steps the Loop.
+type loopKey struct{}
+
+// followedSince is when the Loop whose pass ctx is from first reconciled, now for the first time; zero outside a pass.
+func followedSince(ctx context.Context, now time.Time) time.Time {
+	l, ok := ctx.Value(loopKey{}).(*Loop)
+	if !ok {
+		return time.Time{}
+	}
+	if l.since.IsZero() {
+		l.since = now
+	}
+	return l.since
+}
+
+// catchingUp reports whether what Flow knows of a session may still be from before it started (since), so its
+// target's age says nothing yet: for catchUp, and while the agent's timers are not read (ScheduledKnown) for up to
+// runMax, as they never are with a flowd that cannot be reached.
+func catchingUp(st sessions.RunState, since, now time.Time, runMax time.Duration) bool {
+	return now.Before(since.Add(catchUp)) || !st.ScheduledKnown && now.Before(since.Add(runMax))
 }
 
 // Run runs pass at once and then every tick, or sooner when Wake asks for it, until ctx ends. failed is told of a
@@ -64,6 +92,7 @@ func (l *Loop) Wake() {
 func (l *Loop) Pass(ctx context.Context, steps ...func(context.Context) error) error {
 	l.passing.Lock()
 	defer l.passing.Unlock()
+	ctx = context.WithValue(ctx, loopKey{}, l)
 	var errs []error
 	for _, step := range steps {
 		if ctx.Err() != nil {
@@ -233,8 +262,10 @@ func Create(ctx context.Context, create func(context.Context) (string, error)) (
 
 // Reconcile ends the running targets whose session is over by the database's state, which also covers the ends Flow
 // was not running for, and fails the ones that ran longer than RunMax without waiting for the owner. Such a session
-// is left alone: it may still finish, only its run counts as failed.
+// is left alone: it may still finish, only its run counts as failed. None is given up while Flow catches up with its
+// sessions after a start (catchingUp).
 func (w Worker[T]) Reconcile(ctx context.Context) error {
+	since := followedSince(ctx, w.Now())
 	running, err := w.Store.RunningTargets(ctx)
 	if err != nil {
 		return err
@@ -274,7 +305,7 @@ func (w Worker[T]) Reconcile(ctx context.Context) error {
 			// Remembered on the target: the session's row forgets that it waited with its next status.
 			errs = append(errs, w.Store.TargetWaited(ctx, sh.ID, now))
 			w.Area.Progress(ctx, t, st)
-		case Stuck(sh, now, w.RunMax):
+		case Stuck(sh, now, w.RunMax) && !catchingUp(st, since, now, w.RunMax):
 			errs = append(errs, w.finalize(ctx, t, end{failed: true, code: CodeTimeout}))
 		default:
 			w.Area.Progress(ctx, t, st)
