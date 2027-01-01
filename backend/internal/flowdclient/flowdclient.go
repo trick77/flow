@@ -79,12 +79,12 @@ type proxyThrottle struct {
 	afterFunc func(time.Duration, func()) *time.Timer
 }
 
+// proxyThrottled is one target's open window; its timer closes it.
 type proxyThrottled struct {
 	last  time.Time
 	held  int
 	err   error // the last held one's
 	timer *time.Timer
-	gen   int // bumped per window, so a stale timer writes nothing
 }
 
 func (p *proxyThrottle) clock() time.Time {
@@ -98,29 +98,18 @@ func (p *proxyThrottle) clock() time.Time {
 func (p *proxyThrottle) failed(ctx context.Context, target string, err error) {
 	now := p.clock()
 	p.mu.Lock()
-	if p.targets == nil {
-		p.targets = map[string]*proxyThrottled{}
-	}
-	s := p.targets[target]
-	if s == nil {
-		s = &proxyThrottled{}
-		p.targets[target] = s
-	} else if now.Sub(s.last) < proxyThrottleEvery {
-		s.held++
-		s.err = err
-		if s.timer == nil {
-			gen := s.gen
-			after := p.afterFunc
-			if after == nil {
-				after = time.AfterFunc
-			}
-			s.timer = after(s.last.Add(proxyThrottleEvery).Sub(now), func() { p.flush(target, gen) })
+	held := 0
+	if s := p.targets[target]; s != nil {
+		if now.Sub(s.last) < proxyThrottleEvery {
+			s.held++
+			s.err = err
+			p.mu.Unlock()
+			return
 		}
-		p.mu.Unlock()
-		return
+		held = s.held
+		s.timer.Stop()
 	}
-	held := s.held
-	p.reset(s, now)
+	p.open(target, now)
 	p.mu.Unlock()
 	attrs := []any{"target", target, logging.Err(err)}
 	if held > 0 {
@@ -129,28 +118,38 @@ func (p *proxyThrottle) failed(ctx context.Context, target string, err error) {
 	slog.WarnContext(ctx, "flowd proxy", attrs...)
 }
 
-// flush writes the lines held back in window gen when no later failure has reported them.
-func (p *proxyThrottle) flush(target string, gen int) {
+// flush closes window s, unless a later failure has: the lines it held back are written and open the next one; with
+// none the target is forgotten.
+func (p *proxyThrottle) flush(target string, s *proxyThrottled) {
 	now := p.clock()
 	p.mu.Lock()
-	s := p.targets[target]
-	if s == nil || s.gen != gen || s.held == 0 {
+	if p.targets[target] != s {
 		p.mu.Unlock()
 		return
 	}
 	held, err := s.held, s.err
-	p.reset(s, now)
+	if held == 0 {
+		delete(p.targets, target)
+		p.mu.Unlock()
+		return
+	}
+	p.open(target, now)
 	p.mu.Unlock()
 	slog.Warn("flowd proxy", "target", target, logging.Err(err), "suppressed", held)
 }
 
-// reset opens a new window at now. Caller holds p.mu.
-func (p *proxyThrottle) reset(s *proxyThrottled, now time.Time) {
-	if s.timer != nil {
-		s.timer.Stop()
+// open opens a new window for target at now. Caller holds p.mu.
+func (p *proxyThrottle) open(target string, now time.Time) {
+	after := p.afterFunc
+	if after == nil {
+		after = time.AfterFunc
 	}
-	s.last, s.held, s.err, s.timer = now, 0, nil, nil
-	s.gen++
+	s := &proxyThrottled{last: now}
+	s.timer = after(proxyThrottleEvery, func() { p.flush(target, s) })
+	if p.targets == nil {
+		p.targets = map[string]*proxyThrottled{}
+	}
+	p.targets[target] = s
 }
 
 var _ flowdproto.API = (*Client)(nil)

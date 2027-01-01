@@ -2,15 +2,45 @@ package flowdclient
 
 import (
 	"bytes"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
+
+// A target is forgotten once its window closed with nothing held back: a session's never fails again after its delete.
+func TestProxyThrottle_forgetsQuietTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p := &proxyThrottle{}
+		targets := func() int {
+			synctest.Wait()
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			return len(p.targets)
+		}
+		refused := errors.New("refused")
+		p.failed(t.Context(), "files of session s1", refused)
+		p.failed(t.Context(), "files of session s2", refused)
+		p.failed(t.Context(), "files of session s2", refused)
+		if n := targets(); n != 2 {
+			t.Fatalf("%d targets in their window, want 2", n)
+		}
+		time.Sleep(proxyThrottleEvery)
+		if n := targets(); n != 1 {
+			t.Errorf("%d targets after the window, want the one whose held line opened another", n)
+		}
+		time.Sleep(proxyThrottleEvery)
+		if n := targets(); n != 0 {
+			t.Errorf("%d targets after a window with no failure, want none", n)
+		}
+	})
+}
 
 // Proxy failures warn once per window across dials; the next admitted line reports how many were held.
 func TestProxyFailureIsThrottledWarn(t *testing.T) {
