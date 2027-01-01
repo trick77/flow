@@ -135,7 +135,7 @@ func TestShell_plainInterruptLeavesItShellsStopKills(t *testing.T) {
 	r.waitKind(event.KindTurnStarted, 1)
 	r.waitCmds("message.send", 1)
 	mark := filepath.Join(t.TempDir(), "running")
-	sh1 := "echo started; touch " + mark + "; sleep 30"
+	sh1 := "echo started; touch " + mark + "; sleep 600"
 	r.shell("sh1", sh1)
 	evs := r.waitKind(event.KindToolStarted, 1)
 	if _, startEv, _, _ := toolRows(t, evs, "shell-sh1"); startEv.Turn != "" {
@@ -237,7 +237,7 @@ func TestShell_detachedKilledByShellsStop(t *testing.T) {
 	t.Parallel()
 	r := shellRig(t, 0)
 	pidFile := filepath.Join(t.TempDir(), "pgid")
-	r.shell("sh1", "echo $$ > "+pidFile+"; echo first; sleep 30 & exit 0")
+	r.shell("sh1", "echo $$ > "+pidFile+"; echo first; sleep 600 & exit 0")
 	evs := r.waitKind(event.KindToolFinished, 1)
 	rows := finishedRows(evs, "shell-sh1")
 	if len(rows) != 1 || !rows[0].Detached || rows[0].Status != event.ToolStatusOk || rows[0].Result == nil ||

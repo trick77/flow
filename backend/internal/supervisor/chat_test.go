@@ -70,8 +70,8 @@ func TestEnsureSession_chatShape(t *testing.T) {
 	noProject := chatSpec("c4")
 	noProject.Chat = false
 	for _, sp := range []flowdproto.SessionSpec{withProject, withWorktrees, withWorkIn, noProject} {
-		if _, err := r.api.EnsureSession(ctx, sp); err == nil {
-			t.Errorf("session %s accepted", sp.ID)
+		if _, err := r.api.EnsureSession(ctx, sp); !errors.Is(err, flowdproto.ErrInvalid) {
+			t.Errorf("session %s: %v, want ErrInvalid", sp.ID, err)
 		}
 	}
 }

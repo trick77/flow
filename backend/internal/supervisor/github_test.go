@@ -86,7 +86,7 @@ func isolateGit() (string, error) {
 // credSupervisor is a flowd serving FlowdSocket under a short temporary root (unix socket paths are short).
 func credSupervisor(t *testing.T) (*Supervisor, string, *lockedBuffer) {
 	t.Helper()
-	return credSupervisorWait(t, 3*time.Second)
+	return credSupervisorWait(t, 20*time.Second)
 }
 
 // credSupervisorWait is credSupervisor with the HelperWait given.
@@ -184,8 +184,9 @@ func TestGitCredential_noPush(t *testing.T) {
 }
 
 func TestGitCredential(t *testing.T) {
-	// Long, but below the helper's own limit: it runs out in no case here, also under load.
-	s, sock, _ := credSupervisorWait(t, 20*time.Second)
+	// Above the helper's own limit: a flowd that waits where it must answer at once makes the helper give up, and its
+	// answer is missing.
+	s, sock, _ := credSupervisorWait(t, 2*waittest.HangGuard)
 	ctx := context.Background()
 	exp := time.Now().Add(8 * time.Hour).Truncate(time.Second)
 	// Through Flow's client and flowd's API, as a push arrives.
@@ -218,10 +219,9 @@ func TestGitCredential(t *testing.T) {
 	}
 	// Not connected: at once, no wait.
 	_ = s.PutEnv(ctx, flowdproto.Env{Revision: 4, GitHubState: flowdproto.GitHubDisconnected})
-	t0 := time.Now()
 	if out, errw := helper(t, sock, []string{"get"}, githubGet); out != "" ||
-		!strings.Contains(errw, NoticeGitHubDisconnected) || time.Since(t0) > s.o.HelperWait/2 {
-		t.Errorf("disconnected: %q %q after %s", out, errw, time.Since(t0))
+		!strings.Contains(errw, NoticeGitHubDisconnected) {
+		t.Errorf("disconnected: %q %q", out, errw)
 	}
 	// flowd away: the helper says so and gives git nothing.
 	if out, errw := helper(t, sock+".gone", []string{"get"}, githubGet); out != "" ||

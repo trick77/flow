@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -85,9 +86,16 @@ func fakeMain(args []string) int {
 		sc.Buffer(make([]byte, 64<<10), event.MaxLine)
 		for sc.Scan() {
 			var m map[string]json.RawMessage
-			if json.Unmarshal(sc.Bytes(), &m) == nil {
-				f.lines <- m
+			if json.Unmarshal(sc.Bytes(), &m) != nil {
+				continue
 			}
+			var p event.MessageSend
+			if _ = json.Unmarshal(m["data"], &p); p.Text == "deaf" {
+				_ = os.Stdin.Close() // here, where no read holds it open
+				f.lines <- m
+				return
+			}
+			f.lines <- m
 		}
 		close(f.lines)
 	}()
@@ -182,6 +190,9 @@ func (f *fake) turn(id, text string) (code int, stop bool) {
 				return 3, true
 			}
 		}
+	case "deaf": // stdin is closed (fakeMain's reader), the process lives on until it is killed
+		time.Sleep(10 * time.Minute)
+		return 0, true
 	case "tasks":
 		// Background tasks: bash_1 started by a call, bash_2 without a start seen, mon_1 ambient. Then the turn ends
 		// and the process goes.

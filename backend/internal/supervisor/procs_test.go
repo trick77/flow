@@ -220,7 +220,7 @@ func TestStopWithRemove_openCodeDropAndKillFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(Options{Version: "test", Root: r.root, Units: ocActiveUnits{r.units}, Run: ExecRunner{}, Exe: "flowd",
-		Log: slog.New(slog.DiscardHandler)})
+		Log: slog.New(slog.DiscardHandler), HostWait: rigHostWait})
 	s.dockerSock = d.sock
 	sp, err := s.readSpec("s1")
 	if err != nil {

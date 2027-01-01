@@ -56,6 +56,8 @@ type opts struct {
 	logPath string
 	dump    string
 	argv    []string
+	// killWait is claude.Config.KillWait, its default when 0.
+	killWait time.Duration
 }
 
 type rig struct {
@@ -107,8 +109,9 @@ func newRig(t *testing.T, o opts) *rig {
 		Session: claude.Session{ID: sid, Cwd: dir, ClaudeAuth: o.auth, ClaudeExecutable: layout.ClaudeCLI,
 			SettingsPath: layout.Settings, Version: "1.2.3", MCPCommand: "/opt/flow/releases/1.2.3/flowd",
 			MCPToken: "mcp-token"},
-		State: func() adapterkit.AgentState { return h.AgentState() },
-		Log:   log,
+		State:    func() adapterkit.AgentState { return h.AgentState() },
+		Log:      log,
+		KillWait: o.killWait,
 	})
 	spec := host.Spec{Session: flowdproto.SessionSpec{ID: sid, Name: "demo", Provider: event.ProviderClaude,
 		ClaudeAuth: o.auth, Model: "claude-opus-5-5", Mode: event.PermissionModeAuto,
@@ -140,12 +143,11 @@ func openHost(t *testing.T, cfg host.Config) (*host.Host, error) {
 	}
 }
 
-// stop ends the host as Run does on ctx; it returns how long the adapter took.
-func (r *rig) stop() time.Duration {
+// stop ends the host as Run does on ctx.
+func (r *rig) stop() {
 	if r.cancel == nil {
-		return 0
+		return
 	}
-	t0 := time.Now()
 	r.cancel()
 	select {
 	case <-r.done:
@@ -154,7 +156,6 @@ func (r *rig) stop() time.Duration {
 	}
 	_ = r.h.Close()
 	r.cancel = nil
-	return time.Since(t0)
 }
 
 // events returns the whole log, reading only the events appended since the last call.
@@ -372,7 +373,13 @@ func TestStartLine_firstStartAndResume(t *testing.T) {
 	r.waitKind(event.KindTurnEnded, 2)
 	r.waitJournal("sidecar ended") // a message sent while it is still going would fail, never be re-sent
 	r.send("m3", "hello")
-	r.waitKind(event.KindTurnEnded, 3)
+	evs := r.waitKind(event.KindTurnEnded, 3)
+	// No turn was open when it went: nothing went unanswered.
+	for _, n := range notices(evs) {
+		if strings.HasPrefix(n, adapterkit.NoticeNotRun) {
+			t.Errorf("notice %q for a sidecar that went between turns", n)
+		}
+	}
 	starts = r.starts()
 	if len(starts) != 2 {
 		t.Fatalf("%d starts after the exit between turns", len(starts))
@@ -537,7 +544,8 @@ func TestMalformedDrafts(t *testing.T) {
 // host.shutdown now: the host ends the turn itself, the sidecar is interrupted and told to stop now.
 func TestShutdown_immediate(t *testing.T) {
 	t.Parallel()
-	r := newRig(t, opts{})
+	// A stop that waits out KillWait (stdout still open) runs into stop's own guard.
+	r := newRig(t, opts{killWait: time.Hour})
 	r.send("m1", "wait")
 	r.waitCmds("message.send", 1)
 	if _, err := r.h.Command(command(t, "sd", event.CmdHostShutdown, event.HostShutdown{Reason: "stop"})); err != nil {
@@ -545,10 +553,7 @@ func TestShutdown_immediate(t *testing.T) {
 	}
 	<-r.h.Stopped()
 	r.waitCmds("host.shutdown", 1)
-	// A stop that waited out DefaultKillWait (stdout still open) fails.
-	if took := r.stop(); took >= claude.DefaultKillWait {
-		t.Errorf("stop took %s", took)
-	}
+	r.stop()
 	evs := r.events()
 	if n := count(evs, event.KindTurnEnded); n != 1 {
 		t.Errorf("%d turn.ended", n)
@@ -916,6 +921,24 @@ func TestSteer_crash(t *testing.T) {
 	waittest.For(t, "m2 sent again", func() bool { _, plain := r.sends("m2"); return plain > 0 })
 	if steered, plain := r.sends("m2"); steered != 1 || plain != 1 {
 		t.Errorf("m2 sent %d× steered, %d× plain", steered, plain)
+	}
+}
+
+// A sidecar that no longer reads its stdin but lives on is killed at the next message it cannot take: nothing else
+// would end its turn.
+func TestCrash_deafSidecar(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, opts{})
+	r.send("m1", "deaf")
+	r.waitCmds("message.send", 1) // recorded once its stdin is closed
+	r.steer("m2", "hello")
+	evs := r.waitKind(event.KindTurnEnded, 1)
+	evs = evs[:1+slices.IndexFunc(evs, func(e event.Event) bool { return e.Kind == event.KindTurnEnded })]
+	if te, _ := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeExited {
+		t.Errorf("turn ended %+v", te)
+	}
+	if got := notices(evs); !slices.Contains(got, adapterkit.NoticeNotRun+" messageId=m1") {
+		t.Errorf("notices %v", got)
 	}
 }
 

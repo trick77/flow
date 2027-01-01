@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -87,7 +89,7 @@ func TestNewPortScanClaims(t *testing.T) {
 func TestDockerContainers(t *testing.T) {
 	t.Parallel()
 	sock, ln := shortSocket(t)
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	srv := &http.Server{ReadHeaderTimeout: waittest.HangGuard, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode([]map[string]any{{"Names": []string{"/web"},
 			"Ports": []map[string]any{{"PrivatePort": 80, "PublicPort": 3004, "Type": "tcp"}}}})
 	})}

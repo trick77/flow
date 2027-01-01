@@ -150,6 +150,37 @@ func TestNewAdapter_selection(t *testing.T) {
 	}
 }
 
+// The sidecar installs the merge and plan guard, and the deploy hook, only with a socket to ask: an orchestrator left
+// without one would merge unasked.
+func TestNewAdapter_guardSocket(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "s", "events.jsonl")
+	paths := Paths{Node: layout.NodeBin, Claude: layout.ClaudeCLI, Settings: layout.Settings, GuardSocket: "/g.sock"}
+	for name, c := range map[string]struct {
+		edit          func(*Spec)
+		guard, deploy string
+	}{
+		"plain":            {func(*Spec) {}, "", ""},
+		"plain, deploys":   {func(s *Spec) { s.Session.Deploy = true }, "", "/g.sock"},
+		"orchestrator":     {func(s *Spec) { s.Session.Role = claude.RoleOrchestrator }, "/g.sock", ""},
+		"spec session":     {func(s *Spec) { s.Session.Spec = true }, "/g.sock", ""},
+		"spec with deploy": {func(s *Spec) { s.Session.Spec, s.Session.Deploy = true, true }, "/g.sock", ""},
+	} {
+		s := spec()
+		s.Session.Replay = false
+		c.edit(&s)
+		a, err := newAdapter(s, Pace{}, paths, logPath, "1.2.3", []string{"PATH=/bin"},
+			func() AgentState { return AgentState{} }, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		st := claude.NewStartSpec(a.(*claude.Adapter).Config().Session, AgentState{})
+		if st.GuardSocket != c.guard || st.DeploySocket != c.deploy {
+			t.Errorf("%s: guard socket %q, deploy socket %q, want %q, %q", name, st.GuardSocket, st.DeploySocket,
+				c.guard, c.deploy)
+		}
+	}
+}
+
 // The spec's central MCP servers reach both adapters with their headers from BACKEND_MCP_HEADERS, which the agent's
 // environment never carries; their values, and a scheme's token alone, are masked.
 func TestNewAdapter_remoteMCP(t *testing.T) {

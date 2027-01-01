@@ -194,6 +194,14 @@ func TestAttach_batchInsertAndDrops(t *testing.T) {
 		r.log.Info("dropped")
 	}
 	r.s.Attach(t.Context(), db)
+	// All of it stored before Close, which gives the final flush only closeTimeout.
+	waittest.For(t, "every queued record and the drop record stored", func() bool {
+		var n int
+		if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM log_records`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n >= queueSize+1
+	})
 	r.s.Close()
 	got := rows(t, db)
 	if len(got) != queueSize+1 {

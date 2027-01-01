@@ -34,16 +34,21 @@ func (h *Host) courseCheck(command string) hostproto.CourseVerdict {
 	return h.CourseCheckIn(command, "")
 }
 
-// fakeGit is a worktree's push state the test sets.
+// fakeGit is a worktree's push state the test sets, or the error reading it ends in.
 type fakeGit struct {
-	mu sync.Mutex
-	s  turnfacts.PushState
+	mu  sync.Mutex
+	s   turnfacts.PushState
+	err error
 }
 
 func (g *fakeGit) set(s turnfacts.PushState) { g.mu.Lock(); g.s = s; g.mu.Unlock() }
+func (g *fakeGit) fail(err error)            { g.mu.Lock(); g.err = err; g.mu.Unlock() }
 func (g *fakeGit) read(context.Context, string, string) (turnfacts.PushState, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if g.err != nil {
+		return turnfacts.PushState{}, g.err
+	}
 	return g.s, nil
 }
 
@@ -118,6 +123,37 @@ func TestCourse_guardRefusesThenTheOverrideLetsThrough(t *testing.T) {
 	if v := r.h.courseCheck("gh pr merge 12 --rebase"); !v.Deny ||
 		!strings.Contains(v.Reason, "HEAD c2 of trick77/toolkit") {
 		t.Fatalf("verdict %+v", v)
+	}
+}
+
+// A merge the guard lets through is refused while git cannot be read: the state read last may be a commit behind.
+func TestCourse_mergeRefusedWhenGitCannotBeRead(t *testing.T) {
+	s := orchestrator()
+	s.Worktrees[0].Path = t.TempDir() // one that is there: a worktree that is gone is left out, not an error
+	g := &fakeGit{}
+	g.set(turnfacts.PushState{Head: "c1", Pushed: "c1", Hook: true, Ahead: 1})
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Push: g.read})
+	r.waitKind(event.KindCourseUpdated, 1)
+	// A unit and its review.
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "u1", Name: "Agent", Kind: event.ToolKindSubagent,
+		AgentType: "implementer"})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "u1", Status: event.ToolStatusOk})
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "r1", Name: "Skill", Kind: event.ToolKindOther,
+		Input: []byte(`{"skill":"code-review","args":"high"}`)})
+	f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: "r1", Status: event.ToolStatusOk, Output: "Result: []"})
+	r.waitKind(event.KindToolFinished, 2)
+	const merge = "gh pr merge 12 --rebase"
+	if v := r.h.courseCheck(merge); v.Deny {
+		t.Fatalf("merge refused with git readable: %+v", v)
+	}
+	g.fail(errors.New("index.lock"))
+	if v := r.h.courseCheck(merge); !v.Deny || !strings.Contains(v.Reason, "could not read git") {
+		t.Errorf("merge with git unreadable: %+v", v)
+	}
+	g.fail(nil)
+	if v := r.h.courseCheck(merge); v.Deny {
+		t.Errorf("merge refused with git readable again: %+v", v)
 	}
 }
 

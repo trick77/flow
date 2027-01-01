@@ -16,8 +16,11 @@ import (
 )
 
 // A work volume below the minimum refuses a start before anything is written or started, and the refusal reaches
-// Flow as ErrWorkFull.
+// Flow as ErrWorkFull. Production sets no minimum: without the default, 16 MiB, it would never refuse.
 func TestEnsureSession_refusesAFullWorkVolume(t *testing.T) {
+	if got := New(Options{Root: t.TempDir()}).o.MinWorkFree; got != 16<<20 {
+		t.Errorf("default minimum %d bytes, want 16 MiB", got)
+	}
 	r := newRig(t)
 	if err := os.MkdirAll(filepath.Join(r.root, layout.WorkVolume), 0o750); err != nil {
 		t.Fatal(err)

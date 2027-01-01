@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
@@ -394,6 +396,37 @@ func TestControlHoldFor(t *testing.T) {
 		if got := q.holdFor(kind); got != want {
 			t.Errorf("%s: hold %v, want %v", kind, got, want)
 		}
+	}
+}
+
+// A quiet stream to Flow carries one keepalive per Heartbeat: without them Flow counts it as broken and redials.
+func TestStreamKeepalive(t *testing.T) {
+	t.Parallel()
+	for name, route := range map[string]func(*Supervisor) http.HandlerFunc{
+		"events":  func(s *Supervisor) http.HandlerFunc { return s.events },
+		"control": func(s *Supervisor) http.HandlerFunc { return s.controlRoute },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeSpecFile(t, root, "s1")
+			synctest.Test(t, func(t *testing.T) {
+				s := New(Options{Root: root, Units: newUnits()})
+				ctx, cancel := context.WithCancel(t.Context())
+				req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+				req.SetPathValue("id", "s1")
+				w := httptest.NewRecorder()
+				done := make(chan struct{})
+				go func() { defer close(done); route(s)(w, req) }()
+				time.Sleep(Heartbeat + time.Millisecond)
+				synctest.Wait()
+				cancel()
+				<-done
+				if n := strings.Count(w.Body.String(), ": keepalive\n"); n != 1 {
+					t.Errorf("%d keepalives after one Heartbeat, want 1:\n%s", n, w.Body)
+				}
+			})
+		})
 	}
 }
 

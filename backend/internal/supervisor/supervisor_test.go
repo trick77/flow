@@ -7,6 +7,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host"
+	"github.com/trick77/flow/internal/hostproto"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -45,6 +47,10 @@ type procUnits struct {
 	// rootProps are the systemd properties of each root unit started.
 	rootProps map[string][]string
 }
+
+// rigHostWait is the HostWait of a flowd whose hosts run in this process: longer than procUnits retries a host start
+// that meets a locked event log.
+const rigHostWait = 2 * waittest.HangGuard
 
 func newUnits() *procUnits {
 	return &procUnits{running: map[string]context.CancelFunc{}, done: map[string]chan struct{}{},
@@ -286,7 +292,7 @@ func (r *rig) flowd() {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := New(Options{Version: "test", Root: r.root, Units: units, Run: ExecRunner{}, Exe: "flowd",
-		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log})
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log, HostWait: rigHostWait})
 	s.Reattach(context.Background())
 	r.srv = httptest.NewServer(s.Handler("tok"))
 	r.t.Cleanup(r.srv.Close)
@@ -444,6 +450,47 @@ func TestSessionLifecycle(t *testing.T) {
 	}
 }
 
+// A stream open across a host restart subscribes to the new host: without that it gets no live frames from it.
+func TestSubscribe_followsARestartedHost(t *testing.T) {
+	t.Parallel()
+	s, _, _ := credSupervisor(t)
+	sock := s.p(layout.HostSocket("s1"))
+	if err := os.MkdirAll(filepath.Dir(sock), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	// The host: the first subscription ends at once, as with a host that stops; the second gets a live frame.
+	go func() {
+		for n := 1; ; n++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer func() { _ = conn.Close() }()
+			var req hostproto.Request
+			if json.NewDecoder(conn).Decode(&req) != nil || req.Op != hostproto.OpSubscribe {
+				return
+			}
+			enc := json.NewEncoder(conn)
+			_ = enc.Encode(hostproto.Response{ID: req.ID})
+			if n == 1 {
+				_ = conn.Close()
+				continue
+			}
+			_ = enc.Encode(hostproto.Frame{Live: &event.Event{Kind: event.KindAssistantTextDelta}})
+		}
+	}()
+	live := make(chan event.Event, 1)
+	go s.subscribe(t.Context(), "s1", make(chan struct{}, 1), live)
+	if e := waittest.Recv(t, "a live frame of the second host", live); e.Kind != event.KindAssistantTextDelta {
+		t.Errorf("live frame %s", e.Kind)
+	}
+}
+
 func TestRefusals(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
@@ -454,7 +501,7 @@ func TestRefusals(t *testing.T) {
 			return err
 		}(),
 		"bad session": func() error {
-			_, err := r.api.EnsureSession(ctx, flowdproto.SessionSpec{ProjectDir: testPD, ID: "A/B"})
+			_, err := r.api.EnsureSession(ctx, sessionSpec("A/B", "demo"))
 			return err
 		}(),
 		"repo in a dotted project dir": func() error {
@@ -462,8 +509,8 @@ func TestRefusals(t *testing.T) {
 			return err
 		}(),
 	} {
-		if err == nil {
-			t.Errorf("%s: accepted", name)
+		if !errors.Is(err, flowdproto.ErrInvalid) {
+			t.Errorf("%s: %v, want ErrInvalid", name, err)
 		}
 	}
 	bad := flowdclient.NewDialer().Dial(flowdproto.Endpoint{Address: strings.TrimPrefix(r.srv.URL, "http://"), Token: "x"})
@@ -645,9 +692,8 @@ func TestEnsureSession_announcesToARunningHost(t *testing.T) {
 	}
 }
 
-// The agent's working directory is chosen once and kept in the spec: a session made with one repository works in
-// its worktree (also after a repository is added), one made with several in the session directory, and a session
-// whose spec predates the choice keeps the session directory its provider session was recorded under.
+// The agent's working directory is kept in the spec: a session made with one repository works in its worktree, one made
+// with several in the session directory.
 func TestEnsureSession_agentCwd(t *testing.T) {
 	t.Parallel()
 	r := newRig(t)
