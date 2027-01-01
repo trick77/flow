@@ -346,7 +346,7 @@ func TestIdleStop_failedRecoveryBacksOff(t *testing.T) {
 // owner ran a shell command in it.
 func TestIdle_removesHalfMadeCreate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := newRig(t)
+		r := newBubbleRig(t)
 		r.svc.Retry = time.Minute // flowd knows no log of two of them: their followers dial for the whole time
 		scheduleRows(t, r, "sc1", "t1")
 		db := r.svc.Store.(SQL).DB
