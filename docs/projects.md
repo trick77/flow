@@ -308,8 +308,11 @@ one is dropped.
 Nothing is sent while a Flow tab is present: visible, focused and with input in the last 5 minutes (the UI decides
 and reports every 20 s; the server forgets a tab after 45 s without a report, memory only). A waiting note
 (`needs you`) held back that way is kept, the newest per session, at most 32: once no tab is present (the last
-tab's report that it left, else a look every 15 s) it is delivered if the session still waits with that status (or rests on that
-reply) and is not archived, else forgotten. Other notes are dropped. The signing key (VAPID) is derived from `BACKEND_SEAL_KEY`: a changed key orphans every
+tab's report that it left, else a look every 15 s) it is delivered if the session still waits with that status (or
+rests on that reply) and is not archived, else forgotten. When Flow stops it is delivered under the same condition
+at once, tab present or not: nothing stored would bring it back after the start (a stop waits 5 s for the
+deliveries; a crash loses it). Other notes are dropped. The signing key (VAPID) is derived from
+`BACKEND_SEAL_KEY`: a changed key orphans every
 subscription (each is dropped at its next send), and dev mode without the variable has push off. An endpoint is
 accepted only on the browser vendors' push hosts (Google, Mozilla, Apple, Microsoft). Every session shares the one
 owner: notifications isolate nothing between sessions.

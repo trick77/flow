@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
+
+	"github.com/trick77/flow/internal/profile"
 )
 
 // sentTitles is the title of every message the fake sender took, in order.
@@ -72,6 +75,36 @@ func TestDefer_deliveredWhenPresenceEnds(t *testing.T) {
 	f.idle(t)
 	if got := f.sentTitles(t); !slices.Equal(got, []string{"waits", "waits"}) || len(f.kept()) != 0 {
 		t.Errorf("sent %v, kept %+v", got, f.kept())
+	}
+}
+
+// A stop with the tab still in front: nothing remembers a kept note after it, so each that still waits is sent, one
+// presence holds back during the stop too; an answered one and a note without Still are not.
+func TestDefer_sentAtTheStop(t *testing.T) {
+	f := deferFixture(t)
+	f.svc.Notify(Note{Kind: KindNeedsYou, Title: "waits", Tag: "a", Still: still(true)})
+	f.svc.Notify(Note{Kind: KindNeedsYou, Title: "answered", Tag: "b", Still: still(false)})
+	f.idle(t)
+	// The worker is inside this note when the stop begins, with one more queued.
+	reading, stopping := make(chan struct{}), make(chan struct{})
+	read := f.svc.Profile
+	var first sync.Once
+	f.svc.Profile = func(ctx context.Context) (profile.Profile, error) {
+		first.Do(func() { close(reading); <-stopping })
+		return read(ctx)
+	}
+	f.svc.Notify(Note{Kind: KindNeedsYou, Title: "asked last", Tag: "c", Still: still(true)})
+	f.svc.Notify(Note{Kind: KindTurnDone, Title: "done", Tag: "d"})
+	waittest.Done(t, "the worker reads the profile", reading)
+	f.svc.Wait(0)
+	close(stopping)
+	if !f.svc.Wait(waittest.HangGuard) {
+		t.Fatal("the worker did not end")
+	}
+	got := f.sentTitles(t)
+	slices.Sort(got)
+	if want := []string{"asked last", "asked last", "waits", "waits"}; !slices.Equal(got, want) { // two browsers
+		t.Errorf("sent %v, want %v", got, want)
 	}
 }
 
