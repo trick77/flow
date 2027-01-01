@@ -90,6 +90,18 @@ func newRig(t *testing.T) *rig {
 		Retry: 10 * time.Millisecond}, sb: sb, hub: hub}
 }
 
+// newBubbleRig is newRig for a test in a synctest bubble that runs followers: its database has one connection. Two that
+// meet make SQLite sleep and try again, in a bubble on the fake clock, which stands still while any goroutine waits for
+// a mutex: a caller asleep under one the followers want never wakes, and the test hangs to its timeout, about once in
+// several thousand runs. One connection meets nobody, its callers queue in the pool. Not for storetest.Open: code that
+// reads through the pool inside a transaction (signals' Ingest) needs the second.
+func newBubbleRig(t *testing.T) *rig {
+	t.Helper()
+	r := newRig(t)
+	r.svc.Store.(SQL).DB.SetMaxOpenConns(1)
+	return r
+}
+
 func create(t *testing.T, r *rig, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
@@ -172,7 +184,7 @@ done:
 // the step, and synctest.Wait proves an event was taken before its effect is asserted.
 func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r := newRig(t)
+		r := newBubbleRig(t)
 		r.svc.Retry = 40 * time.Millisecond
 		r.svc.MaxRetry = time.Hour
 		if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
