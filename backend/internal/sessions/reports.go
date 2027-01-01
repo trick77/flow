@@ -394,7 +394,7 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 }
 
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,
-// no wait holding it. A review session's parent, and a parent gone, archived or a built spec, is told nothing, and the status counts
+// no next turn begun, no wait holding it. A review session's parent, and a parent gone, archived or a built spec, is told nothing, and the status counts
 // as told. A failed send leaves the row due: the next pass sends the same command again. False only for a failed send.
 func (s *Service) report(ctx context.Context, api flowdproto.API, child Session) bool {
 	defer s.Lock("report-" + child.ID)()
@@ -410,6 +410,11 @@ func (s *Service) report(ctx context.Context, api flowdproto.API, child Session)
 		// Queued behind the open turn, a report would tell what a wait told there again, in a turn of its own; a late one
 		// would bring objections to work already done.
 		s.markReported(ctx, child)
+		return true
+	}
+	// Its next turn is mirrored, the status after it not yet: the row's text is gone with that start, and the status is
+	// no longer the child's. An open turn that waits for the owner is told.
+	if child.TurnStartedAt != nil && !waitsForOwner(child.Status) {
 		return true
 	}
 	if child.ParentID == nil {

@@ -373,6 +373,36 @@ func TestReport_slowParent(t *testing.T) {
 	}
 }
 
+// A done or failed still due when the child's next turn begins is not told without its text, which that start cleared:
+// the next turn's own end is.
+func TestReport_nextTurnBegins(t *testing.T) {
+	for _, status := range []string{"done", "failed"} {
+		t.Run(status, func(t *testing.T) {
+			r, api, now := passRig(t)
+			*now = time.Now().Add(time.Hour) // past the quiet time
+			ctx := t.Context()
+			move(t, r, "c1", status, 3, "the result")
+			// turn.started is mirrored, the status working after it not yet.
+			if err := r.svc.Store.ApplyMirror(ctx, "c1", Mirror{LastSeq: 5, TurnStarted: true, SetLastText: true}); err != nil {
+				t.Fatal(err)
+			}
+			r.svc.reportPass(ctx, backoffs{})
+			if got := api.sentTo("par"); len(got) != 0 {
+				t.Errorf("sent %v", got)
+			}
+			move(t, r, "c1", "working", 6, "")
+			if err := r.svc.Store.ApplyMirror(ctx, "c1", Mirror{LastSeq: 8, TurnEnded: true}); err != nil {
+				t.Fatal(err)
+			}
+			move(t, r, "c1", status, 9, "the next one")
+			r.svc.reportPass(ctx, backoffs{})
+			if got := api.sentTo("par"); len(got) != 1 || got[0] != "report-c1-9" {
+				t.Errorf("after the turn: sent %v", got)
+			}
+		})
+	}
+}
+
 // A turn cut off by a sandbox stop is reported once the restarted host logs its failed, under that event's seq,
 // exactly once.
 func TestReport_cutOffConfirmed(t *testing.T) {
