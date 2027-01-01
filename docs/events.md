@@ -373,11 +373,12 @@ Beside a status, a row stands in Needs you as "Waiting", seen or not, on evidenc
 - its release run failed, and on GitHub it neither succeeded nor runs again since, nor did its repository publish a
   release (`overtaken` for both: the course sees only what the session does).
 
-Work that still runs goes first (background tasks, a busy child, a release in CI), but for a refused merge. An approved
-spec waits on the choice of its build alone. An open revision's reply that asks raises the build's row as its question
-would. A step still open is no evidence, nor is anything Flow does not know: until 0.1.371 a steered course at rest at
-a step waited by that alone, and 9 of the 11 waiting rows in 421 sessions (23.12.2026) stood there, at least 5 of them
-finished by their own report. The steps still offer their buttons (merge, release, deploy, the look at a mock).
+Work that still runs goes first: background tasks before a refused merge too, a busy child and a release in CI only
+after it. An approved spec waits on the choice of its build alone. An open revision's reply that asks raises the
+build's row as its question would. A step still open is no evidence, nor is anything Flow does not know: until 0.1.371
+a steered course at rest at a step waited by that alone, and 9 of the 11 waiting rows in 421 sessions (23.12.2026)
+stood there, at least 5 of them finished by their own report. The steps still offer their buttons (merge, release,
+deploy, the look at a mock).
 
 ## Course
 

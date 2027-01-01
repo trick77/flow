@@ -450,6 +450,9 @@ export function chainOf(
 // It waits on the owner on evidence only (waitOn in the sidebar's group.ts):
 // a request, a refused merge, a release whose run failed, a pull request open
 // on GitHub, a reply that ends with a question. Any other stop is a rest.
+// While a background task runs only the request counts, a refused merge does
+// not: the sidebar shows such a session working (shownStatus). A failed
+// session's refused merge waits all the same: no task's end wakes it.
 export function now(
   session: Pick<
     SessionSummary,
@@ -487,7 +490,8 @@ export function now(
       ? { mode: "machine", why: "gate", step: gate, since: gate.at }
       : { mode: "work", why: "working", step, since: session.turnStartedAt };
   }
-  if (refused(c, session.overtaken))
+  const tasks = (session.backgroundTasks ?? 0) > 0;
+  if ((!tasks || session.status === "failed") && refused(c, session.overtaken))
     return {
       mode: "you",
       why: "refused",
@@ -496,7 +500,6 @@ export function now(
     };
   // The mock is built and is the owner's to look at, whatever else runs.
   const looking = step?.id === "mock_review" && step.state === "running";
-  const tasks = (session.backgroundTasks ?? 0) > 0;
   const busy = started.filter((s) => works(s.status));
   if (looking && busy.length > 0)
     return session.asksOwner && !tasks
