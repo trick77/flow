@@ -30,6 +30,12 @@ const (
 	HourAllow       = time.Hour
 )
 
+// The waits between the tries to read the rules back after a failed Reload: doubled from the first up to the max.
+const (
+	reloadRetry    = time.Second
+	reloadRetryMax = 30 * time.Second
+)
+
 // Answer is the owner's answer to a question.
 type Answer string
 
@@ -165,6 +171,10 @@ type Service struct {
 	// temp is the stored allowances by host and rule port (RulePort), the ended ones included until pruned.
 	temp map[hostPort]Allowance
 	asks map[hostPort]*ask
+	// stopRetry ends the running tries to read the rules back (retryLocked); nil: none run.
+	stopRetry context.CancelFunc
+	retries   sync.WaitGroup
+	closed    bool
 }
 
 func (s *Service) now() time.Time {
@@ -210,15 +220,56 @@ func (s *Service) Load(ctx context.Context) error {
 	return nil
 }
 
-// Reload reads the rules again after a change made elsewhere (a project's delete took its rules).
+// Reload reads the rules again after a change, also one made elsewhere (a project's delete took its rules). The change
+// is stored already: the caller's cancellation does not stop the read, and a failed one is tried again in the
+// background until one succeeds or Close.
 func (s *Service) Reload(ctx context.Context) error {
+	return s.reload(context.WithoutCancel(ctx))
+}
+
+// retryLocked starts the tries to read the rules back, unless they run already or the service is closed.
+func (s *Service) retryLocked() {
+	if s.closed || s.stopRetry != nil {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.stopRetry = cancel
+	s.retries.Go(func() {
+		for wait := reloadRetry; ; wait = min(2*wait, reloadRetryMax) {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			err := s.reload(ctx)
+			if err == nil || ctx.Err() != nil {
+				return
+			}
+			s.log().Warn("egress rules still not read back, the last ones read decide", logging.Err(err))
+		}
+	})
+}
+
+// reload is one read of the rules. Under reloadMu a failure starts the retry and a success ends it, so a failure after
+// a success never counts on a retry that is about to end.
+func (s *Service) reload(ctx context.Context) error {
 	s.reloadMu.Lock()
 	defer s.reloadMu.Unlock()
-	rules, err := s.Store.Rules(ctx)
-	if err != nil {
+	if err := ctx.Err(); err != nil {
+		// A retry ended while it waited for the lock: what ended it read the rules, or the service is closed.
 		return err
 	}
+	rules, err := s.Store.Rules(ctx)
 	s.mu.Lock()
+	if err != nil {
+		s.retryLocked()
+		s.mu.Unlock()
+		return err
+	}
+	if s.stopRetry != nil {
+		s.stopRetry()
+		s.stopRetry = nil
+	}
 	var gone, left Rules
 	for _, old := range s.rules {
 		if old.Kind != KindNet && !slices.ContainsFunc(rules, func(r RuleRow) bool { return r.ID == old.ID }) {
@@ -951,6 +1002,11 @@ func (s *Service) endedBy(r RuleRow) []Allowance {
 // Remove deletes rule id; ErrNotFound when there is none.
 func (s *Service) Remove(ctx context.Context, id int64) error {
 	if err := s.Store.DeleteRule(ctx, id); err != nil {
+		// The rules are read back all the same: one not found may still decide from memory, and a cancelled delete
+		// may have gone through. A failed read is retried.
+		if rerr := s.Reload(ctx); rerr != nil {
+			s.log().Warn("egress rules not read back after a failed removal", "id", id, logging.Err(rerr))
+		}
 		return err
 	}
 	s.log().Info("egress rule removed", "id", id)
@@ -1029,13 +1085,19 @@ func (s *Service) GroupStored(ctx context.Context) error {
 	return nil
 }
 
-// Close settles every open question as refused and stops their timers (shutdown, tests).
+// Close settles every open question as refused, stops their timers, and ends the tries to read the rules back and waits
+// for them (shutdown, tests).
 func (s *Service) Close() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.closed = true
+	if s.stopRetry != nil {
+		s.stopRetry()
+	}
 	for _, a := range s.asks {
 		s.settleLocked(a, Deny, apitypes.EgressOutcomeExpired)
 	}
+	s.mu.Unlock()
+	s.retries.Wait()
 }
 
 func askView(a Ask, description string) *apitypes.EgressAsk {
