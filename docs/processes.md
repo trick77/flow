@@ -23,9 +23,15 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   into the SDK's message as an image block, a PDF as a `document` block — base64, `media_type` `application/pdf`,
   `title` the file name — before the text of the user message, the model API reading the PDF's text and page images
   itself, Flow extracting no text; the command carries only ids); the size caps (the host drops a line over `MaxLine`, so it
-  must fit before it is written). Rule: nothing both harnesses need lives only in the sidecar; it has a host-side home
+  must fit before it is written); the command guards (`guard.ts`, `PreToolUse` hooks that deny a call before it runs:
+  a merge the host refuses, see `docs/course.md`, "Course and merge guard", a spec session's commit or push, a git
+  command that cannot be taken back); load admission (`admit.ts`: the hook asks flowd and holds the ticket while the
+  command runs, see transport.md, Load admission); where each Bash call runs (`cwds.ts`: only the hook's input has the
+  directory, `tool.finished` carries it); steered messages the agent has not read yet (`session.ts`: Claude Code's frames
+  say where each went, an unread one goes back to the host's queue); the context limit (`session.ts` asks Claude Code
+  where the conversation compacts, for `context.updated`). Rule: nothing both harnesses need lives only in the sidecar; it has a host-side home
   or a Go twin held to it by a shared fixture (`limits.jsonl`, `pullrequest.jsonl`, `agenttype.jsonl`,
-  `secretrequest.jsonl`, `attachments.jsonl`, `names.jsonl`).
+  `secretrequest.jsonl`, `attachments.jsonl`, `names.jsonl`, `merge.jsonl`).
 - **Adapter boundary** (`host.Adapter`): sidecar-marked `Command`s in, `EventDraft`s out, `Send` never blocks, one
   `turn.ended` per `message.send` and one per turn it announced itself (`turn.started` draft, a turn the provider
   began; `docs/events.md`, "Envelope, ids, ordering"). The host writes `session.started` (from its spec, on the first start) and
