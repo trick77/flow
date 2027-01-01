@@ -315,6 +315,9 @@ func (c *configSync) noteSkillsOwn(link string) {
 // checkout of another repository (the previous config repository) with a clone.
 func (c *configSync) checkout(ctx context.Context) step {
 	dir := c.a.dir
+	if err := c.dropAside(); err != nil {
+		return step{err: err}
+	}
 	if _, err := os.Lstat(filepath.Join(dir, ".git")); errors.Is(err, os.ErrNotExist) {
 		entries, err := os.ReadDir(dir)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -324,7 +327,7 @@ func (c *configSync) checkout(ctx context.Context) step {
 			c.w.note(fmt.Sprintf("[flow] %s holds files but no git checkout: left as it is, nothing cloned", dir))
 			return step{code: syncRefused}
 		}
-		return c.git(ctx, "", "clone", "--quiet", c.a.cloneURL, dir).gitFailure()
+		return c.clone(ctx, nil)
 	} else if err != nil {
 		return step{err: err}
 	}
@@ -379,9 +382,18 @@ func (c *configSync) checkout(ctx context.Context) step {
 
 // replace swaps the checkout of another repository (url) for a clone of the config repository, but only a checkout
 // that holds nothing of its own: no local changes, no commits missing from its upstream. Anything else is left as
-// it is (refused). The directory itself stays (a layout.HomeDirs one); its contents go, removed as the agent user
-// without following links (find -P).
+// it is (refused). It stays in use until the clone is complete, and is looked at again then: cloning takes time.
 func (c *configSync) replace(ctx context.Context, url string) step {
+	if e := c.nothingOwn(ctx, url); e.failed() {
+		return e
+	}
+	c.w.note(fmt.Sprintf("[flow] %s is a clean checkout of %q: to be replaced by a clone of %s", c.a.dir, url,
+		c.a.cloneURL))
+	return c.clone(ctx, func() step { return c.nothingOwn(ctx, url) })
+}
+
+// nothingOwn refuses a checkout of another repository (url) that holds something of its own.
+func (c *configSync) nothingOwn(ctx context.Context, url string) step {
 	dir := c.a.dir
 	refuse := func(why string) step {
 		c.w.note(fmt.Sprintf("[flow] %s is a checkout of %q, not of %s, and %s: left as it is", dir, url,
@@ -408,18 +420,68 @@ func (c *configSync) replace(ctx context.Context, url string) step {
 	} else if e.code != 0 {
 		return refuse("has local commits")
 	}
-	c.w.note(fmt.Sprintf("[flow] %s is a clean checkout of %q: replaced by a clone of %s", dir, url, c.a.cloneURL))
-	left := time.Until(c.deadline)
-	if left <= 0 {
-		return step{timedOut: true}
+	return step{}
+}
+
+// aside are the names beside the checkout (name) that are the sync's own: the clone being made and the checkout it
+// replaces. Hidden and named for the sync, so no copy the owner keeps beside the checkout is taken for one.
+func aside(name string) (clone, old string) {
+	return "." + name + ".sync-clone", "." + name + ".sync-old"
+}
+
+// dropAside removes what a sync that was cut off left at the names of aside.
+func (c *configSync) dropAside() error {
+	clone, old := aside(filepath.Base(c.a.dir))
+	return errors.Join(removeTreeNoFollow(c.a.home, clone), removeTreeNoFollow(c.a.home, old))
+}
+
+// clone clones the repository beside the checkout directory and moves it in once complete: a sync cut off on the way
+// (the sandbox stopped, the time limit) leaves no half-made checkout, which every later one would take for the
+// owner's changes. The directory it moves to is empty or missing, or, with mayGo set, a checkout that goes if mayGo
+// does not fail once the clone is there. The home volume's root is not the agent's, so flowd (root) makes the
+// directory, renames and removes; git fills it as the agent user.
+func (c *configSync) clone(ctx context.Context, mayGo func() step) step {
+	home, name := c.a.home, filepath.Base(c.a.dir)
+	if filepath.Dir(c.a.dir) != filepath.Clean(home) {
+		return step{err: fmt.Errorf("%s lies not in %s", c.a.dir, home)}
 	}
-	cmd := exec.Command("find", "-P", dir, "-mindepth", "1", "-delete") //nolint:gosec // the config checkout
-	cmd.Env = jobEnv(os.Environ())
-	code, timedOut, err := c.w.exec(ctx, cmd, left)
-	if e := (step{code: code, timedOut: timedOut, err: err}); e.failed() {
+	clone, old := aside(name)
+	if err := mkdirNoFollow(home, clone, 0o755, 0o755, func(f *os.File) error {
+		if !asRoot() {
+			return nil
+		}
+		return f.Chown(layout.AgentUID, layout.AgentGID)
+	}); err != nil {
+		return step{err: err}
+	}
+	if e := c.git(ctx, "", "clone", "--quiet", c.a.cloneURL, filepath.Join(home, clone)); e.failed() {
 		return e.gitFailure()
 	}
-	return c.git(ctx, "", "clone", "--quiet", c.a.cloneURL, dir).gitFailure()
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return step{err: err}
+	}
+	defer func() { _ = root.Close() }()
+	if mayGo != nil {
+		if e := mayGo(); e.failed() {
+			return e
+		}
+		if err := root.Rename(name, old); err != nil {
+			return step{err: err}
+		}
+	} else if err := root.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return step{err: err} // no longer empty: a directory with something in it is never removed
+	}
+	if err := root.Rename(clone, name); err != nil {
+		if mayGo != nil {
+			err = errors.Join(err, root.Rename(old, name))
+		}
+		return step{err: err}
+	}
+	if err := c.dropAside(); err != nil {
+		c.w.note(fmt.Sprintf("[flow] the replaced checkout could not be removed, the next sync tries again: %v", err))
+	}
+	return step{}
 }
 
 // gitCmd is a git command for the agent user, with the job's environment.

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -150,6 +152,71 @@ func TestConfigSync_cloneThenPull(t *testing.T) {
 	}
 	if _, err := r.api.Job(ctx, syncSpec("1").ID); !errors.Is(err, flowdproto.ErrNotFound) {
 		t.Errorf("the earlier sync stayed: %v", err)
+	}
+}
+
+// A sync stopped in the middle of its clone is made up for by the next one, which must not take the rest for the
+// owner's changes; a checkout of the previous config repository stays whole until the clone is complete.
+func TestConfigSync_cutOffCloneIsMadeAgain(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, replacing := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replacing %v", replacing), func(t *testing.T) {
+			ctx := context.Background()
+			r := newRig(t)
+			configRemote(t, r.base)
+			if replacing {
+				spec := syncSpec("1")
+				spec.Repo = "trick77/toolkit"
+				if _, err := r.api.StartJob(ctx, spec); err != nil {
+					t.Fatal(err)
+				}
+				if st := r.waitJob(spec.ID); st.ExitCode != 0 {
+					t.Fatalf("the previous repository's sync %+v", st)
+				}
+			}
+			// A git whose clone stands still before its files are checked out, until the file go is there.
+			bin := t.TempDir()
+			script := fmt.Sprintf("#!/bin/sh\n[ \"$1\" = clone ] && [ ! -e %[1]s/go ] || exec %[2]s \"$@\"\n"+
+				"%[2]s \"$@\" --no-checkout && touch %[1]s/cloned\nwhile [ -d %[1]s ]; do sleep 0.1; done\n", bin, git)
+			if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil { //nolint:gosec // run by the test
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", bin+string(filepath.ListSeparator)+os.Getenv("PATH"))
+			cut := syncSpec("2")
+			if _, err := r.api.StartJob(ctx, cut); err != nil {
+				t.Fatal(err)
+			}
+			waittest.For(t, "the clone under way", func() bool {
+				_, err := os.Stat(filepath.Join(bin, "cloned"))
+				return err == nil
+			})
+			if err := r.units.Stop(ctx, layout.JobUnit(cut.ID)); err != nil {
+				t.Fatal(err)
+			}
+			if replacing {
+				if got := gitOut(t, r.checkout(), "status", "--porcelain"); got != "" {
+					t.Errorf("the previous checkout after the cut: %q", got)
+				}
+			}
+			if err := os.WriteFile(filepath.Join(bin, "go"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if st := r.sync("3"); st.ExitCode != 0 || st.Files != 2 {
+				t.Errorf("the next sync %+v %q", st, r.jobLog(syncSpec("3").ID))
+			}
+			if got := readFile(t, filepath.Join(r.checkout(), layout.AgentConfigEntry)); got != "# rules\n" {
+				t.Errorf("entry %q", got)
+			}
+			clone, old := aside(filepath.Base(r.checkout()))
+			for _, name := range []string{clone, old} {
+				if _, err := os.Lstat(filepath.Join(filepath.Dir(r.checkout()), name)); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s left: %v", name, err)
+				}
+			}
+		})
 	}
 }
 
