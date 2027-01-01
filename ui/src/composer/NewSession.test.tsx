@@ -18,6 +18,7 @@ import type {
 } from "../api/types.gen";
 import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
+import { loadHistory } from "../test/loadHistory";
 import { resetCatalog } from "./catalog";
 import { resetFableLimit } from "./fableLimit";
 import { resetStartProfile } from "./identity";
@@ -1024,6 +1025,39 @@ describe("NewSession", () => {
         },
       ],
     };
+
+    it("says above a build's box that the sandbox is busy, not for a spec or once the load is unknown", async () => {
+      serve(specCatalog);
+      const answer = fetchMock.getMockImplementation()!;
+      let load = () => json(200, loadHistory(Array(15).fill(95)));
+      fetchMock.mockImplementation(async (input, init) =>
+        String(input) === "/api/system/history?range=1h"
+          ? load()
+          : answer(input, init),
+      );
+      const s = { projectId: "p1", title: "", lastActivityAt: "" };
+      const sessions = [
+        { ...s, id: "a", status: "working" },
+        { ...s, id: "b", status: "done", backgroundTasks: 1 },
+        { ...s, id: "c", status: "done" },
+      ] as SessionSummary[];
+      view({ sessions });
+      const line = () => screen.queryByText(/^Sandbox busy/);
+      fireEvent.click(await screen.findByRole("tab", { name: "Build" }));
+      expect(
+        await screen.findByText(
+          en.composer.sandboxBusyWorking_other.replace("{{count}}", "2"),
+        ),
+      ).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("tab", { name: "Spec" }));
+      expect(line()).toBeNull();
+      fireEvent.click(screen.getByRole("tab", { name: "Build" }));
+      await waitFor(() => expect(line()).not.toBeNull());
+      // The next read fails.
+      load = () => json(500, { code: "internal" });
+      fireEvent(document, new Event("visibilitychange"));
+      await waitFor(() => expect(line()).toBeNull());
+    });
     const specBox = () => screen.findByLabelText(c.specPlaceholder);
     const specTab = () => screen.findByRole("tab", { name: c.kindSpec });
     const buildTab = () => screen.findByRole("tab", { name: c.kindBuild });

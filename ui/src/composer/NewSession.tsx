@@ -24,6 +24,7 @@ import { ChatButton } from "../chat";
 import { clear, showFailure, useOwnedSlots } from "../notify";
 import { useAgentName, useCompositionName } from "../shell/agents";
 import { ProjectBadge } from "../shell/ProjectBadge";
+import { shownStatus } from "../sidebar/status";
 import { MenuButton } from "../shell/drawer";
 import { repoName } from "../shell/repos";
 import { Icon } from "../shell/Icon";
@@ -61,6 +62,7 @@ import { useStartProfile } from "./identity";
 import { useSessionOptions } from "./sessionOptions";
 import { loadPrefs, savePrefs } from "./prefs";
 import { RepoChoice } from "./RepoChoice";
+import { useSandboxBusy } from "./sandboxLoad";
 import { SpecChip, SpecShelf } from "./SpecShelf";
 import { useComposerBox, useComposerFocus } from "./useComposerFocus";
 import { useShiftTabToggle } from "./useShiftTabToggle";
@@ -370,6 +372,12 @@ export function NewSession({
       ? "build"
       : (chosen ?? defaultKind ?? "spec");
   const spec = kind === "spec";
+  // A build's checks run slower on a busy sandbox: said before the start, in
+  // no one's way. A spec runs none.
+  const sandboxBusy = useSandboxBusy(!hidden && !spec);
+  const working = sessions.filter((s) =>
+    ["working", "queued"].includes(shownStatus(s)),
+  ).length;
   // The spec a build starts from: none for a spec session.
   const fromSpec = spec ? undefined : builtPick;
   // The built spec a revision is for: a spec session of the project shown.
@@ -891,6 +899,13 @@ export function NewSession({
               {t("openProfile")}
             </button>
           </div>
+        )}
+        {sandboxBusy && !idea && !pending && (
+          <p className="load-hint" role="status">
+            {working > 0
+              ? t("sandboxBusyWorking", { count: working })
+              : t("sandboxBusy")}
+          </p>
         )}
         <form
           className={idea ? "composer idea" : "composer"}

@@ -596,6 +596,27 @@ button.picker[aria-disabled="true"]:hover {
   font-size: 0.75rem;
 }
 
+/* A busy sandbox, said above a new build's box: muted like the notes, the dot
+   alone in gold. */
+.load-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 14px 10px;
+  color: var(--color-muted);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+.load-hint::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-sun);
+  transform: translateY(-1px);
+}
+
 /* Bash mode: the "!" chip before the input, the bash colour on the frame and
    the run button, the command in mono. */
 .composer.bash {
