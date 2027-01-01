@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -268,7 +271,7 @@ type slowDialer struct{ api *slowFlowd }
 func (d slowDialer) Dial(flowdproto.Endpoint) flowdproto.API { return d.api }
 
 // After a start, an installed flowd is waited for, not delivered again (Incus refuses to overwrite a running
-// executable: "text file busy"); a delivery writes a temporary file and never replaces an existing release.
+// executable: "text file busy"); a delivery writes a temporary file.
 func TestStart_waitsForTheInstalledFlowd(t *testing.T) {
 	r := newRig(t)
 	ctx := t.Context()
@@ -296,9 +299,47 @@ func TestStart_waitsForTheInstalledFlowd(t *testing.T) {
 	if _, ok := in.Files[rel+"/flowd.new"]; !ok {
 		t.Errorf("flowd not pushed to a temporary name: %v", in.Files)
 	}
-	script := r.rt.Execs[len(r.rt.Execs)-1].Args[2]
-	if !strings.Contains(script, "[ -e "+rel+"/flowd ]") || !strings.Contains(script, "mv -f") {
-		t.Errorf("activation does not keep an existing release: %s", script)
+}
+
+// The activation's first step, run here on a directory of its own: a release's flowd with the delivered content stays
+// the same file, one with other content (torn by a power loss) is replaced, a missing one put in place.
+func TestDeliver_replacesATornFlowd(t *testing.T) {
+	r := newRig(t)
+	r.m.Version = "3.0.0" // not the one that answers: delivered
+	if _, err := r.m.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	step, _, ok := strings.Cut(r.rt.Execs[len(r.rt.Execs)-1].Args[2], "; ln -sfn ")
+	if !ok {
+		t.Fatalf("activation: %s", step)
+	}
+	for name, tc := range map[string]struct {
+		there *string
+		kept  bool
+	}{"same": {new("flowd"), true}, "empty": {new(""), false}, "missing": {nil, false}} {
+		dir := t.TempDir()
+		flowd := filepath.Join(dir, "flowd")
+		if tc.there != nil {
+			if err := os.WriteFile(flowd, []byte(*tc.there), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(flowd+".new", []byte("flowd"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.Stat(flowd)
+		out, err := exec.CommandContext(t.Context(), "sh", "-c",
+			strings.ReplaceAll(step, layout.Release(r.release(t)), dir)).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", name, err, out)
+		}
+		after, _ := os.Stat(flowd)
+		if b, _ := os.ReadFile(flowd); string(b) != "flowd" || tc.kept != os.SameFile(before, after) {
+			t.Errorf("%s: flowd holds %q, the same file %t, want %t", name, b, os.SameFile(before, after), tc.kept)
+		}
+		if _, err := os.Stat(flowd + ".new"); err == nil {
+			t.Errorf("%s: flowd.new left over", name)
+		}
 	}
 }
 

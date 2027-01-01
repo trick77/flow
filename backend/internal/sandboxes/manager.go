@@ -1387,9 +1387,10 @@ func (m *Manager) pushWarm(ctx context.Context) (done bool) {
 
 // deliver pushes this release of flowd with the sidecar bundle, its unit and its config, then one bounded exec
 // switches the release and restarts flowd, which unpacks the bundle before it answers. Releases are never
-// overwritten: the binary goes to a temporary name and is moved into place only when the release does not exist
-// yet, and flowd drops a bundle pushed into a release that has one. Running hosts keep their binary, and Incus
-// refuses to write onto a running executable anyway (measured: 500 "open …/flowd: text file busy").
+// overwritten in place: the binary goes to a temporary name and is moved into place only when the release has none or
+// one with other content (torn by a power loss), and flowd drops a bundle pushed into a release that has one. Running
+// hosts keep their binary, and Incus refuses to write onto a running executable anyway (measured: 500 "open
+// …/flowd: text file busy").
 func (m *Manager) deliver(ctx context.Context, instance, arch, token, rel string) error {
 	bin, err := m.Flowd(arch)
 	if err != nil {
@@ -1412,10 +1413,11 @@ func (m *Manager) deliver(ctx context.Context, instance, arch, token, rel string
 	if err := m.Runtime.Push(ctx, instance, files...); err != nil {
 		return err
 	}
-	script := "set -e; if [ -e " + release + "/flowd ]; then rm -f " + release + "/flowd.new; else mv -f " + release +
-		"/flowd.new " + release + "/flowd; fi; ln -sfn " + release + " " + layout.BinDir + ".new; mv -T " +
-		layout.BinDir + ".new " + layout.BinDir + "; systemctl daemon-reload; systemctl enable --quiet " +
-		layout.FlowdUnit + "; systemctl restart " + layout.FlowdUnit
+	script := "set -e; if cmp -s " + release + "/flowd.new " + release + "/flowd; then rm -f " + release +
+		"/flowd.new; else mv -f " + release + "/flowd.new " + release + "/flowd; fi; ln -sfn " + release + " " +
+		layout.BinDir + ".new; mv -T " + layout.BinDir + ".new " + layout.BinDir +
+		"; systemctl daemon-reload; systemctl enable --quiet " + layout.FlowdUnit + "; systemctl restart " +
+		layout.FlowdUnit
 	res, err := m.Runtime.Exec(ctx, instance, sandbox.Command{Args: []string{"sh", "-c", script}, Timeout: 15 * time.Second})
 	if err != nil {
 		return err

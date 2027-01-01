@@ -232,9 +232,10 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   `dist/`, production `node_modules`) is 66 MB in 8,771 files, one file API request each plus their directories;
   as one 8.8 MB request it is complete or absent. Measured in the lab: packing 0.25 s once per Flow process,
   unpacking 0.18 s, the whole delivery (push, exec, flowd restart, unpack, `Hello`) 0.36 to 0.46 s. Releases are
-  never overwritten: running hosts and terminals keep their binary and bundle. The binary is moved into place only
-  when the release does not exist (Incus refuses to write onto a running executable: measured 500 "text file
-  busy"). The release name is the version plus a hash of the flowd binary and the bundle (`Hello.release`): a
+  never overwritten in place: running hosts and terminals keep their binary and bundle. The binary is moved into place
+  only when the release has none or one with other content (`cmp`; an empty or short one, as a power loss may leave it,
+  would else fail every start), by rename, so a running one goes on (Incus refuses to write onto a running executable:
+  measured 500 "text file busy"). The release name is the version plus a hash of the flowd binary and the bundle (`Hello.release`): a
   rebuild reporting the same version (an unstamped `dev-<commit>-dirty`) is another release and is delivered,
   the same build after a Flow restart is not (the tar is packed byte-identically). Skipped when `Hello.release`
   matches; after a sandbox start Flow first waits for an already delivered flowd to answer instead of delivering
