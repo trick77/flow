@@ -1349,7 +1349,8 @@ func (f *Fold) runsIn(state event.CourseState) []string {
 	return out
 }
 
-// mergedHeadOf keeps what a repository's merge took: the HEAD the guard let through for it, else the one git says.
+// mergedHeadOf keeps what a repository's merge took: the HEAD the guard let through for it, else the one git says,
+// else (a replay has neither) the log's last one before the merge: a later git read could tell newer commits.
 func (f *Fold) mergedHeadOf(repo string, git []Git) {
 	key := repo
 	if key == "" {
@@ -1365,7 +1366,7 @@ func (f *Fold) mergedHeadOf(repo string, git []Git) {
 			h = g[0].Head
 		}
 	}
-	if h != "" {
+	if h = cmp.Or(h, f.heads[key]); h != "" {
 		f.mergedHeads[key] = h
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/event"
 )
@@ -1071,14 +1072,25 @@ func TestReviewDebt_afterAMerge(t *testing.T) {
 			l := at()
 			c.work(l)
 			l.saw(c.git)
-			if s := want(t, l.f.Steps(c.git), review, c.state, 0); s.Count != 12 {
-				t.Errorf("step %+v", s)
+			replayed := New()
+			replayed.Defaults = l.f.Defaults
+			for _, e := range l.events {
+				replayed.Apply(e)
 			}
-			if d := l.f.ReviewDebt(); (d != nil) != (c.state == reviewStale) {
-				t.Errorf("debt %+v", d)
-			}
-			if v := l.f.CheckIn(merge, "", c.git); slices.Contains(v.Missing, review) != (c.state == reviewStale) {
-				t.Errorf("missing %v", v.Missing)
+			replayed.Recovered()
+			replayed.SawGit(c.git, l.at.Add(time.Second))
+			for of, f := range map[string]*Fold{"live": l.f, "replayed": replayed} {
+				t.Run(of, func(t *testing.T) {
+					if s := want(t, f.Steps(c.git), review, c.state, 0); s.Count != 12 {
+						t.Errorf("step %+v", s)
+					}
+					if d := f.ReviewDebt(); (d != nil) != (c.state == reviewStale) {
+						t.Errorf("debt %+v", d)
+					}
+					if v := f.CheckIn(merge, "", c.git); slices.Contains(v.Missing, review) != (c.state == reviewStale) {
+						t.Errorf("missing %v", v.Missing)
+					}
+				})
 			}
 		})
 	}
