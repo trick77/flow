@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -583,6 +584,63 @@ func TestEnsureSession_adoptsOnlyItsOwnWorktrees(t *testing.T) {
 	}
 	if _, err := r.api.EnsureSession(ctx, spec("s2")); err != nil {
 		t.Errorf("name not freed by stop-and-remove: %v", err)
+	}
+}
+
+// cutUnits ends the caller's request right after it started a unit, once: the call ends before the announcement.
+type cutUnits struct {
+	*procUnits
+	cut atomic.Pointer[context.CancelFunc]
+}
+
+func (u *cutUnits) Start(ctx context.Context, unit string, argv, props []string) error {
+	err := u.procUnits.Start(ctx, unit, argv, props)
+	if cut := u.cut.Swap(nil); cut != nil {
+		(*cut)()
+		<-ctx.Done() // flowd sees the caller gone
+	}
+	return err
+}
+
+// A start cut off between the host's start and the announcement is made up for by the next call, though the host
+// runs: the log names the worktree added and the branch renamed while no host ran.
+func TestEnsureSession_announcesToARunningHost(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	units := &cutUnits{procUnits: r.units}
+	r.over = units
+	r.flowd()
+	ctx := waittest.Context(t)
+	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.api.StopSession(ctx, "s1", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.RenameBranch(ctx, "s1", flowdproto.BranchRename{From: "flow/demo", To: "flow/new"}); err != nil {
+		t.Fatal(err)
+	}
+	spec := sessionSpec("s1", "demo", "trick77/toolkit", "trick77/ship")
+	cutCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	units.cut.Store(&cancel)
+	if _, err := r.api.EnsureSession(cutCtx, spec); !errors.Is(err, context.Canceled) {
+		t.Fatalf("the cut start: %v", err)
+	}
+	waittest.For(t, "the host up", func() bool {
+		st, err := r.api.Session(ctx, "s1")
+		return err == nil && st.Hello
+	})
+	st, err := r.api.EnsureSession(ctx, spec)
+	if err != nil || st.Started {
+		t.Fatalf("the next call: started %v, %v; want the running host", st.Started, err)
+	}
+	want := map[string]string{"trick77/toolkit": "flow/new", "trick77/ship": "flow/demo"}
+	if got := loggedBranches(t, r, "s1"); !maps.Equal(got, want) {
+		t.Errorf("logged worktrees %v, want %v", got, want)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"path"
@@ -155,6 +156,8 @@ type sessionLog struct {
 	// refused: the provider's last word to this host was that it refuses the credential. Only an answer of the
 	// provider ends it, not a turn that ended without one (interrupted, Claude Code gone).
 	refused bool
+	// worktrees is, per repository, the branch its last worktree.added named; made on first use.
+	worktrees map[string]string
 }
 
 // credentialErrors are the SDK's assistant errors (SDKAssistantMessageError) that lie in the Claude credential or its
@@ -220,6 +223,14 @@ func (l *sessionLog) advance() error {
 			var p event.ToolFinished
 			if json.Unmarshal(e.Data, &p) == nil && !p.Detached {
 				delete(l.userRuns, p.ToolID)
+			}
+		case event.KindWorktreeAdded:
+			var p event.WorktreeAdded
+			if json.Unmarshal(e.Data, &p) == nil {
+				if l.worktrees == nil {
+					l.worktrees = map[string]string{}
+				}
+				l.worktrees[p.Repo] = p.Branch
 			}
 		}
 	}
@@ -1291,6 +1302,19 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	if err != nil {
 		return flowdproto.SessionState{}, err
 	} else if st.Running() {
+		// The call that started it may have ended before it announced (host too slow, request cancelled). Only once
+		// the host answers: a first start's host has logged its worktrees itself by then.
+		state, err := s.Session(ctx, sp.ID)
+		if err != nil || !state.Hello {
+			return state, err
+		}
+		told, err := s.announceMissing(ctx, sp.ID, state.Worktrees)
+		if err != nil {
+			s.o.Log.Warn("worktrees not announced to the running host", "session", sp.ID, logging.Err(err))
+		}
+		if !told {
+			return state, nil
+		}
 		return s.Session(ctx, sp.ID)
 	}
 	if err := s.envReady(); err != nil {
@@ -1446,25 +1470,38 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	s.o.Log.Info("host started", "session", sp.ID, "unit", unit, "work_in", sp.WorkIn, "fork_of", sp.ForkOf,
 		"cwd_of", cwdOf)
 	if resumed {
-		// Every spec worktree the log lacks, not only those made by this call: a start that failed after the spec
-		// recorded one (host too slow, request cancelled) announced nothing, and its retry adds nothing new. One
-		// logged on another branch was renamed while no host ran (RenameBranch): announced again with the new one.
-		logged, err := s.loggedWorktrees(sp.ID)
-		if err != nil {
+		if _, err := s.announceMissing(ctx, sp.ID, spec.Worktrees); err != nil {
 			return flowdproto.SessionState{}, err
-		}
-		for _, st := range spec.Worktrees {
-			if branch, ok := logged[st.Repo]; ok && branch == st.Branch {
-				continue
-			}
-			if err := s.announceWorktree(ctx, sp.ID, st); err != nil {
-				return flowdproto.SessionState{}, err
-			}
 		}
 	}
 	state, err := s.Session(ctx, sp.ID)
 	state.Started = err == nil
 	return state, err
+}
+
+// announceMissing announces every worktree of the spec the session's log lacks, not only those made by this call: a
+// start that failed after the spec recorded one (host too slow, request cancelled) announced nothing, and its retry
+// adds nothing new. One logged on another branch was renamed while no host ran (RenameBranch): announced again with
+// the new one. told reports whether the host took any.
+func (s *Supervisor) announceMissing(ctx context.Context, id string, ws []flowdproto.WorktreeState) (told bool,
+	err error) {
+	if len(ws) == 0 {
+		return false, nil
+	}
+	logged, err := s.loggedWorktrees(id)
+	if err != nil {
+		return false, err
+	}
+	for _, st := range ws {
+		if branch, ok := logged[st.Repo]; ok && branch == st.Branch {
+			continue
+		}
+		if err := s.announceWorktree(ctx, id, st); err != nil {
+			return told, err
+		}
+		told = true
+	}
+	return told, nil
 }
 
 // announceWorktree has the host log worktree.added; the command id is the worktree's and its branch's
@@ -1499,21 +1536,16 @@ func (s *Supervisor) logResumed(id string) (bool, error) {
 // loggedWorktrees names the repositories the session's log holds a worktree.added for, each with the branch its last
 // one named.
 func (s *Supervisor) loggedWorktrees(id string) (map[string]string, error) {
-	evs, err := s.eventLogReader(id).Read(0, 0)
+	l, err := s.logReader(id)
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]string{}
-	for _, e := range evs {
-		if e.Kind != event.KindWorktreeAdded {
-			continue
-		}
-		var w event.WorktreeAdded
-		if json.Unmarshal(e.Data, &w) == nil {
-			out[w.Repo] = w.Branch
-		}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if err := l.advance(); err != nil {
+		return nil, err
 	}
-	return out, nil
+	return maps.Clone(l.worktrees), nil
 }
 
 func hasWorktree(ws []flowdproto.WorktreeState, repo string) bool {
