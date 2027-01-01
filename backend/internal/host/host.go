@@ -571,6 +571,12 @@ func idKey(key string) bool {
 	return key == "id" || strings.HasSuffix(key, "Id") || strings.HasSuffix(key, "Ids") || strings.HasSuffix(key, "ID")
 }
 
+// maskPayload is an event's payload masked, Flow's own ids kept. Below a tool's raw input and a passthrough's raw
+// message the keys are another program's, and an accessKeyId there may hold a secret: nothing is kept.
+func (h *Host) maskPayload(data []byte) []byte {
+	return h.secrets.MaskFields(data, idKey, "input", "raw")
+}
+
 // recover replays the log into the host's state: the seen command ids, status, the open turn and request, the queue.
 // A report's child.reported alone does not make its command seen: only its message.user (or message.queued) proves
 // the report was delivered, and a retry of one without it must still run its turn. A plan or question still open
@@ -878,7 +884,7 @@ func (h *Host) tryWrite(e event.Event) error {
 	}
 	orig := e.Data
 	if maskedKind(e.Kind) {
-		e.Data = h.secrets.MaskFields(e.Data, idKey)
+		e.Data = h.maskPayload(e.Data)
 	}
 	e, err := h.w.Append(e)
 	if err != nil {
@@ -1092,7 +1098,7 @@ func (h *Host) Subscribe() (<-chan hostproto.Frame, func()) {
 	}
 	if e, err := event.New(h.cfg.Spec.Session.ID, event.KindLiveSnapshot, h.cfg.Now(), snap); err == nil {
 		e.Turn = h.turn
-		e.Data = h.secrets.MaskFields(e.Data, idKey)
+		e.Data = h.maskPayload(e.Data)
 		c <- hostproto.Frame{Live: &e}
 	}
 	h.subs[c] = struct{}{}
@@ -2960,7 +2966,7 @@ func (h *Host) withdraw(d event.EventDraft) bool {
 
 func (h *Host) live(d event.EventDraft) {
 	if maskedKind(d.Kind) {
-		d.Data = h.secrets.MaskFields(d.Data, idKey)
+		d.Data = h.maskPayload(d.Data)
 	}
 	h.liveAs(d)
 }

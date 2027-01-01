@@ -882,9 +882,21 @@ func TestMask_contentEvents(t *testing.T) {
 	isMasked(t, last(t, evs, event.KindAssistantText), secretValue)
 
 	f.out <- draft(event.KindProviderPassthrough, event.ProviderPassthrough{Provider: event.ProviderClaude,
-		Name: "x", Raw: json.RawMessage(`{"k":"` + secretValue + `"}`)})
+		Name: "x", Raw: json.RawMessage(`{"k":"` + secretValue + `","o":{"clientId":"` + secretValue + `"}}`)})
 	evs = r.waitKind(event.KindProviderPassthrough, 1)
 	isMasked(t, last(t, evs, event.KindProviderPassthrough), secretValue)
+
+	// A tool's input names its fields as it likes: an id there is none of Flow's, the tool's own id is.
+	f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: "t-" + secretValue, Name: "x",
+		Kind: event.ToolKindOther, Input: json.RawMessage(`{"accessKeyId":"` + secretValue + `"}`)})
+	evs = r.waitKind(event.KindToolStarted, 1)
+	var tool event.ToolStarted
+	if err := json.Unmarshal(last(t, evs, event.KindToolStarted).Data, &tool); err != nil {
+		t.Fatal(err)
+	}
+	if string(tool.Input) != `{"accessKeyId":"[redacted]"}` || tool.ToolID != "t-"+secretValue {
+		t.Errorf("tool.started holds input %s, its id kept: %v", tool.Input, tool.ToolID == "t-"+secretValue)
+	}
 
 	// A reviewer's words in the course may quote what it found in the code.
 	// The commits the UI sends back with the owner's go or pass stay.

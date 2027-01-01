@@ -183,6 +183,15 @@ func TestValuesMaskFields(t *testing.T) {
 	if out := set(secret).MaskFields([]byte(in), keep); string(out) != want {
 		t.Errorf("MaskFields\n got %s\nwant %s", out, want)
 	}
+
+	// Below a free key nothing is kept, at any depth; behind it ids are kept again.
+	in = `{"id":"` + secret + `","input":{"id":"` + secret + `","l":[{"keyIds":["` + ghu + `"]}],"taskId":"task-17"},` +
+		`"toolId":"` + secret + `","questions":[{"id":"` + secret + `"}]}`
+	want = `{"id":"` + secret + `","input":{"id":"[redacted]","l":[{"keyIds":["[redacted]"]}],"taskId":"task-17"},` +
+		`"toolId":"` + secret + `","questions":[{"id":"` + secret + `"}]}`
+	if out := set(secret).MaskFields([]byte(in), keep, "input"); string(out) != want {
+		t.Errorf("MaskFields with a free key\n got %s\nwant %s", out, want)
+	}
 }
 
 // A value ending in a backslash, masked inside a double-encoded payload, leaves the inner JSON valid.
