@@ -666,6 +666,7 @@ func checkoutGit(ctx context.Context, dir string, args ...string) (string, error
 	cmd.Dir = dir
 	cmd.Env = append(jobEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_CEILING_DIRECTORIES="+filepath.Dir(dir))
 	asAgent(cmd)
+	cancelGroup(cmd)
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

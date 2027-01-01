@@ -3,6 +3,7 @@ package supervisor
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -85,6 +86,22 @@ func agentCredential(groups []uint32) *syscall.Credential {
 	return &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID, Groups: groups}
 }
 
+// cancelGroup starts cmd in its own process group and kills the whole group when its context ends: a child that
+// outlives it (git-remote-https) holds the output pipe open, and with it the caller's wait and lock.
+func cancelGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
+	}
+	cmd.SysProcAttr.Setpgid = true
+	cmd.Cancel = func() error {
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return os.ErrProcessDone
+		}
+		return err
+	}
+}
+
 // Run implements Runner.
 func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 	// The names are flowd's own (git, systemd-run, systemctl); arguments are validated names and paths.
@@ -101,6 +118,7 @@ func (r ExecRunner) Run(ctx context.Context, c Cmd) ([]byte, error) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{Credential: agentCredential(nil)}
 		cmd.Env = append(cmd.Env, "HOME="+layout.Home, "USER="+layout.AgentUser)
 	}
+	cancelGroup(cmd)
 	if c.Limit > 0 {
 		head, tail, errOut := gitdiff.NewCapped(c.Limit+1), &tailWriter{max: c.Limit + 1}, gitdiff.NewCapped(4<<10)
 		out := head.Bytes

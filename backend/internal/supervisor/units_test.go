@@ -3,10 +3,38 @@ package supervisor
 import (
 	"context"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/trick77/ship/kit/waittest"
 )
+
+// A cancelled command whose child holds its output open (git-remote-https on a stalled connection) returns: the
+// child ends with it.
+func TestExecRunner_cancelEndsTheChildren(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	// The child lives as long as the file hold, which goes with the test's directory at the latest.
+	const script = `touch hold; sh -c 'while [ -e hold ]; do sleep 0.1; done' & touch ready; wait`
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ExecRunner{}.Run(ctx, Cmd{Name: "sh", Dir: dir, Args: []string{"-c", script}})
+		done <- err
+	}()
+	waittest.For(t, "the child started", func() bool {
+		_, err := os.Stat(filepath.Join(dir, "ready"))
+		return err == nil
+	})
+	cancel()
+	if err := waittest.Recv(t, "Run back after the cancel", done); err == nil {
+		t.Error("a cancelled command succeeded")
+	}
+}
 
 // An agent command the ExecRunner of a Supervisor runs reaches the rootless Docker daemon when the image runs one; a
 // command run as root never gets its variables.
