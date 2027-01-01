@@ -36,6 +36,32 @@ func TestExecRunner_cancelEndsTheChildren(t *testing.T) {
 	}
 }
 
+// A cancelled command gets to clean up: git removes its lock files on SIGTERM only.
+func TestExecRunner_cancelLeavesNoLock(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	lock := filepath.Join(dir, "x.lock")
+	const script = `trap 'rm -f x.lock; exit 1' TERM; touch x.lock; while [ -e x.lock ]; do sleep 0.1; done`
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := ExecRunner{}.Run(ctx, Cmd{Name: "sh", Dir: dir, Args: []string{"-c", script}})
+		done <- err
+	}()
+	waittest.For(t, "the lock taken", func() bool {
+		_, err := os.Stat(lock)
+		return err == nil
+	})
+	cancel()
+	if err := waittest.Recv(t, "Run back after the cancel", done); err == nil {
+		t.Error("a cancelled command succeeded")
+	}
+	if _, err := os.Stat(lock); err == nil {
+		t.Error("the cancelled command left its lock file")
+	}
+}
+
 // An agent command the ExecRunner of a Supervisor runs reaches the rootless Docker daemon when the image runs one; a
 // command run as root never gets its variables.
 func TestExecRunner_rootlessDocker(t *testing.T) {

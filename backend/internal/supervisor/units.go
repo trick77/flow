@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/gitdiff"
@@ -86,19 +87,32 @@ func agentCredential(groups []uint32) *syscall.Credential {
 	return &syscall.Credential{Uid: layout.AgentUID, Gid: layout.AgentGID, Groups: groups}
 }
 
-// cancelGroup starts cmd in its own process group and kills the whole group when its context ends: a child that
-// outlives it (git-remote-https) holds the output pipe open, and with it the caller's wait and lock.
+// cancelGrace is how long a cancelled command's processes get after SIGTERM before SIGKILL: git removes its lock
+// files on the first, never on the second, and a lock left behind fails every later call.
+const cancelGrace = 5 * time.Second
+
+// cancelGroup starts cmd in its own process group and ends the whole group when its context ends (SIGTERM,
+// cancelGrace, SIGKILL): a child that outlives it (git-remote-https) holds the output pipe open, and with it the
+// caller's wait and lock.
 func cancelGroup(cmd *exec.Cmd) {
 	if cmd.SysProcAttr == nil {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setpgid = true
 	cmd.Cancel = func() error {
-		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		if errors.Is(err, syscall.ESRCH) {
+		group := -cmd.Process.Pid
+		if err := syscall.Kill(group, syscall.SIGTERM); errors.Is(err, syscall.ESRCH) {
 			return os.ErrProcessDone
+		} else if err != nil {
+			return err
 		}
-		return err
+		for kill := time.Now().Add(cancelGrace); time.Now().Before(kill); time.Sleep(10 * time.Millisecond) {
+			if errors.Is(syscall.Kill(group, 0), syscall.ESRCH) {
+				return nil
+			}
+		}
+		_ = syscall.Kill(group, syscall.SIGKILL)
+		return nil
 	}
 }
 
