@@ -437,34 +437,34 @@ func splitNUL(b []byte) []string {
 // tree cannot be compared, and both results come with the errors joined.
 //
 // The end snapshot comes back too, so a turn that follows can start from it: what changed between the two turns then
-// counts for the later one. It is nil when the work tree could not be snapshotted; the HEAD-only fallback the commits
-// part uses has no tree and is no start for a turn.
+// counts for the later one. It is nil when the work tree could not be snapshotted; the HEAD the commits part reads has
+// no tree and is no start for a turn.
 func Facts(ctx context.Context, dir, repo string, start Snapshot, base Base) (*event.FilesChanged, *event.CommitsAdded, *Snapshot, error) {
-	var end Snapshot
-	var snap *Snapshot
+	// The commits first: they need neither a tree nor an index nor the side store, only HEAD and the branch it names,
+	// while the snapshot of a large work tree can use up ctx, and no later turn counts them. A HEAD that does not read
+	// here is the snapshot's error too, or is read by it.
+	h, _ := heads(ctx, dir)
+	commits, cerr := addedCommits(ctx, dir, repo, start, h, base)
 	st, err := openStore(ctx, dir)
-	if err == nil {
-		end, err = takeFrom(ctx, dir, st, start)
-		if err == nil {
-			s := end
-			snap = &s
-		}
-	}
 	if err != nil {
-		// The commits part needs neither a tree nor an index nor the side store: only HEAD and the branch it names.
-		// A work tree that cannot be snapshotted may still have committed on its branch.
-		if h, herr := heads(ctx, dir); herr == nil {
-			end = h
+		return nil, commits, nil, errors.Join(err, cerr)
+	}
+	end, err := takeFrom(ctx, dir, st, start)
+	if err != nil {
+		return nil, commits, nil, errors.Join(err, cerr)
+	}
+	// Committed meanwhile: the next turn starts from the snapshot's HEAD, so this one counts up to it. A count that
+	// fails now leaves the first.
+	if end.Head != h.Head || end.Branch != h.Branch {
+		var c *event.CommitsAdded
+		if c, cerr = addedCommits(ctx, dir, repo, start, end, base); cerr == nil {
+			commits = c
 		}
 	}
-	var files *event.FilesChanged
-	if err == nil {
-		from := start
-		from.Tree = rebasedStart(ctx, dir, st, start, end, base)
-		files, err = changedFiles(ctx, dir, st.env, repo, from, end)
-	}
-	commits, cerr := addedCommits(ctx, dir, repo, start, end, base)
-	return files, commits, snap, errors.Join(err, cerr)
+	from := start
+	from.Tree = rebasedStart(ctx, dir, st, start, end, base)
+	files, err := changedFiles(ctx, dir, st.env, repo, from, end)
+	return files, commits, &end, errors.Join(err, cerr)
 }
 
 // changedFiles compares the two trees. No index, no patch: the names, the kinds and the line counts. Both trees are in

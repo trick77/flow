@@ -511,6 +511,53 @@ func TestFacts_noMergeDriver(t *testing.T) {
 	}
 }
 
+// An end snapshot that uses up the whole deadline costs the turn its files, not its commits: no later turn would
+// count them. The context ends once the snapshot's `git add` has begun, so the machine's speed plays no part.
+func TestFacts_slowSnapshotKeepsCommits(t *testing.T) {
+	dir := repo(t)
+	write(t, dir, "a.txt", []byte("one\n"))
+	commit(t, dir, "one")
+	base := baseAt(t, dir)
+	start := take(t, dir)
+	write(t, dir, "b.txt", []byte("b\n"))
+	commit(t, dir, "two")
+	end := head(t, dir)
+
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	began := filepath.Join(bin, "add-began")
+	script := "#!/bin/sh\nfor a in \"$@\"; do\n\tif [ \"$a\" = add ]; then : >'" + began + "'; exec sleep 600; fi\ndone\n" +
+		"exec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	type result struct {
+		files   *event.FilesChanged
+		commits *event.CommitsAdded
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		files, commits, _, err := Facts(ctx, dir, "owner/repo", start, base)
+		done <- result{files, commits, err}
+	}()
+	waittest.For(t, "the end snapshot's add", func() bool { _, err := os.Stat(began); return err == nil })
+	cancel()
+	got := waittest.Recv(t, "the facts", done)
+	if got.files != nil || got.err == nil {
+		t.Errorf("files %+v, err %v; want the snapshot to have failed", got.files, got.err)
+	}
+	if got.commits == nil || got.commits.Count != 1 || got.commits.Head != end {
+		t.Errorf("commits %+v, want the turn's one at %s", got.commits, end)
+	}
+}
+
 // A branch renamed during the turn (flowd's helper title) is the same branch: its commits are still the turn's.
 func TestFacts_branchRenamed(t *testing.T) {
 	dir := repo(t)
