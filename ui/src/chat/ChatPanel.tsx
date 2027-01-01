@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatDate, formatTime } from "../i18n/format";
-import { Icon, type IconName } from "../shell";
 import { isComposingKey } from "../shell/composingKey";
+import { Icon, type IconName } from "../shell/Icon";
 import { useChatState } from "./ChatProvider";
 import { ChatTimeline } from "./ChatTimeline";
 
