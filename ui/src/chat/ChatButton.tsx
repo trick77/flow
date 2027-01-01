@@ -1,7 +1,7 @@
 import { useId, useRef } from "react";
 import { useTranslation } from "react-i18next";
 
-import { Icon } from "../shell";
+import { Icon } from "../shell/Icon";
 import { useEscapeClose } from "../shell/useEscapeClose";
 import { usePopup } from "../shell/useMenu";
 import { ChatPanel } from "./ChatPanel";

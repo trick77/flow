@@ -2,7 +2,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
 import { formatNumber } from "../i18n/format";
-import { Icon, ProjectBadge } from "../shell";
+import { Icon } from "../shell/Icon";
+import { ProjectBadge } from "../shell/ProjectBadge";
 import {
   AssistantText,
   UserMessage,

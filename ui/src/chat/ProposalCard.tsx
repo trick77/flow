@@ -22,7 +22,8 @@ import {
   type ErrorCode,
 } from "../api/types.gen";
 import { formatDate, formatNumber } from "../i18n/format";
-import { Icon, ProjectBadge } from "../shell";
+import { Icon } from "../shell/Icon";
+import { ProjectBadge } from "../shell/ProjectBadge";
 import { pathForRoute } from "../shell/route";
 import { useMinuteClock } from "../sidebar/RelativeTime";
 import type { ActivityRow, ToolRow } from "../timeline/fold";
