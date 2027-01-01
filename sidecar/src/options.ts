@@ -143,6 +143,40 @@ export interface StartSpec {
   forkOf?: string;
 }
 
+// START_FIELDS names every StartSpec field (tsc refuses a missing or an extra
+// one); parseStartSpec refuses any other name.
+const START_FIELDS: Record<keyof StartSpec, true> = {
+  sessionId: true,
+  resume: true,
+  cwd: true,
+  mode: true,
+  modeCap: true,
+  model: true,
+  effort: true,
+  claudeAuth: true,
+  claudeExecutable: true,
+  settingsPath: true,
+  settings: true,
+  mcpServers: true,
+  additionalDirectories: true,
+  appendSystemPrompt: true,
+  ownerPrompt: true,
+  rolePrompt: true,
+  agents: true,
+  subagentPolicy: true,
+  version: true,
+  priorCostUsd: true,
+  priorModelUsage: true,
+  attachmentsDir: true,
+  admitSocket: true,
+  guardSocket: true,
+  deploySocket: true,
+  specSession: true,
+  chat: true,
+  fromSpec: true,
+  forkOf: true,
+};
+
 // StartAgent is one subagent definition; effort is never default (the SDK
 // takes low|medium|high|xhigh|max). An empty tools list is a subagent with no
 // tools. permissionMode: the mode its own tool calls run in (absent: the
@@ -158,6 +192,17 @@ export interface StartAgent {
   permissionMode?: "acceptEdits";
 }
 
+// AGENT_FIELDS names every StartAgent field, as START_FIELDS does.
+const AGENT_FIELDS: Record<keyof StartAgent, true> = {
+  description: true,
+  prompt: true,
+  model: true,
+  effort: true,
+  tools: true,
+  disallowedTools: true,
+  permissionMode: true,
+};
+
 // SubagentPolicy: inherit lists the subagent types that run on the session's
 // model; every other type Flow did not define runs on model. Both at effort,
 // at Claude Code's own when it is absent. With the session itself on model the two come to the same.
@@ -165,6 +210,18 @@ export interface SubagentPolicy {
   inherit: string[];
   model: string;
   effort?: Effort;
+}
+
+// POLICY_FIELDS names every SubagentPolicy field, as START_FIELDS does.
+const POLICY_FIELDS: Record<keyof SubagentPolicy, true> = {
+  inherit: true,
+  model: true,
+  effort: true,
+};
+
+// unknownField is the first key of v that fields does not name.
+function unknownField(v: object, fields: object): string | undefined {
+  return Object.keys(v).find((k) => !Object.hasOwn(fields, k));
 }
 
 function isStringArray(v: unknown): v is string[] {
@@ -181,6 +238,7 @@ function isAgentEffort(v: unknown): boolean {
 function isStartAgent(v: unknown): boolean {
   if (!isObject(v)) return false;
   return (
+    unknownField(v, AGENT_FIELDS) === undefined &&
     typeof v.description === "string" &&
     typeof v.prompt === "string" &&
     typeof v.model === "string" &&
@@ -194,6 +252,7 @@ function isStartAgent(v: unknown): boolean {
 function isSubagentPolicy(v: unknown): boolean {
   return (
     isObject(v) &&
+    unknownField(v, POLICY_FIELDS) === undefined &&
     isStringArray(v.inherit) &&
     typeof v.model === "string" &&
     isAgentEffort(v.effort)
@@ -347,6 +406,9 @@ export function parseStartSpec(v: unknown): StartSpec | string {
   ) {
     return "forkOf";
   }
+  // Last, so a known field's own error wins: a mistyped guardSocket must not start a session without its guard.
+  const unknown = unknownField(s, START_FIELDS);
+  if (unknown !== undefined) return unknown;
   return s as unknown as StartSpec;
 }
 

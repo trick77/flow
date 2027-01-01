@@ -58,6 +58,64 @@ function state(): QueryState {
   };
 }
 
+describe("start line fields", () => {
+  it("refuses an unknown field by its name", () => {
+    for (const name of ["guardSokcet", "toString"]) {
+      expect(parseStartSpec(base({ [name]: "/run/guard.sock" }))).toBe(name);
+    }
+  });
+
+  it("refuses an unknown field of an agent or of the subagent policy", () => {
+    const helper = { description: "d", prompt: "p", model: "m" };
+    expect(
+      parseStartSpec(
+        base({ agents: { helper: { ...helper, disallowedTool: ["Bash"] } } }),
+      ),
+    ).toBe("agents");
+    expect(
+      parseStartSpec(
+        base({ subagentPolicy: { inherit: [], model: "m", efort: "low" } }),
+      ),
+    ).toBe("subagentPolicy");
+  });
+
+  it("accepts every field the host writes", () => {
+    // The JSON tags of claude.StartSpec (backend/internal/host/claude/start.go).
+    const line = {
+      sessionId: SID,
+      resume: false,
+      cwd: "/w",
+      mode: "auto",
+      modeCap: "auto",
+      model: "m",
+      effort: "high",
+      claudeAuth: "subscription_login",
+      claudeExecutable: "/usr/local/bin/claude",
+      settingsPath: "/etc/flow/claude-settings.json",
+      settings: { sandbox: { enabled: false } },
+      mcpServers: { flow: { type: "stdio", command: "/opt/flow/bin/flowd" } },
+      additionalDirectories: ["/w2"],
+      appendSystemPrompt: "note",
+      ownerPrompt: "owner",
+      rolePrompt: "role",
+      agents: { helper: { description: "d", prompt: "p", model: "m" } },
+      subagentPolicy: { inherit: [], model: "m" },
+      specSession: true,
+      chat: true,
+      fromSpec: true,
+      forkOf: "0193a8f2-5d1e-7c3a-9b2e-6f1d2a3b4c5e",
+      version: "1.0.0",
+      priorCostUsd: 1,
+      priorModelUsage: [{ model: "m", inputTokens: 1, outputTokens: 1 }],
+      attachmentsDir: "/a",
+      admitSocket: "/run/admit.sock",
+      guardSocket: "/run/guard.sock",
+      deploySocket: "/run/guard.sock",
+    } satisfies Required<StartSpec>;
+    expect(parseStartSpec(line)).toEqual(line);
+  });
+});
+
 describe("lead only hook", () => {
   const STATUS = "mcp__flow__deploy_status";
 
