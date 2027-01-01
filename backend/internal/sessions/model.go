@@ -109,7 +109,7 @@ type Session struct {
 	ClientID string
 	// CreatePending: the create is to send the message of ClientID and has not yet. A row that keeps it was left by a
 	// create cut off in between: a retry finishes it (finishCreate), and one nobody retries is removed (dropHalfMade).
-	// Never set for a message the create holds back.
+	// Set too for a message the create holds back, until the host runs.
 	CreatePending bool
 	// ScheduleTargetID is the schedule run target the session was started for, fixed at creation; nil for a session
 	// no schedule started. The row it names may be gone (its schedule deleted, its run pruned).

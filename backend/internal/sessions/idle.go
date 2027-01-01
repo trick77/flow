@@ -588,8 +588,8 @@ func (s *Service) RunIdle(ctx context.Context) {
 	}
 }
 
-// createPendingKeep is how long a session whose create was cut off before its first message waits for the create's
-// retry (finishCreate) before it is removed.
+// createPendingKeep is how long a session whose create was cut off before its first message, or failed while the
+// sandbox kept what it had of it (undoCreate), waits for the create's retry (finishCreate) before it is removed.
 const createPendingKeep = 15 * time.Minute
 
 // dropHalfMade removes every session whose create was cut off before its first message and that nobody retried for
@@ -651,7 +651,7 @@ func (s *Service) dropHalfMadeOne(ctx context.Context, api flowdproto.API, se Se
 		return err
 	}
 	s.Log.Info("removing a session whose create was cut off", "session", se.ID, "created", se.CreatedAt)
-	_, err = s.undoCreate(ctx, se, nil)
+	_, err = s.undoCreate(ctx, se, nil, true)
 	return err
 }
 

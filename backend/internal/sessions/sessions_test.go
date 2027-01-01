@@ -406,6 +406,142 @@ func TestCreate_failedMessageLeavesNothingInMemory(t *testing.T) {
 	}
 }
 
+// lettingGoAPI is a flowd that keeps a directory's claim until its session's remove worked (supervisor.claim), and
+// fails what the test says.
+type lettingGoAPI struct {
+	*flowdfake.Fake
+	claims     map[string]string // session id by directory
+	failStart  bool              // EnsureSession fails once it has the claim
+	loseAnswer bool              // the next message is taken, its answer and everything after it lost
+	down       bool              // flowd cannot be reached
+	failRemove bool              // a remove ends in cleanup_incomplete
+}
+
+func (a *lettingGoAPI) reach() error {
+	if a.down {
+		return fmt.Errorf("%w: connection refused", flowdproto.ErrUnavailable)
+	}
+	return nil
+}
+
+func (a *lettingGoAPI) EnsureSession(ctx context.Context, sp flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	if err := a.reach(); err != nil {
+		return flowdproto.SessionState{}, err
+	}
+	if o := a.claims[sp.Name]; o != "" && o != sp.ID {
+		return flowdproto.SessionState{}, fmt.Errorf("%w: directory %s belongs to %s", flowdproto.ErrInvalid, sp.Name, o)
+	}
+	a.claims[sp.Name] = sp.ID
+	if a.failStart {
+		return flowdproto.SessionState{}, errors.New("host did not come up")
+	}
+	return a.Fake.EnsureSession(ctx, sp)
+}
+
+func (a *lettingGoAPI) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	if err := a.reach(); err != nil {
+		return flowdproto.CommandResult{}, err
+	}
+	res, err := a.Fake.Command(ctx, c)
+	if a.loseAnswer && c.Kind == event.CmdMessageSend {
+		a.down = true
+		return flowdproto.CommandResult{}, a.reach()
+	}
+	return res, err
+}
+
+func (a *lettingGoAPI) StopSession(ctx context.Context, id string, remove bool) error {
+	if err := a.reach(); err != nil {
+		return err
+	}
+	if remove && a.failRemove {
+		return fmt.Errorf("%w: docker is starting", flowdproto.ErrCleanupIncomplete)
+	}
+	for name, o := range a.claims {
+		if remove && o == id {
+			delete(a.claims, name)
+		}
+	}
+	err := a.Fake.StopSession(ctx, id, remove)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		return nil // claimed, never started
+	}
+	return err
+}
+
+// A failed create the sandbox may still hold keeps its row: the same create again finishes that session, its message
+// run once, and one nobody repeats is undone once the sandbox lets go, its name free again.
+func TestCreate_failedKeepsItsRow(t *testing.T) {
+	const (
+		fields  = `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",`
+		message = fields + `"message":{"clientId":"c1","text":"do the work"}}`
+		held    = fields + `"holdMessage":true,"message":{"clientId":"c1","text":"do the work"}}`
+		untold  = fields + `"title":"do the work"}`
+	)
+	for _, c := range []struct {
+		name, body string
+		fails      lettingGoAPI
+		archived   bool // the row it keeps
+		messages   int  // in the session's log once repeated
+	}{
+		{"the message's answer lost", message, lettingGoAPI{loseAnswer: true}, false, 1},
+		{"its remove incomplete", message, lettingGoAPI{failStart: true, failRemove: true}, false, 1},
+		{"a held message", held, lettingGoAPI{failStart: true, failRemove: true}, false, 0},
+		{"no message", untold, lettingGoAPI{failStart: true, failRemove: true}, true, 0},
+	} {
+		// failed is the session the failed create kept, its sandbox healthy again.
+		failed := func(t *testing.T) (*rig, *lettingGoAPI, Session) {
+			r := newRig(t)
+			api := c.fails
+			api.Fake, api.claims = r.sb.api, map[string]string{}
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: &api}
+			if w := create(t, r, c.body); w.Code < 400 {
+				t.Fatalf("create: %d %s", w.Code, w.Body)
+			}
+			list, err := r.svc.Store.List(t.Context(), ListFilter{Archived: c.archived, CleanupPending: c.archived})
+			if err != nil || len(list) != 1 {
+				t.Fatalf("the failed create left %d rows, %v, want its own", len(list), err)
+			}
+			api.failStart, api.loseAnswer, api.down, api.failRemove = false, false, false, false
+			return r, &api, list[0]
+		}
+		t.Run(c.name+", repeated", func(t *testing.T) {
+			r, _, se := failed(t)
+			w := create(t, r, c.body)
+			var got apitypes.Session
+			_ = json.Unmarshal(w.Body.Bytes(), &got)
+			if w.Code != http.StatusCreated || (got.Summary.ID == se.ID) == c.archived {
+				t.Fatalf("repeat: %d %s, the first was %s", w.Code, w.Body, se.ID)
+			}
+			n := 0
+			for _, e := range logOf(t, r, got.Summary.ID) {
+				if e.Kind == event.KindMessageUser {
+					n++
+				}
+			}
+			if hosts := len(r.sb.api.SessionStates()); hosts != 1 || n != c.messages {
+				t.Errorf("%d hosts, %d messages, want 1 and %d", hosts, n, c.messages)
+			}
+			if row(t, r, got.Summary.ID).CreatePending {
+				t.Error("the finished create is still pending")
+			}
+		})
+		if c.fails.loseAnswer {
+			continue // its message is out: never undone
+		}
+		t.Run(c.name+", left", func(t *testing.T) {
+			r, api, se := failed(t)
+			r.svc.Now = func() time.Time { return time.Now().Add(createPendingKeep + time.Minute) }
+			r.svc.dropHalfMade(t.Context())
+			r.svc.Sweep(t.Context(), api)
+			if cur, err := r.svc.Store.Get(t.Context(), se.ID); len(api.claims) != 0 ||
+				!errors.Is(err, ErrNotFound) && (!c.archived || cur.CleanupPending) {
+				t.Errorf("claims %v, row %+v, %v", api.claims, cur, err)
+			}
+		})
+	}
+}
+
 // Once followers run, a touch of a session nothing follows (archived, or an id that names nothing) keeps no clock.
 func TestTouch_unfollowedKeepsNoClock(t *testing.T) {
 	r := newRig(t)

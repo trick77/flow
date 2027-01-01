@@ -694,7 +694,8 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	// A create with a first message is idempotent by its clientId: a retry after a lost response (or a second
 	// identical request at the same moment, which waits here for the first) answers the session the first made, never
 	// a second one running the same message. One whose first call failed was taken back out (undoCreate): it is made
-	// anew. One whose first call was cut off (Flow ended) before the message went out is finished here (answerCreate).
+	// anew. One whose first call was cut off (Flow ended) before the message went out, or failed while the sandbox kept
+	// what it had of it, is finished here (answerCreate).
 	var first event.MessageSend
 	if in.Message != nil {
 		first = event.MessageSend{MessageID: in.Message.ClientID, Text: in.Message.Text, Origin: event.MessageOriginUser}
@@ -832,7 +833,7 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	// which stays the fallback.
 	se.TitlePending = source == "derived" && in.Message != nil && !bare && !named && s.Titles != nil
 	if in.Message != nil {
-		se.ClientID, se.CreatePending = in.Message.ClientID, !in.HoldMessage
+		se.ClientID, se.CreatePending = in.Message.ClientID, true
 	}
 	if parent != nil {
 		se.ParentID, se.ModeCap = &parent.ID, parent.ModeCap
@@ -890,43 +891,48 @@ func (s *Service) createFor(ctx context.Context, in apitypes.SessionCreate, pare
 	if se.SpecID != nil {
 		s.Publish(ctx, *se.SpecID) // built: open browsers show it frozen
 	}
-	return s.finishCreate(ctx, se, first, false)
+	return s.finishCreate(ctx, se, first, in.HoldMessage, false)
 }
 
-// answerCreate answers a create repeated with the clientId of se's first message: se as it is, or, when the create
-// that made it was cut off before that message went out, what is left of it done now (finishCreate). held: the create
-// holds its message back, which is the browser's to send.
+// answerCreate answers a create repeated with the clientId of se's first message: se as it is, or, while the create
+// that made it is pending, what is left of it done now (finishCreate). held: the create holds its message back, which
+// is the browser's to send.
 func (s *Service) answerCreate(ctx context.Context, se Session, first event.MessageSend, held bool) (apitypes.Session, error) {
-	if !se.CreatePending || held || over(se) {
+	if !se.CreatePending || over(se) {
 		return s.Describe(ctx, se)
 	}
 	s.Log.Info("finishing a create that was cut off", "session", se.ID)
-	return s.finishCreate(ctx, se, first, true)
+	return s.finishCreate(ctx, se, first, held, true)
 }
 
 // finishCreate is a create from its row on: the host's start, the first message (while the row's create is pending; a
 // held one is the browser's to send, once its attachments are in the new session's sandbox) and the follower. Run
 // again for a create that was cut off in between, it sends the message once: the host takes a command id only once.
-// Until the session is usable a failure takes it back out (undoCreate), one of a create run again (retried) only when
-// its first call cannot have sent the message (undoRetried). Callers hold the create's lock.
-func (s *Service) finishCreate(ctx context.Context, se Session, first event.MessageSend, retried bool) (
+// Until the session is usable a failure takes it back out as far as the sandbox lets go of it (undoCreate), one of a
+// create run again (retried) only when its first call cannot have sent the message (undoRetried). Callers hold the
+// create's lock.
+func (s *Service) finishCreate(ctx context.Context, se Session, first event.MessageSend, held, retried bool) (
 	apitypes.Session, error) {
 	// From the host's start to the answer, the gap between it and the first message included: Quiet must not see the new
 	// session idle over it.
 	defer s.markSend()()
-	undo := s.undoCreate
-	if retried {
-		undo = s.undoRetried
+	undo := func(err error, asked bool) (apitypes.Session, error) {
+		if retried {
+			return s.undoRetried(ctx, se, err)
+		}
+		return s.undoCreate(ctx, se, err, asked)
 	}
 	if _, err := s.Host(ctx, se.ID); err != nil {
-		return undo(ctx, se, err)
+		return undo(err, !errors.As(err, new(notAskedError)))
 	}
 	s.knownNew(se.ID) // a new session's first host has nothing scheduled
 	if se.CreatePending {
-		if _, err := s.Command(ctx, se.ID, first.MessageID, event.CmdMessageSend, first); err != nil {
-			return undo(ctx, se, err)
+		if !held {
+			if _, err := s.Command(ctx, se.ID, first.MessageID, event.CmdMessageSend, first); err != nil {
+				return undo(err, true)
+			}
 		}
-		// The message is out, so no failure: the follower clears it too, once it mirrors the message.
+		// The message is out or the browser's, so no failure: the follower clears it too, once it mirrors the message.
 		if err := s.Store.CreateDone(context.WithoutCancel(ctx), se.ID); err != nil {
 			s.Log.Warn("ending a session's create", "session", se.ID, logging.Err(err))
 		}
@@ -971,14 +977,17 @@ func (s *Service) undoRetried(ctx context.Context, se Session, err error) (apity
 		s.Follow(se.ID)
 		return apitypes.Session{}, err
 	}
-	return s.undoCreate(ctx, se, err)
+	return s.undoCreate(ctx, se, err, true)
 }
 
 // undoCreate takes a session whose create failed with err, or was cut off and never retried, back out and returns err:
 // in the sandbox first (host unit, worktrees, the directory's claim; EnsureSession may have got that far before
 // failing), through the no-start path so a stopped sandbox stays stopped, then the row. A retry then neither finds a
-// half-made session nor its leftovers. One in use after all (halfMade) stays.
-func (s *Service) undoCreate(ctx context.Context, se Session, err error) (apitypes.Session, error) {
+// half-made session nor its leftovers. One in use after all (halfMade) stays, and so does one the sandbox may still
+// hold, as it could not be asked or the remove failed: its host may work on the message, its directory stays claimed.
+// Its create stays pending, so a retry finishes it and dropHalfMade undoes it; without a clientId to retry it by it
+// is archived, and Sweep cleans up. asked false: flowd was never asked for the session, so nothing of it is there.
+func (s *Service) undoCreate(ctx context.Context, se Session, err error, asked bool) (apitypes.Session, error) {
 	ctx = context.WithoutCancel(ctx)
 	if se.CreatePending {
 		// A session left by a create that was cut off is in the list: its follower may have mirrored the first message
@@ -990,15 +999,31 @@ func (s *Service) undoCreate(ctx context.Context, se Session, err error) (apityp
 	}
 	// A row the delete below leaves keeps its recorded bases while the remove took the worktrees: no resume.
 	s.setWorktreesUnsure(se.ID, true)
-	if api, werr := s.Sandboxes.Warm(ctx); werr == nil {
-		if serr := s.stop(ctx, api, se.ID, true); serr != nil {
-			s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, logging.Err(serr))
-		}
+	api, left := s.Sandboxes.Warm(ctx)
+	if left == nil {
+		left = s.stop(ctx, api, se.ID, true)
 	}
-	if derr := s.Store.Delete(ctx, se.ID); derr != nil {
+	if !asked || errors.Is(left, sandboxes.ErrNotFound) { // or no sandbox at all
+		left = nil
+	}
+	remove := s.Store.Delete
+	if left != nil {
+		s.Log.Warn("removing a failed session in its sandbox", "session", se.ID, logging.Err(left))
+		if se.CreatePending {
+			// Listed from now on, under the derived title: the helper is asked only for a create that worked.
+			if _, terr := s.Store.EndTitlePending(ctx, se.ID); terr != nil {
+				s.Log.Warn("ending a failed session's title", "session", se.ID, logging.Err(terr))
+			}
+			s.Follow(se.ID)
+			s.Publish(ctx, se.ID)
+			return apitypes.Session{}, err
+		}
+		remove = func(ctx context.Context, id string) error { return s.Store.Archive(ctx, id, true) }
+	}
+	if derr := remove(ctx, se.ID); derr != nil {
 		s.Log.Error("removing a failed session", "session", se.ID, logging.Err(derr))
 	} else {
-		s.setWorktreesUnsure(se.ID, false) // the row is gone
+		s.setWorktreesUnsure(se.ID, false) // the row is gone or never started again
 		s.unfollow(se.ID)                  // one a cut-off create left is followed since Flow's start
 		if s.Hub != nil {
 			s.Hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSessionRemoved, SessionID: se.ID})
@@ -1710,10 +1735,16 @@ func (s *Service) Host(ctx context.Context, id string) (flowdproto.API, error) {
 	return api, err
 }
 
+// notAskedError is a host start that failed before this call asked flowd for the session: it left nothing there.
+type notAskedError struct{ error }
+
+func (e notAskedError) Unwrap() error { return e.error }
+
 // ensureHost is Host without the lock (callers hold it): reason goes into a started host's session.resumed, and
 // sandbox_start and command have it leave its queue as it is. started: this call started the host. mayStart false never starts
 // a stopped sandbox (Warm instead of Ensure): its sandboxes.ErrNotWarm or sandboxes.ErrNotFound is returned as is,
-// any other failure of Warm as sandbox_unavailable.
+// any other failure of Warm as sandbox_unavailable. One that may start it says so when it failed before flowd was
+// asked for the session (notAskedError).
 func (s *Service) ensureHost(ctx context.Context, id string, reason event.ResumeReason, mayStart bool) (flowdproto.API, bool, error) {
 	defer s.markSend()() // a start of any kind; what the caller then sends is the caller's to count
 	se, err := s.Store.Get(ctx, id)
@@ -1763,14 +1794,20 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 	spec, err := s.Spec(ctx, se)
 	specD = time.Since(ts)
 	if err != nil {
-		return nil, false, err
+		return nil, false, notAskedError{err}
 	}
 	spec.ResumeReason = reason
 	before := s.BeforeHost == nil && s.ProjectReady == nil
 	for attempt := 0; ; attempt++ {
+		failed := func(err error) (flowdproto.API, bool, error) {
+			if attempt == 0 {
+				err = notAskedError{err}
+			}
+			return nil, false, err
+		}
 		if api == nil {
 			if api, err = sandbox(); err != nil {
-				return nil, false, err
+				return failed(err)
 			}
 		}
 		if !before {
@@ -1781,7 +1818,7 @@ func (s *Service) ensureHost(ctx context.Context, id string, reason event.Resume
 				if !running {
 					var err error
 					if projectD, configD, err = s.beforeHost(ctx, api, se); err != nil {
-						return nil, false, err
+						return failed(err)
 					}
 				}
 			}

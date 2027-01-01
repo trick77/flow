@@ -220,7 +220,12 @@ a start with less than 16 MiB free on the work volume, the API's `work_volume_fu
 **Create cut off.** A create with a first message is idempotent by the message's clientId. Its row says
 `create_pending` from the insert until the message went out (or the mirror saw it, or another of the owner's, or
 the owner ran a shell command in the session); a message the create holds back for its attachments is the browser's to
-send, so that row never says it. A create that fails is taken back out, sandbox and row. One cut off in between (Flow
+send, so that row says it only until the host runs. A create that fails is taken back out, sandbox first, then the row.
+The row goes only once the sandbox let go of the session: while flowd cannot be asked (the sandbox stopped included) or
+its remove fails, the host may be working on the message and the directory stays claimed, so the row stays, listed, its
+create pending; a create without a message has no clientId to repeat, its row is archived with its cleanup pending.
+A create that failed before flowd was asked for the session (the bring-up, a setup script) left nothing there: its row
+goes at once. One left so or cut off in between (Flow
 ended) is finished by the same create again: host start, then the message, which the host takes only once by its id. A
 retry that fails leaves the session while its log is ahead of the row or flowd cannot be asked, as the message may be
 out. That holds for the owner's, a schedule's and a signal's create, `create_session`, a handoff and each session of a
