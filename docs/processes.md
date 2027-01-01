@@ -253,8 +253,10 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   meanwhile are no drift. The definition keeps `permissionMode: acceptEdits` (`StartAgent.permissionMode`, only that
   value taken). A write outside the session's directories still asks the owner; the role text sends the mock to `.scratch/mock`, in the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
-  stash, tag, cherry-pick, revert, am or update-ref, or `gh pr`/`gh release`, the implementer's git denies in spirit
-  (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). What only
+  stash, tag, cherry-pick, revert, am, update-ref, subtree, commit-tree or filter-branch, a git command in a form that
+  moves, renames or deletes a ref (`branch` with force, delete or move, `checkout -B`, `switch -C`, `symbolic-ref`
+  that sets or deletes, `fetch <src>:<dst>` unless dst is under `refs/remotes/`), or `gh pr`/`gh release`/
+  `gh workflow run`, the implementer's denies in spirit (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). What only
   names such a command (a quoted search pattern, a heredoc's body) is none, in a line of commands known to take text
   as data (`QUOTING`: grep, git commit, python …); a line with any other command (a shell, `ssh`, `flock` …) or one that
   does not read to its end is split at quoted separators too. With it an `ExitPlanMode`
@@ -513,7 +515,8 @@ lifecycles.md, Session flags). Its review sessions are reached
   a sidecar flooding stdout while not reading stdin stalls nothing. Draft lines that are not JSON, name no contract
   kind, carry no object `data`, do not decode into their kind's payload, or exceed `event.MaxLine` are dropped and
   journalled by reason and size, never by content. stderr goes to the unit's journal line by line, at most 1 MiB per
-  sidecar process, drained beyond that. The sidecar exits or its pipe breaks during a turn: the rest of its output
+  sidecar process, drained beyond that; the secret values the host knows and token shapes are masked in it
+  (credentials.md). Lines are cut at 4 KiB first: a value the cut splits is not recognised. The sidecar exits or its pipe breaks during a turn: the rest of its output
   is taken (stderr to its end, bounded), then the adapter logs `notice {message_may_not_have_run, messageId}` and ends
   the turn `error` / `adapter_exited` (`interrupted` when an interrupt was pending); the host expires the open
   request, and the next message starts a new sidecar that resumes. The message is never sent again by itself (owner

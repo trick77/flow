@@ -118,7 +118,9 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   and digits (this covers `sk-ant-` keys), Flow's API tokens; masked wherever they stand, also right after other
   text. Identifiers that merely start with such a prefix stay. Not bearer headers or URL userinfo (those only the log
   readers' redaction covers). Object keys and id fields (`id`, `…Id`, `…Ids`: request, tool, block, question and
-  option ids) are never rewritten, so replies keep matching their requests. Masked kinds:
+  option ids) are never rewritten, so replies keep matching their requests; but below a tool's raw `input` and a
+  passthrough's `raw` the keys are another program's, and id fields are masked like the rest (an `accessKeyId` may hold
+  a secret). Masked kinds:
   `assistant.text`, `assistant.thinking`, `assistant.text_delta`, `tool.started`, `tool.finished`,
   `provider.passthrough`, `notice`, `permission.requested`, `permission.resolved`, `question.asked`,
   `question.resolved`, `plan.proposed`, `plan.resolved`, the todo and schedule events,
@@ -127,7 +129,10 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   delivers queued messages from it), as do settings, worktree and status events; a message of origin
   `parent_session` (the `create_session` prompt included), `peer_session` or `handoff` the host masks with the
   receiving session's known secrets and token shapes when its `message.send` arrives, before it is logged as
-  `message.queued` or `message.user` and before the agent gets it. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
+  `message.queued` or `message.user` and before the agent gets it. A control request goes to Flow past the host, so
+  flowd masks its data before it leaves, with token shapes and the calling session's secrets as its secrets directory
+  holds them at that moment (staged ones left out); references and fixed words (`id`, `session`, `project`, `kind` …)
+  stay. A secret that cannot be read is logged and the request goes on. Assistant text deltas are masked as a stream per block: text that may still become a known value or a token
   is held back until it is decided (at most 512 bytes), so the live frames and the live snapshot never carry a split
   secret; the snapshot holds the text shown so far. It guards against mistakes, not against an agent that splits or
   encodes a value on purpose. Limits: a known value longer than 512 bytes that arrives in pieces (only its
@@ -139,7 +144,9 @@ How a key or token gets from Flow to the process that needs it, and who keeps it
   so a host started afterwards no longer knows those values (nor one replaced before the stop): a copy the agent
   wrote elsewhere, against the tool's rules, then prints unmasked. An allow-always remembered from a masked
   `permission.requested` no longer matches after a host restart, so the owner is asked again. Redaction for API-token
-  readers of the log (`internal/redact`, `String`) stays as it was and still covers old logs.
+  readers of the log (`internal/redact`, `String`) knows shapes only and covers old logs too: it runs ship's
+  `kit/logging` redaction first, then masks further forms (Basic credentials, `X-Api-Key` values, a token alone as a
+  web URL's userinfo, Flow's tokens; the list: lifecycles.md, Server log).
 - **GitHub App, Flow side** (`internal/github`, sources:
   [user tokens](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-a-user-access-token-for-a-github-app),
   [refresh](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/refreshing-user-access-tokens)).

@@ -115,9 +115,13 @@ has systemd-tmpfiles age them (files untouched for 7 and 14 days, `/etc/tmpfiles
 preview hosts (see previews.md). stderr carries one ECS Logging JSON object per line (ship's `kit/logging`;
 `service.name` `flow`, `flow-egress-gate`, in the sandbox `flowd`; attrs without an ECS field under `labels`), redacted
 the same way; the table keeps Flow's own names. A tee on the slog handler queues every record from info up (`http_request` only from warn, or every request would push the rest
-out) for the `log_records` table, redacted (`internal/redact`: bearer tokens, URL userinfo, `ghp_`/`github_pat_`/
-`sk-ant-`… tokens, Flow API tokens only in their exact shape `flow_` + 52 base32 characters, so `__Host-flow_session`
-stays), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part of the server that
+out) for the `log_records` table, redacted (`internal/redact`, `String`: what `kit/logging` masks on
+stderr, then its own forms; together bearer tokens, Basic credentials (in an `Authorization` header, elsewhere only
+when they decode to text with a colon, so "basic authentication" stays), `X-Api-Key` values, URL userinfo
+(`user:password` in any scheme, without a colon only in http(s): `ssh://git@host` stays), JWTs,
+`ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`/`github_pat_`/`sk-ant-` tokens, `sk-` + 20 or more characters, Flow's API and signal
+tokens only in their exact shape `flow_` or `flowsig_` + 52 base32 characters, so `__Host-flow_session`
+stays; a token right behind a JSON escape (`\n`) too), attrs flattened (`a.b`) and capped at 4 KiB per value. Each record has an `area`, the part of the server that
 logged it (`credentials`, `helper`, `configsync`, `github`, `sandboxes`, `sessions`, `auth`, `janitor`, default
 `server`; a record's own `area` beats its logger's); top-level `project`, `sandbox` and `session` attrs fill columns
 of their own. The janitor
