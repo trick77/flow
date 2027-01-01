@@ -48,10 +48,35 @@ func (s *Stream) limit() int {
 	return s.maxFrame
 }
 
-// Events opens the event stream. The stream itself has no deadline (it lives until ctx ends); only the wait for
-// the response headers is bounded by the client's call timeout.
+// streamIdle is how long the event stream may stay silent: four of the server's heartbeats missed, which come every
+// 15 s, also on a server with nothing to do (measured, opencode serve 2.7.0, Linux).
+const streamIdle = time.Minute
+
+var errStreamIdle = fmt.Errorf("opencode: event stream silent for %s", streamIdle)
+
+// idleReader is the stream's body whose Read fails with errStreamIdle once it has waited streamIdle for the server. The
+// time between two reads does not count: that is the consumer's.
+type idleReader struct {
+	ctx    context.Context // the request's
+	cancel context.CancelCauseFunc
+	body   io.Reader
+}
+
+func (r *idleReader) Read(p []byte) (int, error) {
+	t := time.AfterFunc(streamIdle, func() { r.cancel(errStreamIdle) })
+	n, err := r.body.Read(p)
+	t.Stop()
+	if err != nil && errors.Is(context.Cause(r.ctx), errStreamIdle) {
+		err = errStreamIdle
+	}
+	return n, err
+}
+
+// Events opens the event stream. The stream itself has no deadline (it lives until ctx ends or the server falls
+// silent, idleReader); the wait for the response headers is bounded by the client's call timeout.
 func (c *Client) Events(ctx context.Context) (*Stream, error) {
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancelCause := context.WithCancelCause(ctx)
+	cancel := func() { cancelCause(nil) }
 	req, err := c.request(ctx, http.MethodGet, "/api/event", nil)
 	if err != nil {
 		cancel()
@@ -79,12 +104,13 @@ func (c *Client) Events(ctx context.Context) (*Stream, error) {
 		cancel()
 		return nil, err
 	}
-	return &Stream{body: resp.Body, r: bufio.NewReader(resp.Body), cancel: cancel, maxFrame: MaxFrame}, nil
+	body := bufio.NewReader(&idleReader{ctx: ctx, cancel: cancelCause, body: resp.Body})
+	return &Stream{body: resp.Body, r: body, cancel: cancel, maxFrame: MaxFrame}, nil
 }
 
 // Next returns the next frame with data, skipping the heartbeats and the frames that carry none. It ends with
-// io.EOF once the server closed the stream. A frame whose envelope does not decode returns ErrBadFrame; the stream
-// stays usable for the frames after it.
+// io.EOF once the server closed the stream, and with errStreamIdle once it fell silent. A frame whose envelope does
+// not decode returns ErrBadFrame; the stream stays usable for the frames after it.
 func (s *Stream) Next() (Envelope, error) {
 	var data []byte
 	for {

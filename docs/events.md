@@ -1231,7 +1231,9 @@ These frames carry nothing for the log and produce no draft (bar the inbox and s
 `session.usage.updated`, `session.permissions`, `session.agent.selected`, `session.model.selected`.
 
 The event stream (`GET /api/event`) has no replay, so the adapter opens it and waits for its `server.connected`
-frame before it posts the prompt; no frame of the turn can be lost that way. A stream that breaks mid-turn leaves
+frame before it posts the prompt; no frame of the turn can be lost that way. The server writes a heartbeat comment
+every 15 s (measured, 2.7.0, Linux): a stream with no byte for 60 s counts as broken and is dialled again, in a turn or
+not. A stream that breaks mid-turn leaves
 the turn open: once it is back the adapter reads the message list from the turn's prompt on, emits the parts and
 calls the log does not hold yet (no deltas, no progress), counts the steps the list holds and ends the turn if the
 list shows its end. A call taken from the list starts at the record's `time.ran` (`time.created` without one), which

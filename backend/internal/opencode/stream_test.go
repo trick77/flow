@@ -1,12 +1,17 @@
 package opencode
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 // openStream serves body as the event stream and returns a Stream over it.
@@ -78,6 +83,52 @@ func TestStream_badFrameKeepsStream(t *testing.T) {
 	if err != nil || env.Type != "b" {
 		t.Fatalf("frame after the bad one: %+v %v", env, err)
 	}
+}
+
+// A stream that falls silent with its connection open ends streamIdle after its last byte, which a heartbeat is too; the
+// time its reader takes between two frames does not count.
+func TestStream_silentEnds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		last := make(chan time.Time, 1) // the last heartbeat's
+		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer func() { _ = server.Close() }()
+				br := bufio.NewReader(server)
+				if _, err := http.ReadRequest(br); err != nil {
+					return
+				}
+				_, _ = io.WriteString(server, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"+
+					"data: {\"type\":\"server.connected\"}\n\n")
+				for range 40 {
+					time.Sleep(15 * time.Second)
+					_, _ = io.WriteString(server, ": heartbeat\n\n")
+				}
+				last <- time.Now()
+				_, _ = io.Copy(io.Discard, br) // silent until the client hangs up
+			}()
+			return client, nil
+		}}
+		c := NewClient("http://serve.invalid", "pw")
+		c.http.Transport = tr
+		ctx, cancel := context.WithTimeout(t.Context(), time.Hour) // hang guard, fake time
+		defer cancel()
+		s, err := c.Events(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = s.Close() }()
+		if env, err := s.Next(); err != nil || env.Type != "server.connected" {
+			t.Fatalf("first frame %+v, %v", env, err)
+		}
+		time.Sleep(2 * streamIdle) // the reader is busy elsewhere
+		if _, err := s.Next(); !errors.Is(err, errStreamIdle) {
+			t.Errorf("silent stream: %v, want errStreamIdle", err)
+		}
+		if got := time.Since(<-last); got != streamIdle {
+			t.Errorf("ended %s after the last heartbeat, want %s", got, streamIdle)
+		}
+	})
 }
 
 func TestEvents_unauthorized(t *testing.T) {
