@@ -186,6 +186,10 @@ func TestOIDCCrossOrigin(t *testing.T) {
 	}{
 		{"same-origin write", "POST", "/api/projects", []string{"Origin", publicURL}, http.StatusNotImplemented},
 		{"cross-site write", "POST", "/api/projects", []string{"Origin", "https://evil.example"}, http.StatusForbidden},
+		// Without an Origin the Referer decides; without either nothing says where the write comes from.
+		{"write without Origin or Referer", "POST", "/api/projects", nil, http.StatusForbidden},
+		{"write with the own Referer", "POST", "/api/projects", []string{"Referer", publicURL + "/x"}, http.StatusNotImplemented},
+		{"write with a foreign Referer", "POST", "/api/projects", []string{"Referer", "https://evil.example/x"}, http.StatusForbidden},
 		{"cross-site read", "GET", "/api/events", []string{"Origin", "https://evil.example"}, http.StatusForbidden},
 		// A preview page shares the site (SameSite does not stop it).
 		{"preview origin", "GET", "/api/events", []string{"Origin", "https://s1-5173.flow.example.com"}, http.StatusForbidden},

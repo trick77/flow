@@ -30,6 +30,12 @@ func TestString(t *testing.T) {
 		{"userinfo", "clone https://x-access-token:s3cr3t@github.com/o/r.git failed",
 			"clone https://[redacted]@github.com/o/r.git failed"},
 		{"ghp", "token ghp_AbC123xyz end", "token [redacted] end"},
+		{"ghu", "token " + ghu + " end", "token [redacted] end"},
+		{"github_pat", "token " + pat + " end", "token [redacted] end"},
+		// Shorter than an sk- key: only its prefix tells it is a token.
+		{"short sk-ant", "token sk-ant-abc end", "token [redacted] end"},
+		{"sk- key", "key " + skProj + " end", "key [redacted] end"},
+		{"sk- word", "the sk-x flag", "the sk-x flag"},
 		{"flow", "token " + flowTok + ", next", "token [redacted], next"},
 		{"flow identifier", "counter flow_restart, prefix __Host-flow_", "counter flow_restart, prefix __Host-flow_"},
 		{"prefix inside a word", "xghp_abc", "xghp_abc"},
