@@ -130,7 +130,8 @@ What the owner changes on projects and the profile, and what tells the owner tha
   rebuild, dropped connection, retry and delete; a session without a repository skips this check, an implementer
   session counts as a resume, or skips it when its orchestrator has no repository), in a warm
   sandbox too: a new hash is a new job id
-  and a new run (attempt kept); the old result stays as history. A failed checkout (repository gone, access revoked)
+  and a new run (a change from another script increments the counter, so one put back to an earlier content runs
+  again instead of answering its kept result); the old result stays as history. A failed checkout (repository gone, access revoked)
   marks the repository failed with its hash cleared, so its first working checkout runs the script. "Retry setup"
   (`POST /api/projects/{projectId}/setup/retry`, conflict when nothing failed) increments the counter of the failed
   repositories: a new job id, a new run, no rebuild needed. `Project.setup` (`state` the worst repository's,

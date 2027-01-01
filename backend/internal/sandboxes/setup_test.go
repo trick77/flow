@@ -133,7 +133,8 @@ func repoRow(t *testing.T, r *rig, projectID, repo string) projects.Repo {
 	return projects.Repo{}
 }
 
-// A warm sandbox compares too: a script that changes on the default branch runs at the next reconnect as a new job.
+// A warm sandbox compares too: a script that changes on the default branch runs at the next reconnect as a new job,
+// also when it is put back to a content that ran before.
 func TestSetup_warmReconnectRunsAChangedScript(t *testing.T) {
 	fastSetupPoll(t)
 	r := newRig(t)
@@ -141,14 +142,21 @@ func TestSetup_warmReconnectRunsAChangedScript(t *testing.T) {
 	if _, err := r.m.Ensure(ctx); err != nil {
 		t.Fatal(err)
 	}
-	r.d.fake.SetSetupBlob("trick77/toolkit", strings.Repeat("b", 40))
-	r.m.Forget()
-	if _, err := r.m.Ensure(ctx); err != nil {
-		t.Fatal(err)
+	var want []string
+	for n, c := range []string{"b", "c", "b"} {
+		r.d.fake.SetSetupBlob("trick77/toolkit", strings.Repeat(c, 40))
+		r.m.Forget()
+		if _, err := r.m.Ensure(ctx); err != nil {
+			t.Fatal(err)
+		}
+		want = append(want, layout.SetupJobID("demo-b3324e", "toolkit", strings.Repeat(c, 12), n))
 	}
-	specs := r.d.fake.JobSpecs()
-	if len(specs) != 1 || specs[0].ID != layout.SetupJobID("demo-b3324e", "toolkit", "bbbbbbbbbbbb", 0) {
-		t.Errorf("jobs %+v", specs)
+	var got []string
+	for _, s := range r.d.fake.JobSpecs() {
+		got = append(got, s.ID)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("jobs %v, want %v", got, want)
 	}
 	if row := repoRow(t, r, pid, "trick77/toolkit"); row.SetupHash != strings.Repeat("b", 40) ||
 		row.SetupStatus != projects.SetupDone {

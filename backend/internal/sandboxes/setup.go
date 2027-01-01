@@ -451,6 +451,9 @@ func (m *Manager) syncRepo(ctx context.Context, api flowdproto.API, p projects.P
 	if !ok || len(blob) < 12 {
 		return fmt.Errorf("repo %s: no valid directory name or script blob %q", r.FullName, blob)
 	}
+	if !same && r.SetupHash != "" {
+		r.SetupAttempt++ // flowd keeps results per job id: a content that ran before needs a new one
+	}
 	prev := r.SetupStatus
 	if !same || prev == projects.SetupNone {
 		m.setRepo(ctx, p.ID, r, blob, r.SetupAttempt, projects.SetupRunning)
