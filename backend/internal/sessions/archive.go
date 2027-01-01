@@ -98,10 +98,22 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 			return err
 		}
 	}
-	group, err := s.groupOf(ctx, se)
-	if err != nil || len(group) == 0 {
-		return err // archived, and the rest of its group too
+	for {
+		group, err := s.groupOf(ctx, se)
+		if err != nil || len(group) == 0 {
+			return err // archived, and the rest of its group too
+		}
+		if grew, err := s.archiveGroup(ctx, se, group, drop, may); !grew {
+			return err
+		}
 	}
+}
+
+// archiveGroup is archive of se's group as read before the locks. grew: a build or revision of a member was made while
+// it waited for them; nothing was done, and the group is to be read anew.
+func (s *Service) archiveGroup(ctx context.Context, se Session, group []Session, drop bool, may func(RunState) bool) (
+	grew bool, err error) {
+	id := se.ID
 	byID := make([]string, 0, len(group))
 	for _, m := range group {
 		byID = append(byID, m.ID)
@@ -115,7 +127,7 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 	for i, m := range group {
 		c, err := s.Store.Children(ctx, m.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		members[i] = groupMember{id: m.ID, started: c}
 		started = append(started, c...)
@@ -130,16 +142,26 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 	for _, m := range byID {
 		defer s.Lock(m)()
 	}
+	// From se as first read: an open revision sent meanwhile still goes alone, its build was not asked for.
+	now, err := s.groupOf(ctx, se)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range now {
+		if !slices.Contains(byID, m.ID) {
+			return true, nil
+		}
+	}
 	if may != nil {
 		st, err := s.RunState(ctx, id)
 		if errors.Is(err, ErrNotFound) {
-			return apitypes.Fail(apitypes.ErrorCodeNotFound, "")
+			return false, apitypes.Fail(apitypes.ErrorCodeNotFound, "")
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if !st.Archived && !may(st) {
-			return ErrKept
+			return false, ErrKept
 		}
 	}
 	var told map[string]int64
@@ -150,16 +172,16 @@ func (s *Service) archive(ctx context.Context, id string, drop bool, may func(Ru
 	for i := range members {
 		for j, c := range members[i].started {
 			if members[i].started[j], err = s.Store.Get(ctx, c.ID); err != nil {
-				return err
+				return false, err
 			}
 		}
 		started = append(started, members[i].started...)
 	}
 	if err := s.archiveGroupLocked(ctx, members, drop); err != nil {
 		told = s.cutOff(ctx, started)
-		return err
+		return false, err
 	}
-	return nil
+	return false, nil
 }
 
 // groupMember is a session archived with its group, and the sessions it started that go along.

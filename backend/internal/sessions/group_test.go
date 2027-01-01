@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -77,6 +79,41 @@ func TestGroup_forkFirst(t *testing.T) {
 		if got := archived(t, r, spec, fork.ID); slices.Contains(got, false) {
 			t.Errorf("%s: archived %v", from, got)
 		}
+	}
+}
+
+// A build or revision made while the archive waits for its group's locks (a create_session holds one) goes along.
+func TestGroup_grownMeanwhile(t *testing.T) {
+	for name, setup := range map[string]func(t *testing.T, r *rig) (id string, newcomer func() Session){
+		"revision": func(t *testing.T, r *rig) (string, func() Session) {
+			spec, build := builtSpec(t, r)
+			return build, func() Session { return revision(t, r, spec, "v1") }
+		},
+		"fork": func(t *testing.T, r *rig) (string, func() Session) {
+			spec := ranSpec(t, r)
+			return spec, func() Session { return buildFrom(t, r, spec, "opus") }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			id, newcomer := setup(t, r)
+			unlock := r.svc.Lock("children-" + id)
+			done := make(chan error, 1)
+			go func() { done <- r.svc.Archive(t.Context(), id) }()
+			eventually(t, "the archive waits", func() bool {
+				r.svc.mu.Lock()
+				defer r.svc.mu.Unlock()
+				return r.svc.locks["children-"+id].users == 2
+			})
+			late := newcomer()
+			unlock()
+			if err := waittest.Recv(t, "the archive", done); err != nil {
+				t.Fatal(err)
+			}
+			if got := archived(t, r, id, late.ID); slices.Contains(got, false) {
+				t.Errorf("archived %v", got)
+			}
+		})
 	}
 }
 
