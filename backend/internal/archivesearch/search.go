@@ -20,21 +20,6 @@ var (
 	ErrEmptyQuery = errors.New("the search query is empty")
 )
 
-// Hit is an archived session found.
-type Hit struct {
-	SessionID, Title, ProjectID string
-	// Project is the project's name.
-	Project, Branch string
-	// Recap is the whole recap; the caller cuts it.
-	Recap      string
-	ArchivedAt time.Time
-	// Score is the cosine similarity to the query.
-	Score float32
-	// InHistory: the log was dropped: the thread file exists in the project's .history unless the session predates
-	// .history or had no log.
-	InHistory bool
-}
-
 // Result is what a search found.
 type Result struct {
 	// Hits come best first.
