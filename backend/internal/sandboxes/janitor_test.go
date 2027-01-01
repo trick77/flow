@@ -169,6 +169,57 @@ func TestReconcile_reportsOrphansWithTheJanitorOff(t *testing.T) {
 	}
 }
 
+// silentRuntime is an Incus that takes each look and never answers: one with a deadline ends with it (at once here),
+// one without would wait for good and is kept in unbounded.
+type silentRuntime struct {
+	sandbox.Runtime
+	asked, unbounded []string
+}
+
+func (s *silentRuntime) look(ctx context.Context, what string) error {
+	s.asked = append(s.asked, what)
+	if _, ok := ctx.Deadline(); !ok {
+		s.unbounded = append(s.unbounded, what)
+	}
+	return context.DeadlineExceeded
+}
+
+func (s *silentRuntime) State(ctx context.Context, _ string) (sandbox.State, error) {
+	return sandbox.State{}, s.look(ctx, "state")
+}
+
+func (s *silentRuntime) List(ctx context.Context) ([]sandbox.State, error) {
+	return nil, s.look(ctx, "list")
+}
+
+// Flow serves only once Reconcile has returned: an Incus that does not answer must not hold it, so every look is
+// bounded and its failure is no error.
+func TestReconcile_silentIncusHoldsNoStart(t *testing.T) {
+	r := newRig(t)
+	ctx := context.WithoutCancel(t.Context())
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sb, err := r.m.Store.Get(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.Store.SetAutoUpdateRun(ctx, sb.ID, runFrom()); err != nil { // its instance's state is asked too
+		t.Fatal(err)
+	}
+	silent := &silentRuntime{Runtime: r.rt}
+	r.m.Runtime = silent
+	if err := r.m.Reconcile(ctx); err != nil {
+		t.Errorf("reconcile: %v", err)
+	}
+	if want := []string{"state", "list"}; !slices.Equal(silent.asked, want) {
+		t.Errorf("asked %v, want %v", silent.asked, want)
+	}
+	if len(silent.unbounded) != 0 {
+		t.Errorf("looks without a deadline: %v", silent.unbounded)
+	}
+}
+
 // With the janitor off (BACKEND_JANITOR_HOURS=0) a bring-up calls no janitor; on, it makes the releases call.
 func TestJanitorHook_offAtZero(t *testing.T) {
 	for every, want := range map[time.Duration]int{0: 0, time.Hour: 1} {

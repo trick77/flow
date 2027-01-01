@@ -1735,6 +1735,9 @@ func harnessVersions(reported map[string]string) []apitypes.HarnessVersion {
 	return out
 }
 
+// reconcileLook bounds each look at Incus at Flow's start: Flow serves nothing until Reconcile has returned.
+const reconcileLook = 10 * time.Second
+
 // Reconcile is called at Flow's start, before anything else touches a sandbox: no bring-up, stop or removal can run
 // then, so a row still in setup or stopping was left by one cut off (a restart mid-way, a store error after the
 // state was written) and would keep the sandbox in that state for good. Such a row turns failed: the state that
@@ -1758,7 +1761,10 @@ func (m *Manager) Reconcile(ctx context.Context) error {
 	// update did not happen or is past knowing. One whose instance is gone, or was made from the new image before
 	// the cut-off, stays: the next warm bring-up reports the update rightly.
 	if err == nil && sb.AutoUpdateRunning && !sb.AutoUpdateRunCreated {
-		if _, serr := m.Runtime.State(ctx, sb.Instance); serr == nil {
+		sctx, cancel := context.WithTimeout(ctx, reconcileLook)
+		_, serr := m.Runtime.State(sctx, sb.Instance)
+		cancel()
+		if serr == nil {
 			if err := m.Store.ClearAutoUpdateRun(ctx, sb.ID); err != nil {
 				return err
 			}

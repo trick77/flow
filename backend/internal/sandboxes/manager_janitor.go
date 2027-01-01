@@ -234,7 +234,9 @@ func (m *Manager) logJanitor(ctx context.Context, run, instance string, r flowdp
 // Orphans logs one warning per instance in Flow's Incus project that no sandbox row names. Never removes one: a dev
 // and a production Flow may share the project, so an instance unknown here may be the other's.
 func (m *Manager) Orphans(ctx context.Context) {
-	states, err := m.Runtime.List(ctx)
+	lctx, cancel := context.WithTimeout(ctx, reconcileLook)
+	defer cancel()
+	states, err := m.Runtime.List(lctx)
 	if err != nil {
 		if ctx.Err() == nil {
 			m.janitorLog().Warn("listing instances", logging.Err(err))
