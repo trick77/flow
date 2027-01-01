@@ -1637,6 +1637,7 @@ func TestControl_droppedWait(t *testing.T) {
 		se, err := r.svc.Store.Get(t.Context(), "c1")
 		return err == nil && se.Status == "failed"
 	})
+	r.svc.reportPass(t.Context(), map[string]reportBackoff{}) // one that is sure to have seen c1 failed
 	if n := len(reportsIn(t, r, par)); n != 0 {
 		t.Fatalf("%d reports while the wait ran", n)
 	}

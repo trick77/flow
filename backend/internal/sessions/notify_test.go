@@ -58,11 +58,13 @@ func (n *noted) detailList() []NoteDetail {
 	return slices.Clone(n.details)
 }
 
-// noteRig is a rig with one session (status idle) whose Notify calls are recorded.
+// noteRig is a rig with one session (status idle) whose Notify calls are recorded. Its quiet timers never fire during
+// a test: one that is slow would otherwise be told a held note it does not expect.
 func noteRig(t *testing.T) (*rig, Session, *noted) {
 	t.Helper()
 	r := newRig(t)
 	r.svc.Now = func() time.Time { return noteNow }
+	r.svc.noteQuiet, r.svc.doneQuiet = time.Hour, time.Hour
 	if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Title: "Fix it",
 		Provider: "claude", Model: "m", Mode: "auto", Branch: "b", Status: "idle"}, nil); err != nil {
 		t.Fatal(err)

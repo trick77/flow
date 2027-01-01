@@ -225,6 +225,49 @@ func TestFollow_backsOffWhileTheSandboxIsDown(t *testing.T) {
 	})
 }
 
+// A sandbox that is not warm but may run cuts no turn off, however often the follower looks: the turn and its
+// background tasks may be at work. Only the proven stop ends them.
+func TestFollow_mayRunCutsNoTurnOff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		r.svc.Retry = 40 * time.Millisecond
+		if err := r.svc.Store.Create(t.Context(), Session{ID: "s1", ProjectID: "p1", Name: "s1", Provider: "claude",
+			Model: "m", Mode: "auto", Branch: "b"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		tasks := 2
+		if err := r.svc.Store.ApplyMirror(t.Context(), "s1", Mirror{Status: "working", TurnStarted: true,
+			Background: &tasks}); err != nil {
+			t.Fatal(err)
+		}
+		r.sb.warmErr = fmt.Errorf("%w (recorded failed)", sandboxes.ErrMayRun)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		for look := int32(1); look <= 2; look++ {
+			synctest.Wait()
+			if n := r.sb.warms.Load(); n != look {
+				t.Fatalf("%d looks, want %d", n, look)
+			}
+			if se := row(t, r, "s1"); se.Status != "working" || se.BackgroundTasks != tasks {
+				t.Fatalf("look %d: %s with %d background tasks, want working with %d", look, se.Status,
+					se.BackgroundTasks, tasks)
+			}
+			if look == 1 {
+				time.Sleep(r.svc.Retry)
+			}
+		}
+		r.sb.warmErr = sandboxes.ErrNotWarm
+		r.hub.Publish(apitypes.AppEvent{Kind: apitypes.AppEventKindSandboxUpdated, Sandbox: &apitypes.Sandbox{}})
+		synctest.Wait()
+		if se := row(t, r, "s1"); se.Status != "failed" || se.BackgroundTasks != 0 {
+			t.Errorf("after the stop: %s with %d background tasks, want failed with none", se.Status, se.BackgroundTasks)
+		}
+	})
+}
+
 // ensureCounter records the sessions whose host EnsureSession was asked to start, with the reason, and those
 // StopSession stopped.
 type ensureCounter struct {

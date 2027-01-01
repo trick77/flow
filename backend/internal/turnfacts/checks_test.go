@@ -49,6 +49,23 @@ func TestGateRan(t *testing.T) {
 			t.Errorf("%s, taken: %v", c.name, got)
 		}
 	}
+	// A record that cannot be read (a file where its directory belongs) is an error, never a gate run.
+	marks, err := gitPath(t.Context(), wt, "--git-path", gatedDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(marks); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marks, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ran, err := GateRan(t.Context(), wt, sha); err == nil || ran {
+		t.Errorf("unreadable record: ran %v, %v, want an error", ran, err)
+	}
+	if s, err := Push(t.Context(), wt, "main"); err == nil {
+		t.Errorf("unreadable record: push state %+v, want an error", s)
+	}
 }
 
 // ship's records in a linked worktree's git dir read oldest first; a broken one comes back empty, a file ship is

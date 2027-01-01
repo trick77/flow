@@ -137,6 +137,14 @@ func TestArchive_stoppedSandbox(t *testing.T) {
 	}
 	r.sb.warmErr = sandboxes.ErrNotWarm
 	ensures := r.sb.ensures.Load()
+	// Unconfirmed it is refused: nothing could be checked.
+	if err := r.svc.ArchiveUnlessLoss(ctx, id); !errors.As(err, &ae) ||
+		ae.Code != apitypes.ErrorCodeWorkWouldBeLost || ae.ArchiveCheck == nil || ae.ArchiveCheck.Reachable {
+		t.Errorf("unconfirmed archive on a stopped sandbox: %v", err)
+	}
+	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt != nil {
+		t.Fatal("archived unconfirmed on a stopped sandbox")
+	}
 	if err := r.svc.Archive(ctx, id); err != nil {
 		t.Fatal(err)
 	}

@@ -264,12 +264,17 @@ func (r *workerRig) report(tg Target, outcome, summary string) {
 	}
 }
 
-// After a downtime over five slots one run starts, and the next slot counts from now.
+// After a downtime over five slots the first pass starts one run of every due schedule, and the next slot counts from
+// now.
 func TestPass_downtimeStartsOneRun(t *testing.T) {
 	r := newWorkerRig(t)
 	addSchedule(t, r.st, "sc1", "p1")
+	addSchedule(t, r.st, "sc2", "p2")
 	r.setNow(t0.Add(5*24*time.Hour + time.Hour))
 	r.pass()
+	if one, two := len(r.runs("sc1")), len(r.runs("sc2")); one != 1 || two != 1 {
+		t.Fatalf("first pass: %d and %d runs, want one of each schedule", one, two)
+	}
 	r.pass()
 	runs := r.runs("sc1")
 	if len(runs) != 1 || r.statuses(runs[0]) != "p1:running" || !runs[0].SlotAt.Equal(t0) || runs[0].Manual {

@@ -3,6 +3,7 @@ package sessions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -320,6 +321,26 @@ func TestUpdate_putBack(t *testing.T) {
 	})
 }
 
+// Settings the host logged before a change was held, mirrored only after it: the row keeps what the owner changed and
+// takes the rest.
+func TestMirror_settingsLoggedBeforeAHeldChange(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	id := newSession(t, r)
+	if err := r.svc.Store.HoldSettings(ctx, PendingSettings{SessionID: id, CmdID: "set-1", Model: "sonnet"}); err != nil {
+		t.Fatal(err)
+	}
+	se := row(t, r, id)
+	if se.Model != "sonnet" || se.Mode != "auto" {
+		t.Fatalf("row with the change held: %s %s", se.Model, se.Mode)
+	}
+	r.svc.mirror(ctx, scripted{API: r.sb.api, evs: []event.Event{ev(t, se.LastSeq+1, 0, event.KindSessionSettings,
+		event.SessionSettings{Model: "m", Mode: event.PermissionModePlan})}}, se, map[string]bool{}, map[string]toolInfo{})
+	if se := row(t, r, id); se.Model != "sonnet" || se.Mode != "plan" {
+		t.Errorf("row %s %s, want sonnet plan", se.Model, se.Mode)
+	}
+}
+
 // A Stop or a stale reply on a session whose host is down starts it held: the cut-off turn is closed, the queue is
 // left as it is (resume reason command, not message) and the host started for it is stopped again.
 func TestCommandIfRunning_startsTheHostHeld(t *testing.T) {
@@ -434,6 +455,23 @@ func cutOffCreate(t *testing.T, r *rig, id, clientID string, target *string) Ses
 		t.Fatal(err)
 	}
 	return se
+}
+
+// A failed create leaves the session if its first message was mirrored since the create read the row.
+func TestUndoCreate_mirroredMeanwhile(t *testing.T) {
+	r := newRig(t)
+	stale := cutOffCreate(t, r, "half", "c-1", nil)
+	if err := r.svc.Store.ApplyMirror(t.Context(), "half", Mirror{LastSeq: 1, Status: "working",
+		TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	failed := errors.New("no answer")
+	if _, err := r.svc.undoCreate(t.Context(), stale, failed, true); !errors.Is(err, failed) {
+		t.Errorf("answered %v, want the create's error", err)
+	}
+	if se := row(t, r, "half"); se.Status != "working" {
+		t.Errorf("status %s, want working", se.Status)
+	}
 }
 
 // A create cut off before its first message went out is finished by its retry: the same session, the message sent
