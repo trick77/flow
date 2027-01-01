@@ -574,7 +574,7 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 		{"GIT_DIR=../b/.git git push origin HEAD:main", "/w/s/a", true},
 		{"env -C ../b git push origin HEAD:main", "/w/s/a", true},
 	} {
-		m, ok := l.f.merging(c.cmd, c.cwd, "", true)
+		m, ok := l.f.merging(c.cmd, c.cwd, true)
 		if (ok && m.DefaultPush) != c.merge {
 			t.Errorf("%s in %q: %+v %v", c.cmd, c.cwd, m, ok)
 		}
@@ -600,7 +600,7 @@ func TestCheckIn_hooksOffByConfiguration(t *testing.T) {
 		{env + "git push origin HEAD:master", true},
 		{"git config user.name x && git push origin feature", false},
 	} {
-		if m, _ := l.f.merging(c.cmd, "/w/s/a", "", true); m.NoVerify != c.noVerify {
+		if m, _ := l.f.merging(c.cmd, "/w/s/a", true); m.NoVerify != c.noVerify {
 			t.Errorf("%s: %+v, want NoVerify %v", c.cmd, m, c.noVerify)
 		}
 		v := l.f.CheckIn(c.cmd, "/w/s/a", git)
