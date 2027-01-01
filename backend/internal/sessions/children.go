@@ -532,7 +532,7 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	case found && !mine(se):
 		return flowdproto.ChildInfo{}, refuse("request id %s is taken", reqID)
 	case found && se.ReviewRole == "":
-		return s.childInfo(ctx, se)
+		return s.startedInfo(ctx, se), nil
 	case found:
 		return s.replayRound(ctx, reqID, caller.ID, se, in)
 	}
@@ -681,9 +681,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 	}
 	ctx = control.Undropped(ctx)
 	if in.Role == "" {
-		info, _, err := s.startChild(ctx, caller, create,
+		return s.startChild(ctx, caller, create,
 			&parentLink{ID: caller.ID, ModeCap: caller.Mode, WorksIn: inWorktree})
-		return info, err
 	}
 	infos, err := s.startReviews(ctx, caller, create, reviewLink(caller.ID, in.Role), reviewers, reqID, 0, in.Prompt, nil)
 	if err != nil {
@@ -696,7 +695,8 @@ func (s *Service) childCreate(ctx context.Context, reqID string, caller Session,
 
 // repeated looks up the session an earlier send of the request reqID made (found: there is one). One that is the
 // caller's (mine) and whose create was cut off before its first message went out has it finished first, under the
-// create's lock (answerCreate); text is that message's, asked only then. found with an error: finishing it failed.
+// create's lock (answerCreate); text is that message's, asked only then. found with an error: finishing it failed. The
+// caller's log is told of one that is not over in any case: the host takes the command once.
 func (s *Service) repeated(ctx context.Context, reqID, caller string, mine func(Session) bool, text func() string) (
 	se Session, found bool, err error) {
 	defer s.Lock("create-" + reqID)()
@@ -707,7 +707,12 @@ func (s *Service) repeated(ctx context.Context, reqID, caller string, mine func(
 	if err != nil {
 		return Session{}, false, err
 	}
-	if !mine(se) || !se.CreatePending || over(se) {
+	if !mine(se) || over(se) {
+		return se, true, nil
+	}
+	if !se.CreatePending {
+		// Flow may have stopped before the caller's log had it, or that command failed.
+		s.tellStarted(ctx, caller, se, s.startedInfo(ctx, se).Repos)
 		return se, true, nil
 	}
 	// As for a new session: from here on a drop of the request no longer stops it.
@@ -722,15 +727,11 @@ func (s *Service) repeated(ctx context.Context, reqID, caller string, mine func(
 	if _, err := s.answerCreate(ctx, se, first, false); err != nil {
 		return se, true, err
 	}
-	if se, err = s.Store.Get(ctx, se.ID); err != nil {
-		return Session{}, false, err
+	if cur, err := s.Store.Get(ctx, se.ID); err == nil { // it runs now: a failed read leaves the row from before
+		se = cur
 	}
 	s.Publish(ctx, se.ID)
-	info, err := s.childInfo(ctx, se)
-	if err != nil {
-		return Session{}, false, err
-	}
-	s.tellStarted(ctx, caller, se, info.Repos)
+	s.tellStarted(ctx, caller, se, s.startedInfo(ctx, se).Repos)
 	return se, true, nil
 }
 
@@ -784,14 +785,12 @@ func (s *Service) startReviews(ctx context.Context, caller Session, create apity
 	for i, r := range reviewers {
 		create.Provider, create.Model = r.Provider, r.Model
 		create.Message = &apitypes.MessageCreate{ClientID: roundID(reqID, from+i), Text: prompt}
-		info, id, err := s.startChild(ctx, caller, create, link)
-		if id != "" {
-			made = append(made, id)
-		}
+		info, err := s.startChild(ctx, caller, create, link)
 		if err != nil {
 			s.endRound(ctx, caller.ID, made)
 			return nil, err
 		}
+		made = append(made, info.Session)
 		out = append(out, info)
 	}
 	return out, nil
@@ -871,26 +870,42 @@ func (s *Service) replayRound(ctx context.Context, reqID, callerID string, first
 	return info, nil
 }
 
-// startChild makes the session create describes for caller and tells caller's log; id is the session's once its row
-// is made, set with an error after that too.
+// startChild makes the session create describes, its first message included, for caller and tells caller's log. An error
+// means it does not run: once its first message is out, a read that fails after it is none.
 func (s *Service) startChild(ctx context.Context, caller Session, create apitypes.SessionCreate, link *parentLink) (
-	info flowdproto.ChildInfo, id string, err error) {
+	flowdproto.ChildInfo, error) {
 	created, err := s.create(ctx, create, link)
-	if err != nil {
-		return flowdproto.ChildInfo{}, "", err
-	}
-	id = created.Summary.ID
-	child, err := s.Store.Get(ctx, id)
-	if err != nil {
-		return flowdproto.ChildInfo{}, id, err
+	child, gerr := s.Store.ByClientID(ctx, create.Message.ClientID)
+	switch {
+	case gerr == nil && (err == nil || started(child, caller.ID)):
+	case err != nil:
+		return flowdproto.ChildInfo{}, err
+	default:
+		sum := created.Summary
+		child = Session{ID: sum.ID, ProjectID: caller.ProjectID, ParentID: &caller.ID, Title: sum.Title,
+			Mode: string(sum.Mode), Provider: string(sum.Provider), Model: sum.Model, Status: string(sum.Status),
+			ReviewRole: link.ReviewRole}
 	}
 	s.Publish(ctx, child.ID)
-	info, err = s.childInfo(ctx, child)
-	if err != nil {
-		return flowdproto.ChildInfo{}, id, err
-	}
+	info := s.startedInfo(ctx, child)
 	s.tellStarted(ctx, caller.ID, child, info.Repos)
-	return info, id, nil
+	return info, nil
+}
+
+// started reports whether se is caller's with its first message out: it runs, whatever its create answered.
+func started(se Session, caller string) bool {
+	return se.ParentID != nil && *se.ParentID == caller && !se.CreatePending && !over(se)
+}
+
+// startedInfo is childInfo for the answer to a create: a session that runs is never told as a failure, the agent would
+// start another for the same work. Without its repositories when they cannot be read.
+func (s *Service) startedInfo(ctx context.Context, se Session) flowdproto.ChildInfo {
+	info, err := s.childInfo(ctx, se)
+	if err != nil {
+		s.partLog("control").Warn("reading a started session's repositories", "session", se.ID, logging.Err(err))
+		info, _ = s.infoOf(ctx, se, func() ([]Worktree, error) { return nil, nil }, newNameCache())
+	}
+	return info
 }
 
 // endRound ends the review sessions of a round whose create failed, as endSpecReview does, with the caller's

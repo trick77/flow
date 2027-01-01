@@ -270,6 +270,72 @@ func reviewRow(id, clientID, model string) Session {
 		Provider: "opencode", Model: model}
 }
 
+// A session that runs is never told as a failure, and its card reaches its parent's log: one made right before Flow
+// stopped is told when flowd sends the request again, one whose read after the create fails at once.
+func TestChildCreate_alwaysTold(t *testing.T) {
+	in := flowdproto.ChildCreate{Title: "Build", Prompt: "do it"}
+	for name, run := range map[string]func(t *testing.T, r *rig, lead Session) (flowdproto.ChildInfo, error){
+		"stopped before the card": func(t *testing.T, r *rig, lead Session) (flowdproto.ChildInfo, error) {
+			if _, err := r.svc.create(t.Context(), apitypes.SessionCreate{ProjectID: lead.ProjectID, RepoIds: []string{"r1"},
+				Provider: apitypes.ProviderClaude, Model: "m", Mode: "auto", Title: in.Title,
+				Message: &apitypes.MessageCreate{ClientID: "q1", Text: in.Prompt}},
+				&parentLink{ID: lead.ID, ModeCap: lead.Mode}); err != nil {
+				t.Fatal(err)
+			}
+			for range 2 {
+				if _, err := r.svc.childCreate(t.Context(), "q1", lead, in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return r.svc.childCreate(t.Context(), "q1", lead, in)
+		},
+		"read fails after the create": func(t *testing.T, r *rig, lead Session) (flowdproto.ChildInfo, error) {
+			st := breakStore(r)
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: afterMessage{API: r.sb.api, then: func(id string) {
+				st.fail["Get"], st.lostID = true, id
+			}}}
+			defer func() { st.fail["Get"] = false }()
+			return r.svc.childCreate(t.Context(), "q1", lead, in)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, "m")
+			got, err := run(t, r, lead)
+			if err != nil {
+				t.Errorf("told as a failure: %v", err)
+			}
+			kids, err := r.svc.Store.Children(t.Context(), lead.ID)
+			if err != nil || len(kids) != 1 || got.Session != kids[0].ID || got.Title != "Build" {
+				t.Errorf("answer %+v, children %+v, %v", got, kids, err)
+			}
+			var cards []string
+			for _, e := range logOf(t, r, lead.ID) {
+				var c event.ChildStarted
+				if e.Kind == event.KindChildStarted && json.Unmarshal(e.Data, &c) == nil {
+					cards = append(cards, c.Session)
+				}
+			}
+			if !slices.Equal(cards, []string{got.Session}) {
+				t.Errorf("cards %v, want one of %s", cards, got.Session)
+			}
+		})
+	}
+}
+
+// afterMessage runs then once a session took a message.
+type afterMessage struct {
+	flowdproto.API
+	then func(id string)
+}
+
+func (a afterMessage) Command(ctx context.Context, c event.Command) (flowdproto.CommandResult, error) {
+	res, err := a.API.Command(ctx, c)
+	if c.Kind == event.CmdMessageSend {
+		a.then(c.Session)
+	}
+	return res, err
+}
+
 // A request sent again whose create was cut off before the first message finishes it: the same session, its message
 // sent once and its card in the caller's log once, however often the request comes.
 func TestChildCreate_retryFinishesHalfMadeCreate(t *testing.T) {
