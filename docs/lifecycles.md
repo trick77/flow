@@ -293,8 +293,8 @@ sandbox runs (a title starts nothing) and neither a turn nor a background task r
 back, an agent told the branch may push the old name, and a push in the background outlives its turn by the minutes its gate takes, unseen on origin until then; the end of the turn or the last task does it; accepted: a dev server left running keeps the old name, nothing says which task may push once no queued turn started within 3 s, a wait kept in memory only and dropped when a
 sandbox stop cuts the turn off),
 Flow asks flowd to rename `flow/<name>` to `flow/<slug of the title>` (or its first suffix no other session of the
-project is on) (Branch
-rename above) and stores the branches flowd answers on the worktree rows, on the session when all worktrees agree,
+project is on) (transport.md, Branch
+rename) and stores the branches flowd answers on the worktree rows, on the session when all worktrees agree,
 published again; a store that failed after flowd renamed is caught up from flowd's worktrees at the next host
 start (a `renamedFrom` of `flow/<name>`). A stopped sandbox, a pushed branch, a flowd failure or a title with nothing Latin to slug keep
 `flow/<name>`; the title stands either way. A later session's name skips one whose `flow/<name>` a rename took. Slugs spell umlauts and ß out (ae, oe, ue, ss) and drop other Latin

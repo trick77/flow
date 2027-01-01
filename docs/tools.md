@@ -120,7 +120,7 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   session's previews, after the address lines if any: a header `Requests as of <asOf>, <age> ago (log <log>):`, then one line
   per request, newest last, `<time> <method> <path> → <status> · files|port <n> · <ms> ms` (sandbox local time,
   `<1 ms` below 0.5). It reads `/run/flow/preview-log/<id>.json` (`layout.PreviewLogFile`, `flowdproto.PreviewLog`:
-  `log`, `asOf`, `items`, `errors`, the tails of the rings in Previews) fresh on every call and needs no
+  `log`, `asOf`, `items`, `errors`, the tails of the rings in previews.md) fresh on every call and needs no
   `preview.json`; no file answers that none are recorded, one that does not parse is an error. Flow puts it with
   `PUT /v1/sessions/{id}/preview-log` (JSON, at most `flowdproto.MaxPreviewLog`, 256 KiB), flowd writes it
   atomically, root 0644 in the root 0711 `preview-log/`; `DELETE` on the same route removes it (a missing one is no
@@ -217,7 +217,7 @@ write the address there.
   The rule stays after a delete or URL change (it may serve something else); the egress view shows it, the owner
   removes it there. localhost and IP literals get none: they never pass the proxy (`NO_PROXY`).
 - **Same name as a manual entry** (`claude mcp add`, `.mcp.json`, `opencode.json`): the start spec wins, and the
-  headers go only to the central URL. Claude: measured, see the `mcpServersDelivery` note in 1. OpenCode: the
+  headers go only to the central URL. Claude: measured, see `mcpServersDelivery` in processes.md. OpenCode: the
   per-directory PUT replaces the same-named entry, and its removal at the host end takes that name away until serve
   loads the directory's config again.
 - **Status.** `mcp.status` (`docs/events.md`): Claude from `system/init` and `mcpServerStatus()` after each turn,
