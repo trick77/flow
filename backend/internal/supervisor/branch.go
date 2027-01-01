@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/trick77/ship/kit/logging"
@@ -95,7 +96,9 @@ func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, rel, fr
 		return "", err
 	}
 	if !worktreeOn(list, rootPaths(s.o.Root), rel, from) {
-		return "", nil // the agent switched branches: that one is not flowd's to rename
+		// The agent switched branches: that one is not flowd's to rename. Or flowd renamed it and ended before the
+		// spec had it.
+		return s.renamedBefore(ctx, checkout, list, rel, from, to), nil
 	}
 	if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", "--end-of-options", from+"@{upstream}"); err == nil {
 		return "", nil
@@ -103,11 +106,7 @@ func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, rel, fr
 	if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/"+from); err == nil {
 		return "", nil
 	}
-	for n := 1; n <= renameTries; n++ {
-		name := to
-		if n > 1 {
-			name = fmt.Sprintf("%s-%d", to, n)
-		}
+	for _, name := range renameNames(to) {
 		if name == from {
 			return "", nil
 		}
@@ -126,6 +125,36 @@ func (s *Supervisor) renameWorktreeBranch(ctx context.Context, checkout, rel, fr
 		return name, nil
 	}
 	return "", nil
+}
+
+// renameNames are the names a rename to to tries, in order.
+func renameNames(to string) []string {
+	names := []string{to}
+	for n := 2; n <= renameTries; n++ {
+		names = append(names, fmt.Sprintf("%s-%d", to, n))
+	}
+	return names
+}
+
+// renamedBefore is the branch of the worktree at rel when an earlier rename from from to to made it and never reached
+// the spec: one of that rename's names, from gone, and the branch's reflog naming the rename; "" otherwise. list is
+// git worktree list --porcelain.
+func (s *Supervisor) renamedBefore(ctx context.Context, checkout, list, rel, from, to string) string {
+	for _, name := range renameNames(to) {
+		if !worktreeOn(list, rootPaths(s.o.Root), rel, name) {
+			continue
+		}
+		if _, err := s.git(ctx, checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+from); err == nil {
+			return ""
+		}
+		out, err := s.git(ctx, checkout, "log", "-g", "--format=%gs", "refs/heads/"+name, "--")
+		if err == nil && slices.Contains(strings.Split(out, "\n"),
+			"Branch: renamed refs/heads/"+from+" to refs/heads/"+name) {
+			return name
+		}
+		return ""
+	}
+	return ""
 }
 
 // rootPaths is root, followed by root with its links resolved when that differs: git may report a worktree's path

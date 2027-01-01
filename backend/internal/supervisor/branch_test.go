@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -119,6 +120,58 @@ func TestRenameBranch_upstreamAndCollision(t *testing.T) {
 	}
 	if got := gitOut(t, ship, "branch", "--list", "flow/fix-login*"); got != "flow/fix-login" {
 		t.Errorf("ship's branches %q", got)
+	}
+}
+
+// cutRename is a Runner whose first git branch -m renames and then reports a failure, as one killed right after it.
+type cutRename struct {
+	ExecRunner
+	cut atomic.Bool
+}
+
+func (c *cutRename) Run(ctx context.Context, cmd Cmd) ([]byte, error) {
+	out, err := c.ExecRunner.Run(ctx, cmd)
+	if err == nil && cmd.Name == "git" && len(cmd.Args) > 1 && cmd.Args[0] == "branch" && cmd.Args[1] == "-m" &&
+		!c.cut.Swap(true) {
+		return out, errors.New("signal: killed")
+	}
+	return out, err
+}
+
+// A rename git did and the spec never learned of is taken over by the next one, and the archive deletes the branch.
+func TestRenameBranch_finishesOneCutOffBeforeTheSpec(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ctx := context.Background()
+	r.flowdWith(&cutRename{}, "")
+	if err := r.api.PutEnv(ctx, flowdproto.Env{Revision: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.api.EnsureSession(ctx, sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+	gitRun(t, checkout, "branch", "flow/new", "origin/master") // taken: the rename goes on to flow/new-2
+	rename := flowdproto.BranchRename{From: "flow/demo", To: "flow/new"}
+	if _, err := r.api.RenameBranch(ctx, "s1", rename); err != nil {
+		t.Fatal(err)
+	}
+	if sp, got := sessionSpecOf(t, r, "s1"), gitOut(t, checkout, "branch", "--list", "flow/new-2"); got == "" ||
+		sp.Worktrees[0].Branch != "flow/demo" {
+		t.Fatalf("the cut rename left branch %q, spec %+v; want it renamed in git alone", got, sp.Worktrees)
+	}
+	res, err := r.api.RenameBranch(ctx, "s1", rename)
+	if err != nil || res.Worktrees[0].Branch != "flow/new-2" {
+		t.Errorf("the next rename %+v %v, want flow/new-2", res, err)
+	}
+	if w := sessionSpecOf(t, r, "s1").Worktrees[0]; w.Branch != "flow/new-2" || w.RenamedFrom != "flow/demo" {
+		t.Errorf("spec %+v", w)
+	}
+	if err := r.api.StopSession(ctx, "s1", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitOut(t, checkout, "branch", "--list", "flow/*"); got != "flow/new" {
+		t.Errorf("branches after the archive %q, want the other one's flow/new alone", got)
 	}
 }
 
