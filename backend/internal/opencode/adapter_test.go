@@ -5387,12 +5387,10 @@ func TestUserShellDetached(t *testing.T) {
 // A host that goes away kills the leftovers of detached commands: SIGTERM, and SIGKILL before Run returns while the
 // group lives on. Nothing outlives Run.
 func TestUserShellDetachedKilledOnStop(t *testing.T) {
-	// The grace is far above the stop wait: a stop that waits it out takes a minute.
+	// A stop that waits out the grace runs into stop's own guard.
 	r, f := detachedRig(t, opts{shellStopWait: 200 * time.Millisecond, shellKillGrace: time.Minute},
 		[]string{userShellRun}, []string{userShellExited}, []int{exitedPID})
-	if took := r.stop(); took > 20*time.Second {
-		t.Errorf("stop took %s", took)
-	}
+	r.stop()
 	want := []groupSignal{{exitedPID, syscall.SIGTERM}, {exitedPID, syscall.SIGKILL}}
 	if got := sentSignals(); !slices.Equal(got, want) {
 		t.Errorf("signals %v, want %v", got, want)
