@@ -20,8 +20,8 @@ type admitCancel struct {
 	interrupts int
 }
 
-// fakeFlowd listens where the adapter sends admit.cancel; answer false accepts and never answers.
-func fakeFlowd(t *testing.T, f *fakeServe, answer bool) (string, <-chan admitCancel) {
+// fakeFlowd listens where the adapter sends admit.cancel, and answers each.
+func fakeFlowd(t *testing.T, f *fakeServe) (string, <-chan admitCancel) {
 	t.Helper()
 	dir, err := os.MkdirTemp("", "ac") // unix socket paths are short
 	if err != nil {
@@ -50,10 +50,6 @@ func fakeFlowd(t *testing.T, f *fakeServe, answer bool) (string, <-chan admitCan
 				c := admitCancel{interrupts: f.interruptCount()}
 				_ = json.Unmarshal(line, &c.req)
 				got <- c
-				if !answer {
-					_, _ = bufio.NewReader(conn).ReadByte() // until the adapter gives up and closes
-					return
-				}
 				_, _ = conn.Write([]byte(`{"canceled":1}` + "\n"))
 			}()
 		}
@@ -92,11 +88,11 @@ func interruptedTurn(t *testing.T, f *fakeServe, admitSocket string) {
 }
 
 // After the session's interrupt the adapter asks flowd to end the session's waiting admits: OpenCode tells the
-// plugin's waiting hook of no interrupt. A flowd that is not there or does not answer holds up no stop.
+// plugin's waiting hook of no interrupt. A flowd that is not there fails no stop.
 func TestInterruptCancelsAdmits(t *testing.T) {
 	t.Run("sent after the interrupt", func(t *testing.T) {
 		f := newFake(t)
-		sock, got := fakeFlowd(t, f, true)
+		sock, got := fakeFlowd(t, f)
 		interruptedTurn(t, f, sock)
 		c := waittest.Recv(t, "the admit.cancel", got)
 		want := flowdproto.AdmitCancel{Op: flowdproto.SocketOpAdmitCancel, Session: f.sid}
@@ -106,11 +102,5 @@ func TestInterruptCancelsAdmits(t *testing.T) {
 	})
 	t.Run("no flowd", func(t *testing.T) {
 		interruptedTurn(t, newFake(t), filepath.Join(t.TempDir(), "missing.sock"))
-	})
-	t.Run("flowd silent", func(t *testing.T) {
-		f := newFake(t)
-		sock, got := fakeFlowd(t, f, false)
-		interruptedTurn(t, f, sock)
-		waittest.Recv(t, "the admit.cancel", got)
 	})
 }

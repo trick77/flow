@@ -29,6 +29,9 @@ type stuckServe struct {
 	release          chan struct{}
 	// answers are the bodies of the paths answered at once also while stuck; set before the adapter runs.
 	answers map[string]string
+	// failPath is a path whose next fails answers are a 500 instead; failPath is set before the adapter runs.
+	failPath string
+	fails    atomic.Int32
 	// cancels brings the path of each take-back answered.
 	cancels chan string
 }
@@ -60,6 +63,10 @@ func (s *stuckServe) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	res := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: r,
 		Body: io.NopCloser(strings.NewReader(answer))}
+	if r.URL.Path == s.failPath && s.fails.Load() > 0 {
+		s.fails.Add(-1)
+		res.StatusCode, res.Body = http.StatusInternalServerError, io.NopCloser(strings.NewReader(`{}`))
+	}
 	if stream {
 		body, w := io.Pipe()
 		res.Body = body
@@ -247,6 +254,57 @@ func TestResyncBudget_ownRecordAfterChildren(t *testing.T) {
 			case <-guard:
 				t.Fatal("the turn never ended")
 			}
+		}
+	})
+}
+
+// The turn's end frame comes while the catch-up still owes the rows the break hid, its first read of the record having
+// failed: the record is read before the turn ends, or those rows are lost.
+func TestResync_endFrameBeforeTheRecord(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		const sid = "ses_s1"
+		s := newStuckServe(t)
+		s.failPath = "/api/session/" + sid + "/message"
+		s.answers = map[string]string{s.failPath: `{"data":[` +
+			`{"id":"msg_idle","type":"idle","outcome":"succeeded"},` +
+			`{"id":"msg_1","type":"assistant","time":{"completed":2},"content":[{"type":"text","text":"done"}]},` +
+			`{"id":"` + promptID("m1") + `","type":"user"}]}`}
+		out, send, stop := s.start()
+		defer stop()
+		w := <-s.streams
+		s.push(w, "server.connected", nil)
+		send("m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go"})
+		s.push(w, "session.execution.started", map[string]any{"sessionID": sid})
+		s.push(w, "session.inbox.delivered", map[string]any{"sessionID": sid, "inboxID": promptID("m1")})
+
+		s.fails.Store(1)
+		_ = w.Close()
+		w = <-s.streams
+		s.push(w, "server.connected", nil)
+		if n := s.fails.Load(); n != 0 {
+			t.Fatal("the record was not read after the reconnect")
+		}
+		// The bubble's clock stands still from here on: the frame comes before the retry of the read is due.
+		s.push(w, "session.execution.succeeded", map[string]any{"sessionID": sid})
+		var got []event.EventKind
+		for len(out) > 0 {
+			switch d := <-out; d.Kind {
+			case event.KindAssistantText:
+				got = append(got, d.Kind)
+			case event.KindTurnEnded:
+				got = append(got, d.Kind)
+				var te event.TurnEnded
+				if err := json.Unmarshal(d.Data, &te); err != nil {
+					t.Fatal(err)
+				}
+				if te.Outcome != event.TurnOutcomeCompleted {
+					t.Errorf("turn.ended %s, want completed", d.Data)
+				}
+			}
+		}
+		if want := []event.EventKind{event.KindAssistantText, event.KindTurnEnded}; !slices.Equal(got, want) {
+			t.Errorf("drafts %v, want the record's text once, then the end", got)
 		}
 	})
 }
