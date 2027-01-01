@@ -122,6 +122,11 @@ func (s SQL) turnModels(ctx context.Context, where, id string) ([]metering.TurnM
 	if err != nil {
 		return nil, err
 	}
+	return scanTurnModels(rows)
+}
+
+// scanTurnModels reads and closes rows of turnModelCols.
+func scanTurnModels(rows *sql.Rows) ([]metering.TurnModel, error) {
 	defer func() { _ = rows.Close() }()
 	var out []metering.TurnModel
 	for rows.Next() {
@@ -285,19 +290,7 @@ func (s SQL) WindowTurnModels(ctx context.Context, from, to string) ([]metering.
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
-	var out []metering.TurnModel
-	for rows.Next() {
-		var m metering.TurnModel
-		var cost sql.NullFloat64
-		if err := rows.Scan(&m.SessionID, &m.Seq, &m.Turn, &m.Provider, &m.Model, &m.InputTokens, &m.OutputTokens,
-			&m.CacheReadTokens, &m.CacheWriteTokens, &cost); err != nil {
-			return nil, err
-		}
-		m.CostUSD = floatPtr(cost)
-		out = append(out, m)
-	}
-	return out, rows.Err()
+	return scanTurnModels(rows)
 }
 
 // WindowHelpers implements Ledger.
