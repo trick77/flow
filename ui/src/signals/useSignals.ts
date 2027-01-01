@@ -42,13 +42,16 @@ export interface SignalsState {
 // signal.removed frames in between. Changes that arrive while a load is
 // under way are applied again on top of its answer; only the newest of
 // overlapping loads counts. A failed load's error stands until a load
-// succeeds (useRetry, or reload: the pages' Retry) or the stream brings a
-// signal's change. The stream is useSessions's: follower hears it.
+// succeeds (useRetry, or reload: the pages' Retry) or, once a list was read,
+// the stream brings a signal's change. The stream is useSessions's: follower
+// hears it.
 export function useSignals(): SignalsState {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   const generation = useRef(0);
+  // A load has succeeded: there is a list the stream's changes go on top of.
+  const read = useRef(false);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<AppEvent[] | null>(null);
 
@@ -63,6 +66,7 @@ export function useSignals(): SignalsState {
         (list) => {
           if (gen !== generation.current) return;
           retry.loaded();
+          read.current = true;
           const events = during.current ?? [];
           during.current = null;
           setSignals(
@@ -93,9 +97,9 @@ export function useSignals(): SignalsState {
     }
     during.current?.push(e);
     setSignals((prev) => applySignalEvent(prev, e));
-    // The stream brings signals again: a load that failed before is no
-    // reason to hide them. Only a reload makes the list whole.
-    setError(null);
+    // The stream brings signals again: a later load that failed is no reason
+    // to hide the list. One never read would pass for whole.
+    if (read.current) setError(null);
   }, []);
   const follower = useMemo<StreamFollower>(
     () => ({

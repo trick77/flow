@@ -160,6 +160,27 @@ describe("useSchedules", () => {
     expect(result.current.schedules).toEqual([a]);
   });
 
+  it("keeps the error over a change only while no list was read", async () => {
+    vi.useFakeTimers();
+    const a = schedule({ id: "a" });
+    const b = schedule({ id: "b" });
+    const failed = json(503, { code: "internal" });
+    routeFetch({ "GET /api/schedules": [failed, items(a, b), failed] });
+    const { result } = renderHook(() => useSchedules());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onEvent(updated(a)));
+    expect(result.current.error).toBe("internal");
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(result.current.error).toBeNull();
+    expect(result.current.schedules).toEqual([a, b]);
+
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.error).toBe("internal");
+    act(() => result.current.follower.onEvent(updated(a)));
+    expect(result.current.error).toBeNull();
+  });
+
   it("tries a load again that failed on reopen", async () => {
     vi.useFakeTimers();
     const a = schedule({ id: "a" });

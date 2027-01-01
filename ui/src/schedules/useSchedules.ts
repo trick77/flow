@@ -71,13 +71,16 @@ const replay = (list: Schedule[], c: Change) =>
 // schedule.removed frames in between. Changes that arrive while a load is
 // under way are applied again on top of its answer; only the newest of
 // overlapping loads counts. A failed load's error stands until a load
-// succeeds (useRetry, or reload: the pages' Retry) or the stream brings a
-// schedule's change. The stream is useSessions's: follower hears it.
+// succeeds (useRetry, or reload: the pages' Retry) or, once a list was read,
+// the stream brings a schedule's change. The stream is useSessions's:
+// follower hears it.
 export function useSchedules(): SchedulesState {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
   const generation = useRef(0);
+  // A load has succeeded: there is a list the stream's changes go on top of.
+  const read = useRef(false);
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
   // The schedules removed since the page loaded: an answer that comes after
@@ -95,6 +98,7 @@ export function useSchedules(): SchedulesState {
         (list) => {
           if (gen !== generation.current) return;
           retry.loaded();
+          read.current = true;
           const changes = during.current ?? [];
           during.current = null;
           setSchedules(changes.reduce(replay, list.items));
@@ -126,9 +130,9 @@ export function useSchedules(): SchedulesState {
     else if (c.answer && gone.current.has(id)) return;
     during.current?.push(c);
     setSchedules((prev) => replay(prev, c));
-    // The stream brings schedules again: a load that failed before is no
-    // reason to hide them. Only a reload makes the list whole.
-    if (!c.answer) setError(null);
+    // The stream brings schedules again: a later load that failed is no
+    // reason to hide the list. One never read would pass for whole.
+    if (!c.answer && read.current) setError(null);
   }, []);
   const apply = useCallback(
     (e: AppEvent) => change({ e, answer: true }),

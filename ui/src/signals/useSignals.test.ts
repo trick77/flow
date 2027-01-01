@@ -116,6 +116,27 @@ describe("useSignals", () => {
     expect(result.current.signals).toEqual([a]);
   });
 
+  it("keeps the error over a change only while no list was read", async () => {
+    vi.useFakeTimers();
+    const a = signal({ id: "a", createdAt: "2026-12-19T14:05:00Z" });
+    const b = signal({ id: "b", createdAt: "2026-12-19T13:42:00Z" });
+    const failed = json(503, { code: "internal" });
+    routeFetch({ "GET /api/signals": [failed, items(a, b), failed] });
+    const { result } = renderHook(() => useSignals());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onEvent(updated(a)));
+    expect(result.current.error).toBe("internal");
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(result.current.error).toBeNull();
+    expect(result.current.signals).toEqual([a, b]);
+
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.error).toBe("internal");
+    act(() => result.current.follower.onEvent(updated(a)));
+    expect(result.current.error).toBeNull();
+  });
+
   it("tries a load again that failed on reopen", async () => {
     vi.useFakeTimers();
     const a = signal({ id: "a" });
