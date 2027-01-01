@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -489,6 +490,77 @@ func TestAppEvents_overflowEndsTheStream(t *testing.T) {
 	}
 	close(w.release)
 	waittest.Done(t, "the end of the stream that missed events", done)
+}
+
+// restarting is a flowd that refuses every call until back, counted from its first one.
+type restarting struct {
+	flowdproto.API
+	back  time.Duration
+	first time.Time
+	calls int
+}
+
+func (f *restarting) away() bool {
+	if f.calls++; f.calls == 1 {
+		f.first = time.Now()
+	}
+	return time.Since(f.first) < f.back
+}
+
+func (f *restarting) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
+	if f.calls > 0 && f.away() { // the page's first call still got through
+		return flowdproto.SessionState{}, flowdproto.ErrUnavailable
+	}
+	return f.API.Session(ctx, id)
+}
+
+func (f *restarting) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	if f.away() {
+		return func(yield func(event.Event, error) bool) { yield(event.Event{}, flowdproto.ErrUnavailable) }
+	}
+	return f.API.Events(ctx, id, after)
+}
+
+// A page read while flowd restarts waits for it instead of using its tries up at once, whichever call meets the
+// restart; a sandbox that stopped meanwhile is answered at the next try.
+func TestReadSessionLog_waitsForFlowd(t *testing.T) {
+	r := newRig(t)
+	if c := r.post(t, "/s/"+r.id+"/messages", `{"clientId":"m1","text":"go"}`); c != http.StatusAccepted {
+		t.Fatal(c)
+	}
+	waittest.For(t, "six events in the log", func() bool {
+		st, err := r.fake.Session(t.Context(), r.id)
+		return err == nil && st.LastSeq >= 6
+	})
+	for _, c := range []struct {
+		name   string
+		calls  int // before the page: 1 has its first call, Session, meet the restart
+		gone   bool
+		code   int
+		within time.Duration
+	}{
+		{"the stream breaks", 0, false, http.StatusOK, logReadWait},
+		{"the first call", 1, false, http.StatusOK, logReadWait},
+		{"the sandbox stopped", 0, true, http.StatusServiceUnavailable, 2 * logRetry},
+	} {
+		synctest.Test(t, func(t *testing.T) {
+			r.sb.api = &restarting{API: r.fake, back: 5 * time.Second, calls: c.calls, first: time.Now()}
+			if c.gone {
+				go func() {
+					time.Sleep(logRetry / 2)
+					r.sb.set(true)
+				}()
+			}
+			w := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), "GET", "/s/"+r.id+"/log?limit=6", nil)
+			req.SetPathValue("sessionId", r.id)
+			began := time.Now()
+			r.api.ReadSessionLog(w, req)
+			if took := time.Since(began); w.Code != c.code || took >= c.within {
+				t.Errorf("%s: %d after %v: %s", c.name, w.Code, took, w.Body)
+			}
+		})
+	}
 }
 
 // A token reader gets the session log redacted, still valid JSON; the owner's cookie request gets it as recorded.

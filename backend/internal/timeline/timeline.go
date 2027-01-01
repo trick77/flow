@@ -84,6 +84,9 @@ const (
 	logMaxLimit     = 1000
 	logMaxBytes     = 8 << 20
 	logReadWait     = 30 * time.Second
+	// logRetry is the first wait before a flowd that does not answer is asked again, doubling up to logMaxRetry.
+	logRetry    = 200 * time.Millisecond
+	logMaxRetry = 2 * time.Second
 )
 
 // ReadSessionLog implements httpapi.Timeline: a page of durable events from the log, forwards after ?after (default
@@ -130,7 +133,26 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 		httpapi.WriteError(w, apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error()))
 		return
 	}
+	// again waits before flowd (restarting) is asked once more; false: the page's time is over, or the sandbox does not
+	// run any more.
+	wait := logRetry
+	again := func() bool {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+		wait = min(wait*2, logMaxRetry)
+		now, err := a.Sessions.Sandboxes.Warm(ctx)
+		if err == nil {
+			api = now
+		}
+		return err == nil
+	}
 	st, err := api.Session(ctx, se.ID)
+	for errors.Is(err, flowdproto.ErrUnavailable) && again() {
+		st, err = api.Session(ctx, se.ID)
+	}
 	if err != nil {
 		if errors.Is(err, flowdproto.ErrNotFound) {
 			err = apitypes.Fail(apitypes.ErrorCodeNotFound, "")
@@ -146,10 +168,15 @@ func (a *API) ReadSessionLog(w http.ResponseWriter, r *http.Request) {
 		lo = max(1, hi-limit+1)
 	}
 	page := apitypes.EventPage{Events: []json.RawMessage{}, LastSeq: st.LastSeq}
-	// A stream that breaks (flowd restarting) is dialled again from the next seq, a few times.
+	// A stream that breaks (flowd restarting) is dialled again from the next seq as long as the page has time; one
+	// that ends for another reason a few times.
 	next, size, full := lo, 0, false
 	var streamErr error
-	for attempt := 0; next <= hi && !full && attempt < 3; attempt++ {
+	for tries := 1; next <= hi && !full; tries++ {
+		if tries > 1 && (tries > 3 && !errors.Is(streamErr, flowdproto.ErrUnavailable) || !again()) {
+			break
+		}
+		streamErr = nil
 		for e, err := range api.Events(ctx, se.ID, next-1) {
 			if err != nil {
 				streamErr = err
