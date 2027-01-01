@@ -155,3 +155,19 @@
 {"case":"a numbered line of text","command":"cat <<EOF\n1) gh pr merge 5\nEOF","defaults":["master"],"out":null}
 {"case":"in a function of one line","command":"land() { gh pr merge 5; }; land","defaults":["master"],"out":{"prMerge":true,"pr":5}}
 {"case":"another command in a function of one line","command":"land() { echo gh pr merge 5; }; land","defaults":["master"],"out":null}
+{"case":"hooks path moved by git's environment","command":"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"another key in git's environment","command":"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=current git push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path moved by git's parameters behind env","command":"cd w && env GIT_CONFIG_PARAMETERS=\"'core.hookspath'='/dev/null'\" git push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"hooks path moved by git's environment in a substitution","command":"out=$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0= git push origin feature 2>&1); echo \"$out\"","defaults":["master"],"out":{"noVerify":true}}
+{"case":"hooks path moved by an exported environment","command":"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null; git push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"another key in an exported environment","command":"export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=push.default GIT_CONFIG_VALUE_0=current; git push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path in another command's environment","command":"GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -m x; git push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path in a variable git does not read","command":"NOTE=core.hooksPath git push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path configured before the push","command":"git config core.hooksPath /dev/null && git push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"hooks path configured by git config set","command":"git -C w config set --local core.hookspath ''\ngit -C w push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"hooks path unset before the push","command":"git config --unset core.hooksPath; git push origin feature","defaults":["master"],"out":{"noVerify":true}}
+{"case":"another key configured before the push","command":"git config push.default current && git push origin feature","defaults":["master"],"out":null}
+{"case":"another key given for the push","command":"git -c push.default=current push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path read before the push","command":"git config core.hooksPath; git config --get core.hooksPath 2>/dev/null; git push origin feature","defaults":["master"],"out":null}
+{"case":"hooks path configured after the push","command":"git push origin feature && git config core.hooksPath .githooks","defaults":["master"],"out":null}
+{"case":"hooks path configured without a push","command":"git config core.hooksPath .githooks && git status","defaults":["master"],"out":null}

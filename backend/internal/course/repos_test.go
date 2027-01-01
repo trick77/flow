@@ -538,6 +538,31 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 	}
 }
 
+// A push's hooks may be off by what stands outside its own segment: the environment in front of it, or a git config
+// before it in the line. The guard holds it on the gate, even pushed.
+func TestCheckIn_hooksOffByConfiguration(t *testing.T) {
+	l := twoTrees(t).proposed().approved().agent("u1", "implementer").done("u1").review("r1", twoFindings)
+	git := []Git{{Repo: "o/a", Head: "a1", Pushed: "a1", Hook: true, Ahead: 1}}
+	const env = "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null "
+	for _, c := range []struct {
+		cmd      string
+		noVerify bool
+	}{
+		{env + "git push origin feature", true},
+		{"git config core.hooksPath /dev/null && git push origin feature", true},
+		{env + "git push origin HEAD:master", true},
+		{"git config user.name x && git push origin feature", false},
+	} {
+		if m, _ := l.f.merging(c.cmd, "/w/s/a", "", true); m.NoVerify != c.noVerify {
+			t.Errorf("%s: %+v, want NoVerify %v", c.cmd, m, c.noVerify)
+		}
+		v := l.f.CheckIn(c.cmd, "/w/s/a", git)
+		if v.Merge != c.noVerify || slices.Contains(v.Missing, event.CourseStepIdGate) != c.noVerify {
+			t.Errorf("%s: %+v, want held on the gate: %v", c.cmd, v, c.noVerify)
+		}
+	}
+}
+
 // A push that names no branch sends the one checked out: it merges from a clone on its default branch, not from a
 // worktree on the session's.
 func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {

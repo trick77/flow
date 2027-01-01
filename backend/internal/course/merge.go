@@ -28,7 +28,8 @@ type Merge struct {
 	// Bare: a git push of whatever is checked out (git push, git push origin HEAD). Only where it runs tells whether
 	// it merges (Fold.merging), so Merging alone matches none.
 	Bare bool
-	// NoVerify: a git push that skips the pre-push gate: --no-verify, or the hooks path moved for the call.
+	// NoVerify: a git push that skips the pre-push gate: --no-verify, or the hooks path moved for the call (movesHooks)
+	// or by a command before it in the line (movesLaterHooks).
 	NoVerify bool
 	// Land: every merge in it is a flowd land (PRMerge too): the gate runs in the command itself, and HEAD may be
 	// another once it ended.
@@ -69,11 +70,14 @@ func shortMethod(w string) string {
 func Merging(command string, defaults []string) (Merge, bool) {
 	var m Merge
 	lands, others := false, false
-	for _, seg := range slices.Concat(segments(command), hidden(command)) {
-		words := commandWords(seg)
+	moved := false // a command before this one moved the hooks path
+	command = withoutText(command)
+	for _, piece := range slices.Concat(pieces(command), hiddenIn(command)) {
+		front, words := frontAndCommand(piece)
 		if len(words) < 2 {
 			continue
 		}
+		moved = moved || movesLaterHooks(words)
 		switch words[0] {
 		case "gh":
 			c := ghCallOf(words[1:])
@@ -101,7 +105,7 @@ func Merging(command string, defaults []string) (Merge, bool) {
 				continue
 			}
 			// push's -n is --dry-run, not --no-verify.
-			m.NoVerify = m.NoVerify || slices.ContainsFunc(args, noVerify) || movesHooks(words)
+			m.NoVerify = m.NoVerify || slices.ContainsFunc(args, noVerify) || moved || movesHooks(front, words)
 			m.DefaultPush = m.DefaultPush || pushesTo(args, defaults)
 			m.Bare = m.Bare || pushesHead(args)
 		case "flowd":
@@ -127,7 +131,27 @@ func Merging(command string, defaults []string) (Merge, bool) {
 // separator in its quotes (X="a;b" git push) or in a redirection before its last words (>&2 git push), what a
 // substitution runs (out=$(git push), "$(gh pr merge 5)"), and the first of a case's branch or of a function's body on
 // one line (case x in x) git push;; esac, f() { git push; }).
-func hidden(command string) []string { return hiddenIn(withoutText(command)) }
+func hidden(command string) []string {
+	out := hiddenIn(withoutText(command))
+	for i, piece := range out {
+		out[i] = adapterkit.SkipPrefix(piece)
+	}
+	return out
+}
+
+// pieces are adapterkit.Segments with what stands in front of each command still there: its assignments may configure
+// git.
+func pieces(command string) []string {
+	return strings.FieldsFunc(adapterkit.JoinLines(command), func(r rune) bool { return strings.ContainsRune(";&|\n", r) })
+}
+
+// frontAndCommand are a piece's words: those in front of its command (assignments, keywords, wrappers with their
+// options), and the command's as commandWords reads them.
+func frontAndCommand(piece string) (front, command []string) {
+	all, command := texts(shellWords(piece)), commandWords(adapterkit.SkipPrefix(piece))
+	// An unclosed quote in front is one word of all, but several to SkipPrefix.
+	return all[:max(0, len(all)-len(command))], command
+}
 
 var (
 	// caseHead begins a case: from there on a closing parenthesis may end a branch's pattern.
@@ -138,14 +162,14 @@ var (
 	midRedirect = regexp.MustCompile(`^[&|][ \t]*[^\s;&|<>()]+[ \t]+[^\s;&|<>()#]`)
 )
 
-// hiddenIn is hidden for a piece of a command line too.
+// hiddenIn is hidden for a piece of a command line too, with what stands in front of each command (pieces).
 func hiddenIn(command string) []string {
 	s := adapterkit.JoinLines(command)
 	var out []string
 	from, inDouble, quoted := 0, false, false
 	cut := func(to int) {
 		if quoted {
-			out = append(out, adapterkit.SkipPrefix(s[from:to]))
+			out = append(out, s[from:to])
 		}
 		from, quoted = to+1, false
 	}
@@ -183,7 +207,7 @@ func hiddenIn(command string) []string {
 				end = len(s) // not closed: cut off by a separator
 			}
 			body := strings.TrimLeft(s[i+1:end], "(")
-			out = append(append(out, adapterkit.Segments(body)...), hiddenIn(body)...)
+			out = append(append(out, pieces(body)...), hiddenIn(body)...)
 			quoted = quoted || strings.ContainsAny(body, ";&|\n")
 			i = j
 		case c == ';' || c == '&' || c == '|' || c == '\n':
@@ -764,19 +788,45 @@ func gitSubAt(words []string) int {
 	return len(words)
 }
 
-// movesHooks: git's own options (w, the words from git on) move the hooks path, so no pre-push gate runs.
-func movesHooks(w []string) bool {
-	return slices.ContainsFunc(w[1:1+gitSubAt(w[1:])], func(o string) bool {
-		return strings.Contains(strings.ToLower(o), "core.hookspath")
-	})
+// movesHooks: git's own options (w, the words from git on) or its environment, set in the words in front of it, move
+// the hooks path for this call, so no pre-push gate runs.
+func movesHooks(front, w []string) bool {
+	return slices.ContainsFunc(w[1:1+gitSubAt(w[1:])], namesHooksPath) || slices.ContainsFunc(front, hooksEnv)
 }
+
+// movesLaterHooks: a command (w, its words) moves the hooks path for those after it: git config writes core.hooksPath
+// (a value behind the key, or an unset; without either it only reads), or export puts it in git's environment.
+func movesLaterHooks(w []string) bool {
+	if w[0] == "export" {
+		return slices.ContainsFunc(w[1:], hooksEnv)
+	}
+	if w[0] != "git" {
+		return false
+	}
+	args, ok := gitArgs(w[1:], "config")
+	key := slices.IndexFunc(args, func(a string) bool { return strings.EqualFold(a, "core.hooksPath") })
+	return ok && key >= 0 && (key < len(args)-1 ||
+		slices.ContainsFunc(args[:key], func(a string) bool { return a == "unset" || strings.HasPrefix(a, "--unset") }))
+}
+
+// hooksEnv: an assignment that hands git the hooks path as configuration: GIT_CONFIG_KEY_<n>, GIT_CONFIG_PARAMETERS.
+func hooksEnv(a string) bool { return strings.HasPrefix(a, "GIT_CONFIG_") && namesHooksPath(a) }
+
+// namesHooksPath: git takes a key's section and name in any case.
+func namesHooksPath(s string) bool { return strings.Contains(strings.ToLower(s), "core.hookspath") }
 
 // pushes reports whether a command line runs a git push that the pre-push gate runs in: not --no-verify, not with
 // the hooks path moved, not a dry run, not a delete (--delete, -d, or a :<dst> refspec).
 func pushes(command string) bool {
-	for _, seg := range segments(command) {
-		words := commandWords(seg)
-		if len(words) < 2 || words[0] != "git" || movesHooks(words) {
+	for _, piece := range pieces(withoutText(command)) {
+		front, words := frontAndCommand(piece)
+		if len(words) < 2 {
+			continue
+		}
+		if movesLaterHooks(words) {
+			return false // no push so far, and none after it runs the gate
+		}
+		if words[0] != "git" || movesHooks(front, words) {
 			continue
 		}
 		args, ok := gitArgs(words[1:], "push")

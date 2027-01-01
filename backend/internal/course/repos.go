@@ -176,6 +176,10 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 			take(seg, Target{}, dirs)
 		}
 	}
+	// What moves the hooks path may stand outside the push's own segment: only the whole line shows it.
+	if whole, _ := Merging(command, nil); whole.NoVerify {
+		m.NoVerify, others = true, true
+	}
 	m.Land = m.Land && !others
 	return m, m.PRMerge || m.DefaultPush || m.NoVerify
 }
