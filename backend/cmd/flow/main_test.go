@@ -23,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/httpx"
 	"github.com/trick77/ship/kit/logging"
 	"github.com/trick77/ship/kit/waittest"
 
@@ -285,6 +286,57 @@ func TestHandlerRefusesTheSandboxNetwork(t *testing.T) {
 	onSubnet := &net.TCPAddr{IP: net.ParseIP("172.30.0.2"), Port: 8080}
 	if c := do("192.0.2.10:40000", onSubnet); c != http.StatusForbidden {
 		t.Errorf("on Flow's sandbox-network address: %d", c)
+	}
+}
+
+// A shutdown ends the streams at once and lets every other request under way finish: its context lives through the
+// drain.
+func TestNewServer_requestsOutliveTheShutdown(t *testing.T) {
+	base, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	entered := make(chan struct{}, 3)
+	finished := make(chan error, 1)
+	srv := newServer(t.Context(), base, "127.0.0.1:0", http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		if r.URL.Path == "/stream" {
+			<-r.Context().Done()
+			return
+		}
+		<-base.Done() // the shutdown has begun
+		finished <- r.Context().Err()
+	}))
+	srv.RegisterOnShutdown(cancel)
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	addr, served := make(chan string, 1), make(chan error, 1)
+	go func() {
+		served <- httpx.ServeReady(ctx, srv, waittest.HangGuard/2, func(a net.Addr) { addr <- a.String() })
+	}()
+	url := "http://" + waittest.Recv(t, "listening", addr)
+	var clients sync.WaitGroup
+	defer clients.Wait()
+	for path, header := range map[string][2]string{"/message": {"Accept", "application/json"},
+		"/stream": {"Accept", "text/event-stream"}, "/stream?ws": {"Upgrade", "websocket"}} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set(header[0], header[1])
+		clients.Go(func() {
+			if resp, err := http.DefaultClient.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		})
+	}
+	for range 3 {
+		waittest.Recv(t, "the requests", entered)
+	}
+	stop()
+	if err := waittest.Recv(t, "the request's end", finished); err != nil {
+		t.Errorf("a request under way at the shutdown: %v", err)
+	}
+	if err := waittest.Recv(t, "the drain", served); err != nil {
+		t.Errorf("a stream held the drain: %v", err)
 	}
 }
 

@@ -348,13 +348,43 @@ func serve(logs *logstore.Store) (err error) {
 		g.Tokens = tokens
 		opts.Guard = g
 	}
-	srv := httpx.NewServer(cfg.Addr, handler(cfg, opts))
-	srv.BaseContext = func(net.Listener) context.Context { return base }
+	// The requests' own context ends after the drain, not with base.
+	requests, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
+	srv := newServer(requests, base, cfg.Addr, handler(cfg, opts))
 	srv.RegisterOnShutdown(cancel)
 	srv.RegisterOnShutdown(hub.Close)
 	slog.Info("started", "addr", cfg.Addr)
 	// Serve stops on SIGINT/SIGTERM (kit's run.Context) and drains.
-	return httpx.Serve(context.Background(), srv, shutdownTimeout)
+	err = httpx.Serve(context.Background(), srv, shutdownTimeout)
+	if errors.Is(err, context.DeadlineExceeded) {
+		slog.Warn("requests still running at shutdown, cut off", "after", shutdownTimeout)
+		return nil
+	}
+	return err
+}
+
+// newServer is the HTTP server on h: requests is every request's parent context, except that a stream's also ends
+// with streams, as the shutdown begins. The other requests under way finish in the drain.
+func newServer(requests, streams context.Context, addr string, h http.Handler) *http.Server {
+	srv := httpx.NewServer(addr, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isStream(r) {
+			ctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(streams, cancel)()
+			r = r.WithContext(ctx)
+		}
+		h.ServeHTTP(w, r)
+	}))
+	srv.BaseContext = func(net.Listener) context.Context { return requests }
+	return srv
+}
+
+// isStream reports whether r opens a stream that lasts until somebody ends it: a browser's EventSource, which always
+// names the type, or a WebSocket (a terminal, a preview's).
+func isStream(r *http.Request) bool {
+	return r.Method == http.MethodGet && (strings.Contains(r.Header.Get("Accept"), "text/event-stream") ||
+		strings.EqualFold(r.Header.Get("Upgrade"), "websocket"))
 }
 
 // waitWorkers runs wait, which returns once the workers have ended, for at most d; false: it still waits, and is left
