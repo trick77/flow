@@ -108,7 +108,7 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   without one is refused `not_implemented`. A sandbox that does not run is asked again ever more rarely, at once
   when it changes (`internal/sandboxwait`, the wait the followers and the browsers' streams share). Each request
   runs in its own goroutine (one run per id at a time) and Flow answers with `POST /v1/control/{id}`: the first reply wins, a later one is
-  `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create` and for
+  `not_pending`. A caller that leaves, a hold that runs out (120 s; 300 s for `child.create`, for `deploy` and for
   `child.end`, which waits for a create under way; 630 s for `child.wait`; 30 s for `chat.tool`; the caller gets
   `busy`) or flowd stopping drops the request; every open control stream gets an SSE
   event `dropped` (`{"id":…}`), and a new stream gets the last 256 drops again, so one dropped while no stream is
@@ -118,9 +118,11 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   helper's 32, so they never hold up a `get`. A Flow restart loses nothing while the caller still waits: the next
   stream carries the request again, and a `child.create` sent twice answers the session the first made. A flowd
   restart drops the open requests with their callers' connections: `wait_for_sessions` asks again by itself, any
-  other tool call fails (see tools.md). The kinds: the child-session tools' (`child.*`, see tools.md) and `run.report` (`{outcome, summary}`, the
+  other tool call fails (see tools.md). The kinds: the child-session tools' (`child.*`, see tools.md), `run.report` (`{outcome, summary}`, the
   `report_run` tool of a schedule's session; answered with no data, the usual 120 s hold; one sent again after a Flow
-  restart stores the same report again), and `chat.tool` (`{tool, args}`, one call of the Flow chat's tools,
+  restart stores the same report again), `deploy` (`{server, project, service, version, id}`, the `deploy` and
+  `deploy_status` tools: a target starts a deploy, `id` reads a run, nothing set lists the targets; answered with
+  `{text}`, the tool's answer) and `chat.tool` (`{tool, args}`, one call of the Flow chat's tools,
   answered with `{text}`, the tool's answer; Flow decides it only for a chat that is running, gives each tool 15 s,
   and it is the one kind decided without a session row: the chat's id names none).
 - **Load admission** (`internal/gate`, flowd-local). Two heavy checks at once in the one
