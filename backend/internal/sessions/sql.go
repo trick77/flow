@@ -14,6 +14,9 @@ import (
 	"github.com/trick77/flow/internal/store"
 )
 
+// busyStatuses are the statuses of a turn that runs or waits for an answer, as an SQL list.
+const busyStatuses = `('working', 'queued', 'approval', 'question', 'plan')`
+
 // SQL is the Store on Flow's database.
 type SQL struct{ DB *sql.DB }
 
@@ -333,9 +336,9 @@ func (s SQL) Update(ctx context.Context, id string, p Patch) error {
 		// the caller read the rows (blocksSettle). Nor is a spec ready to build (specReady). One already set aside
 		// keeps its settled_at: a second settle must not reset its days on the Done shelf.
 		q, args = q+`, settled_at = COALESCE(settled_at, ?), pinned = 0`, append(args, args[0])
-		where += ` AND status NOT IN ('working', 'queued', 'approval', 'question', 'plan')
+		where += ` AND status NOT IN ` + busyStatuses + `
 			AND NOT EXISTS (SELECT 1 FROM sessions c WHERE c.parent_id = sessions.id AND c.archived_at IS NULL
-				AND c.status IN ('working', 'queued', 'approval', 'question', 'plan'))
+				AND c.status IN ` + busyStatuses + `)
 			AND NOT ` + readySpec
 	default:
 		q, args = q+`, settled_at = NULL, unsettled_at = ?`+reopened, append(args, args[0], args[0])
@@ -586,11 +589,11 @@ func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 
 // restEnded takes an ended session's row out of every busy status: done, its turn interrupted, and that counted as
 // told its parent. SET reads the row as it was in every expression.
-const restEnded = `turn_interrupted = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 1
+const restEnded = `turn_interrupted = CASE WHEN status IN ` + busyStatuses + ` THEN 1
 		ELSE turn_interrupted END,
 	reported_seq = max(reported_seq, status_seq),
-	status_seq = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 0 ELSE status_seq END,
-	status = CASE WHEN status IN ('working', 'queued', 'approval', 'question', 'plan') THEN 'done' ELSE status END,
+	status_seq = CASE WHEN status IN ` + busyStatuses + ` THEN 0 ELSE status_seq END,
+	status = CASE WHEN status IN ` + busyStatuses + ` THEN 'done' ELSE status END,
 	turn_started_at = NULL, waiting_for = '', background_tasks = 0`
 
 // End implements Store.
