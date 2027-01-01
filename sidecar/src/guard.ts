@@ -245,6 +245,7 @@ const GIT_VALUED: ReadonlySet<string> = new Set([
   "--namespace",
   "--super-prefix",
   "--config-env",
+  "--attr-source",
 ]);
 
 export interface SimpleCommand {
@@ -311,10 +312,32 @@ export function simpleCommands(command: string): SimpleCommand[] {
     : [...out, ...commandsOf(commandParts(command))];
 }
 
-// commandsOf are the parts' commands, with leading VAR=value words, shell
-// keywords and wrappers with their options skipped: name is the command
-// word's basename (git by path is git), args the words after it, quotes taken
-// off. A part with no command word is left out.
+// redirection is the number of words the redirection at words[i] takes, its
+// target included (`2>&1` one, `> out.txt` two); 0 when none stands there.
+function redirection(words: string[], i: number): number {
+  const m = /^(?:\d+|\{\w+\})?(?:<<<|<<-?|<>|[<>]&|>>|>\||[<>])(.*)$/s.exec(
+    words[i],
+  );
+  if (m === null) return 0;
+  return m[1] === "" ? 2 : 1;
+}
+
+// prefix is the number of words at i that stand before a command in the
+// shell's grammar: a redirection, VAR=value or VAR+=value, a keyword,
+// `coproc` and `function` with the name after it. 0 when none does.
+function prefix(words: string[], i: number): number {
+  const w = words[i];
+  if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w) || SPEC_KEYWORDS.has(w)) return 1;
+  if (w === "function") return 2;
+  // coproc takes a name only before a compound command.
+  if (w === "coproc") return SPEC_KEYWORDS.has(words[i + 2]) ? 2 : 1;
+  return redirection(words, i);
+}
+
+// commandsOf are the parts' commands, with what may stand before one (prefix)
+// and wrappers with their options skipped: name is the command word's basename
+// (git by path is git), args the words after it, quotes taken off. A part with
+// no command word is left out.
 function commandsOf(parts: Part[]): SimpleCommand[] {
   const out: SimpleCommand[] = [];
   for (const { text, subst } of parts) {
@@ -323,8 +346,9 @@ function commandsOf(parts: Part[]): SimpleCommand[] {
     for (;;) {
       const w = words[i];
       if (w === undefined) break;
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w) || SPEC_KEYWORDS.has(w)) {
-        i++;
+      const skip = prefix(words, i);
+      if (skip > 0) {
+        i += skip;
         continue;
       }
       const wrapper = w.split("/").pop() ?? "";
@@ -429,8 +453,9 @@ function namesEntry(words: string[], subst: boolean): boolean {
   for (let i = 0; i < words.length; i++) {
     const w = words[i];
     if (w.startsWith("#")) return false;
-    if (/^\d*[<>]/.test(w)) {
-      if (/^\d*(<|>>?)$/.test(w)) i++;
+    const skip = redirection(words, i);
+    if (skip > 0) {
+      i += skip - 1;
       continue;
     }
     if (!w.startsWith("-")) return true;

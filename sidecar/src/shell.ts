@@ -51,6 +51,13 @@ function closing(s: string, i: number): number {
   return -1;
 }
 
+// inRedirection reports whether the character at i belongs to the redirection
+// before it (`2>&1`, `>|file`, `<&3`) and separates no commands.
+function inRedirection(s: string, i: number): boolean {
+  const op = s.slice(Math.max(0, i - 1), i + 1);
+  return (op === ">&" || op === "<&" || op === ">|") && s[i - 2] !== "\\";
+}
+
 // SUBST stands in a command's text for a command substitution in it: a word
 // the reader does not know.
 const SUBST = "_";
@@ -145,9 +152,9 @@ class Reader {
         this.i++;
         this.bodies();
       } else {
-        this.i++;
-        if (/[;&|]/.test(c)) cut();
+        if (/[;&|]/.test(c) && !inRedirection(s, this.i)) cut();
         else text += c;
+        this.i++;
       }
     }
     if (bracket || this.heredocs.length > 0) throw new Unread();
@@ -300,9 +307,10 @@ export interface Part {
 }
 
 // commandParts splits a command line at ;, &, |, newlines, parentheses and
-// backquotes, quoted ones too: an apostrophe in a heredoc or a comment must
-// never hide the commands after it. A part with such a character inside quotes
-// (`X="a;b" git push`) comes whole as well, after the others.
+// backquotes, quoted ones too but none in a redirection: an apostrophe in a
+// heredoc or a comment must never hide the commands after it. A part with such
+// a character inside quotes (`X="a;b" git push`) comes whole as well, after the
+// others.
 export function commandParts(command: string): Part[] {
   const line = joinLines(command);
   return [
@@ -332,7 +340,7 @@ function split(line: string, quotes: boolean): Part[] {
       i++;
     } else if (c === "`") {
       cut(i, i + 1, backquotes++ % 2 === 0);
-    } else if (/[;&|\n()]/.test(c)) {
+    } else if (/[;&|\n()]/.test(c) && !inRedirection(line, i)) {
       cut(i, i + 1, false);
     }
   }
