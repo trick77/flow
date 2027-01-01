@@ -88,11 +88,17 @@ type userShell struct {
 // KillGroup signals the process group pgid leads. A var for tests, which must never signal a real process.
 var KillGroup = adapterkit.SignalGroup
 
-// shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it.
+// shellEndWait is how long the end frame of a command that outlived a stream break may come after its call's answer: the
+// two come over different connections, in either order.
+const shellEndWait = 2 * time.Second
+
+// shellAnswer is how a shell.run's call returned: err when it failed, timedOut when ShellTimeout ended it. waited is the
+// command whose answer comes back once shellEndWait is over (awaitShellEnd), nil for the call's own.
 type shellAnswer struct {
 	run      string
 	err      error
 	timedOut bool
+	waited   *userShell
 }
 
 // newUserShells returns the commands of the session sid, none yet; ctx is the run's, whose end ends the calls.
@@ -132,11 +138,12 @@ func (u *userShells) callShell(sh *userShell) {
 }
 
 // shellAnswered takes a shell.run's returned call. A command that outlived ShellTimeout is killed, and its end frame
-// ends the row. A call that failed before the start frame was seen ends the row as an error; one whose frames the
-// stream lost ends it here (shellsUnseen). Otherwise the end frame is on its way.
+// ends the row. A call that failed before the start frame was seen ends the row as an error; one whose frames a stream
+// break may have taken (shellsUnseen) ends it once its end frame did not come within shellEndWait either. Otherwise the
+// end frame is on its way.
 func (u *userShells) shellAnswered(a shellAnswer) {
 	sh := u.open[a.run]
-	if sh == nil || sh.closed {
+	if sh == nil || sh.closed || (a.waited != nil && a.waited != sh) {
 		return
 	}
 	sh.answered, sh.returned = true, a.err == nil
@@ -149,12 +156,26 @@ func (u *userShells) shellAnswered(a shellAnswer) {
 	case a.err != nil && sh.shellID == "":
 		u.log.Error("opencode shell command failed", "cmd", sh.cmd, logging.Err(a.err))
 		u.closeShell(sh, a.err)
+	case sh.unseen && !a.timedOut && a.waited == nil:
+		u.awaitShellEnd(sh, a)
 	case sh.unseen:
 		if a.timedOut {
 			u.killShell(u.ctx, sh)
 		}
 		u.closeShell(sh, errors.New("the opencode event stream broke while the command ran: its output was not seen"))
 	}
+}
+
+// awaitShellEnd brings a command's answer back into the loop once shellEndWait is over (shellAnswered).
+func (u *userShells) awaitShellEnd(sh *userShell, a shellAnswer) {
+	a.waited = sh
+	done, answers := u.ctx.Done(), u.answers
+	time.AfterFunc(shellEndWait, func() {
+		select {
+		case answers <- a:
+		case <-done: // the host stops: the loop reads no more
+		}
+	})
 }
 
 // shellsUnseen marks the owner's commands that run as unseen when the stream breaks: the frames in the break are lost

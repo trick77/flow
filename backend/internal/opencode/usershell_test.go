@@ -149,22 +149,36 @@ func TestUserShells_endFrameEndsRow(t *testing.T) {
 	f.forgotten(t)
 }
 
-// With the frames lost in a stream break, the call's answer is what ends the row.
+// With the frames lost in a stream break, the call's answer is what ends the row, once the end frame had its time to come
+// behind it: one that comes ends the row as ever.
 func TestUserShells_answerEndsUnseenRow(t *testing.T) {
-	f := newShellsFixture(t)
-	f.run(t, "r1")
-	f.userShellFrame(shellStart("r1", "sh_1"))
-	f.shellsUnseen()
-	if len(f.drafts) != 1 {
-		t.Errorf("drafts %+v, want the start alone while the call lasts", f.drafts)
+	for name, lost := range map[string]bool{"end frame lost": true, "end frame behind the answer": false} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				f := newShellsFixture(t)
+				f.run(t, "r1")
+				f.userShellFrame(shellStart("r1", "sh_1"))
+				f.shellsUnseen()
+				f.replies <- nil
+				f.shellAnswered(<-f.answers)
+				if len(f.drafts) != 1 {
+					t.Errorf("drafts %+v, want the start alone: the end frame may be on its way", f.drafts)
+				}
+				if !lost {
+					f.userShellFrame(shellEnd("sh_1", 0))
+				}
+				f.shellAnswered(<-f.answers)
+				end := f.row(t, "r1", "sh_1")
+				if lost && (end.Status != event.ToolStatusError || !strings.Contains(end.Output, "stream broke")) {
+					t.Errorf("end %+v, want the break's error", end)
+				}
+				if !lost && (end.Status != event.ToolStatusOk || end.Output != "out") {
+					t.Errorf("end %+v, want ok with the output", end)
+				}
+				f.forgotten(t)
+			})
+		})
 	}
-	f.replies <- nil
-	f.shellAnswered(waittest.Recv(t, "the call's answer", f.answers))
-	end := f.row(t, "r1", "sh_1")
-	if end.Status != event.ToolStatusError || !strings.Contains(end.Output, "stream broke") {
-		t.Errorf("end %+v, want the break's error", end)
-	}
-	f.forgotten(t)
 }
 
 // A command that outlives ShellTimeout is killed: the server's remove and SIGTERM at once, SIGKILL when the grace is
