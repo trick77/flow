@@ -113,8 +113,20 @@ func (s *Service) pushOnce(ctx context.Context) (retry bool) {
 		s.requeue(dirtyIDs, dropIDs)
 		return true
 	}
+	// A round that reached flowd with no call failing: pushing works (again).
+	sent, failed := false, false
+	defer func() {
+		if sent && !failed {
+			s.pushWorks(ctx)
+		}
+	}()
+	tally := func(err error) {
+		sent = true
+		failed = failed || err != nil && !errors.Is(err, flowdproto.ErrNotFound)
+	}
 	for i, id := range dropIDs {
 		err := api.DropPreviewLog(ctx, id)
+		tally(err)
 		if done, retry := s.pushFailed(ctx, api, id, err); done {
 			if retry {
 				s.requeue(dirtyIDs, dropIDs[i:])
@@ -134,6 +146,7 @@ func (s *Service) pushOnce(ctx context.Context) (retry bool) {
 			continue
 		}
 		err := api.PutPreviewLog(ctx, id, pl)
+		tally(err)
 		if done, retry := s.pushFailed(ctx, api, id, err); done {
 			if retry {
 				s.requeue(dirtyIDs[i:], nil)
@@ -204,6 +217,17 @@ func (s *Service) warnPush(ctx context.Context, id string, err error) {
 		attrs = append(attrs, "suppressed", held)
 	}
 	s.log.WarnContext(ctx, "preview log push", attrs...)
+}
+
+// pushWorks logs how many failures warnPush held back and has not told yet; nothing for none.
+func (s *Service) pushWorks(ctx context.Context) {
+	s.mu.Lock()
+	held := s.pushHeld
+	s.pushHeld = 0
+	s.mu.Unlock()
+	if held > 0 {
+		s.log.InfoContext(ctx, "preview log push works again", "suppressed", held)
+	}
 }
 
 // snapshot is the log as a push carries it: the newest requests and, apart, the newest errors; false for a log

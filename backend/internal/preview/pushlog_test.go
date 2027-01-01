@@ -1,10 +1,12 @@
 package preview
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -144,6 +146,41 @@ func TestPushSize(t *testing.T) {
 	}
 	if last := pl.Items[len(pl.Items)-1]; last.Seq != 400 {
 		t.Errorf("newest entry lost: seq %d", last.Seq)
+	}
+}
+
+// Failures held back by the log's window are counted when a push works again, not on a later failure's line.
+func TestPush_heldFailuresCountedAtRecovery(t *testing.T) {
+	r := pushRig(t)
+	var buf bytes.Buffer
+	r.s.log = slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC)
+	r.s.now = func() time.Time { return now }
+	api := &failingLogs{Fake: r.fake, err: errors.New("boom")}
+	r.sb.api = api
+	r.rec(idA, req("/", 200))
+	for range 3 {
+		r.s.pushOnce(t.Context())
+		now = now.Add(pushDelay)
+	}
+	lines := func() []string { return strings.Split(strings.TrimSpace(buf.String()), "\n") }
+	if got := lines(); len(got) != 1 {
+		t.Fatalf("within the window: %q", got)
+	}
+	api.err = nil
+	for range 2 {
+		r.rec(idA, req("/b", 200))
+		r.s.pushOnce(t.Context())
+	}
+	if got := lines(); len(got) != 2 || !strings.Contains(got[1], "level=INFO") || !strings.Contains(got[1], "suppressed=2") {
+		t.Fatalf("after the recovery: %q", got)
+	}
+	now = now.Add(time.Hour)
+	api.err = errors.New("another fault")
+	r.rec(idA, req("/c", 200))
+	r.s.pushOnce(t.Context())
+	if got := lines(); len(got) != 3 || strings.Contains(got[2], "suppressed") {
+		t.Errorf("a later failure: %q", got)
 	}
 }
 
