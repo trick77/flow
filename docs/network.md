@@ -140,7 +140,8 @@ ban or intrusion-prevention tool's), tables of its own. Measured in the lab `flo
   network, deny only, refused after resolution in every mode like the built-in refused classes, even for an allowed
   host) hold for the whole sandbox; the project that asked first
   is only noted, and its delete takes its rules in the same transaction (foreign key, cascade): another project's
-  next connection asks again. Mode `ask`: the connection is held while the owner is asked, about 25 s on Way 1 (gh,
+  next connection asks again. A deny put by hand belongs to no project, also where it replaces a project's rule, and
+  stays: the delete would open the host again, in mode `off` without asking. Mode `ask`: the connection is held while the owner is asked, about 25 s on Way 1 (gh,
   Go, Chromium, apt wait 30-60 s on a CONNECT) and 8 s on Way 2 (Node and docker pull give up their TLS handshake
   after 10 s, measured), told apart by flowd's `Flow-Intercepted` header on its CONNECT (a client faking it only
   waits shorter); then refused. The question stays open 10 min, one per host and port however many connections ask

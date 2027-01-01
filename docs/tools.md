@@ -367,9 +367,11 @@ write the address there.
   worktrees.
   It never commits; the orchestrator does. Two carriers: the adapter's instruction entry
   `flow-implementer` (a turn does not start without it) and deny rules for the git commands that move or wipe the
-  worktree, in every mode and for its subagents. The rules stop slips and are no boundary: measured, a command behind
+  worktree and for what publishes or merges (`flowd land`, `gh pr`, `gh release`, `gh workflow run`; `gh pr` and
+  `gh release` whole, so `gh pr view` too), in every mode and for its subagents. The rules stop slips and are no
+  boundary: measured, a command behind
   a variable, another command, a path or a git option other than `-C`, `-c` and `--no-pager` (`A=1 git commit`,
-  `sh -c`, `/usr/bin/git`, `git --git-dir=x`) passes.
+  `sh -c`, `/usr/bin/git`, `git --git-dir=x`) passes; so do `gh api` and gh's aliases.
   Every session, whatever its kind, mode or provider, and its subagents, is refused what cannot be taken back:
   `git reset --hard`, `git clean` with `-f`/`--force`, `git stash clear`, `git stash pop`/`drop` without a ref (the
   stash stack is shared between sessions), `git checkout -- .`/`git checkout .`, `git restore .` (but `--staged`

@@ -137,7 +137,12 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   so and run in the same line is not seen, like any script. The host reads git at that moment, so a unit and a merge in the same turn
   are judged on the commits as they are. Claude Code runs matching PreToolUse hooks side by side, so the check runs
   beside load admission, not before it.
-- Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. Only sessions started
+  A push with the hooks path moved by configuration (`core.hooksPath` by `git -c`, git's environment or a `git config`
+  before it in the line) counts as `--no-verify`.
+- Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. A clone below the
+  session directory that a merge or a push to any branch names is identified before the decision, its default branch
+  may be one no known repository has; while git cannot be read there in time the command is refused, no
+  `course.refused` logged, and the agent told to run it again. Only sessions started
   with a guard socket (orchestrators, spec sessions) carry the hook; every other command never asks. A spec session's
   host lets every merge through at once (no review or gate in its course): its spec guard refuses them.
 - The deploy hook asks the host too (`deploy_check` with target and `version`, answer `{deploy: {released}}`), in
@@ -176,6 +181,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
   against the wrong repository's gate. A command counts for the repository it runs in: `tool.finished.cwd` through
   the command's `cd <dir>`, `git -C <dir>`, `gh … -R owner/name`; a directory is a worktree's, a clone below the
   session directory the host found (its own clone), or else the first repository's (`docs/events.md`, Repositories).
+  What names a target in a way not followed makes it unknown, never the first repository's: `pushd`/`popd`,
+  `--git-dir`, `GIT_DIR`, `env -C`, and `GH_REPO` for a `gh` without `-R` or a pull request's URL.
 - The guard checks the code review for the session and the gate only for the repository the command merges in; where
   that is unknown, every repository's with commits of its own. A clone without a pre-push hook reads gate `off` only
   when the repository has no gate (no `ship.yaml` in HEAD; read from HEAD, so an uncommitted deletion does not
