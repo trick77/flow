@@ -22,7 +22,7 @@ import { FakeEventSource } from "./test/fakeEventSource";
 import { resetNotices } from "./notify";
 import { AccountContext } from "./shell/AuthGate";
 import { mk } from "./test/flowEvents";
-import { keepFailed, useSends } from "./shell/SessionView";
+import { clearSends, keepFailed, useSends } from "./shell/SessionView";
 import { foldEvents } from "./timeline/fold";
 import { emptyStream } from "./timeline/state";
 import { viewSession } from "./timeline/sessionStreams";
@@ -1038,6 +1038,7 @@ describe("App: a first message with images", () => {
   beforeEach(() => {
     FakeEventSource.reset();
     clearSessionStreamCache();
+    clearSends();
     window.localStorage.clear();
     vi.stubGlobal(
       "createImageBitmap",
@@ -1330,6 +1331,43 @@ describe("App: a first message with images", () => {
     });
     await batchWindow();
     expect(bubbles()).toHaveLength(1);
+  });
+
+  it("drops a first message whose upload fails after its session went", async () => {
+    let fail!: () => void;
+    const held = new Promise<void>((r) => (fail = r));
+    const { net } = images({
+      upload: () =>
+        held.then(
+          () =>
+            new Response(JSON.stringify({ code: "not_found" }), {
+              status: 404,
+            }),
+        ),
+    });
+    await start();
+    const title = { level: 2, name: "Image probe" };
+    await screen.findByRole("heading", title);
+    await waitFor(() => expect(net).toContain(`PUT ${ia}`));
+    const es = FakeEventSource.forUrl("/api/events")[0];
+    act(() => es.emit("app", { kind: "session.removed", sessionId: "s-new" }));
+    expect(screen.queryByRole("heading", title)).toBeNull();
+    expect(unloadAsked()).toBe(true);
+    await act(async () => fail());
+    await waitFor(() => expect(unloadAsked()).toBe(false));
+
+    // Nothing of it is kept: listed once more, its composer is empty.
+    act(() =>
+      es.emit("app", {
+        kind: "session.updated",
+        sessionId: "s-new",
+        session: summary({ id: "s-new", title: "Image probe" }),
+      }),
+    );
+    fireEvent.click(await screen.findByText("Image probe"));
+    await screen.findByRole("heading", title);
+    expect(composerBox()).toHaveValue("");
+    expect(stripNames()).toEqual([]);
   });
 
   it("sends once under StrictMode and for a repeated create of the same client id", async () => {

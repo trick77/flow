@@ -365,6 +365,10 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
   const [firstPending, setFirstPending] = useState<ReadonlySet<string>>(
     () => new Set(),
   );
+  const removedRef = useRef(removed);
+  useEffect(() => {
+    removedRef.current = removed;
+  });
   const sendFirst = useCallback((sessionId: string, draft: Draft) => {
     const { clientId, text, items } = draft;
     if (firstSends.current.has(clientId)) return;
@@ -381,6 +385,8 @@ export function App({ EventSource }: { EventSource?: EventSourceCtor } = {}) {
             ? undefined
             : e,
         );
+        // Its session went meanwhile: no composer takes the draft any more.
+        if (removedRef.current.has(sessionId)) return;
         setDrafts((d) => ({
           ...d,
           [sessionId]: { ...draft, error: errorCode(err) },

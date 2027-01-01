@@ -222,6 +222,19 @@ describe("sends across views", () => {
     expect(mount().result.current).toEqual({ list: [] });
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("drops a send that fails after its session went", async () => {
+    const p = post();
+    trackSend("s1", second, p.p, false);
+    forgetSends("s1");
+    await act(async () => {
+      p.end({ ok: false, error: "not_found", returned: false });
+      await p.p;
+    });
+    // One with images, handed on by its composer.
+    keepFailed("s1", { messageId: "m3", text: "see", error: "not_found" });
+    expect(mount().result.current).toEqual({ list: [] });
+  });
 });
 
 describe("SessionView", () => {

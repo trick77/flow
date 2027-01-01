@@ -506,7 +506,12 @@ const ANSWERED_MS = 10_000;
 // this long with no turn means none comes (an idle session's message).
 const BRIDGE_MS = 2_000;
 
+// The sessions forgetSends was called for: a send of one that ends later is
+// kept no more, nobody would take it.
+const forgotten = new Set<string>();
+
 function updateSends(sessionId: string, fn: (s: Sends) => Sends): void {
+  if (forgotten.has(sessionId)) return;
   const prev = sendStore.get(sessionId) ?? NO_SENDS;
   const next = fn(prev);
   if (next === prev) return;
@@ -619,10 +624,11 @@ export function takeFailed(sessionId: string, id: string): void {
   );
 }
 
-// forgetSends drops a session's sends (its archive).
+// forgetSends drops a session's sends (its archive) and takes no more of it.
 export function forgetSends(sessionId: string): void {
   updateSends(sessionId, () => NO_SENDS);
   cancelDrop(sessionId);
+  forgotten.add(sessionId);
 }
 
 // clearSends forgets every send (tests).
@@ -630,6 +636,7 @@ export function clearSends(): void {
   for (const t of dropTimers.values()) clearTimeout(t);
   dropTimers.clear();
   sendStore.clear();
+  forgotten.clear();
 }
 
 // useSends is the session's sends. The ones the log holds go: from there on
