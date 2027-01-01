@@ -129,8 +129,8 @@ func (s *Service) lastSeen(name string) *LastSeen {
 	return &ls
 }
 
-// forget drops the status held for a name that no longer names the server: one deleted or renamed. A server added
-// later under that name starts without it.
+// forget drops the status held for a name that names another server now, or none: one deleted or renamed, and the name
+// a server was just given, which a session started with its earlier holder may have reported since.
 func (s *Service) forget(name string) {
 	s.seenMu.Lock()
 	defer s.seenMu.Unlock()
@@ -460,6 +460,7 @@ func (s *Service) Add(ctx context.Context, in Input) (View, error) {
 	if err := s.Store.Create(ctx, sv); err != nil {
 		return View{}, err
 	}
+	s.forget(sv.Name)
 	s.changed()
 	return view(sv, nil), nil
 }
@@ -514,6 +515,7 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 	}
 	if agentName(next.Name) != agentName(cur.Name) {
 		s.forget(cur.Name) // a change of case alone keeps the name sessions report it by
+		s.forget(next.Name)
 	}
 	s.changed()
 	return s.Get(ctx, id)

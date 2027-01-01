@@ -322,6 +322,24 @@ func TestName_caseShownAsTypedAgentsLower(t *testing.T) {
 	if v, err := f.svc.Update(ctx, gh.ID, Patch{Name: ptr("gh")}); err != nil || v.LastSeen != nil {
 		t.Errorf("rename %+v, %v; want no lastSeen", v, err)
 	}
+	// A session started before the rename goes on reporting its server by the old name: a server that gets this name
+	// later, added or renamed, starts without the report.
+	stale := event.McpServerState{Name: "github", Status: event.McpServerStatusNeedsAuth, Central: true}
+	f.svc.Seen("s1", now.Add(time.Second), stale)
+	added, err := f.svc.Add(ctx, github())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := f.svc.Get(ctx, added.ID); err != nil || v.LastSeen != nil {
+		t.Errorf("added under a name still reported: lastSeen %+v, %v; want none", v.LastSeen, err)
+	}
+	if _, err := f.svc.Delete(ctx, added.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Seen("s1", now.Add(2*time.Second), stale)
+	if v, err := f.svc.Update(ctx, gh.ID, Patch{Name: ptr("github")}); err != nil || v.LastSeen != nil {
+		t.Errorf("renamed to a name still reported: lastSeen %+v, %v; want none", v.LastSeen, err)
+	}
 }
 
 func TestEgress_ruleBeforeTheStore(t *testing.T) {
