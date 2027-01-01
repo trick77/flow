@@ -41,6 +41,21 @@ func TestLoad_decisionModel(t *testing.T) {
 	}
 }
 
+// Unlike the two models above, an embeddings model without its key is no fault; a wrong one is, and is never echoed.
+func TestLoad_embeddingModel(t *testing.T) {
+	const name, model = "BACKEND_EMBEDDING_MODEL", "text-embedding-3-small"
+	cfg, err := Load(lookup(oidcVars(map[string]string{name: model})))
+	if err != nil || cfg.EmbeddingModel != model {
+		t.Errorf("no key: %q, %v", cfg.EmbeddingModel, err)
+	}
+	for _, bad := range []string{"glm-5.3-flash", "pasted-key-sentinel"} {
+		_, err := Load(lookup(oidcVars(map[string]string{name: bad})))
+		if err == nil || !strings.HasPrefix(err.Error(), name+": ") || strings.Contains(err.Error(), "sentinel") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 // oidcVars is a complete oidc-mode environment plus extra.
 func oidcVars(extra map[string]string) map[string]string {
 	vars := map[string]string{
