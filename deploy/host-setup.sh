@@ -522,7 +522,8 @@ else
 		run incus config set core.https_address "$INCUS_LISTEN" </dev/null
 	fi
 	# 5b. The listener once the address exists (see the header). Only for a specific address: a wildcard always binds.
-	# It leaves alone a listen address someone set since ("exit 0"); $$ is systemd's escape for a literal $.
+	# It leaves alone a listen address someone set since ("exit 0"). An empty one it sets: a run cut off between its
+	# unset and its set left that (Docker restarting stops the unit). $$ is systemd's escape for a literal $.
 	lip="$(listen_ip)"
 	if [ -n "$lip" ]; then
 		lport="${INCUS_LISTEN##*:}"
@@ -534,7 +535,7 @@ PartOf=docker.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'i=0; until ip -4 -o addr show to $lip/32 | grep -q .; do [ \$\$i -lt 120 ] || { echo \"$lip missing after 120s\" >&2; exit 1; }; i=\$\$((i+1)); sleep 1; done; [ \"\$\$(incus config get core.https_address </dev/null)\" = $INCUS_LISTEN ] || exit 0; ss -Hltn \"src $lip and sport = :$lport\" | grep -q . && exit 0; echo \"Incus does not listen on $INCUS_LISTEN: setting it again\"; incus config unset core.https_address </dev/null && incus config set core.https_address $INCUS_LISTEN </dev/null'
+ExecStart=/bin/sh -c 'i=0; until ip -4 -o addr show to $lip/32 | grep -q .; do [ \$\$i -lt 120 ] || { echo \"$lip missing after 120s\" >&2; exit 1; }; i=\$\$((i+1)); sleep 1; done; have=\"\$\$(incus config get core.https_address </dev/null)\" || exit 1; [ -z \"\$\$have\" ] || [ \"\$\$have\" = $INCUS_LISTEN ] || exit 0; ss -Hltn \"src $lip and sport = :$lport\" | grep -q . && exit 0; echo \"Incus does not listen on $INCUS_LISTEN: setting it again\"; [ -z \"\$\$have\" ] || incus config unset core.https_address </dev/null || exit 1; i=0; until incus config set core.https_address $INCUS_LISTEN </dev/null; do [ \$\$i -lt 5 ] || exit 1; i=\$\$((i+1)); sleep 2; done'
 
 [Install]
 WantedBy=docker.service"
