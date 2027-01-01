@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -175,6 +176,53 @@ func TestEvents_liveFramesFollowTheReadBack(t *testing.T) {
 		if !caughtUp {
 			t.Fatal("live.snapshot came before stream.caught_up")
 		}
+	}
+}
+
+// A stream that ends at an unreadable line says so in the journal: once for all reconnects, and without the line's
+// content, which a parse error quotes.
+func TestEvents_unreadableLineIsLogged(t *testing.T) {
+	root := t.TempDir()
+	const id = "s1"
+	writeSpecFile(t, root, id)
+	p := filepath.Join(root, layout.EventLog(id))
+	w := writeLog(t, p, id)
+	appendStatus(t, w, id)
+	b, err := os.ReadFile(p) //nolint:gosec // test file
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, rest, _ := strings.Cut(string(b), "\n")
+	if err := os.WriteFile(p, []byte(first+"\n"+`{"ts":"s3cret"}`+"\n"+rest), 0o600); err != nil { //nolint:gosec // test file
+		t.Fatal(err)
+	}
+	logged := &lockedBuffer{}
+	s := New(Options{Root: root, Run: &fakeRun{}, Log: slog.New(slog.NewTextHandler(logged, nil))})
+	srv := httptest.NewServer(s.Handler("t"))
+	t.Cleanup(srv.Close)
+	for range 2 {
+		req, err := http.NewRequestWithContext(waittest.Context(t), http.MethodGet, srv.URL+"/v1/sessions/"+id+"/events", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer t")
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body) // to the stream's end
+		_ = resp.Body.Close()
+		if err != nil || !strings.Contains(string(body), "id: 1\n") || strings.Contains(string(body), "id: 2\n") {
+			t.Fatalf("stream %q, %v; want the first event alone", body, err)
+		}
+	}
+	got := logged.String()
+	if n := strings.Count(got, "level=WARN"); n != 1 || !strings.Contains(got, "session="+id) ||
+		!strings.Contains(got, errUnreadableLine.Error()) {
+		t.Errorf("journal %q: %d warnings, want one naming the session and the unreadable line", got, n)
+	}
+	if strings.Contains(got, "s3cret") {
+		t.Errorf("the journal quotes the log: %q", got)
 	}
 }
 

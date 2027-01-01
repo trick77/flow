@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/trick77/ship/kit/httpx"
@@ -232,11 +233,19 @@ func (s *Supervisor) events(w http.ResponseWriter, r *http.Request) {
 		// Only now: a replayed turn.ended after the live.snapshot would end the block being written.
 		go s.subscribe(ctx, id, wake, live)
 	})
-	// A refused log ends every stream empty and the client reconnects: the journal says why, once per noticeEvery.
-	if errors.Is(err, errEventLog) || errors.Is(err, errPlantedPath) {
+	// A log that is refused or cannot be read on ends every stream at the same place and the client reconnects: the
+	// journal says why, once per noticeEvery.
+	if err != nil {
+		var errno syscall.Errno
+		if !errors.Is(err, errEventLog) && !errors.Is(err, errPlantedPath) && !errors.As(err, &errno) {
+			err = errUnreadableLine // the parse error may quote the line
+		}
 		s.warnRefusedLog(id, err)
 	}
 }
+
+// errUnreadableLine stands in the journal for a log line that does not parse: never content of the file.
+var errUnreadableLine = errors.New("an unreadable line, nothing after it is read")
 
 // refusedLogKey is the notices slot (noticeKey with the session id) of a refused event log's warning; no notice code.
 const refusedLogKey = "event-log-refused"
