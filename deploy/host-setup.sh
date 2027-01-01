@@ -21,8 +21,8 @@
 #   2b. With EGRESS_LOCK=1 the egress lock, firewalld policy flow-sb-egress: the sandbox's address
 #      (BACKEND_SANDBOX_ADDRESS) reaches nothing outside $SUBNET, DNS included, so its only way out is Flow's proxy
 #      (docs/deploy.md, "Sandbox egress": only once Flow's switch is on and its log looked sane). Recorded
-#      (`egress-lock`): later runs keep it without the variable; EGRESS_LOCK=0 removes it. The image builder's
-#      address is not locked.
+#      (`egress-lock`, `egress-lock-address IP`): later runs keep lock and address without the variables, only
+#      BACKEND_SANDBOX_ADDRESS moves it; EGRESS_LOCK=0 removes it. The image builder's address is not locked.
 #   3. One DOCKER-USER rule: the sandbox may not reach other containers' published ports (firewalld accepts DNAT'd
 #      traffic before any policy). Persistence: the systemd unit flow-sandbox-published.service, bound to
 #      docker.service (WantedBy + PartOf + After) and ordered before incus.service, inserts it once Docker has made
@@ -163,6 +163,7 @@ if [ -z "$POOL_PATH" ]; then
 fi
 ban_from_manifest
 preflight
+egress_address
 # The bridge family with meta ibrname (Incus' own filters need the family too); -c changes nothing.
 nft -c "$IPV6_NFT" >/dev/null 2>&1 ||
 	die "nftables cannot load Flow's bridge table (bridge family, meta ibrname): $(nft -c "$IPV6_NFT" 2>&1 | head -n 1)"
@@ -428,6 +429,8 @@ done
 # The egress lock: made while wanted (recorded first, so later runs keep it without EGRESS_LOCK); EGRESS_LOCK=0
 # takes ours away and forgets it. A lock another setup made (not recorded here) is left as it is.
 if egress_locked; then
+	# The address first: a run stopped in between leaves no lock recorded without one.
+	record_egress_address "$SANDBOX_ADDRESS"
 	[ "$EGRESS_LOCK" != 1 ] || record "egress-lock"
 	log "egress lock: $SANDBOX_ADDRESS reaches nothing outside $SUBNET but Flow's proxy"
 	policy "$POLICY_EGRESS"
@@ -441,6 +444,7 @@ elif [ "$EGRESS_LOCK" = 0 ]; then
 	fi
 	unrecord "policy $POLICY_EGRESS"
 	unrecord "egress-lock"
+	record_egress_address
 fi
 if [ "$reload" = 1 ]; then
 	log "reloading firewalld (Docker re-applies its rules)"

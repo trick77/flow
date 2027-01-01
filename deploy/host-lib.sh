@@ -73,8 +73,8 @@ POLICIES="$POLICY_HOST $POLICY_DOCKER $POLICY_LAN $POLICY_INCUS"
 POLICY_EGRESS=flow-sb-egress
 # EGRESS_LOCK: 1 locks, 0 unlocks, unset keeps what the manifest recorded (`egress-lock`; none: unlocked).
 EGRESS_LOCK="${EGRESS_LOCK-}"
-# The one sandbox's address (Flow's BACKEND_SANDBOX_ADDRESS, same default): the lock's source. Never the image
-# builder's: building an image fetches packages directly.
+# The one sandbox's address (Flow's BACKEND_SANDBOX_ADDRESS, same default): the lock's source. Unset, an existing
+# lock keeps its address (egress_address). Never the image builder's: building an image fetches packages directly.
 SANDBOX_ADDRESS="${BACKEND_SANDBOX_ADDRESS:-}"
 RULE_UNIT=flow-sandbox-published.service
 RULE_UNIT_FILE=/etc/systemd/system/$RULE_UNIT
@@ -251,6 +251,49 @@ egress_locked() {
 	0) return 1 ;;
 	esac
 	recorded "egress-lock"
+}
+
+# The manifest line next to `egress-lock`: `egress-lock-address <ip>`, the address the lock holds.
+egress_address_line() { sed -n 's/^egress-lock-address //p' "$MANIFEST" 2>/dev/null | tail -n 1; }
+
+# egress_address settles the address a locked run locks, before anything changes: BACKEND_SANDBOX_ADDRESS when given,
+# else the recorded one, else (locks made before it was recorded) the one in the lock's rule. The default is for a
+# first lock only: in place of an address of the owner's it would move the lock off the sandbox. check_settings and
+# preflight come first (firewalld runs).
+egress_address() {
+	egress_locked || return 0
+	locked="$(egress_address_line)"
+	from="the manifest $MANIFEST"
+	if [ -z "$locked" ]; then
+		from="firewalld policy $POLICY_EGRESS"
+		locked="$(firewall-cmd --permanent --policy="$POLICY_EGRESS" --list-rich-rules 2>/dev/null |
+			sed -n 's/^rule family="ipv4" source address="\([0-9.]*\)" destination NOT address=.*/\1/p' | sort -u)"
+	fi
+	if [ -n "${BACKEND_SANDBOX_ADDRESS:-}" ]; then
+		[ -z "$locked" ] || [ "$locked" = "$SANDBOX_ADDRESS" ] ||
+			warn "the egress lock moves from $(printf '%s' "$locked" | tr '\n' ' ') to $SANDBOX_ADDRESS (BACKEND_SANDBOX_ADDRESS)"
+		return 0
+	fi
+	if [ -z "$locked" ]; then
+		! recorded "egress-lock" ||
+			die "the egress lock is recorded (manifest $MANIFEST) without the address it holds: run with BACKEND_SANDBOX_ADDRESS as Flow has it in .env (Flow's default here: $SANDBOX_ADDRESS)"
+		return 0
+	fi
+	[ "$(printf '%s\n' "$locked" | wc -l)" -eq 1 ] ||
+		die "the egress lock names several addresses ($(printf '%s' "$locked" | tr '\n' ' ')): run with BACKEND_SANDBOX_ADDRESS as Flow has it in .env"
+	if ! cidr_valid "$locked/32" || ! ip_in "$locked" "$RANGE"; then
+		die "the egress lock holds $locked (from $from), not an address of the sandbox range $RANGE: run with the setup's BACKEND_SANDBOX_RANGE, or with BACKEND_SANDBOX_ADDRESS as Flow has it in .env"
+	fi
+	SANDBOX_ADDRESS="$locked"
+	log "egress lock: address $SANDBOX_ADDRESS from $from"
+}
+
+# record_egress_address [ADDRESS] leaves ADDRESS as the one recorded, without it none.
+record_egress_address() {
+	[ -z "${1:-}" ] || record "egress-lock-address $1"
+	for old in $(sed -n 's/^egress-lock-address //p' "$MANIFEST" 2>/dev/null); do
+		[ "$old" = "${1:-}" ] || unrecord "egress-lock-address $old"
+	done
 }
 
 # listen_ip prints INCUS_LISTEN's IPv4 address, nothing for a wildcard (0.0.0.0, [::], empty).
