@@ -223,10 +223,15 @@ const ghConfig = "version: \"1\"\ngit_protocol: https\n"
 
 // writeGitHub brings gh's files in line with the set flowd holds: hosts.yml with the token while one is valid,
 // none otherwise (gh then says it is not logged in). Serialized, and from the set held now, so two pushes never
-// leave the older token behind.
-func (s *Supervisor) writeGitHub() error {
+// leave the older token behind; a failure leaves it owed (githubOwed), and the next push retries it, newer or not.
+func (s *Supervisor) writeGitHub() (err error) {
 	s.ghMu.Lock()
 	defer s.ghMu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.githubOwed = err != nil
+		s.mu.Unlock()
+	}()
 	s.mu.Lock()
 	e := s.envSet
 	s.mu.Unlock()

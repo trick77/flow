@@ -81,9 +81,11 @@ type Supervisor struct {
 	cachesOver []string
 	// envWake is closed (and replaced) by every newer push: the credential helper waits on it.
 	envWake chan struct{}
-	// ghMu serializes writing gh's files; notices holds when a session last got a GitHub notice of a code (mu).
-	ghMu    sync.Mutex
-	notices map[string]time.Time
+	// ghMu serializes writing gh's files; githubOwed says the last write failed (mu), so the next push retries it,
+	// newer or not. notices holds when a session last got a GitHub notice of a code (mu).
+	ghMu       sync.Mutex
+	githubOwed bool
+	notices    map[string]time.Time
 	// gitIDMu serializes writing the git identity; gitIdentityOwed says the last write failed (mu), so the next
 	// push retries it.
 	gitIDMu         sync.Mutex
@@ -465,14 +467,14 @@ func (s *Supervisor) envReady() error {
 // PutEnv implements flowdproto.API. The set is kept in memory (a restarted flowd reports revision 0, and Flow
 // pushes again); session hosts get their part at their next start (sessionEnv), and none starts before the first
 // push (envReady). The GitHub token takes effect at once: git's helper asks for it on every use (gitToken), and
-// gh's hosts.yml is rewritten (writeGitHub). So does the git identity: the system config's user.name/user.email
-// are rewritten (writeGitIdentity), which every git of every running session reads; one that failed is retried at
-// the next push, newer or not. The project list is written when a newer push carries one (writeProjects); a push
-// without a list keeps the one held, and a failed write is retried at the next push, newer or not. A push without MCP
-// headers (nil, not empty) keeps the ones held the same way. Every newer push
-// writes the preview settings or, carrying none, removes them (writePreview), retried the same way. The OpenCode
-// provider keys take effect right after the push as well: the sandbox's opencode serve unit is started, stopped or
-// restarted in line with them once the push has returned (kickOpenCode).
+// gh's hosts.yml is rewritten (writeGitHub), retried at the next push, newer or not, when that failed. So does the
+// git identity: the system config's user.name/user.email are rewritten (writeGitIdentity), which every git of
+// every running session reads; one that failed is retried at the next push, newer or not. The project list is
+// written when a newer push carries one (writeProjects); a push without a list keeps the one held, and a failed write
+// is retried at the next push, newer or not. A push without MCP headers (nil, not empty) keeps the ones held the same
+// way. Every newer push writes the preview settings or, carrying none, removes them (writePreview), retried
+// the same way. The OpenCode provider keys take effect right after the push as well: the sandbox's opencode serve unit is
+// started, stopped or restarted in line with them once the push has returned (kickOpenCode).
 // Every push also makes the home and work volumes' directories: Flow pushes at every bring-up, so a volume attached
 // to a running sandbox gets them without a flowd restart.
 func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
@@ -496,8 +498,9 @@ func (s *Supervisor) PutEnv(ctx context.Context, e flowdproto.Env) error {
 	owed := s.gitIdentityOwed
 	projectsOwed := s.projectsOwed
 	previewOwed := s.previewOwed
+	githubOwed := s.githubOwed
 	s.mu.Unlock()
-	if newer {
+	if newer || githubOwed {
 		if err := s.writeGitHub(); err != nil {
 			s.o.Log.Error("writing gh's hosts.yml", logging.Err(err))
 		}

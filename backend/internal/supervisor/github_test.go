@@ -305,6 +305,20 @@ func TestWriteGitHub(t *testing.T) {
 	if _, err := os.Stat(hosts); !os.IsNotExist(err) {
 		t.Errorf("hosts.yml left: %v", err)
 	}
+	// A failed write is made up for by the next push, newer or not. A non-empty directory where the file should be:
+	// the rename over it fails.
+	if err := os.MkdirAll(filepath.Join(hosts, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	again := flowdproto.Env{Revision: 10, GitHubState: flowdproto.GitHubConnected, GitHubToken: "ghu_abc", GitHubLogin: "octo"}
+	_ = s.PutEnv(ctx, again)
+	if err := os.RemoveAll(hosts); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.PutEnv(ctx, again)
+	if b, err := os.ReadFile(hosts); err != nil || string(b) != want {
+		t.Errorf("same push after a failed write: hosts.yml %q %v", b, err)
+	}
 }
 
 // A session whose git met no token gets one notice per code in its log (through its host), not one per retry.
