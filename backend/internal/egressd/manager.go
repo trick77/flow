@@ -258,6 +258,9 @@ func (m *Manager) sync(ctx context.Context) bool {
 	m.mu.Lock()
 	want := cloneEgress(m.want)
 	running := want != nil && equal(m.engaged, want) && m.dnsUDP != nil && m.stopInt != nil
+	if running {
+		m.lastErr = nil // a failed switch to another setting, which Flow took back
+	}
 	m.mu.Unlock()
 	if running {
 		return true

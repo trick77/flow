@@ -178,6 +178,32 @@ func TestManager_failedListenersOnAChangeFailClosed(t *testing.T) {
 	})
 }
 
+// A switch whose proxy does not answer leaves the earlier setting engaged; pushed again, that one is in order: the
+// failed switch's error goes.
+func TestManager_revertedSettingClearsTheFailedSwitch(t *testing.T) {
+	away := &flowdproto.Egress{Proxy: "172.30.0.9:3128", Address: on.Address}
+	r := newManagerRig(t, t.TempDir(), true, nil, func(o *Options) {
+		o.Probe = func(_ context.Context, proxy string) error {
+			if proxy == away.Proxy {
+				return errors.New("connection refused")
+			}
+			return nil
+		}
+	})
+	r.m.Set(1, on)
+	waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+	r.m.Set(2, away)
+	waittest.For(t, "the switch failed", func() bool { return r.m.Status(t.Context(), "").Error != "" })
+	r.m.Set(3, on)
+	// A whole sync after the push, besides the worker's own.
+	if !r.m.sync(t.Context()) {
+		t.Fatal("the reverted setting is not settled")
+	}
+	if st := r.m.Status(t.Context(), ""); st.Error != "" || !st.Engaged || st.Proxy != on.Proxy {
+		t.Errorf("status after the revert %+v, want engaged on %s without an error", st, on.Proxy)
+	}
+}
+
 // networkd fakes the reload: it fails while broken, else takes over the drop-in as it is.
 type networkd struct {
 	mu     sync.Mutex
