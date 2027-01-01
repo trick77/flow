@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"math"
-	"sync"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -229,15 +228,19 @@ func (s *Service) settleFromLog(ctx context.Context, api flowdproto.API, to stri
 
 // replyPass sends the replies due, then sweeps: a slow read of a log holds up no reply. What the sweep answers goes out
 // with the pass it kicks.
-func (s *Service) replyPass(ctx context.Context) {
-	s.sendReplies(ctx)
+func (s *Service) replyPass(ctx context.Context, out *outbox) {
+	s.startReplies(ctx, out)
 	s.sweepRequests(ctx)
 }
 
-// sendReplies sends the replies due as reportPass the reports: never starting the sandbox, each sender's in order, the
-// senders' side by side (at most reportParents at once), one whose send failed skipped until its back-off ends. A
-// back-off that ends is found by RunReports' tick.
-func (s *Service) sendReplies(ctx context.Context) {
+// startReplies starts sending the replies due, in out, as startReports the reports: never starting the sandbox, each
+// sender's in order, the senders' side by side (at most reportParents at once), one still being sent to skipped until
+// that is over, one whose send failed until its back-off ends. A back-off that ends is found by RunReports' tick.
+func (s *Service) startReplies(ctx context.Context, out *outbox) {
+	if s.replyBackoff == nil {
+		s.replyBackoff = backoffs{}
+	}
+	out.settle(s.replyBackoff, s.now())
 	list, err := s.Store.RequestsDue(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -260,42 +263,18 @@ func (s *Service) sendReplies(ctx context.Context) {
 		return
 	}
 	now := s.now()
-	var mu sync.Mutex
-	failed := map[string]bool{}
-	sem := make(chan struct{}, reportParents)
-	var wg sync.WaitGroup
 	for id, requests := range due {
-		if s.replyBackoff.wait(id, now) > 0 {
+		if out.busy(id) || s.replyBackoff.wait(id, now) > 0 {
 			continue
 		}
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ok := true
+		out.start(id, func() bool {
 			for _, r := range requests {
-				if ok = ok && s.reply(ctx, r); !ok {
-					break // the rest waits for the back-off: a send to that session is likely to fail too
+				if !s.reply(ctx, r) {
+					return false // the rest waits for the back-off: a send to that session is likely to fail too
 				}
 			}
-			mu.Lock()
-			defer mu.Unlock()
-			failed[id] = !ok
+			return true
 		})
-	}
-	wg.Wait()
-	if ctx.Err() != nil {
-		return
-	}
-	now = s.now()
-	for id, f := range failed {
-		if !f {
-			delete(s.replyBackoff, id)
-			continue
-		}
-		if s.replyBackoff == nil {
-			s.replyBackoff = backoffs{}
-		}
-		s.replyBackoff.fail(id, now)
 	}
 }
 

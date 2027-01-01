@@ -35,10 +35,81 @@ const (
 	// doubling per failure up to the second, gone with the next success.
 	reportBackoffMin = 5 * time.Second
 	reportBackoffMax = 5 * time.Minute
-	// reportParents bounds the parents a pass sends to at once: each parent's reports go out in order on their own,
-	// so a slow parent holds up only its own.
+	// reportParents bounds the parents sent to at once: each parent's reports go out in order on their own, and no
+	// pass waits for them, so a slow parent holds up only its own.
 	reportParents = 8
 )
+
+// outbox holds the sends under way, one per session sent to. Passes start them and do not wait: a send can take as
+// long as its session's host start, which no timeout of the send ends. The reports and the replies have one each.
+type outbox struct {
+	kick func() // wakes RunReports
+	sem  chan struct{}
+	wg   sync.WaitGroup
+
+	mu   sync.Mutex
+	open map[string]*outSend
+}
+
+// outSend is a session's send: over and failed once it returned, skipped when a pass found more due meanwhile.
+type outSend struct{ over, failed, skipped bool }
+
+func newOutbox(kick func()) *outbox {
+	return &outbox{kick: kick, sem: make(chan struct{}, reportParents), open: map[string]*outSend{}}
+}
+
+// settle takes the sends that are over out and books them in backoff: failed backs the session off, success clears it.
+// A pass calls it before it reads what is due, so that it sends nothing a send still under way then has delivered.
+func (o *outbox) settle(backoff backoffs, now time.Time) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for id, e := range o.open {
+		switch {
+		case !e.over:
+			continue
+		case e.failed:
+			backoff.fail(id, now)
+		default:
+			delete(backoff, id)
+		}
+		delete(o.open, id)
+	}
+}
+
+// busy reports whether a send to id is under way or not settled; what the pass skips for it gets a pass after it.
+func (o *outbox) busy(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	e := o.open[id]
+	if e == nil {
+		return false
+	}
+	if e.over {
+		o.kick()
+	}
+	e.skipped = true
+	return true
+}
+
+// start runs send, which returns false for a failed send, for id in the background; id must not be busy.
+func (o *outbox) start(id string, send func() bool) {
+	e := &outSend{}
+	o.mu.Lock()
+	o.open[id] = e
+	o.mu.Unlock()
+	o.wg.Go(func() {
+		o.sem <- struct{}{}
+		ok := send()
+		<-o.sem
+		o.mu.Lock()
+		defer o.mu.Unlock()
+		e.over, e.failed = true, !ok
+		// Not after every send: a row that stays due without a failed send (the store is down) waits for the tick.
+		if e.failed || e.skipped {
+			o.kick()
+		}
+	})
+}
 
 // reportBackoff is a parent's back-off after a failed send: its reports are skipped until until; delay is the one
 // that set until, the next failure doubles it.
@@ -50,11 +121,10 @@ type reportBackoff struct {
 // backoffs are the back-offs of what is tried again after a failure, by id.
 type backoffs map[string]reportBackoff
 
-// fail backs id off from now, twice as long as the last time, and returns how long.
-func (b backoffs) fail(id string, now time.Time) time.Duration {
+// fail backs id off from now, twice as long as the last time.
+func (b backoffs) fail(id string, now time.Time) {
 	d := min(max(b[id].delay*2, reportBackoffMin), reportBackoffMax)
 	b[id] = reportBackoff{until: now.Add(d), delay: d}
-	return d
 }
 
 // wait is how long id is still backed off at now; not positive: it may be tried.
@@ -106,13 +176,16 @@ func (s *Service) RunReports(ctx context.Context) {
 	stuck.Go(func() { s.runStuck(ctx) })
 	// The back-offs live as long as this loop: a Flow restart sends to every parent at once again.
 	backoff := backoffs{}
+	reports, replies := newOutbox(s.kickReports), newOutbox(s.kickReports)
+	defer reports.wg.Wait()
+	defer replies.wg.Wait()
 	for {
-		if next := s.reportPass(ctx, backoff); next > 0 {
+		if next := s.startReports(ctx, backoff, reports); next > 0 {
 			due.Reset(next)
 		} else {
 			due.Stop()
 		}
-		s.replyPass(ctx) // the replies to other sessions' messages (replies.go)
+		s.replyPass(ctx, replies) // the replies to other sessions' messages (replies.go)
 		if !waitReportWake(ctx, kick, tick.C, due.C, &updates) {
 			return
 		}
@@ -162,14 +235,15 @@ func (s *Service) kickReports() {
 	}
 }
 
-// reportPass sends the reports due. It returns how long until the earliest done held for its quiet time or the
-// earliest back-off of a parent with reports due ends (0: none). A report never starts the sandbox: not warm, the
-// pass sends nothing and the rows stay due. Each parent's reports go out in order, the parents' side by side (at most
-// reportParents at once); a parent whose send failed is backed off (backoff, by parent id) and skipped until its
-// back-off ends, the others are not held up. A back-off goes with a success and once its parent has nothing due (also
-// when the parent or its children were archived or deleted). A review session is marked reported whatever its parent's
-// back-off.
-func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duration {
+// startReports starts sending the reports due, in out. It returns how long until the earliest done held for its quiet
+// time or the earliest back-off of a parent with reports due ends (0: none). A report never starts the sandbox: not
+// warm, the pass sends nothing and the rows stay due. Each parent's reports go out in order, the parents' side by side
+// (at most reportParents at once); a parent still being sent to is skipped until that is over, one whose send failed is
+// backed off (backoff, by parent id) and skipped until its back-off ends, the others are not held up. A back-off goes
+// with a success and once its parent has nothing due (also when the parent or its children were archived or deleted). A
+// review session is marked reported whatever its parent's back-off.
+func (s *Service) startReports(ctx context.Context, backoff backoffs, out *outbox) time.Duration {
+	out.settle(backoff, s.now())
 	api, err := s.Sandboxes.Warm(ctx)
 	if err != nil {
 		if !sandboxwait.NotRunning(err) && ctx.Err() == nil {
@@ -218,6 +292,9 @@ func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duratio
 			s.report(ctx, api, child) // only marks it: neither its parent's back-off nor a failed send delays that
 			continue
 		}
+		if out.busy(par) {
+			continue
+		}
 		if wait := backoff.wait(par, now); wait > 0 {
 			sooner(wait)
 			continue
@@ -228,35 +305,18 @@ func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duratio
 		send[par] = append(send[par], child)
 	}
 	backoff.keep(func(par string) bool { return due[par] })
-	failed := make([]bool, len(parents))
-	sem := make(chan struct{}, reportParents)
-	var wg sync.WaitGroup
-	for i, par := range parents {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
+	for _, par := range parents {
+		out.start(par, func() bool {
 			for _, child := range send[par] {
 				if ctx.Err() != nil {
-					return
+					return true
 				}
 				if !s.report(ctx, api, child) {
-					failed[i] = true // the rest waits for the back-off: a send to that parent is likely to fail too
-					return
+					return false // the rest waits for the back-off: a send to that parent is likely to fail too
 				}
 			}
+			return true
 		})
-	}
-	wg.Wait()
-	if ctx.Err() != nil {
-		return 0
-	}
-	now = s.now()
-	for i, par := range parents {
-		if !failed[i] {
-			delete(backoff, par)
-			continue
-		}
-		sooner(backoff.fail(par, now))
 	}
 	return next
 }
@@ -279,7 +339,7 @@ func reportOutcome(status string) event.ReportOutcome {
 	return event.ReportOutcomeNeedsUser
 }
 
-// runStuck is endStuck at once and every reportTick until ctx ends. Not part of reportPass: an end stops a host,
+// runStuck is endStuck at once and every reportTick until ctx ends. Not part of a report pass: an end stops a host,
 // which takes its time, and no report waits for that.
 func (s *Service) runStuck(ctx context.Context) {
 	tick := time.NewTicker(cmp.Or(s.reportTick, reportTick))
@@ -301,7 +361,7 @@ func (s *Service) runStuck(ctx context.Context) {
 // (Store.End), so it is never listed again.
 func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
-		return // reportPass logs it
+		return // startReports logs it
 	}
 	list, err := s.Store.StuckReviews(ctx)
 	if err != nil {

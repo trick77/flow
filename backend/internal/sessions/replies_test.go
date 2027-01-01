@@ -604,6 +604,14 @@ func TestSweepRequests(t *testing.T) {
 	}
 }
 
+// sendReplies is one pass of the replies with its sends over and booked in the back-off.
+func (s *Service) sendReplies(ctx context.Context) {
+	out := newOutbox(s.kickReports)
+	s.startReplies(ctx, out)
+	out.wg.Wait()
+	out.settle(s.replyBackoff, s.now())
+}
+
 // A sender archived before its reply is told nothing; the reply counts as delivered.
 func TestReplyPass_senderArchived(t *testing.T) {
 	r := requestRig(t)
@@ -613,7 +621,7 @@ func TestReplyPass_senderArchived(t *testing.T) {
 	if err := r.svc.Store.Archive(t.Context(), "sender", false); err != nil {
 		t.Fatal(err)
 	}
-	r.svc.replyPass(t.Context())
+	r.svc.sendReplies(t.Context())
 	if st := requestState(t, r, "req-1"); st != "delivered" {
 		t.Errorf("state %q", st)
 	}
@@ -637,7 +645,7 @@ func TestReplyPass_backoff(t *testing.T) {
 	}
 	warm := r.svc.Sandboxes
 	r.svc.Sandboxes = &fakeSandboxes{warmErr: sandboxes.ErrNotWarm}
-	r.svc.replyPass(ctx)
+	r.svc.sendReplies(ctx)
 	if requestState(t, r, "a") != "answered" || requestState(t, r, "b") != "answered" {
 		t.Error("sent with no sandbox")
 	}
@@ -645,7 +653,7 @@ func TestReplyPass_backoff(t *testing.T) {
 	api.fail["par"] = true
 	tries := func(want int) {
 		t.Helper()
-		r.svc.replyPass(ctx)
+		r.svc.sendReplies(ctx)
 		got := api.sentTo("par")
 		if len(got) != want {
 			t.Errorf("tries %v, want %d", got, want)
@@ -670,7 +678,7 @@ func TestReplyPass_backoff(t *testing.T) {
 	if st := requestState(t, r, "a"); st != "delivered" {
 		t.Errorf("state %s", st)
 	}
-	r.svc.replyPass(ctx)
+	r.svc.sendReplies(ctx)
 	if len(api.sentTo("par2")) != 1 || len(r.svc.replyBackoff) != 0 {
 		t.Errorf("sent %v, back-off %v", api.sentTo("par2"), r.svc.replyBackoff)
 	}

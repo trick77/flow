@@ -36,6 +36,21 @@ func goReports(t *testing.T, svc *Service) {
 	svc.GoReports(ctx)
 }
 
+// reportPass is one pass of the report loop with its sends over and booked in backoff; it returns when the next is due.
+func (s *Service) reportPass(ctx context.Context, backoff backoffs) time.Duration {
+	out := newOutbox(s.kickReports)
+	next := s.startReports(ctx, backoff, out)
+	out.wg.Wait()
+	now := s.now()
+	out.settle(backoff, now)
+	for id := range backoff {
+		if d := backoff.wait(id, now); d > 0 && (next == 0 || d < next) {
+			next = d
+		}
+	}
+	return next
+}
+
 // reportRows is a rig with a parent par and started sessions as rows made directly (status working), short report
 // clocks, nothing running yet.
 func reportRows(t *testing.T, children ...string) (*rig, string) {
@@ -312,6 +327,49 @@ func TestReport_backoff(t *testing.T) {
 	}
 	if got := api.sentTo("par2"); len(got) != 1 {
 		t.Errorf("par2 told again: %v", got)
+	}
+}
+
+// What falls due while a report or a reply to a slow session is under way goes out to another session meanwhile, a
+// report as well as a reply.
+func TestReport_slowParent(t *testing.T) {
+	kinds := map[string]func(t *testing.T, r *rig, par, child string) string{
+		"report": func(t *testing.T, r *rig, _, child string) string {
+			move(t, r, child, "failed", 3, "x")
+			return "report-" + child + "-3"
+		},
+		"reply": func(t *testing.T, r *rig, par, _ string) string {
+			id := "to-" + par
+			if _, err := r.svc.Store.AddRequest(t.Context(), Request{ID: id, FromSession: par, ToSession: "c1"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := r.svc.Store.AnswerRequest(t.Context(), id, "done", "x"); err != nil {
+				t.Fatal(err)
+			}
+			return "reply-" + id
+		},
+	}
+	for slow, slowDue := range kinds {
+		for other, otherDue := range kinds {
+			t.Run(other+" during a slow "+slow, func(t *testing.T) {
+				r, api, _ := passRig(t)
+				api.block["par"] = true
+				api.release = make(chan struct{}) // closed once par2's is through
+				goReports(t, r.svc)
+				slowDue(t, r, "par", "c1")
+				eventually(t, "par is being sent to", func() bool { return len(api.sentTo("par")) > 0 })
+				want := otherDue(t, r, "par2", "d1")
+				waittest.Done(t, "par2 told", api.release)
+				api.mu.Lock()
+				if api.stuck != 0 {
+					t.Error("par2 told only once the send to par gave up")
+				}
+				api.mu.Unlock()
+				if got := api.sentTo("par2"); len(got) != 1 || got[0] != want {
+					t.Errorf("sent to par2 %v, want %s", got, want)
+				}
+			})
+		}
 	}
 }
 
