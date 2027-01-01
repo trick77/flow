@@ -604,26 +604,14 @@ func (r *run) steer(c event.Command, messageID string) {
 	r.p.write(c)
 }
 
-// steeredMessage is the payload of a draft about a steered message, all it carries.
-type steeredMessage struct {
-	MessageID string `json:"messageId"`
-}
-
-// messageIDOf is the messageId of a command's or draft's data.
-func messageIDOf(data json.RawMessage) string {
-	var m steeredMessage
-	_ = json.Unmarshal(data, &m)
-	return m.MessageID
-}
-
 // handBack tells the host a steered message went unread.
 func (r *run) handBack(messageID string) {
-	r.send(adapterkit.Draft(event.KindMessageQueued, steeredMessage{MessageID: messageID}))
+	r.send(adapterkit.Steered(event.KindMessageQueued, messageID))
 }
 
 // steeredAt is the index of a message in r.steered, -1 without.
 func (r *run) steeredAt(messageID string) int {
-	return slices.IndexFunc(r.steered, func(s steeredSend) bool { return messageIDOf(s.c.Data) == messageID })
+	return slices.IndexFunc(r.steered, func(s steeredSend) bool { return adapterkit.SteeredID(s.c.Data) == messageID })
 }
 
 // settleSteered forgets a steered message whose fate is known and returns it.
@@ -659,13 +647,13 @@ func (r *run) draft(d event.EventDraft) {
 func (r *run) forward(d event.EventDraft) {
 	switch d.Kind {
 	case event.KindMessageUser:
-		r.settleSteered(messageIDOf(d.Data))
+		r.settleSteered(adapterkit.SteeredID(d.Data))
 	case event.KindMessageQueued:
-		r.unreadSteered(messageIDOf(d.Data))
+		r.unreadSteered(adapterkit.SteeredID(d.Data))
 	case event.KindTurnStarted:
 		// The sidecar announces a turn Claude Code began by itself; with a turn open the host drops the
 		// announcement, and so does this state. One begun for a steered message is the owner's turn like any other.
-		if s, ok := r.settleSteered(messageIDOf(d.Data)); ok && !r.turn {
+		if s, ok := r.settleSteered(adapterkit.SteeredID(d.Data)); ok && !r.turn {
 			r.turn, r.interrupted, r.provider, r.sent, r.sentShell = true, false, false, s.c, s.shell
 		} else if !r.turn {
 			r.turn, r.interrupted, r.provider = true, false, true
@@ -763,7 +751,7 @@ func (r *run) ended() {
 	}
 	// So did the steered messages the agent had not read: they are the host's to send again.
 	for _, s := range r.steered {
-		r.handBack(messageIDOf(s.c.Data))
+		r.handBack(adapterkit.SteeredID(s.c.Data))
 	}
 	r.steered = nil
 	if !r.turn {

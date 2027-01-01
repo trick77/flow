@@ -2395,15 +2395,6 @@ func (h *Host) steer(cmd string, m event.MessageSend) error {
 	return nil
 }
 
-// draftMessage is the messageId of a draft about a steered message, all such a draft carries.
-func draftMessage(d event.EventDraft) string {
-	var p struct {
-		MessageID string `json:"messageId"`
-	}
-	_ = json.Unmarshal(d.Data, &p)
-	return p.MessageID
-}
-
 // sendNow moves a queued message to the head and ends the open turn for it; callers hold mu. A failure to log it
 // leaves the queue as it is.
 func (h *Host) sendNow(cmd, id string) error {
@@ -2780,10 +2771,10 @@ func (h *Host) draft(d event.EventDraft) {
 		h.drain()
 		return
 	case event.KindMessageUser:
-		h.steeredRead(draftMessage(d))
+		h.steeredRead(adapterkit.SteeredID(d.Data))
 		return
 	case event.KindMessageQueued:
-		h.steeredBack(draftMessage(d))
+		h.steeredBack(adapterkit.SteeredID(d.Data))
 		return
 	case event.KindTurnStarted:
 		var started event.TurnStarted

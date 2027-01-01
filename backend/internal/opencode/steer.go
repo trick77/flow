@@ -27,11 +27,6 @@ type heldSteer struct {
 	cancelAsked    bool
 }
 
-// steerWord is the payload of a draft about a steered message: the host reads it and never logs it as it comes.
-type steerWord struct {
-	MessageID string `json:"messageId"`
-}
-
 // steer hands an owner's message into the open turn (message.send with whenBusy steer): the host queued it and
 // waits for one draft about it (host.Adapter). It is posted with delivery steer only into a live turn of a message of
 // the owner's whose stream is up: a run of the server's own, one a message crosses, one stopped, one whose prompt is
@@ -41,14 +36,14 @@ func (r *run) steer(m event.MessageSend) {
 	t := r.turn
 	if t == nil || t.provider || t.unannounced || t.hasCrossed() || t.interrupted || !t.live || r.catchingUp ||
 		!r.connected || len(m.Attachments) > 0 {
-		r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: m.MessageID}))
+		r.emit(adapterkit.Steered(event.KindMessageQueued, m.MessageID))
 		return
 	}
 	id := promptID(m.MessageID)
 	if _, err := r.a.cfg.Client.Steer(r.ctx, r.sid, id, m.Text); err != nil {
 		r.a.cfg.Log.Warn("opencode steered message not posted", "message", m.MessageID, logging.Err(err))
 		if refused(err) {
-			r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: m.MessageID}))
+			r.emit(adapterkit.Steered(event.KindMessageQueued, m.MessageID))
 			return
 		}
 		r.cancelSteer(r.ctx, r.hold(id, m.MessageID))
@@ -125,12 +120,12 @@ func (r *run) steerWords(env Envelope) {
 	switch {
 	case env.Type == "session.inbox.cancelled":
 		r.release(h)
-		r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
+		r.emit(adapterkit.Steered(event.KindMessageQueued, h.message))
 	case r.turn == nil:
 		r.ownSteerTurn(h)
 	default:
 		r.release(h)
-		r.emit(adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+		r.emit(adapterkit.Steered(event.KindMessageUser, h.message))
 	}
 }
 
@@ -251,7 +246,7 @@ func (r *run) readInRecord(msgs []Message) []event.EventDraft {
 	for _, h := range slices.Clone(r.steers) {
 		if deliveredIn(msgs, h.inbox) {
 			r.release(h)
-			ds = append(ds, adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+			ds = append(ds, adapterkit.Steered(event.KindMessageUser, h.message))
 		}
 	}
 	return ds
@@ -385,7 +380,7 @@ func (r *run) verifySteer(ctx context.Context, h *heldSteer, takeBack bool) {
 	if found {
 		if r.turn != nil {
 			r.release(h)
-			r.emit(adapterkit.Draft(event.KindMessageUser, steerWord{MessageID: h.message}))
+			r.emit(adapterkit.Steered(event.KindMessageUser, h.message))
 			return
 		}
 		r.a.cfg.Log.Warn("opencode steered message ran unseen, taken up from the record", "message", h.message)
@@ -410,5 +405,5 @@ func (r *run) verifySteer(ctx context.Context, h *heldSteer, takeBack bool) {
 // handBack releases a held steer the server will never run: the host queues it again as an ordinary message.
 func (r *run) handBack(h *heldSteer) {
 	r.release(h)
-	r.emit(adapterkit.Draft(event.KindMessageQueued, steerWord{MessageID: h.message}))
+	r.emit(adapterkit.Steered(event.KindMessageQueued, h.message))
 }
