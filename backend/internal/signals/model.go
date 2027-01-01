@@ -100,6 +100,8 @@ type Finding struct {
 	FixedIn    string
 	Running    string
 	URL        string
+	// InPrompt: the target's session was or is being started with it in its prompt.
+	InPrompt bool
 }
 
 // Text is Radar's explanation of one vulnerability, for the detail page only: a language model wrote it from

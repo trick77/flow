@@ -276,12 +276,24 @@ func (s SQL) RunningTargets(ctx context.Context) ([]Target, error) {
 	return collect(rows, err, scanTarget)
 }
 
+// TakePrompt settles which findings the prompt of a pending target's session holds, before that session is made, and
+// answers them: all the target holds now, or, once settled, the same ones again (a start cut off and run again, whose
+// session may have its prompt already).
+func (s SQL) TakePrompt(ctx context.Context, id string) ([]Finding, error) {
+	if _, err := s.DB.ExecContext(ctx, `UPDATE signal_findings SET in_prompt = 1 WHERE target_id = ?1
+		AND NOT EXISTS (SELECT 1 FROM signal_findings p WHERE p.target_id = ?1 AND p.in_prompt = 1)`, id); err != nil {
+		return nil, err
+	}
+	all, err := s.Findings(ctx, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(all[id], func(f Finding) bool { return !f.InPrompt }), nil
+}
+
 // StartTarget makes a pending target running with its session and the switch it starts under; it reports whether it
-// did (false: not pending any more). prompt are the ids of the findings the session's prompt was built from: every
-// other finding the target holds (one whose push arrived while the session was created, so the prompt never saw it)
-// moves to a fresh pending target of the same repository and project, whose id it answers ("" when none arrived),
-// to run of its own later.
-func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, at time.Time, prompt []string) (
+// did (false: not pending any more). The findings its prompt does not hold move to a follow-up (splitLate).
+func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, at time.Time) (
 	followUp string, ok bool, err error) {
 	// A write transaction holds the database's write lock from BEGIN (store.Open): a push cannot land between the
 	// move and the start, and so none of its findings is left on a target whose prompt missed it.
@@ -295,42 +307,30 @@ func (s SQL) StartTarget(ctx context.Context, id, sessionID string, ship bool, a
 	if err != nil || !ok {
 		return "", false, err
 	}
-	// The prompt's finding ids as one JSON array parameter: each statement keeps its shape and every id is a value
-	// in it, never SQL. An empty prompt (its JSON "[]") names no finding, so every finding of the target is left out
-	// of the prompt and moves to the follow-up below.
-	if prompt == nil {
-		prompt = []string{}
-	}
-	promptJSON, err := json.Marshal(prompt)
-	if err != nil {
+	if followUp, err = splitLate(ctx, tx, id, at); err != nil {
 		return "", false, err
-	}
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_findings WHERE target_id = ?
-		AND id NOT IN (SELECT value FROM json_each(?))`, id, string(promptJSON)).Scan(&n); err != nil {
-		return "", false, err
-	}
-	if n > 0 {
-		var project sql.NullString
-		t, err := scanTarget(tx.QueryRowContext(ctx, `SELECT `+targetCols+` FROM signal_targets t WHERE t.id = ?`, id))
-		if err != nil {
-			return "", false, err
-		}
-		if t.ProjectID != nil {
-			project = sql.NullString{String: *t.ProjectID, Valid: true}
-		}
-		followUp = store.NewID()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO signal_targets (id, repo, project_id, project_name, status,
-			created_at) VALUES (?, ?, ?, ?, 'pending', ?)`, followUp, t.Repo, project, t.ProjectName,
-			store.Format(at)); err != nil {
-			return "", false, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE signal_findings SET target_id = ? WHERE target_id = ?
-			AND id NOT IN (SELECT value FROM json_each(?))`, followUp, id, string(promptJSON)); err != nil {
-			return "", false, err
-		}
 	}
 	return followUp, true, tx.Commit()
+}
+
+// splitLate moves the findings of a target that its session's prompt does not hold (their push arrived later) to a
+// fresh pending target of the same repository and project, to run of its own later: its id, "" when there are none.
+// It runs in the transaction that takes the target off pending, so the repository has no other pending one.
+func splitLate(ctx context.Context, tx *sql.Tx, id string, at time.Time) (followUp string, err error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM signal_findings WHERE target_id = ? AND in_prompt = 0`,
+		id).Scan(&n); err != nil || n == 0 {
+		return "", err
+	}
+	followUp = store.NewID()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO signal_targets (id, repo, project_id, project_name, status,
+		created_at) SELECT ?, repo, project_id, project_name, 'pending', ? FROM signal_targets WHERE id = ?`, followUp,
+		store.Format(at), id); err != nil {
+		return "", err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE signal_findings SET target_id = ? WHERE target_id = ? AND in_prompt = 0`,
+		followUp, id)
+	return followUp, err
 }
 
 // TargetWaited records that a running target's session was seen waiting for the owner at at (waited_at).
@@ -375,27 +375,40 @@ type Final = runs.Final
 // Finalize ends an open target, once: it reports whether it did, false for a target that already ended. A nothing
 // target's session is then to be archived (NothingToArchive). A pending target is one whose session (SessionID)
 // ended before StartTarget made it running: it gets that session, and At as its start, so it reads as a target that
-// had a session.
-func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
+// had a session, and the findings its prompt does not hold move to a follow-up, whose id it answers ("" for none).
+func (s SQL) Finalize(ctx context.Context, id string, f Final) (followUp string, ok bool, err error) {
 	switch f.Status {
 	case StatusChanged, StatusNothing, StatusUnreported, StatusFailed:
 	default:
-		return false, fmt.Errorf("signals: %q is no final status", f.Status)
+		return "", false, fmt.Errorf("signals: %q is no final status", f.Status)
 	}
 	var cost sql.NullFloat64
 	if f.CostUSD != nil {
 		cost = sql.NullFloat64{Float64: *f.CostUSD, Valid: true}
 	}
 	if f.SessionID == "" {
-		return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
+		ok, err = changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
 			duration_ms = ?, cost_usd = ?, archive_pending = ? WHERE id = ? AND status = 'running'`,
 			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, id))
+		return "", ok, err
 	}
-	return changed(s.DB.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return "", false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	ok, err = changed(tx.ExecContext(ctx, `UPDATE signal_targets SET status = ?, error = ?, finished_at = ?,
 		duration_ms = ?, cost_usd = ?, archive_pending = ?, session_id = coalesce(session_id, ?),
 		started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending','running')`,
 		f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, f.SessionID,
 		store.Format(f.At), id))
+	if err != nil || !ok {
+		return "", false, err
+	}
+	if followUp, err = splitLate(ctx, tx, id, f.At); err != nil {
+		return "", false, err
+	}
+	return followUp, true, tx.Commit()
 }
 
 // NothingToArchive lists the nothing targets whose session is still to be archived. One leaves the list by
@@ -443,13 +456,13 @@ func (s SQL) Acknowledge(ctx context.Context, id string, at time.Time) error {
 }
 
 const findingCols = `f.id, f.delivery_id, f.target_id, f.repo, f.image, f.product_id, f.vuln_id, f.level,
-	f.triggers, f.ecosystem, f.package, f.version, f.fixed_in, f.running, f.url`
+	f.triggers, f.ecosystem, f.package, f.version, f.fixed_in, f.running, f.url, f.in_prompt`
 
 func scanFinding(sc interface{ Scan(...any) error }) (Finding, error) {
 	var f Finding
 	var triggers string
 	err := sc.Scan(&f.ID, &f.DeliveryID, &f.TargetID, &f.Repo, &f.Image, &f.ProductID, &f.VulnID, &f.Level,
-		&triggers, &f.Ecosystem, &f.Package, &f.Version, &f.FixedIn, &f.Running, &f.URL)
+		&triggers, &f.Ecosystem, &f.Package, &f.Version, &f.FixedIn, &f.Running, &f.URL, &f.InPrompt)
 	if err := json.Unmarshal([]byte(triggers), &f.Triggers); err != nil {
 		f.Triggers = []string{}
 	}

@@ -138,14 +138,9 @@ func (a area) Start(ctx context.Context, t Target) error {
 	if err != nil {
 		return err
 	}
-	findings, err := s.Store.Findings(ctx, []string{t.ID})
+	list, err := s.Store.TakePrompt(ctx, t.ID)
 	if err != nil {
 		return err
-	}
-	list := findings[t.ID]
-	ids := make([]string, len(list))
-	for i, f := range list {
-		ids[i] = f.ID
 	}
 	// The session has this one repository, and works in its worktree: its directory in the session directory
 	// (layout.RepoDir), named for the repository alone.
@@ -163,9 +158,9 @@ func (a area) Start(ctx context.Context, t Target) error {
 		return err
 	}
 	// Not pending any more: the session's first turn ended before the create answered, and its note ended the target
-	// (SessionEnded), or it was pruned meanwhile. The session stays, as its sessions do. A finding that arrived while
-	// the session was created missed the prompt and waits in a follow-up of its own (StartTarget).
-	followUp, ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, ship, s.now(), ids)
+	// (SessionEnded), or it was pruned meanwhile. The session stays, as its sessions do. A finding that arrived since
+	// the prompt was settled missed it and waits in a follow-up of its own (StartTarget, or the end's Finalize).
+	followUp, ok, err := s.Store.StartTarget(ctx, t.ID, sessionID, ship, s.now())
 	if err != nil || !ok {
 		return err
 	}
@@ -216,9 +211,12 @@ func (a area) ChangedAs(t Target) (status, code string) {
 }
 
 func (a area) Finalize(ctx context.Context, t Target, f runs.Final, _ bool) (bool, error) {
-	ok, err := a.s.Store.Finalize(ctx, t.ID, f)
+	followUp, ok, err := a.s.Store.Finalize(ctx, t.ID, f)
 	if err != nil || !ok {
 		return ok, err
+	}
+	if followUp != "" {
+		a.s.publish(followUp)
 	}
 	a.s.forgetView(t.ID) // its end publishes all there is to show of it
 	if t.SessionID != nil {

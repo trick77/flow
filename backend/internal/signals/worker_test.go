@@ -637,6 +637,57 @@ func TestStart_followUpForLateFindings(t *testing.T) {
 	})
 }
 
+// A finding that joins a target whose session has its prompt already goes to a follow-up too when the start was cut off
+// before the target ran, and when the first turn ended before the create answered.
+func TestStart_followUpWhenTheStartDidNotFinish(t *testing.T) {
+	for name, start := range map[string]func(*testing.T, *workerRig){
+		"start cut off after the create": func(t *testing.T, r *workerRig) {
+			if _, err := r.st.DB.ExecContext(t.Context(), `CREATE TRIGGER stop BEFORE UPDATE OF status ON signal_targets
+				WHEN new.status = 'running' BEGIN SELECT RAISE(ABORT, 'Flow stops here'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.svc.pass(t.Context()); err == nil {
+				t.Fatal("the start was not cut off")
+			}
+			if _, err := r.st.DB.ExecContext(t.Context(), `DROP TRIGGER stop`); err != nil {
+				t.Fatal(err)
+			}
+			r.push("k2", finding("trick77/toolkit", "CVE-3"))
+			r.pass()
+		},
+		"first turn over before the create answered": func(t *testing.T, r *workerRig) {
+			r.fs.created = func(id string) {
+				r.fs.created = nil
+				r.push("k2", finding("trick77/toolkit", "CVE-3"))
+				r.fs.set(id, func(st *sessions.RunState) { st.Status, st.TurnOpen = "failed", false })
+				r.svc.SessionEnded(t.Context(), id, true, "provider_error")
+			}
+			r.pass()
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newWorkerRig(t)
+				r.push("k1", finding("trick77/toolkit", "CVE-1"), finding("trick77/toolkit", "CVE-2"))
+				start(t, r)
+				all := r.targets("trick77/toolkit")
+				if len(all) != 2 {
+					t.Fatalf("%d targets, want the started one and its follow-up", len(all))
+				}
+				if got := r.findings(all[0].ID); len(got) != 2 || got[0].VulnID != "CVE-1" || got[1].VulnID != "CVE-2" {
+					t.Errorf("findings of the started target %+v, want the prompt's two", got)
+				}
+				if got := r.findings(all[1].ID); len(got) != 1 || got[0].VulnID != "CVE-3" {
+					t.Errorf("findings of the follow-up %+v, want the late one", got)
+				}
+				if got := r.published(); !slices.Contains(got, all[1].ID) {
+					t.Errorf("published %v, want the follow-up", got)
+				}
+			})
+		})
+	}
+}
+
 // What the work behind a report of nothing says the run really did: under the project's standing word without the
 // deploy Flow saw it is `failed` "reported nothing, left work" (counting for attention), with that word and its
 // deploy or without the word it is `changed`.

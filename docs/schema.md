@@ -1502,6 +1502,7 @@ Go types:
 | `fixed_in` | TEXT | no | `''` |  |
 | `running` | TEXT | no | `''` |  |
 | `url` | TEXT | no | `''` |  |
+| `in_prompt` | INTEGER | no | `0` |  |
 
 Foreign keys:
 
@@ -1513,6 +1514,10 @@ Indexes:
 - `signal_findings_delivery` (`delivery_id`)
 - `signal_findings_target` (`target_id`)
 - `signal_findings_vuln` (`vuln_id`)
+
+Checks:
+
+- `CHECK (in_prompt IN (0, 1))`
 
 ## signal_projects
 
@@ -2334,6 +2339,7 @@ erDiagram
         TEXT fixed_in
         TEXT running
         TEXT url
+        INTEGER in_prompt
     }
     signal_projects {
         TEXT project_id PK, FK
