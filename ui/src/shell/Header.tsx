@@ -11,6 +11,7 @@ import { isComposingKey } from "./composingKey";
 import { MenuButton } from "./drawer";
 import { Icon } from "./Icon";
 import { McpChip } from "./McpChip";
+import { repoName } from "./repos";
 import { useSandboxStep } from "./sandboxStep";
 import { useSessionTitle } from "./sessionTitle";
 import { useMenu } from "./useMenu";
@@ -227,7 +228,7 @@ function ReposMenu({
                 }}
               >
                 <span className="mono-badge" aria-hidden="true">
-                  {projectBadge(r.name.split("/").pop() ?? r.name)}
+                  {projectBadge(repoName(r.name))}
                 </span>
                 <span className="grow">
                   <span className="t">

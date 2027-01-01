@@ -11,7 +11,8 @@ import {
   formatNumber,
   sentence,
 } from "../i18n/format";
-import { repoName, stepKey, stepOf, summary, took } from "./model";
+import { repoName } from "../shell/repos";
+import { stepKey, stepOf, summary, took } from "./model";
 import { resultData, resultOf } from "./results";
 import { StepTime } from "./StepTime";
 import "./course.css";

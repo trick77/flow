@@ -138,6 +138,7 @@ import { FrozenBar, SpecMark } from "./SpecBar";
 import { useWayView, WayRoles } from "./Way";
 import { CAP_MS, LATE_MS, viewReady, type ReadyInput } from "./ready";
 import type { Recap } from "./Recap";
+import { repoName } from "./repos";
 import { buildOf, specFrozen, type SpecLinks } from "./specs";
 import { useSay, waitOf, WaitingOn, WaitLine } from "../course/WaitLine";
 import { Segment } from "./Segment";
@@ -243,7 +244,7 @@ function ArchiveLoss({
       parts.push(count("archiveUnpushedCommits", r.unpushedCommits));
     }
     return t("archiveLossRepo", {
-      repo: r.repo.split("/").pop() ?? r.repo,
+      repo: repoName(r.repo),
       parts: parts.join(", "),
     });
   });

@@ -5,8 +5,9 @@ import { ApiError, createProject, errorCode, getConnections } from "../api";
 import type { ErrorCode, Project } from "../api/types.gen";
 import { clear, showFailure } from "../notify";
 import { Icon } from "../shell";
+import { repoName } from "../shell/repos";
 import { DeviceOutcome, DevicePanel, flowEnded } from "./DevicePanel";
-import { repoKey, repoName, rowState } from "./github";
+import { repoKey, rowState } from "./github";
 import {
   RepoByName,
   RepoChips,
