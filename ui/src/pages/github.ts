@@ -5,6 +5,7 @@ import type {
   GitHubConnection,
   GitHubRepo,
 } from "../api/types.gen";
+import { repoName } from "../shell/repos";
 
 // RowState is what the Settings row shows for a connection.
 export type RowState =
@@ -208,12 +209,6 @@ const REPO_RE = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}$/;
 export function parseRepo(text: string): string | null {
   const s = stripRepo(text);
   return REPO_RE.test(s) && !s.endsWith(".") ? s : null;
-}
-
-// repoName is the part after the slash: what a new project is called until
-// the owner names it.
-export function repoName(fullName: string): string {
-  return fullName.slice(fullName.indexOf("/") + 1);
 }
 
 // MAX_SHOWN bounds the options the picker renders at once; the search

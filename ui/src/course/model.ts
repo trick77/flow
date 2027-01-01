@@ -137,11 +137,6 @@ export function stepKey(s: Pick<CourseStep, "id" | "repo">): string {
   return s.repo ? `${s.id}@${s.repo}` : s.id;
 }
 
-// repoName is a repository's name as shown: the part after owner/.
-export function repoName(repo: string): string {
-  return repo.slice(repo.lastIndexOf("/") + 1);
-}
-
 // firstRepo is the repository the course names first (the session's first,
 // whose pull and release the course's pull and release are); undefined with
 // one repository.

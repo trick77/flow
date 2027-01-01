@@ -14,6 +14,7 @@ import { previewsOn, useOpenPreview, usePreviewSession } from "../preview";
 import { shortBranch } from "../shell/branch";
 import { ErrorBoundary } from "../shell/ErrorBoundary";
 import { Icon } from "../shell/Icon";
+import { repoName } from "../shell/repos";
 import { useSandboxStart } from "../shell/useSandboxStart";
 import { diffTotals, numberHunk } from "./diff";
 import { PANEL_ID, PanelFrame } from "./PanelFrame";
@@ -447,7 +448,7 @@ export function ReviewPanel({
               title={w.repo}
               onClick={() => onRepo(w.repoId)}
             >
-              {w.repo.split("/").pop()}
+              {repoName(w.repo)}
             </button>
           ))}
         </div>

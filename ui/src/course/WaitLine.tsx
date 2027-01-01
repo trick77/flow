@@ -19,6 +19,7 @@ import type {
 } from "../api/types.gen";
 import type { SendOutcome } from "../composer/Composer";
 import type { PermissionMode } from "../contract/events.gen";
+import { repoName } from "../shell/repos";
 import type { PlanItem } from "../timeline/fold";
 import { continueMode, DEFAULT_MODES } from "../timeline/PlanCard";
 import { usePlanReply } from "../timeline/usePlanReply";
@@ -33,7 +34,6 @@ import {
   planVersion,
   pullOf,
   refused,
-  repoName,
   riskOf,
   selfReleasing,
   shownCurrent,

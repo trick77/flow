@@ -3,8 +3,9 @@ import { useTranslation } from "react-i18next";
 
 import { overrideCourse } from "../api";
 import type { Course } from "../api/types.gen";
+import { repoName } from "../shell/repos";
 import { Dot } from "./Dot";
-import { firstRepo, refused, repoName, short, stepOf } from "./model";
+import { firstRepo, refused, short, stepOf } from "./model";
 import type { Say } from "./WaitLine";
 import "./course.css";
 
