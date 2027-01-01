@@ -768,7 +768,7 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 			return RuleRow{}, ErrInvalid{Field: "port", Why: "an address rule covers every port"}
 		}
 		r.Kind, r.Pattern = KindNet, p.String()
-		return s.store(ctx, r, nil, false)
+		return s.store(ctx, r, nil, denyByHand(r))
 	}
 	r.Kind = KindHost
 	switch {
@@ -788,8 +788,9 @@ func (s *Service) Put(ctx context.Context, r RuleRow) (RuleRow, error) {
 	covered := s.covered(r)
 	owned := withOwner(r, stored, covered)
 	// A stored rule keeps its owner by coalesce (PutRule); one the decision over the covered rules clears goes
-	// through the global put. Nothing covered: no decision, the stored rule keeps its first asker.
-	clearOwner := len(covered) > 0 && stored != nil && owned.ProjectID == "" &&
+	// through the global put, as does a deny by hand. Nothing covered: no decision, the stored rule keeps its first
+	// asker.
+	clearOwner := denyByHand(r) || len(covered) > 0 && stored != nil && owned.ProjectID == "" &&
 		(stored.ProjectID != "" || stored.SessionID != "")
 	out, err := s.store(ctx, owned, covered, clearOwner)
 	if errors.Is(err, ErrNoProject) && r.ProjectID == "" && owned.ProjectID != "" {
@@ -880,7 +881,13 @@ func ruleName(pattern string, port int) string {
 	return pattern + ":" + strconv.Itoa(port)
 }
 
-// withOwner is r as it replaces covered. A project's delete takes its rules (cascade): the pattern keeps a project
+// denyByHand is a deny as the owner puts it by hand, no answer to a question. It never belongs to a project: the
+// project's delete would open the host again, in mode off without asking.
+func denyByHand(r RuleRow) bool {
+	return r.Verdict == Deny && r.ProjectID == "" && !r.Asked
+}
+
+// withOwner is r as it replaces covered. A deny by hand gets no project (denyByHand). A project's delete takes its rules (cascade): the pattern keeps a project
 // only when every rule it replaces had that one (r's own, when it names one), or one project's delete would take
 // rules another project or the owner by hand added. The stored rule of r's own pattern and port (stored) counts
 // among them when the pattern covers rules: PutRule keeps its owner by coalesce, so a mismatch must clear it (the
@@ -896,6 +903,9 @@ func withOwner(r RuleRow, stored *RuleRow, covered []RuleRow) RuleRow {
 		slices.SortStableFunc(all, func(a, b RuleRow) int { return b.CreatedAt.Compare(a.CreatedAt) })
 	}
 	project, session := all[len(all)-1].ProjectID, all[len(all)-1].SessionID
+	if denyByHand(r) {
+		project = ""
+	}
 	for _, c := range all {
 		r.Asked = r.Asked || c.Asked
 		if c.ProjectID != project {
