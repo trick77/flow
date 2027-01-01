@@ -64,6 +64,17 @@ func TestString(t *testing.T) {
 		{"api key json header", `{"X-Api-Key":["Ab3dE5gH7j"]}`, `{"X-Api-Key":["[redacted]"]}`},
 		{"api key go header", "map[Accept:[a] X-Api-Key:[Ab3dE5gH7j]]", "map[Accept:[a] X-Api-Key:[redacted]]"},
 		{"api key of a known shape", "X-Api-Key: " + skProj, "X-Api-Key: [redacted]"},
+		{"api key quoted, separators in it", `X-Api-Key: "a,b;cdefgh" end`, `X-Api-Key: "[redacted]" end`},
+		{"api key quoted, blanks and a quote in it", `{"x-api-key":"a] b\"c}d","n":1}`, `{"x-api-key":"[redacted]","n":1}`},
+		{"api key single-quoted", `{'X-Api-Key': 'a,"b<c', 'n': 1}`, `{'X-Api-Key': '[redacted]', 'n': 1}`},
+		{"api key json twice, separators in it", `"{\"x-api-key\":\"a,b}c\",\"n\":1}"`, `"{\"x-api-key\":\"[redacted]\",\"n\":1}"`},
+		{"api key quote never closed", `X-Api-Key: "a,b;cdefgh`, `X-Api-Key: "[redacted]`},
+		{"api key unquoted, separators in it", "x-api-key: abc{def}ghi12345\nnext", "x-api-key: [redacted]\nnext"},
+		{"api key in a quoted header", `curl -H "X-Api-Key: a,b;{c}d" -v`, `curl -H "X-Api-Key: [redacted]" -v`},
+		{"api key unquoted in braces", "{x-api-key: a,b}, next", "{x-api-key: [redacted]}, next"},
+		{"api key go header, separators in it", "map[X-Api-Key:[a]b,c] Accept:[a]]", "map[X-Api-Key:[redacted] Accept:[a]]"},
+		{"api key behind a mask", "x-api-key: [redacted]{def}ghi", "x-api-key: [redacted]"},
+		{"api key names only", `["X-Api-Key:","Accept:"] grep "X-Api-Key:" a "b"`, `["X-Api-Key:","Accept:"] grep "X-Api-Key:" a "b"`},
 		{"no api key", `X-Api-Key header missing; "X-Api-Key":"" X-Api-Key:\nnext`, `X-Api-Key header missing; "X-Api-Key":"" X-Api-Key:\nnext`},
 
 		{"ids", "commit 7494c06ab17494c06ab17494c06ab17494c06ab1 session 0190f3c2-7b1e-7c3a-9d2e-5f6a7b8c9d0e id=msg_01Ab3dE5gH7j",
@@ -201,7 +212,8 @@ func TestValuesMask(t *testing.T) {
 
 // Token shapes are masked with or without known values, also inside a double-encoded payload.
 func TestValuesMaskTokens(t *testing.T) {
-	for _, tok := range []string{ghp, ghu, pat, skAnt, skProj, flowTok} {
+	checkSame(t, nil, []byte(`{"a":"flowsig_wrong"}`))
+	for _, tok := range []string{ghp, ghu, pat, skAnt, skProj, flowTok, sigTok} {
 		for _, c := range []struct{ name, in, want string }{
 			{"spaced", `{"a":"key ` + tok + ` end"}`, `{"a":"key [redacted] end"}`},
 			{"double encoded", `{"raw":"{\"out\":\"line1\\n` + tok + `\\n\"}"}`,

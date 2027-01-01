@@ -140,9 +140,78 @@ func hidden(command string) []string {
 }
 
 // pieces are adapterkit.Segments with what stands in front of each command still there: its assignments may configure
-// git.
+// git. Cut as a shell does where that is sure (cuts), each of find's commands by itself (findPieces).
 func pieces(command string) []string {
-	return strings.FieldsFunc(adapterkit.JoinLines(command), func(r rune) bool { return strings.ContainsRune(";&|\n", r) })
+	s := adapterkit.JoinLines(command)
+	var out []string
+	for _, c := range cuts(s) {
+		out = append(out, findPieces(s[c[0]:c[1]])...)
+	}
+	return out
+}
+
+// cuts are where the pieces of s, its lines joined, begin and end: at every separator, a quoted one too, but none at an
+// escaped one (find's \;) or the & of &>.
+func cuts(s string) [][2]int {
+	var out [][2]int
+	from := 0
+	for i := 0; i <= len(s); i++ {
+		if i < len(s) && s[i] == '\\' {
+			i++
+			continue
+		}
+		if i < len(s) && (strings.IndexByte(";&|\n", s[i]) < 0 || redirectsBoth(s, i)) {
+			continue
+		}
+		if i > from {
+			out = append(out, [2]int{from, i})
+		}
+		from = i + 1
+	}
+	if from < len(s) { // an escape at the end
+		out = append(out, [2]int{from, len(s)})
+	}
+	return out
+}
+
+// redirectsBoth: the & at i begins the redirection &>, which separates no commands. The second & of && does.
+func redirectsBoth(s string, i int) bool {
+	return strings.HasPrefix(s[i:], "&>") && (i == 0 || s[i-1] != '&')
+}
+
+// findPieces are the commands a piece's find runs, each as a piece of its own behind what stands in front of the first:
+// from its -exec to the ; or the {} + that ends it. The piece itself when it is no such find.
+func findPieces(piece string) []string {
+	if !strings.Contains(piece, "-exec") && !strings.Contains(piece, "-ok") {
+		return []string{piece}
+	}
+	words := shellWords(piece)
+	all := texts(words)
+	find := unwrapped(all)
+	if len(find) == 0 || path.Base(find[0]) != "find" && !slices.Contains(findRuns, find[0]) {
+		return []string{piece}
+	}
+	var out []string
+	head := -1
+	for i := len(all) - len(find); i < len(all); i++ {
+		if !slices.Contains(findRuns, all[i]) {
+			continue
+		}
+		from, to := words[i].at, len(piece)
+		for i++; i < len(all) && all[i] != ";" && (all[i] != "+" || all[i-1] != "{}"); i++ {
+		}
+		if i < len(all) {
+			to = words[i].at
+		}
+		if head < 0 {
+			head = from
+		}
+		out = append(out, piece[:head]+piece[from:to])
+	}
+	if out == nil {
+		return []string{piece}
+	}
+	return out
 }
 
 // frontAndCommand are a piece's words: those in front of its command (assignments, keywords, wrappers with their
@@ -169,7 +238,7 @@ func hiddenIn(command string) []string {
 	from, inDouble, quoted := 0, false, false
 	cut := func(to int) {
 		if quoted {
-			out = append(out, s[from:to])
+			out = append(out, findPieces(s[from:to])...)
 		}
 		from, quoted = to+1, false
 	}
@@ -191,6 +260,7 @@ func hiddenIn(command string) []string {
 		case !inDouble && (c == '&' || c == '|') && i > 0 && (s[i-1] == '>' || s[i-1] == '<') &&
 			midRedirect.MatchString(s[i:]):
 			quoted = true
+		case redirectsBoth(s, i): // pieces has it whole
 		case c == '"':
 			inDouble = !inDouble
 		case c == '\'' && !inDouble:
@@ -257,39 +327,60 @@ var wrappers = map[string][]string{
 // findRuns are find's actions that run the command after them.
 var findRuns = []string{"-exec", "-execdir", "-ok", "-okdir"}
 
-var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+var assignment = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*\+?=`)
 
-// launched drops what runs a command without being it: wrappers with their options, the assignments after env or
-// sudo, timeout's duration, find up to its -exec. Also what a segment may still begin with: an assignment behind a
-// redirection, and the -p of a time already skipped (adapterkit.SkipPrefix).
+// keywords are the shell's words a command may follow. The sidecar's guards know the same ones (SPEC_KEYWORDS).
+var keywords = []string{"!", "{", "if", "then", "else", "elif", "while", "until", "do"}
+
+// launched drops what runs a command without being it (unwrapped), and a find up to its first -exec.
 func launched(words []string) []string {
-	for len(words) > 0 {
-		if words[0] == "-p" || assignment.MatchString(words[0]) {
-			words = words[1:]
-			continue
-		}
-		name := path.Base(words[0])
-		if name == "find" {
-			i := slices.IndexFunc(words, func(w string) bool { return slices.Contains(findRuns, w) })
-			if i < 0 {
-				return words
-			}
-			words = words[i+1:]
-			continue
-		}
-		valued, ok := wrappers[name]
-		if !ok {
+	for {
+		words = unwrapped(words)
+		if len(words) == 0 || path.Base(words[0]) != "find" && !slices.Contains(findRuns, words[0]) {
 			return words
 		}
-		words = words[1:]
+		i := slices.IndexFunc(words, func(w string) bool { return slices.Contains(findRuns, w) })
+		if i < 0 {
+			return words
+		}
+		words = words[i+1:]
+	}
+}
+
+// unwrapped drops what may stand in front of a command: wrappers with their options, the assignments after env or
+// sudo, timeout's duration. Also what a segment may still begin with: an assignment or a keyword behind a redirection,
+// coproc and function with the name after them, and the options of a time already skipped (adapterkit.SkipPrefix).
+func unwrapped(words []string) []string {
+	options := func(valued []string) {
 		for len(words) > 0 && (strings.HasPrefix(words[0], "-") || strings.Contains(words[0], "=")) {
 			if slices.Contains(valued, words[0]) && len(words) > 1 {
 				words = words[1:]
 			}
 			words = words[1:]
 		}
-		if name == "timeout" && len(words) > 0 {
+	}
+	for len(words) > 0 && !slices.Contains(findRuns, words[0]) {
+		w, name := words[0], path.Base(words[0])
+		valued, wraps := wrappers[name]
+		switch {
+		case assignment.MatchString(w) || slices.Contains(keywords, w):
 			words = words[1:]
+		case w == "function":
+			words = words[min(2, len(words)):]
+		case w == "coproc" && len(words) > 2 && slices.Contains(keywords, words[2]):
+			words = words[2:] // a name stands only before a compound command
+		case w == "coproc":
+			words = words[1:]
+		case len(w) > 1 && w[0] == '-':
+			options(wrappers["time"])
+		case !wraps:
+			return words
+		default:
+			words = words[1:]
+			options(valued)
+			if name == "timeout" && len(words) > 0 {
+				words = words[1:]
+			}
 		}
 	}
 	return words
@@ -528,10 +619,11 @@ func plainName(s string) bool { return s != "" && !strings.ContainsAny(s, " \t\r
 
 // shellWord is one word of a command as a shell hands it over: quotes taken off, escapes resolved. readable is false
 // when it holds a substitution (an unquoted or double-quoted $NAME, ${…}, $(…), `…`) or an unclosed quote: its text
-// is not what the command got.
+// is not what the command got. at is where it begins.
 type shellWord struct {
 	text     string
 	readable bool
+	at       int
 }
 
 // shellWords reads the words of the first command in a command line, up to an unquoted ;, &, |, newline or comment
@@ -542,10 +634,11 @@ func shellWords(s string) []shellWord {
 	var out []shellWord
 	var b strings.Builder
 	open, readable := false, true
+	at := 0
 	target := false // the next word is a redirection's target
 	flush := func() {
 		if open && !target {
-			out = append(out, shellWord{b.String(), readable})
+			out = append(out, shellWord{b.String(), readable, at})
 		}
 		target = target && !open
 		b.Reset()
@@ -553,7 +646,12 @@ func shellWords(s string) []shellWord {
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
+		if !open {
+			at = i
+		}
 		switch {
+		case redirectsBoth(s, i):
+			flush() // the > is read next
 		case c == '<' || c == '>':
 			if fd := descriptor(s[:i]); fd != "" && fd == b.String() {
 				open = false
@@ -625,14 +723,12 @@ func shellWords(s string) []shellWord {
 // redirection is a redirection's operator without its descriptor.
 var redirection = regexp.MustCompile(`^(?:<<<|<<-?|<[&>]?|>[>&|]?)`)
 
-// descriptor is the number s ends with when that is a word of its own, as a redirection's descriptor is (2>log); ""
-// when there is none.
+// fdWord is a redirection's descriptor: a number, or the variable the shell puts one in ({fd}).
+var fdWord = regexp.MustCompile(`^(?:\d+|\{[A-Za-z_][A-Za-z0-9_]*\})$`)
+
+// descriptor is the word s ends with when it is a redirection's descriptor (2>log, {fd}>log); "" when it is none.
 func descriptor(s string) string {
-	head := strings.TrimRight(s, "0123456789")
-	if head != "" && strings.IndexByte(" \t\r()", head[len(head)-1]) < 0 {
-		return ""
-	}
-	return s[len(head):]
+	return fdWord.FindString(s[strings.LastIndexAny(s, " \t\r()")+1:])
 }
 
 // expands: the $ at i begins an expansion ($NAME, ${…}, $(…), $1, $?), not a literal dollar.
@@ -772,7 +868,8 @@ var moving = map[string]bool{"commit": true, "rebase": true, "reset": true, "mer
 	"branch": true, "update-ref": true, "worktree": true, "stash": true}
 
 // gitValued are git's own options that take the next word as their value.
-var gitValued = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+var gitValued = []string{"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env",
+	"--attr-source"}
 
 // gitSubAt is the index of the subcommand in the words after git, past git's own options; len(words) when there is
 // none.

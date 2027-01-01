@@ -254,7 +254,7 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   value taken). A write outside the session's directories still asks the owner; the role text sends the mock to `.scratch/mock`, in the scratch directory, which is one of them. Enforced: the sidecar's spec guard (`guard.ts`, `specSession`) denies a Bash call, a
   subagent's too, in every mode, unasked, whose simple command runs `git` commit, push, pull, merge, rebase, reset,
   stash, tag, cherry-pick, revert, am, update-ref, subtree, commit-tree or filter-branch, a git command in a form that
-  moves, renames or deletes a ref (`branch` with force, delete or move, `checkout -B`, `switch -C`, `symbolic-ref`
+  moves, renames or deletes a ref (`branch` with force, delete or move, `checkout -B`, `switch -C`, `worktree add -B`, `symbolic-ref`
   that sets or deletes, `fetch <src>:<dst>` unless dst is under `refs/remotes/`), or `gh pr`/`gh release`/
   `gh workflow run`, the implementer's denies in spirit (tools.md, Implementer sessions); a slip guard, no boundary (`sh -c`, a variable, `gh api` pass). What only
   names such a command (a quoted search pattern, a heredoc's body) is none, in a line of commands known to take text

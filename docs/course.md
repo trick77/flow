@@ -142,7 +142,8 @@ it, never blocking). The guard reads only the current cycle; the finished ones b
 - Fail closed: an unreachable host, a hook past 30 s or a git read that fails denies the merge. A clone below the
   session directory that a merge or a push to any branch names is identified before the decision, its default branch
   may be one no known repository has; while git cannot be read there in time the command is refused, no
-  `course.refused` logged, and the agent told to run it again. Only sessions started
+  `course.refused` logged, and the agent told to run it again. Where there is no repository yet (the line clones it
+  first) it is refused the same way, and the agent told to push in a second command. Only sessions started
   with a guard socket (orchestrators, spec sessions) carry the hook; every other command never asks. A spec session's
   host lets every merge through at once (no review or gate in its course): its spec guard refuses them.
 - The deploy hook asks the host too (`deploy_check` with target and `version`, answer `{deploy: {released}}`), in
