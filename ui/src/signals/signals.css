@@ -241,14 +241,6 @@
   width: 14px;
   height: 14px;
 }
-.d-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 18px;
-  margin-top: 10px;
-  color: var(--color-muted-2);
-  font-size: 0.8125rem;
-}
 .box-card {
   border: 1px solid var(--color-border);
   border-radius: 12px;

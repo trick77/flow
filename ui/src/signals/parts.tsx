@@ -1,12 +1,7 @@
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 
-import type {
-  ErrorCode,
-  SessionSummary,
-  Signal,
-  SignalFinding,
-} from "../api/types.gen";
+import type { ErrorCode, Signal, SignalFinding } from "../api/types.gen";
 import { formatNumber } from "../i18n/format";
 
 // The middot between the parts of a line, an en space on each side: plain
@@ -26,17 +21,6 @@ export function byNewest(a: Signal, b: Signal): number {
 // that count on the owner until they are acknowledged.
 export function signalAttention(signals: readonly Signal[]): number {
   return signals.filter((s) => s.attention).length;
-}
-
-// knownSignal is the signal a session was started for, while the list holds
-// it: a session keeps the id of a signal Flow removed until it is read again.
-export function knownSignal(
-  signals: readonly Signal[],
-  s: Pick<SessionSummary, "signalId">,
-): Signal | undefined {
-  return s.signalId === undefined
-    ? undefined
-    : signals.find((x) => x.id === s.signalId);
 }
 
 // LoadFailed says that the list of signals could not be loaded, and why,
