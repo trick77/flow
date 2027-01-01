@@ -1446,7 +1446,8 @@ of its shell stay listed as `running` for good: a cancel answers 204 and removes
 adds a second row with the same id and another `time.started`. `GET /api/info` carries the server's `pid`, stable in a
 process and new after a restart (`server.connected`'s `stream` is new per connection and says nothing). The adapter
 reads it at every stream start, again after the reconnect wait when the call fails (a server that stops or starts
-answers 503). A changed pid ends every child held since before that stream, and its shells, `stopped`, and a job row
+answers 503). A changed pid ends every child held since before that stream, and every job reported running before it
+(the session's own shells, any subagent's), `stopped`, with a turn open or not, and a job row
 with a `time.started` before that stream's `server.connected` is left out of every later read; a child that ran is left
 to the active list, as above. With the same pid it was a stream break. Known limit: a host life that starts after a
 server restart has no earlier pid to compare and reports the dead rows as running.

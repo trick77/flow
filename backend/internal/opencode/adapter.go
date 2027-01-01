@@ -336,13 +336,14 @@ type run struct {
 	serverPID int
 	pidRetryC <-chan time.Time
 	// connectedAt is when the open stream said server.connected, in milliseconds since the epoch, and workBefore the
-	// children at work then that have not run since: what a restart found only later (pidRetryC) may still have taken.
+	// children at work then that have not run since, and the tasks reported running then: what a restart found only
+	// later (pidRetryC) may still have taken.
 	// restartedAt is the connectedAt of the last stream whose server was found restarted: a job started before it is dead,
 	// though the list goes on holding it as running (jobs).
 	connectedAt int64
 	workBefore  map[string]bool
 	restartedAt int64
-	// stoppedShells are the subagents' shells whose tasks ended here because a stop or a restart killed them, not by the
+	// stoppedShells are the subagents' shells whose tasks ended here because a stop killed them, not by the
 	// list or a result: the list may name one a moment longer, and must not start its task again (jobDrafts).
 	stoppedShells map[string]bool
 	// idle are the children that left the running set and did not start again: no run of theirs waits on the owner
@@ -1770,6 +1771,9 @@ func (r *run) frame(env Envelope) {
 		for _, id := range r.atWork() {
 			r.workBefore[id] = true
 		}
+		for _, t := range r.tasks.Running() {
+			r.workBefore[t.ID] = true
+		}
 		r.mcp.registerMCP()
 		r.mcp.registerRemote()
 		// One budget for the whole chain below: a server that takes the calls and answers none would otherwise hold the
@@ -2149,8 +2153,8 @@ func (r *run) boundedJobs(ctx context.Context) ([]Job, error) {
 }
 
 // checkServer asks, at a stream's start, whether the server restarted since the last one (serverPID), and ends what a
-// restart took with it: every held child and its shells end stopped, and the last-child rule applies. A child that ran
-// is left to the catch-up, as the active list answers for it.
+// restart took with it: every held child and every reported job, the session's own shells and the children's, end
+// stopped, and the last-child rule applies. A child that ran is left to the catch-up, as the active list answers for it.
 //
 // Measured, opencode serve 2.7.0 (a plain stop or a kill): no frame says anything about a held child, its command is
 // dead afterwards, nothing resumes and no result ever comes, while the job list goes on holding both as running for
@@ -2160,7 +2164,7 @@ func (r *run) boundedJobs(ctx context.Context) ([]Job, error) {
 // are one: the server runs on this machine.
 //
 // A server that stops or starts answers 503: that decides nothing, and the pid is read again after the reconnect wait.
-// By then the new server may work already, so only what is held since before the stream (workBefore) ends.
+// By then the new server may work already, so only what was held or reported before the stream (workBefore) ends.
 func (r *run) checkServer(ctx context.Context) {
 	pctx, cancel := context.WithTimeout(ctx, r.a.cfg.JobListTimeout)
 	pid, err := r.a.cfg.Client.ServerPID(pctx)
@@ -2178,14 +2182,16 @@ func (r *run) checkServer(ctx context.Context) {
 	r.a.cfg.Log.Warn("opencode server restarted", "held", len(r.held))
 	r.restartedAt = r.connectedAt
 	now := time.Now().UnixMilli()
+	for _, t := range r.tasks.Running() {
+		if old[t.ID] && r.subs[t.ID] == nil {
+			delete(r.missing, t.ID)
+			r.emitAll(r.endTask(t.ID, event.TaskEndStatusStopped, 0))
+		}
+	}
 	for _, id := range slices.Sorted(maps.Keys(r.held)) {
-		if !old[id] {
-			continue
+		if old[id] {
+			r.endChild(ctx, id, event.TaskEndStatusStopped, now)
 		}
-		for _, shell := range r.shellsOf(id) {
-			r.shellStopped(shell)
-		}
-		r.endChild(ctx, id, event.TaskEndStatusStopped, now)
 	}
 }
 
@@ -3553,7 +3559,7 @@ func (r *run) endLeftCover(ctx context.Context) {
 	r.endCover(ctx, time.Now().UnixMilli())
 }
 
-// shellStopped ends the row of a subagent's shell that a stop or a server restart killed (stoppedShells).
+// shellStopped ends the row of a subagent's shell that a stop killed (stoppedShells).
 func (r *run) shellStopped(shell string) {
 	if r.stoppedShells == nil {
 		r.stoppedShells = map[string]bool{}

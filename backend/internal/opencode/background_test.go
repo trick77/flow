@@ -1279,6 +1279,69 @@ func TestSubagentHeldServerRestarts(t *testing.T) {
 	}
 }
 
+// A server restart kills the background shells, with no turn open and no message after it: their rows end stopped, and
+// one started on the new server before its pid could be read keeps running.
+func TestServerRestartEndsShells(t *testing.T) {
+	t.Parallel()
+	restart := func(r *rig) {
+		f := r.f
+		f.mu.Lock()
+		f.pid++
+		f.active = false
+		f.mu.Unlock()
+		f.closeStreams()
+	}
+	stopped := func(t *testing.T, r *rig, shell string) {
+		t.Helper()
+		evs := r.waitLog("the shell's end", func(evs []event.Event) bool { return len(endsOf(t, evs, shell)) > 0 })
+		if ends := endsOf(t, evs, shell); len(ends) != 1 || ends[0].raw["status"] != "stopped" {
+			t.Errorf("%s task.ended %+v, want one, stopped", shell, ends)
+		}
+	}
+	t.Run("the session's own", func(t *testing.T) {
+		t.Parallel()
+		r := jobShellRig(t, newFake(t))
+		restart(r)
+		stopped(t, r, shellJob)
+	})
+	t.Run("an idle subagent's", func(t *testing.T) {
+		t.Parallel()
+		r := idleChildShellRig(t, opts{})
+		restart(r)
+		stopped(t, r, "sh_child")
+	})
+	t.Run("pid read late", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		r := jobShellRig(t, f)
+		var known atomic.Bool
+		f.mu.Lock()
+		f.infoStatusFor = func(int) int {
+			if known.Load() {
+				return 0
+			}
+			return http.StatusServiceUnavailable
+		}
+		conn := f.connected
+		f.mu.Unlock()
+		restart(r)
+		waitFor(t, "the new stream", func() bool { return f.connectedCount() == conn+1 })
+		f.push(jsonFrame("session.execution.started", map[string]any{"sessionID": f.sid}))
+		f.push(jsonFrame("session.tool.success", map[string]any{"sessionID": f.sid, "id": "call_new",
+			"content":  []any{map[string]any{"type": "text", "text": "running in the background"}},
+			"metadata": map[string]any{"shellID": "sh_new", "status": "running"}}))
+		r.waitJobReports(event.KindTaskStarted, 2)
+		known.Store(true)
+		stopped(t, r, shellJob)
+		n := len(f.modelCalls())
+		r.settings("b1", event.SettingsSet{Model: "p/other"})
+		waitFor(t, "the barrier", func() bool { return len(f.modelCalls()) > n })
+		if ends := endsOf(t, r.events(), "sh_new"); len(ends) != 0 {
+			t.Errorf("the new server's shell ended: %+v", ends)
+		}
+	})
+}
+
 // The pid of a restarted server is readable only after work started on it: what was held before the break ends stopped,
 // while the new server's held subagent keeps its row, also over another round, as its job is no dead one.
 func TestSubagentServerRestartFoundLate(t *testing.T) {
