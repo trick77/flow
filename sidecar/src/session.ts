@@ -268,6 +268,15 @@ function isLeadCall(toolName: string, input: Record<string, unknown>): boolean {
   );
 }
 
+// isHandoff: a create_session that starts the owner's own spec or build
+// session (backend/internal/sessions/handoff.go).
+function isHandoff(toolName: string, input: Record<string, unknown>): boolean {
+  return (
+    toolName === "mcp__flow__create_session" &&
+    (input.kind === "spec" || input.kind === "build")
+  );
+}
+
 const SEND_MESSAGE = "mcp__flow__send_message";
 
 // REPORT_RUN is offered only to a session a schedule started
@@ -2222,6 +2231,14 @@ export class Session {
       // (backend/internal/sessions/children.go, childSend): a click before
       // that decides nothing.
       if (p.main && toolName === SEND_MESSAGE) {
+        p.resolve({ behavior: "allow", updatedInput: input });
+        return;
+      }
+      // The owner's own turn is the go, and Flow checks it: handoff
+      // (backend/internal/sessions/handoff.go) refuses any other turn but a
+      // schedule's run starting a spec. A click on top would ask twice for
+      // what the owner already said.
+      if (p.main && isHandoff(toolName, input)) {
         p.resolve({ behavior: "allow", updatedInput: input });
         return;
       }

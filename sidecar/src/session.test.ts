@@ -3135,6 +3135,20 @@ describe("lead calls", () => {
     expect(c.answer).toEqual({ behavior: "allow", updatedInput: send });
   });
 
+  it.each<[string, string, Record<string, unknown>]>([
+    ["spec", "no role", {}],
+    ["spec", "a role", ROLE],
+    ["spec", "a spec session", { ...ROLE, specSession: true }],
+    ["build", "no role", {}],
+    ["build", "a role", ROLE],
+    ["build", "a spec session", { ...ROLE, specSession: true }],
+  ])("a %s handoff goes unasked in plan: %s", async (kind, _, over) => {
+    const input = { title: "t", prompt: "p", kind };
+    const c = await call({ ...over, mode: "plan" }, CREATE, input);
+    expect(c.asked).toBe(false);
+    expect(c.answer).toEqual({ behavior: "allow", updatedInput: input });
+  });
+
   it("a subagent ends no session", async () => {
     const c = await call(
       { ...ROLE, mode: "auto" },
@@ -3212,6 +3226,19 @@ describe("lead calls", () => {
       CREATE,
       { prompt: "p", role: "plan-reviewer" },
       "agent_1",
+    ],
+    [
+      "a subagent's handoff",
+      ROLE,
+      CREATE,
+      { title: "t", prompt: "p", kind: "spec" },
+      "agent_1",
+    ],
+    [
+      "an unknown kind",
+      ROLE,
+      CREATE,
+      { title: "t", prompt: "p", kind: "other" },
     ],
     [
       "a create without a session role",
