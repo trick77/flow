@@ -297,17 +297,26 @@ func position(r *http.Request) (int64, error) {
 	return pos, nil
 }
 
-// putSecretRoute takes the secret's value as the raw body. Refusals carry fixed texts: the body is never decoded,
-// logged or quoted.
-func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
-	value, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxSecret+1))
+// readRaw reads a raw body of at most limit bytes; false when it refused, what naming the body. Refusals carry fixed
+// texts: the body is never decoded, logged or quoted.
+func readRaw(w http.ResponseWriter, r *http.Request, limit int64, what string) ([]byte, bool) {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "secret too large")
-			return
+			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, what+" too large")
+			return nil, false
 		}
-		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "secret body unreadable")
+		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, what+" body unreadable")
+		return nil, false
+	}
+	return b, true
+}
+
+// putSecretRoute takes the secret's value as the raw body.
+func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
+	value, ok := readRaw(w, r, flowdproto.MaxSecret+1, "secret")
+	if !ok {
 		return
 	}
 	reply(w, struct{}{}, s.PutSecret(r.Context(), r.PathValue("id"), r.PathValue("key"), value))
@@ -315,14 +324,8 @@ func (s *Supervisor) putSecretRoute(w http.ResponseWriter, r *http.Request) {
 
 // putFlakyTestsRoute takes the file's text as the raw body.
 func (s *Supervisor) putFlakyTestsRoute(w http.ResponseWriter, r *http.Request) {
-	text, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxFlakyTests))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "flaky tests too large")
-			return
-		}
-		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "flaky tests body unreadable")
+	text, ok := readRaw(w, r, flowdproto.MaxFlakyTests, "flaky tests")
+	if !ok {
 		return
 	}
 	reply(w, struct{}{}, s.PutFlakyTests(r.Context(), r.PathValue("dir"), text))
@@ -346,14 +349,8 @@ func (s *Supervisor) taskOutputRoute(w http.ResponseWriter, r *http.Request) {
 // putAttachmentRoute takes the attachment as the raw body, bounded by flowdproto.MaxAttachmentAny; its own type's
 // limit is checked in PutAttachment.
 func (s *Supervisor) putAttachmentRoute(w http.ResponseWriter, r *http.Request) {
-	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, flowdproto.MaxAttachmentAny+1))
-	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, flowdproto.CodeInvalid, "attachment too large")
-			return
-		}
-		writeErr(w, http.StatusBadRequest, flowdproto.CodeInvalid, "attachment body unreadable")
+	data, ok := readRaw(w, r, flowdproto.MaxAttachmentAny+1, "attachment")
+	if !ok {
 		return
 	}
 	info, err := s.PutAttachment(r.Context(), r.PathValue("id"), r.PathValue("attachment"), data)
