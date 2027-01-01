@@ -117,7 +117,7 @@ the preflight lists those with IPv6. A host set up before that (its `flow-sb-hos
 `rule family="ipv6" source address="::/0" reject`): run the setup again; it loads the table and the sysctl first,
 then removes that rule. Settings changed here
 (`BACKEND_SANDBOX_*`, `BACKEND_INCUS_POOL`, `BACKEND_INCUS_PROJECT`, `INCUS_LISTEN`, `CONTAINER_ADDRESS`,
-`CERT_DIR`, `DOCKER_NETWORK`) must reach `.env` too (step 3). The pool's place: `POOL_PATH`
+`EGRESS_ADDRESS`, `CERT_DIR` (in `.env`: `INCUS_CERT_DIR`), `DOCKER_NETWORK`) must reach `.env` too (step 3). The pool's place: `POOL_PATH`
 ("Sizing a dedicated host"). A host set up before the listen address moved to the gateway: run it again, then `.env`'s `BACKEND_INCUS_URL` is `https://<INCUS_LISTEN>`, and `docker compose up -d`
 makes a running Flow container again with its static address (until then the firewall refuses its Incus calls).
 It also installs the service `flow-sandbox-image.service` and the timer `flow-sandbox-image.timer` (only the timer
