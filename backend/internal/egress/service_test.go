@@ -831,6 +831,57 @@ func TestService_oneNotePerPattern(t *testing.T) {
 	}
 }
 
+// An answer whose rule closes its host's other question too still gives the sibling that stays open its one note,
+// whichever of the two was noted or closes first (map order: several rounds).
+func TestService_answerClosingTwoNotesTheNext(t *testing.T) {
+	const a, c = 1, 2
+	for _, tc := range []struct {
+		name   string
+		asked  []hostPort // the first gets the note; host is a's or c's place
+		answer int        // the port of a's answered question
+	}{
+		{"the noted one answered", []hostPort{{"a", 443}, {"a", 80}, {"c", 443}}, 443},
+		{"the other one answered", []hostPort{{"a", 443}, {"c", 443}, {"a", 80}}, 80},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				r := newSvc(t, ModeAsk)
+				r.svc.Publish = nil
+				notes := make(chan Ask, 8)
+				r.svc.Asked = func(q Ask) { notes <- q }
+				for round := range 10 {
+					domain := fmt.Sprintf("ipverse%d.net", round)
+					hosts := map[string]string{"a": genHost(a, domain), "c": genHost(c, domain)}
+					for _, q := range tc.asked {
+						r.advance(time.Second)
+						r.hold(t.Context(), hosts[q.host], q.port, Origin{}, time.Hour)
+						synctest.Wait()
+					}
+					if n := len(notes); n != 1 {
+						t.Fatalf("%d notes for the questions, want 1", n)
+					}
+					<-notes
+					asks := r.svc.Asks()
+					i := slices.IndexFunc(asks, func(q Ask) bool { return q.Host == hosts["a"] && q.Port == tc.answer })
+					if i < 0 {
+						t.Fatalf("no question to answer in %+v", asks)
+					}
+					if err := r.svc.Answer(t.Context(), asks[i].ID, AnswerAlways); err != nil {
+						t.Fatal(err)
+					}
+					synctest.Wait()
+					if n := len(notes); n != 1 {
+						t.Fatalf("round %d: %d notes after the answer, want 1", round, n)
+					}
+					if q := <-notes; q.Host != hosts["c"] {
+						t.Errorf("round %d: note %+v, want %s", round, q, hosts["c"])
+					}
+				}
+			})
+		})
+	}
+}
+
 // GroupStored groups the stored single-host allow rules of generated names into one *.domain rule once ever; a
 // deny rule and named hosts stand, and a single-host rule stored later is never widened by itself.
 func TestService_groupStored(t *testing.T) {

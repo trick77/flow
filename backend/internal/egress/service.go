@@ -615,14 +615,13 @@ func (s *Service) expire(a *ask) {
 	defer s.mu.Unlock()
 	if s.asks[hostPort{a.Host, a.Port}] == a {
 		s.settleLocked(a, Deny, apitypes.EgressOutcomeExpired)
+		// The mark only, no push: a note for a question already gone only asks again about something decided.
+		s.noteNextLocked(a)
 	}
 }
 
-// settleLocked closes the question: the connections waiting on it get v. A question sharing its pattern and port
-// that stays open without a note gets the mark — and the push note with it when the close was an answer that
-// stored no pattern (siblings stay open; dispatched on a goroutine: Asked is called without the lock, and several
-// questions can close under one lock hold). An expired close passes the mark on without the push: a note for a
-// question already gone only asks again about something decided.
+// settleLocked closes the question: the connections waiting on it get v. Its note mark is the caller's to pass on
+// (noteNextLocked).
 func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome) {
 	delete(s.asks, hostPort{a.Host, a.Port})
 	a.timer.Stop()
@@ -631,9 +630,6 @@ func (s *Service) settleLocked(a *ask, v Verdict, outcome apitypes.EgressOutcome
 	s.publishLocked(apitypes.AppEvent{Kind: apitypes.AppEventKindEgressSettled, EgressAskID: a.ID,
 		EgressOutcome: outcome})
 	s.changed()
-	if next := s.noteNextLocked(a); next != nil && a.noteNext && outcome != apitypes.EgressOutcomeExpired {
-		go s.deliverNote(next)
-	}
 }
 
 // noteNextLocked is the question to note once a closed: when questions sharing its pattern and port (notePattern)
@@ -680,21 +676,40 @@ func (s *Service) deliverNote(a *ask) {
 	}
 }
 
-// resettleLocked settles every open question the policy now decides.
+// resettleLocked settles every open question the policy now decides. Only then, so that none about to close takes
+// it, a question sharing a closed one's pattern and port that stays open without a note gets the mark — and the push
+// note with it when an answer that stored no pattern closed one of them (dispatched on a goroutine: Asked is called
+// without the lock).
 func (s *Service) resettleLocked() {
 	if len(s.asks) == 0 {
 		return
 	}
 	p := s.policyLocked()
+	var answered, others []*ask
 	for _, a := range s.asks {
 		v := Decide(a.Host, a.Port, p)
 		switch {
 		case v == AskOwner:
+			continue
 		case v.Allowed():
 			s.settleLocked(a, v, apitypes.EgressOutcomeAllowed)
 		default:
 			s.settleLocked(a, v, apitypes.EgressOutcomeBlocked)
 		}
+		if a.noteNext {
+			answered = append(answered, a)
+		} else {
+			others = append(others, a)
+		}
+	}
+	// The answered first: the mark passed on for another one would keep their push back.
+	for _, a := range answered {
+		if next := s.noteNextLocked(a); next != nil {
+			go s.deliverNote(next)
+		}
+	}
+	for _, a := range others {
+		s.noteNextLocked(a)
 	}
 }
 
