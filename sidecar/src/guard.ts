@@ -157,14 +157,15 @@ export function guardHook(socket: string): HookCallback {
 
 // Spec guard (docs/processes.md, Session kind): a spec session writes a
 // checked plan and never commits; its Bash calls that commit, push, merge,
-// tag, rewrite or set aside history, or run `gh pr`/`gh release` are denied,
-// in every mode and for its subagents, without asking anyone. In spirit the
-// implementer's git denies of the OpenCode adapter
-// (backend/internal/opencode/modes.go, implementerGit), narrowed to what
-// publishes or moves history: a spec session's mock files are its own. It
-// stops a slip, it is not a boundary: a command behind a variable, `sh -c`,
-// `eval` or an alias, `gh api`, a wrapper not in SPEC_WRAPPERS or a wrapper
-// option with a separate value it does not list passes.
+// tag, rewrite or set aside history, move a ref, or run `gh pr`, `gh release`
+// or `gh workflow run` are denied, in every mode and for its subagents,
+// without asking anyone. In spirit the implementer's git denies of the
+// OpenCode adapter (backend/internal/opencode/modes.go, implementerGit),
+// narrowed to what publishes or moves history: a spec session's mock files
+// are its own. It stops a slip, it is not a boundary: a command behind a
+// variable, `sh -c`, `eval` or an alias, `gh api`, a wrapper not in
+// SPEC_WRAPPERS or a wrapper option with a separate value it does not list
+// passes.
 
 export const SPEC_REFUSED =
   "A spec session never commits, pushes, merges, tags or opens a pull request: this command is refused. Leave the plan to the owner; another session builds it.";
@@ -184,7 +185,29 @@ const SPEC_GIT: ReadonlySet<string> = new Set([
   "revert",
   "am",
   "update-ref",
+  "subtree",
+  "commit-tree",
+  "filter-branch",
 ]);
+
+// SPEC_GIT_FLAGS match the options that make a git subcommand move, rename or
+// delete a ref, in subcommands whose other uses stay allowed: short ones in a
+// cluster too, but not in a value glued to -u, -b, -c or -m, long ones as far
+// as git lets them be shortened. branch's cluster holds only its own letters:
+// the value in `--sort -committerdate` is none.
+const SPEC_GIT_FLAGS: ReadonlyMap<string, RegExp> = new Map([
+  ["branch", /^-[acilqrtv]*[fdDmMC][acilqrtvfdDmMC]*$|^--(?:forc|d|mo)/],
+  ["checkout", /^-[^-b]*B/],
+  ["switch", /^-[^-c]*C|^--force-/],
+  ["symbolic-ref", /^-[^-m]*d|^--d/],
+]);
+
+// FETCH_VALUED are fetch's options that take the next word as their value.
+const FETCH_VALUED: ReadonlySet<string> = new Set(
+  "-j -o --jobs --depth --deepen --shallow-since --shallow-exclude --refmap --upload-pack --server-option --negotiation-tip --filter".split(
+    " ",
+  ),
+);
 
 // SPEC_GH are the gh commands a spec session is refused, every subcommand.
 const SPEC_GH: ReadonlySet<string> = new Set(["pr", "release"]);
@@ -386,27 +409,75 @@ export function gitSub(
   return sub === undefined ? undefined : { sub, rest: args.slice(i + 1) };
 }
 
-// ghGroup is gh's command group in args (pr, release), after its flags
-// (`gh -R owner/name pr create`); undefined when there is none.
-function ghGroup(args: string[]): string | undefined {
+// ghRest is args from gh's first word that is no flag on
+// (`gh -R owner/name pr create`).
+function ghRest(args: string[]): string[] {
   let i = 0;
   while (i < args.length && args[i].startsWith("-")) {
     i += args[i] === "-R" || args[i] === "--repo" ? 2 : 1;
   }
-  return args[i];
+  return args.slice(i);
+}
+
+// ghGroup is gh's command group in args (pr, release); undefined when there
+// is none.
+function ghGroup(args: string[]): string | undefined {
+  return ghRest(args)[0];
+}
+
+// ghPublishes reports whether gh with args runs a SPEC_GH group or starts a
+// workflow, which may release.
+function ghPublishes(args: string[]): boolean {
+  const [group, ...rest] = ghRest(args);
+  return (
+    SPEC_GH.has(group) || (group === "workflow" && ghGroup(rest) === "run")
+  );
+}
+
+// operands are the words of rest that are no option, no value of one in
+// valued and no redirection.
+function operands(rest: string[], valued: ReadonlySet<string>): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const skip = valued.has(rest[i]) ? 2 : redirection(rest, i);
+    if (skip > 0) i += skip - 1;
+    else if (!rest[i].startsWith("-")) out.push(rest[i]);
+  }
+  return out;
+}
+
+// gitMovesRef reports whether git's subcommand sub, one with uses a spec
+// session keeps, moves, renames or deletes a ref with the words rest after
+// it.
+function gitMovesRef(sub: string, rest: string[]): boolean {
+  const flags = SPEC_GIT_FLAGS.get(sub);
+  const end = rest.indexOf("--");
+  const options = end < 0 ? rest : rest.slice(0, end);
+  if (options.some((w) => flags?.test(w))) return true;
+  if (sub === "symbolic-ref") {
+    // With one name it reads.
+    return operands(rest, new Set(["-m"])).length > 1;
+  }
+  if (sub !== "fetch") return false;
+  // `<src>:<dst>` writes dst; a remote-tracking ref is what every fetch moves.
+  const [, ...refspecs] = operands(rest, FETCH_VALUED);
+  return refspecs.some((r) => /^[^:]*:(?!refs\/remotes\/)./.test(r));
 }
 
 // specRefuses reports whether one of the command's simple commands runs git
-// with a SPEC_GIT subcommand, after git's options, or gh with a SPEC_GH one.
+// with a SPEC_GIT subcommand, after git's options, or so that it moves a ref
+// (gitMovesRef), or gh so that it publishes (ghPublishes).
 export function specRefuses(command: string): boolean {
   for (const { name, args } of simpleCommands(command)) {
     if (name === "gh") {
-      if (SPEC_GH.has(ghGroup(args) ?? "")) return true;
+      if (ghPublishes(args)) return true;
       continue;
     }
     if (name === "flowd" && args[0] === "land") return true;
     if (name !== "git") continue;
-    if (SPEC_GIT.has(gitSub(args)?.sub ?? "")) return true;
+    const g = gitSub(args);
+    if (g === undefined) continue;
+    if (SPEC_GIT.has(g.sub) || gitMovesRef(g.sub, g.rest)) return true;
   }
   return false;
 }
