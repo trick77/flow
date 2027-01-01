@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -787,6 +788,88 @@ func TestRun_servesUntilStopped(t *testing.T) {
 	lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
 	if last := lines[len(lines)-1]; !strings.Contains(last, "msg=stopped") {
 		t.Errorf("last line %q, want stopped", last)
+	}
+}
+
+// heldClone holds git clone until released; everything else runs.
+type heldClone struct {
+	ExecRunner
+	in, release chan struct{}
+}
+
+func (h *heldClone) Run(ctx context.Context, c Cmd) ([]byte, error) {
+	if c.Name == "git" && len(c.Args) > 0 && c.Args[0] == "clone" {
+		close(h.in)
+		<-h.release
+		return nil, errors.New("released")
+	}
+	return h.ExecRunner.Run(ctx, c)
+}
+
+// A stop waits for a request under way, but ends an open stream at once: the stream must not hold the stop up.
+func TestRun_stopWaitsForRequests(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "flowd.json")
+	_ = os.WriteFile(cfg, []byte(`{"token":"tok","listen":"127.0.0.1:0"}`), 0o600)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	logged := &lockedBuffer{}
+	git := &heldClone{in: make(chan struct{}), release: make(chan struct{})}
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, slog.New(slog.NewTextHandler(logged, nil)), "1.2.3", cfg, &Options{Root: dir,
+			Units: newUnits(), Run: git})
+	}()
+	waittest.For(t, "flowd started", func() bool { return strings.Contains(logged.String(), "msg=started") })
+	_, addr, _ := strings.Cut(logged.String(), "msg=started addr=")
+	addr, _, _ = strings.Cut(addr, "\n")
+	call := func(method, path, body string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(waittest.Context(t), method, "http://"+addr+path, strings.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer tok")
+		return http.DefaultClient.Do(req)
+	}
+	stream, err := call(http.MethodGet, "/v1/control", "")
+	if err != nil || stream.StatusCode != http.StatusOK {
+		t.Fatalf("control stream: %v, %v", stream, err)
+	}
+	defer func() { _ = stream.Body.Close() }()
+	answered := make(chan error, 1)
+	go func() {
+		resp, err := call(http.MethodPost, "/v1/repos", `{"repo":"a/b","projectDir":"`+testPD+`"}`)
+		if err == nil {
+			_ = resp.Body.Close()
+		}
+		answered <- err
+	}()
+	waittest.Done(t, "the request under way", git.in)
+
+	cancel()
+	ended := make(chan error, 1)
+	go func() {
+		_, err := io.Copy(io.Discard, stream.Body)
+		ended <- err
+	}()
+	select {
+	case err := <-done:
+		t.Errorf("flowd ended (%v) with a request under way", err)
+	case err := <-ended:
+		if err != nil {
+			t.Errorf("the open stream: %v, want its end", err)
+		}
+	}
+	close(git.release)
+	if err := waittest.Recv(t, "the request answered", answered); err != nil {
+		t.Errorf("the request under way: %v", err)
+	}
+	if t.Failed() {
+		return
+	}
+	if err := waittest.Recv(t, "flowd ended", done); err != nil {
+		t.Error(err)
 	}
 }
 

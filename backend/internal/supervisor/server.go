@@ -493,8 +493,10 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: s.Handler(cfg.Token), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: endStreams(ctx, s.Handler(cfg.Token)), ReadHeaderTimeout: 10 * time.Second}
+	shut := make(chan struct{})
 	go func() {
+		defer close(shut)
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
@@ -504,6 +506,29 @@ func run(ctx context.Context, log *slog.Logger, version, configPath string, o *O
 	if err := srv.Serve(l); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	<-shut // Serve returns when Shutdown starts: the requests under way get their grace
 	log.InfoContext(context.WithoutCancel(ctx), "stopped", "cause", context.Cause(ctx).Error())
 	return nil
+}
+
+// endStreams ends the requests of h that last as long as their client (the event and control streams, an app behind
+// a port) once ctx ends: a shutdown waits for every request and would take its whole grace for each open stream.
+func endStreams(ctx context.Context, h http.Handler) http.Handler {
+	streams := http.NewServeMux()
+	streams.Handle(flowdproto.RouteEvents, h)
+	streams.Handle(flowdproto.RouteControl, h)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, stream := portRoute(r.URL.EscapedPath())
+		if !stream {
+			_, pattern := streams.Handler(r)
+			stream = pattern != ""
+		}
+		if stream {
+			rctx, cancel := context.WithCancel(r.Context())
+			defer cancel()
+			defer context.AfterFunc(ctx, cancel)()
+			r = r.WithContext(rctx)
+		}
+		h.ServeHTTP(w, r)
+	})
 }
