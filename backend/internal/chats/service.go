@@ -302,7 +302,7 @@ func (s *Service) Interrupt(ctx context.Context, id string) error {
 		return nil
 	}
 	st, err := api.Session(ctx, id)
-	if err != nil || st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating {
+	if err != nil || !st.Unit.Running() {
 		return nil
 	}
 	c, err := event.NewCommand("interrupt-"+store.NewID(), id, event.CmdTurnInterrupt, event.TurnInterrupt{})

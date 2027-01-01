@@ -1293,7 +1293,7 @@ func (s *Supervisor) EnsureSession(ctx context.Context, sp flowdproto.SessionSpe
 	st, err := s.o.Units.State(ctx, unit)
 	if err != nil {
 		return flowdproto.SessionState{}, err
-	} else if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+	} else if st.Running() {
 		return s.Session(ctx, sp.ID)
 	}
 	if err := s.envReady(); err != nil {
@@ -1735,7 +1735,7 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto
 	if err != nil {
 		return fmt.Errorf("host unit %s: %w", unit, err)
 	}
-	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+	if st.Running() {
 		return cleanupIncomplete(fmt.Errorf("session log of %s: host unit %s", id, st))
 	}
 	sp, err := s.readSpec(id)

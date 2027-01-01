@@ -363,7 +363,7 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		if (state == flowdproto.UnitActive || state == flowdproto.UnitActivating) && s.ocBusy(ctx) {
+		if state.Running() && s.ocBusy(ctx) {
 			s.ocProxyWait = true
 			return nil
 		}
@@ -400,7 +400,7 @@ func (s *Supervisor) syncOpenCode(ctx context.Context) error {
 		}
 		newHold, owed = newHold || created, true
 	}
-	running := state == flowdproto.UnitActive || state == flowdproto.UnitActivating
+	running := state.Running()
 	if running && !owed {
 		return nil
 	}
@@ -585,7 +585,7 @@ func (s *Supervisor) openCodeBusy(ctx context.Context) bool {
 		h, err := s.hostHello(ctx, id)
 		if err != nil {
 			st, err := s.o.Units.State(ctx, layout.HostUnit(id))
-			if err != nil || st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+			if err != nil || st.Running() {
 				return true
 			}
 			continue

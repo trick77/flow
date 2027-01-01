@@ -454,7 +454,7 @@ func unitRunning(ctx context.Context, api flowdproto.API, id string) (running, k
 	if err != nil {
 		return false, errors.Is(err, flowdproto.ErrNotFound)
 	}
-	return st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating, true
+	return st.Unit.Running(), true
 }
 
 // evict keeps the chat list at maxList: every chat past the newest five is removed and its sandbox cleanup runs at

@@ -672,7 +672,7 @@ func (f *Fake) DropSessionLog(_ context.Context, id string, hist flowdproto.Sess
 	if !ok {
 		return fmt.Errorf("%w: session log of %s", flowdproto.ErrNotFound, id)
 	}
-	if u := h.state.Unit; u == flowdproto.UnitActive || u == flowdproto.UnitActivating || !h.released {
+	if h.state.Unit.Running() || !h.released {
 		return fmt.Errorf("%w: session log of %s", flowdproto.ErrCleanupIncomplete, id)
 	}
 	delete(f.sessions, id)

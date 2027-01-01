@@ -1956,7 +1956,7 @@ func (s *Service) childLagging(ctx context.Context, se Session, warm func() flow
 		return false
 	}
 	st, err := api.Session(ctx, se.ID)
-	if err != nil || (st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating) {
+	if err != nil || !st.Unit.Running() {
 		return false
 	}
 	if st.Unit == flowdproto.UnitActivating && !st.Hello {

@@ -102,7 +102,7 @@ func (s *Service) specBusy(ctx context.Context, se Session) bool {
 // hostBusy is specBusy's look at the host's live status.
 func hostBusy(ctx context.Context, api flowdproto.API, se Session) bool {
 	st, err := api.Session(ctx, se.ID)
-	if err != nil || st.Unit != flowdproto.UnitActive && st.Unit != flowdproto.UnitActivating {
+	if err != nil || !st.Unit.Running() {
 		return false
 	}
 	if !st.Hello {

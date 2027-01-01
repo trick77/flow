@@ -181,6 +181,11 @@ const (
 	UnitMissing    UnitState = "missing"
 )
 
+// Running reports whether the unit is up or coming up: a starting one is not stopped.
+func (u UnitState) Running() bool {
+	return u == UnitActive || u == UnitActivating
+}
+
 // Hello is flowd's self-description, the first call after every (re)connect.
 type Hello struct {
 	Protocol    int    `json:"protocol"`
@@ -972,7 +977,7 @@ type JobState struct {
 
 // Running reports whether the job's unit still runs.
 func (j JobState) Running() bool {
-	return !j.Done && (j.Unit == UnitActive || j.Unit == UnitActivating)
+	return !j.Done && j.Unit.Running()
 }
 
 // LogLine is one line of a job's output, numbered from 1.

@@ -379,7 +379,7 @@ func (s *Supervisor) sandboxQuiet(ctx context.Context) bool {
 	}
 	busy := func(unit string) bool {
 		st, err := s.o.Units.State(ctx, unit)
-		return err != nil || st == flowdproto.UnitActive || st == flowdproto.UnitActivating
+		return err != nil || st.Running()
 	}
 	ids, err := s.sessionIDs(ctx)
 	if err != nil {

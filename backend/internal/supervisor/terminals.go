@@ -81,7 +81,7 @@ func (s *Supervisor) EnsureTerminal(ctx context.Context, t flowdproto.TerminalSp
 	if err != nil {
 		return flowdproto.TerminalState{}, err
 	}
-	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+	if st.Running() {
 		cur, err := s.terminal(ctx, t.ID)
 		if err != nil || !cur.Exited {
 			return cur, err
