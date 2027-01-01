@@ -106,6 +106,25 @@ func TurnEnded(outcome event.TurnOutcome, code string) event.EventDraft {
 	return Draft(event.KindTurnEnded, t)
 }
 
+// steered is the payload of a draft about a steered message, all it carries: the host reads it and never logs it as it
+// comes.
+type steered struct {
+	MessageID string `json:"messageId"`
+}
+
+// Steered is the draft of kind about a steered message: message.user when the agent read it, message.queued when it
+// went unread and is the host's again.
+func Steered(kind event.EventKind, messageID string) event.EventDraft {
+	return Draft(kind, steered{MessageID: messageID})
+}
+
+// SteeredID is the messageId of a command's or draft's data, "" without one.
+func SteeredID(data json.RawMessage) string {
+	var s steered
+	_ = json.Unmarshal(data, &s)
+	return s.MessageID
+}
+
 // NotRun is the notice before a turn an adapter ends because its agent died (params: messageId): never sent again
 // by itself: the message may have started work, and running it twice can repeat commands. The owner learns it may
 // not have run (fully) and decides.
