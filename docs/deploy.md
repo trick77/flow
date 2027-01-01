@@ -43,7 +43,7 @@ runs in the sandbox; systemd-tmpfiles ages `/tmp` and `/var/tmp` (7 and 14 days,
 sandbox rebuilt on that). What stays unbounded is the work of live sessions (worktrees, logs) and running containers. An archived session's
 log and attachments go once its final recap pass closed (an archive made without recaps closes it at once; one
 left open by an earlier run keeps its log until a recap pass closes it); a session another one started (a plan check,
-an implementer) keeps its log, ended or not, until its own final recap pass closed and the starting session's log
+an implementer) keeps its log, ended or not, until its own final recap pass closed (without recaps an open one does not hold it) and the starting session's log
 went, so a long-lived lead piles up its children's logs. Up to 50 per sweep, retried at every sandbox start and
 every 10 minutes while it is warm; a flowd too old for that keeps them until it is updated. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
 partition's size. Watch `/` with the host's usual disk monitoring.
@@ -354,8 +354,8 @@ What leaves the server, to that provider (or the gateway), redacted and cut to 8
 Nothing else of a session. Both are metered as helper calls (tasks `embed` and `embed_query`). The vectors are in
 Flow's database (`session_embeddings`) and go with their session or project. Another model embeds everything again;
 until then the old vectors find nothing. What a failed call left is sent again at the next archived session or within
-10 minutes, with or without a sandbox running. A text the provider refuses while it takes others stays unsearchable
-until it changes.
+10 minutes, with or without a sandbox running. A text the provider refuses, once it has taken any other, stays
+unsearchable until it changes.
 
 ## Previews
 

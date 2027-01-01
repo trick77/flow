@@ -77,9 +77,10 @@ func (s *Service) embedDue(ctx context.Context) {
 }
 
 // embedBatch embeds the texts and keeps their vectors. A batch the endpoint refuses does not say which text it means:
-// its texts go out one by one, and one refused alone is kept without a vector, once another of them was embedded.
-// With none embedded the refusal need not be about the texts (a misconfigured gateway answers 400 to everything): it
-// is returned as an outage is, and all of them stay due.
+// its texts go out one by one, and one refused alone is kept without a vector, once the endpoint is known to work:
+// another of them was embedded, or a vector of the current model is there from before. With neither the refusal need
+// not be about the texts (a misconfigured gateway answers 400 to everything): it is returned as an outage is, and all
+// of them stay due.
 func (s *Service) embedBatch(ctx context.Context, batch []dueText) error {
 	inputs := make([]string, len(batch))
 	for i, d := range batch {
@@ -94,10 +95,13 @@ func (s *Service) embedBatch(ctx context.Context, batch []dueText) error {
 		}
 		return nil
 	}
-	if !refused(err) || len(batch) == 1 {
+	if !refused(err) {
 		return err
 	}
 	var bad []dueText
+	if len(batch) == 1 {
+		bad, batch = batch, nil // it went out alone already
+	}
 	for _, d := range batch {
 		vectors, aerr := s.embed(ctx, TaskEmbed, "", []string{d.text})
 		switch {
@@ -111,7 +115,10 @@ func (s *Service) embedBatch(ctx context.Context, batch []dueText) error {
 			return aerr
 		}
 	}
-	if len(bad) == len(batch) {
+	// One of this batch embedded alone has its vector by now.
+	if works, derr := s.embedded(ctx); derr != nil {
+		return derr
+	} else if !works {
 		return err
 	}
 	for _, d := range bad {

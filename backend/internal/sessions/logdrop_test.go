@@ -125,7 +125,7 @@ func TestLogDrop_child(t *testing.T) {
 		t.Fatalf("child's archive: dropped %v, drops %v", se.LogDropped, r.sb.api.SessionLogDrops())
 	}
 	r.svc.Sweep(ctx, r.sb.api)
-	if due, err := r.svc.Store.LogsDue(ctx, 10); err != nil || len(due) != 0 {
+	if due, err := r.svc.Store.LogsDue(ctx, 10, false); err != nil || len(due) != 0 {
 		t.Fatalf("due before the parent's archive: %v, %v", due, err)
 	}
 	if row(t, r, ended).LogDropped || len(r.sb.api.SessionLogDrops()) != 0 {
@@ -142,6 +142,51 @@ func TestLogDrop_child(t *testing.T) {
 	drops := r.sb.api.SessionLogDrops()
 	if !row(t, r, ended).LogDropped || !row(t, r, open).LogDropped || len(drops) != 3 || drops[0] != par {
 		t.Errorf("sweep after the parent's archive: drops %v", drops)
+	}
+}
+
+// A child's pass left open (migration 0109, or a start with recaps) holds its log while recaps are on. With recaps off
+// nothing would close it: the sweep drops the log and closes the pass, or a later start with recaps would read a log
+// that is gone. A main session's open pass keeps its log either way.
+func TestLogDrop_childOpenPassRecapsOff(t *testing.T) {
+	r := newRig(t)
+	search := &fakeSearch{}
+	r.svc.Search = search
+	ctx := t.Context()
+	par, child, main := newSession(t, r), newSession(t, r), newSession(t, r)
+	childOf(t, r, par, child)
+	for _, id := range []string{par, main} {
+		if err := r.svc.Archive(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET recap_closed = 0, log_dropped = 0
+		WHERE id IN (?, ?)`, child, main); err != nil {
+		t.Fatal(err)
+	}
+	dropped := len(r.sb.api.SessionLogDrops())
+	r.svc.Recaps = &fakeRecapper{}
+	r.svc.Sweep(ctx, r.sb.api)
+	r.svc.dropLogOf(ctx, r.sb.api, child)
+	if drops := r.sb.api.SessionLogDrops(); len(drops) != dropped || row(t, r, child).RecapClosed {
+		t.Fatalf("recaps on: drops %v, closed %v", drops, row(t, r, child).RecapClosed)
+	}
+	r.svc.Recaps = nil
+	kicked := search.kicked()
+	if !logDue(row(t, r, child), true, true) { // the same rule as the sweep's LogsDue
+		t.Error("recaps off: logDue refuses the child")
+	}
+	r.svc.Sweep(ctx, r.sb.api)
+	r.svc.dropLogOf(ctx, r.sb.api, main)
+	if drops := r.sb.api.SessionLogDrops(); !slices.Equal(drops[dropped:], []string{child}) {
+		t.Errorf("recaps off: drops %v, want the child's alone", drops[dropped:])
+	}
+	if c := row(t, r, child); !c.LogDropped || !c.RecapClosed || search.kicked() != kicked+1 {
+		t.Errorf("child: dropped %v, closed %v, search kicked %d times", c.LogDropped, c.RecapClosed,
+			search.kicked()-kicked)
+	}
+	if m := row(t, r, main); m.LogDropped || m.RecapClosed {
+		t.Errorf("main session: dropped %v, closed %v", m.LogDropped, m.RecapClosed)
 	}
 }
 

@@ -160,13 +160,22 @@ func TestEmbedDue_onlyArchivedAndClosed(t *testing.T) {
 	f.archive(t, "open", "p1", "open", "")
 	f.exec(t, `UPDATE sessions SET recap_closed = 0 WHERE id = 'open'`)
 	f.archive(t, "blank", "p1", "", "")
-	if _, pending := f.search(t, "", 5); pending != len(want) {
-		t.Errorf("pending before the run: %d, want %d", pending, len(want))
+	// The one with its pass open is not due, but not searchable yet either.
+	if _, pending := f.search(t, "", 5); pending != len(want)+1 {
+		t.Errorf("pending before the run: %d, want %d", pending, len(want)+1)
 	}
 	f.embedDue(t.Context())
 	f.wantRows(t, "backfill", want)
-	if _, pending := f.search(t, "", 5); pending != 0 {
-		t.Errorf("pending after the run: %d", pending)
+	if _, pending := f.search(t, "", 5); pending != 1 {
+		t.Errorf("pending after the run: %d, want the open one", pending)
+	}
+	if _, pending := f.search(t, "p2", 5); pending != 0 {
+		t.Errorf("pending in the other project: %d", pending)
+	}
+	// Opened again with its vector there: a hit, not pending.
+	f.exec(t, `UPDATE sessions SET recap_closed = 0 WHERE id = 's0'`)
+	if ids, pending := f.search(t, "", 99); !slices.Contains(ids, "s0") || pending != 1 {
+		t.Errorf("open with a vector: hits %v, pending %d, want 1", ids, pending)
 	}
 }
 
@@ -243,6 +252,37 @@ func TestEmbedDue_refusedText(t *testing.T) {
 	}
 	if ids, pending := f.search(t, "", 5); !slices.Equal(ids, []string{"a", "c"}) || pending != 0 {
 		t.Errorf("hits %v, pending %d", ids, pending)
+	}
+}
+
+// Sessions are archived one at a time, so a refused text mostly has no other beside it: a vector kept earlier is the
+// proof that the endpoint works. Without one the refusal may be a misconfigured gateway's.
+func TestEmbedDue_refusedSingleText(t *testing.T) {
+	f := setup(t)
+	f.fake.refuse = "bad"
+	f.archive(t, "bad", "p1", "bad", "")
+	f.embedDue(t.Context())
+	f.wantRows(t, "no vector yet", map[string]bool{})
+	if _, pending := f.search(t, "", 5); pending != 1 {
+		t.Errorf("no vector yet: pending %d, want 1", pending)
+	}
+	if err := f.put(t.Context(), dueText{sessionID: "bad", hash: "old"}, blob([]float32{1, 0})); err != nil {
+		t.Fatal(err)
+	}
+	f.Model = "m2"
+	f.embedDue(t.Context())
+	f.wantRows(t, "another model's vector", map[string]bool{"bad": true})
+	f.archive(t, "a", "p1", "a", "")
+	if err := f.put(t.Context(), dueText{sessionID: "a", hash: hashOf(textOf("a", ""))},
+		blob([]float32{1, 0})); err != nil {
+		t.Fatal(err)
+	}
+	f.embedDue(t.Context())
+	f.wantRows(t, "a vector there", map[string]bool{"a": true, "bad": false})
+	sent := f.fake.times()
+	f.embedDue(t.Context())
+	if got := f.fake.times(); !maps.Equal(got, sent) {
+		t.Errorf("next run sent %v after %v", got, sent)
 	}
 }
 

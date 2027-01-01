@@ -683,7 +683,7 @@ func (s *Service) sweepPending(ctx context.Context) {
 		return
 	}
 	if len(list) == 0 {
-		logs, err := s.Store.LogsDue(ctx, 1)
+		logs, err := s.Store.LogsDue(ctx, 1, s.Recaps == nil)
 		if err != nil {
 			s.Log.Warn("archived sessions whose log is due", logging.Err(err))
 			return

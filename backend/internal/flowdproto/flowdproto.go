@@ -865,7 +865,7 @@ type ChildList struct {
 type ArchivedList struct {
 	// Hits come best first; a weak match is a hit too.
 	Hits []ArchivedHit `json:"hits"`
-	// Pending counts the project's archived sessions the search does not know yet.
+	// Pending counts the project's archived sessions not searchable yet, those waiting for their final recap included.
 	Pending int `json:"pending,omitempty"`
 	// Off: there is no search, or it failed; nothing was looked up.
 	Off bool `json:"off,omitempty"`
@@ -878,7 +878,8 @@ type ArchivedHit struct {
 	Branch     string    `json:"branch,omitempty"`
 	ArchivedAt time.Time `json:"archivedAt"`
 	Recap      string    `json:"recap,omitempty"` // cut
-	// InHistory: its thread is a file in the project's layout.HistoryDir.
+	// InHistory: the log was dropped: the thread file exists in the project's layout.HistoryDir unless the session
+	// predates .history or had no log.
 	InHistory bool `json:"inHistory,omitempty"`
 }
 

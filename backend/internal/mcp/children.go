@@ -448,7 +448,7 @@ func (s *server) getStatusTool() tool {
 }
 
 // archivedLine renders a hit of the archive search as one line:
-// <archive date> "<title>" branch=<branch> <session> .history/*-<session>.md: <recap>
+// <archive date> "<title>" branch=<branch> <session> (thread, if kept: .history/*-<session>.md): <recap>
 func archivedLine(h flowdproto.ArchivedHit) string {
 	l := h.ArchivedAt.UTC().Format(time.DateOnly) + " " + strconv.Quote(h.Title)
 	if h.Branch != "" {
@@ -456,7 +456,7 @@ func archivedLine(h flowdproto.ArchivedHit) string {
 	}
 	l += " " + h.Session
 	if h.InHistory {
-		l += " .history/*-" + h.Session + ".md"
+		l += " (thread, if kept: .history/*-" + h.Session + ".md)"
 	} else {
 		l += " (" + childNotInHistory + ")"
 	}

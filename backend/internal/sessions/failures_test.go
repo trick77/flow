@@ -232,11 +232,11 @@ func (b *brokenStore) CleanupAgain(ctx context.Context, id string) error {
 	return b.Store.CleanupAgain(ctx, id)
 }
 
-func (b *brokenStore) LogsDue(ctx context.Context, limit int) ([]Session, error) {
+func (b *brokenStore) LogsDue(ctx context.Context, limit int, recapsOff bool) ([]Session, error) {
 	if err := b.err("LogsDue"); err != nil {
 		return nil, err
 	}
-	return b.Store.LogsDue(ctx, limit)
+	return b.Store.LogsDue(ctx, limit, recapsOff)
 }
 
 func (b *brokenStore) LogDropped(ctx context.Context, id string) error {

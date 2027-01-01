@@ -12,8 +12,8 @@
 // the targets or a run. With ChildVar set (a started session) none of the three is served, nor create_session and
 // wait_for_sessions.
 // With ChatVar set (the Flow chat only) the server serves only the chat's tools — flow_status, system_load,
-// usage_costs, list_activity, sandbox_log, schedules, flaky_tests and egress, which read, and propose_action, which
-// stores a proposal only the owner applies — each relayed as a chat.tool, and none of the others.
+// usage_costs, list_activity, search_history, sandbox_log, schedules, flaky_tests and egress, which read, and
+// propose_action, which stores a proposal only the owner applies — each relayed as a chat.tool, and none of the others.
 // propose_plan, served only with PlanVar set (OpenCode sessions), answers that the plan is approved: the owner approved
 // it in the agent's permission step.
 // Owner: flowd runtime area (docs/ownership.md).
