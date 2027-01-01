@@ -21,6 +21,7 @@ import {
   AGENT_LANGUAGE_VALUES,
   type AgentLanguage,
   type ApiKey,
+  type ApiKeyKind,
   type ConfigSync,
   type ErrorCode,
   type GitHubConnection,
@@ -908,7 +909,7 @@ function AgentRows({
   );
 }
 
-type SecretKind = "claude_token" | "anthropic" | "opencode_provider";
+type SecretKind = ApiKeyKind;
 
 // isSecret tells a stored key by its kind and, for a kind that has several
 // providers, its provider.
