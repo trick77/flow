@@ -5,6 +5,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -16,6 +17,13 @@ import (
 // flowTok has the shape of a Flow API token: flow_ and 52 lowercase base32 characters.
 var flowTok = "flow_" + strings.Repeat("a2b3c4d5", 6) + "z7q2"
 
+// Invented values of the other shapes, built from parts.
+var (
+	sigTok   = "flowsig_" + strings.Repeat("a2b3c4d5", 6) + "z7q2"
+	jwtTok   = "eyJ" + "hbGciOiJub25lIn0" + ".eyJ" + "zdWIiOiJkdW1teSJ9" + ".ZHVtbXk"
+	basicTok = base64.StdEncoding.EncodeToString([]byte("dummy:pass-word"))
+)
+
 func TestString(t *testing.T) {
 	for _, c := range []struct{ name, in, want string }{
 		{"bearer", "Authorization: Bearer abc.DEF-123_x/y+z==", "Authorization: [redacted]"},
@@ -25,6 +33,41 @@ func TestString(t *testing.T) {
 		{"flow", "token " + flowTok + ", next", "token [redacted], next"},
 		{"flow identifier", "counter flow_restart, prefix __Host-flow_", "counter flow_restart, prefix __Host-flow_"},
 		{"prefix inside a word", "xghp_abc", "xghp_abc"},
+		{"flowsig", "hook " + sigTok + ", next", "hook [redacted], next"},
+		{"flowsig identifier", "flowsig_wrong, flowsig_", "flowsig_wrong, flowsig_"},
+		{"jwt", "t=" + jwtTok + " end", "t=[redacted] end"},
+		{"no jwt", "eyJfile.go and app.3f2a.js", "eyJfile.go and app.3f2a.js"},
+
+		{"escape then ghp", `{"out":"x\nghp_AbC123xyz\n"}`, `{"out":"x\n[redacted]\n"}`},
+		{"escape then bearer", `"x\tBearer abc.DEF"`, `"x\t[redacted]"`},
+		{"escape then sk", `"x\r` + skProj + `"`, `"x\r[redacted]"`},
+		{"escape then flow", `"x\n` + flowTok + `\n"`, `"x\n[redacted]\n"`},
+		{"escape then jwt", `"x\n` + jwtTok + `"`, `"x\n[redacted]"`},
+		{"html escape then ghp", `"x\u003cghp_AbC123xyz"`, `"x\u003c[redacted]"`},
+		{"escape then words", `"x\nnghp_abc\ngit sha\nflow_restart"`, `"x\nnghp_abc\ngit sha\nflow_restart"`},
+
+		{"userinfo without colon", "clone https://Ab3dE5gH7j@host.example/o/r.git", "clone https://[redacted]@host.example/o/r.git"},
+		{"password with @", "clone https://u:pa@ssword99@host.example/o", "clone https://[redacted]@host.example/o"},
+		{"urls without credentials", `https://host.example/@scope/x?m=a@b ssh://git@host.example/o/r ["https://host.example","a@b"]`,
+			`https://host.example/@scope/x?m=a@b ssh://git@host.example/o/r ["https://host.example","a@b"]`},
+
+		{"basic header", "Authorization: Basic " + basicTok + " end", "Authorization: [redacted] end"},
+		{"basic header, no user:password", "authorization: basic Ab3dE5gH", "authorization: [redacted]"},
+		{"basic header json", `{\"Authorization\":\"Basic ` + basicTok + `\"}`, `{\"Authorization\":\"[redacted]\"}`},
+		{"basic value alone", "Basic " + basicTok, "[redacted]"},
+		{"escape then basic", `"x\nBasic ` + basicTok + `"`, `"x\n[redacted]"`},
+		{"basic words", `basic authentication, a Basic information page, WWW-Authenticate: Basic realm="x"`,
+			`basic authentication, a Basic information page, WWW-Authenticate: Basic realm="x"`},
+
+		{"api key", "X-Api-Key: Ab3dE5gH7j, next", "X-Api-Key: [redacted], next"},
+		{"api key json", `{"x-api-key":"Ab3d:E5|gH7j","n":1}`, `{"x-api-key":"[redacted]","n":1}`},
+		{"api key json header", `{"X-Api-Key":["Ab3dE5gH7j"]}`, `{"X-Api-Key":["[redacted]"]}`},
+		{"api key go header", "map[Accept:[a] X-Api-Key:[Ab3dE5gH7j]]", "map[Accept:[a] X-Api-Key:[redacted]]"},
+		{"api key of a known shape", "X-Api-Key: " + skProj, "X-Api-Key: [redacted]"},
+		{"no api key", `X-Api-Key header missing; "X-Api-Key":"" X-Api-Key:\nnext`, `X-Api-Key header missing; "X-Api-Key":"" X-Api-Key:\nnext`},
+
+		{"ids", "commit 7494c06ab17494c06ab17494c06ab17494c06ab1 session 0190f3c2-7b1e-7c3a-9d2e-5f6a7b8c9d0e id=msg_01Ab3dE5gH7j",
+			"commit 7494c06ab17494c06ab17494c06ab17494c06ab1 session 0190f3c2-7b1e-7c3a-9d2e-5f6a7b8c9d0e id=msg_01Ab3dE5gH7j"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if got := String(c.in); got != c.want {
