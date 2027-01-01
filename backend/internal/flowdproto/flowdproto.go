@@ -854,14 +854,36 @@ type ChildRef struct {
 const ListAllMax = 30
 
 // ChildList is the data of child.list. Scope "" or "started": the sessions the caller started; "all": every
-// session of every project. Query keeps the sessions it matches.
+// session of every project. Query keeps the sessions it matches. Both answer an array of ChildInfo. "archived": the
+// archived sessions of the caller's project ranked by the meaning of Query, which must be given; answers ArchivedList.
 type ChildList struct {
 	Scope string `json:"scope,omitempty"`
 	Query string `json:"query,omitempty"`
 }
 
-// ChildInfo is what child.create, child.status and child.end answer; child.list and child.wait answer an array of
-// them, one per session.
+// ArchivedList is what child.list with scope "archived" answers.
+type ArchivedList struct {
+	// Hits come best first; a weak match is a hit too.
+	Hits []ArchivedHit `json:"hits"`
+	// Pending counts the project's archived sessions the search does not know yet.
+	Pending int `json:"pending,omitempty"`
+	// Off: there is no search, or it failed; nothing was looked up.
+	Off bool `json:"off,omitempty"`
+}
+
+// ArchivedHit is an archived session found.
+type ArchivedHit struct {
+	Session    string    `json:"session"`
+	Title      string    `json:"title"`
+	Branch     string    `json:"branch,omitempty"`
+	ArchivedAt time.Time `json:"archivedAt"`
+	Recap      string    `json:"recap,omitempty"` // cut
+	// InHistory: its thread is a file in the project's layout.HistoryDir.
+	InHistory bool `json:"inHistory,omitempty"`
+}
+
+// ChildInfo is what child.create, child.status and child.end answer; child.wait, and child.list but for scope
+// "archived", answer an array of them, one per session.
 type ChildInfo struct {
 	Session  string               `json:"session"`
 	Title    string               `json:"title"`

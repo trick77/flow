@@ -34,9 +34,10 @@ const (
 		"strings, `mode`, `role` and `kind` strings."
 	childSendArgs   = "The arguments do not fit: `session` and `text` are non-empty strings."
 	childStatusArgs = "The arguments do not fit: `session` is a non-empty string."
-	childListArgs   = "The arguments do not fit: `scope` is \"started\" or \"all\", `query` a string."
-	childWaitArgs   = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean."
-	childCreated    = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
+	childListArgs   = "The arguments do not fit: `scope` is \"started\", \"all\" or \"archived\", `query` a " +
+		"string."
+	childWaitArgs = "The arguments do not fit: `sessions` is a non-empty array of strings, `any` a boolean."
+	childCreated  = "It reports back as a message when its turn ends. Do not poll; end your turn when nothing " +
 		"else is left to do."
 	childHandoffCreated = "It is the owner's: no report, do not wait for it. Tell the owner it started."
 	childReviewCreated  = "It checks the plan and sends no report. Call `wait_for_sessions` with it in this " +
@@ -52,6 +53,11 @@ const (
 	childNone         = "No sessions started."
 	childNoMatch      = "No session matches."
 	childNoneAll      = "No sessions found."
+	childNoneArchived = "No archived session found, or none searchable yet: grep `.history/INDEX.md` beside `.sessions/`."
+	childSearchOff    = "The semantic search is off or unreachable: grep `.history/INDEX.md` beside `.sessions/` instead."
+	// childNotInHistory stands in a hit's line in place of its thread file.
+	childNotInHistory = "thread not in .history yet"
+	childPending      = " archived session(s) not searchable yet."
 	childStillWorking = "Still working: wait again, or end your turn and the report arrives by itself."
 	// childReviewWorking is childStillWorking for review sessions.
 	childReviewWorking = "A review session reports only in this answer. Returned early (any): wait again. Still " +
@@ -441,15 +447,53 @@ func (s *server) getStatusTool() tool {
 	}
 }
 
+// archivedLine renders a hit of the archive search as one line:
+// <archive date> "<title>" branch=<branch> <session> .history/*-<session>.md: <recap>
+func archivedLine(h flowdproto.ArchivedHit) string {
+	l := h.ArchivedAt.UTC().Format(time.DateOnly) + " " + strconv.Quote(h.Title)
+	if h.Branch != "" {
+		l += " branch=" + h.Branch
+	}
+	l += " " + h.Session
+	if h.InHistory {
+		l += " .history/*-" + h.Session + ".md"
+	} else {
+		l += " (" + childNotInHistory + ")"
+	}
+	if h.Recap != "" {
+		l += ": " + oneLine(h.Recap)
+	}
+	return l
+}
+
+// archivedText is the answer to scope "archived".
+func archivedText(list flowdproto.ArchivedList) string {
+	if list.Off {
+		return childSearchOff
+	}
+	var lines []string
+	for _, h := range list.Hits {
+		lines = append(lines, archivedLine(h))
+	}
+	if len(lines) == 0 {
+		lines = append(lines, childNoneArchived)
+	}
+	if list.Pending > 0 {
+		lines = append(lines, strconv.Itoa(list.Pending)+childPending)
+	}
+	return strings.Join(lines, "\n")
+}
+
 func (s *server) listSessionsTool() tool {
 	return tool{
 		name: "list_sessions",
 		description: "Lists sessions with status and what each works on. Default: the ones you started; " +
-			"`scope:\"all\"`: every other open session of every project. `query` filters by text.",
+			"`scope:\"all\"`: every other open session of every project. `query` filters by text. " +
+			"`scope:\"archived\"`: this project's archived ones by meaning of a required `query`.",
 		inputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"scope": map[string]any{"type": "string", "enum": []string{"started", "all"}},
+				"scope": map[string]any{"type": "string", "enum": []string{"started", "all", "archived"}},
 				"query": stringProp(""),
 			},
 		},
@@ -459,7 +503,8 @@ func (s *server) listSessionsTool() tool {
 				Scope *string `json:"scope"`
 				Query *string `json:"query"`
 			}
-			if !decodeArgs(args, &a) || a.Scope != nil && *a.Scope != "started" && *a.Scope != "all" {
+			if !decodeArgs(args, &a) || a.Scope != nil && *a.Scope != "started" && *a.Scope != "all" &&
+				*a.Scope != "archived" {
 				return childListArgs, true
 			}
 			var in flowdproto.ChildList
@@ -472,6 +517,13 @@ func (s *server) listSessionsTool() tool {
 			reply, text, ok := s.relay(ctx, flowdproto.ControlChildList, in, controlHold)
 			if !ok {
 				return text, true
+			}
+			if in.Scope == "archived" {
+				var list flowdproto.ArchivedList
+				if json.Unmarshal(reply.Data, &list) != nil {
+					return childBadReply, true
+				}
+				return archivedText(list), false
 			}
 			var infos []flowdproto.ChildInfo
 			if len(reply.Data) > 0 && json.Unmarshal(reply.Data, &infos) != nil {

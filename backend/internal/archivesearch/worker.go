@@ -77,37 +77,53 @@ func (s *Service) embedDue(ctx context.Context) {
 }
 
 // embedBatch embeds the texts and keeps their vectors. A batch the endpoint refuses does not say which text it means:
-// its texts go out one by one, and the one refused alone is kept without a vector.
+// its texts go out one by one, and one refused alone is kept without a vector, once another of them was embedded.
+// With none embedded the refusal need not be about the texts (a misconfigured gateway answers 400 to everything): it
+// is returned as an outage is, and all of them stay due.
 func (s *Service) embedBatch(ctx context.Context, batch []dueText) error {
 	inputs := make([]string, len(batch))
 	for i, d := range batch {
 		inputs[i] = d.text
 	}
 	vectors, err := s.embed(ctx, TaskEmbed, "", inputs)
-	switch {
-	case err == nil:
+	if err == nil {
 		for i, d := range batch {
 			if err := s.put(ctx, d, blob(vectors[i])); err != nil {
 				return err
 			}
 		}
 		return nil
-	case !refused(err):
-		return err
-	case len(batch) == 1:
-		s.logger().Warn("embedding refused, the session is not searchable", "session", batch[0].sessionID,
-			logging.Err(err))
-		return s.put(ctx, batch[0], nil)
 	}
-	for i := range batch {
-		if err := s.embedBatch(ctx, batch[i:i+1]); err != nil {
+	if !refused(err) || len(batch) == 1 {
+		return err
+	}
+	var bad []dueText
+	for _, d := range batch {
+		vectors, aerr := s.embed(ctx, TaskEmbed, "", []string{d.text})
+		switch {
+		case aerr == nil:
+			if err := s.put(ctx, d, blob(vectors[0])); err != nil {
+				return err
+			}
+		case refused(aerr):
+			bad = append(bad, d)
+		default:
+			return aerr
+		}
+	}
+	if len(bad) == len(batch) {
+		return err
+	}
+	for _, d := range bad {
+		s.logger().Warn("embedding refused, the session is not searchable", "session", d.sessionID, logging.Err(err))
+		if err := s.put(ctx, d, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refused reports whether err is the endpoint's no to the texts themselves, which sending them again cannot change.
+// refused reports whether err is the endpoint's no to what was sent, most often a text it does not take.
 func refused(err error) bool {
 	api, ok := errors.AsType[*llmwire.APIError](err)
 	return ok && api.StatusCode == http.StatusBadRequest

@@ -52,6 +52,12 @@ var chatTable = []chatTool{
 		properties: map[string]any{
 			"project": stringProp("Project to narrow to."),
 		}},
+	{name: "search_history", description: "Finds archived sessions of every project by the meaning of `query`, " +
+		"best match first.",
+		properties: map[string]any{
+			"query":   stringProp(""),
+			"project": stringProp("Only this project."),
+		}},
 	{name: "sandbox_log", description: "Reports the last lines of the sandbox's setup log or journal.",
 		properties: map[string]any{
 			"source": enumProp("", []string{"setup", "journal"}),

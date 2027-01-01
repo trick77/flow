@@ -20,6 +20,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/apphub"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/helper"
@@ -81,6 +82,13 @@ type Titler interface {
 // (*helper.Service is one): ok false stores nothing. It bounds its own call.
 type Recapper interface {
 	Recap(ctx context.Context, sessionID, projectID string, in helper.RecapInput) (helper.RecapResult, bool)
+}
+
+// ArchiveSearch finds archived sessions by meaning (*archivesearch.Service is one); projectID "" is every project.
+// Kick asks it to take in what is newly archived and never blocks.
+type ArchiveSearch interface {
+	Search(ctx context.Context, query, projectID string, limit int) (archivesearch.Result, error)
+	Kick()
 }
 
 // Service is the sessions area's core: creation with worktrees, the host of a session, and following every
@@ -176,6 +184,9 @@ type Service struct {
 	// Recaps, when set, writes the recap entries of sessions whose finished turns no entry covers, and of turns
 	// running for DefaultRecapEvery (RunRecap, internal/helper); nil: no recaps.
 	Recaps Recapper
+	// Search answers list_sessions with scope archived and is kicked when an archived session's final recap pass
+	// closed: its text is settled then. nil: no search.
+	Search ArchiveSearch
 	// Doings sums up a running turn in a few words for the sidebar (doing.go); nil sums up none.
 	Doings Doer
 	// RecapQuiet is how long a session stays quiet before its turns are recapped (0: DefaultRecapQuiet); RecapTick is

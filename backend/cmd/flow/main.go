@@ -27,6 +27,7 @@ import (
 	"github.com/trick77/flow/internal/apitokens"
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/apphub"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/auth"
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/chattools"
@@ -175,6 +176,9 @@ func serve(logs *logstore.Store) (err error) {
 	}
 	if cfg.DecisionModel == "" {
 		logDecisionsOff(slog.Default())
+	}
+	if cfg.EmbeddingModel == "" {
+		logEmbeddingOff(slog.Default())
 	}
 	// Streams (SSE) end with this context when the server shuts down, instead of holding the drain.
 	base, cancel := context.WithCancel(context.Background())
@@ -499,6 +503,11 @@ func logDecisionsOff(log *slog.Logger) {
 	log.Info("decision model off: BACKEND_DECISION_MODEL unset, no session shows \"asks you\"")
 }
 
+// logEmbeddingOff says at start that no embedding model is configured; logged with or without Incus.
+func logEmbeddingOff(log *slog.Logger) {
+	log.Info("embedding model off: BACKEND_EMBEDDING_MODEL unset, archived sessions are not searched by meaning")
+}
+
 // attachHelper builds the helper service for h and hands it the session titles and recaps, and to sched (when not
 // nil) the reading of interval text and the naming of a schedule from its prompt, and to hosts (when not nil) the
 // egress host descriptions; without a model it does nothing.
@@ -752,10 +761,16 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 	}
 	// The ideas a proposal resolves and the owner's apply creates or closes; the service keeps no state.
 	ideaSvc := &ideas.Service{Store: ideas.SQL{DB: db}}
-	ctl, err := controlService(manager.WarmEnv, hub, svc, &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI,
+	tools := &chattools.Service{Chats: chats.SQL{DB: db}, System: systemAPI,
 		Sandbox: manager, Journal: sandboxesAPI, Harnesses: harnessesAPI, Usage: usageAPI, Sessions: sessionsAPI,
 		Schedules: schedulesAPI, Checks: checksAPI.Service, Egress: egressAPI, Projects: projectStore, Ideas: ideaSvc,
-		Proposals: chats.SQL{DB: db}})
+		Proposals: chats.SQL{DB: db}, Log: areaLog("chats")}
+	// A nil *archivesearch.Service would be a search that is not nil. Its worker needs no sandbox, only the database.
+	if search := archiveSearch(db, cfg.EmbeddingModel, os.LookupEnv, meter, areaLog("archivesearch")); search != nil {
+		svc.Search, tools.Archive = search, search
+		bg.Go(func() { search.Run(ctx) })
+	}
+	ctl, err := controlService(manager.WarmEnv, hub, svc, tools)
 	if err != nil {
 		return nil, nil, nil, nil, nil, nil, nil, err
 	}
@@ -1225,6 +1240,23 @@ func decisionObserver(db *sql.DB, model string, lookup func(string) (string, boo
 	obs.Asker = client
 	logModelOn(log, "decision model on", client.Model, client.Provider, client.KeyEnv)
 	return obs, nil
+}
+
+// archiveSearch is the search over archived sessions on model (config.Config.EmbeddingModel), its calls metered as
+// helper calls; nil without a model. llmwire refusing the client, for a missing key above all, is a warning and nil:
+// unlike the helper and decision models it never fails the start, the agents grep the archived threads meanwhile.
+// llmwire reads its variables through lookup, as in attachHelper.
+func archiveSearch(db *sql.DB, model string, lookup func(string) (string, bool), meter archivesearch.Meter,
+	log *slog.Logger) *archivesearch.Service {
+	search, err := archivesearch.New(model, lookup, db, meter, log)
+	if err != nil {
+		log.Warn("BACKEND_EMBEDDING_MODEL: no search over archived sessions", logging.Err(err))
+		return nil
+	}
+	if search != nil {
+		logModelOn(log, "embedding model on", search.Model, search.Provider, search.KeyEnv)
+	}
+	return search
 }
 
 // areaLog is the default logger with the area its records are filed under in the server's log.

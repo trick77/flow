@@ -24,7 +24,7 @@ var approved = map[string]int{
 	"create_session":    344,
 	"send_message":      119,
 	"get_status":        77,
-	"list_sessions":     164,
+	"list_sessions":     247,
 	"wait_for_sessions": 165,
 	"end_session":       109,
 	"propose_plan":      111,
@@ -35,6 +35,7 @@ var approved = map[string]int{
 	"system_load":       144,
 	"usage_costs":       159,
 	"list_activity":     167,
+	"search_history":    103,
 	"sandbox_log":       85,
 	"schedules":         77,
 	"flaky_tests":       52,
@@ -91,8 +92,8 @@ func TestEndSession_onlyWithTheSwitch(t *testing.T) {
 	base := []string{"list_projects", "request_secret", "preview"}
 	sessions := []string{"create_session", "send_message", "get_status", "list_sessions", "wait_for_sessions"}
 	child := slices.Concat(base, []string{"send_message", "get_status", "list_sessions"})
-	chatNames := []string{"flow_status", "system_load", "usage_costs", "list_activity", "sandbox_log", "schedules",
-		"flaky_tests", "egress", "propose_action"}
+	chatNames := []string{"flow_status", "system_load", "usage_costs", "list_activity", "search_history", "sandbox_log",
+		"schedules", "flaky_tests", "egress", "propose_action"}
 	for _, c := range []struct {
 		plan, lead, report, deploy, child, chat string
 		want                                    []string

@@ -139,6 +139,8 @@ type recapRunner struct {
 	publish func(ctx context.Context, id string)
 	// dropLog removes an archived session's log once nothing reads it any more (Service.dropLogOf).
 	dropLog func(ctx context.Context, api flowdproto.API, id string)
+	// kickSearch has the archive search take in a session whose final pass closed (Service.kickSearch).
+	kickSearch func()
 
 	// running holds the loop GoRecap started (WaitRecap waits for it).
 	running sync.WaitGroup
@@ -160,8 +162,16 @@ func (s *Service) recaps() *recapRunner {
 		r.recapper, r.store, r.log, r.now = s.Recaps, s.Store, s.Log, s.now
 		r.quiet, r.tick = cmp.Or(s.RecapQuiet, DefaultRecapQuiet), cmp.Or(s.RecapTick, DefaultRecapTick)
 		r.warm, r.publish, r.dropLog = s.Sandboxes.Warm, s.Publish, s.dropLogOf
+		r.kickSearch = s.kickSearch
 	})
 	return r
+}
+
+// kickSearch kicks Search, when there is one.
+func (s *Service) kickSearch() {
+	if s.Search != nil {
+		s.Search.Kick()
+	}
 }
 
 // RunRecap runs RecapPass at once and then every RecapTick until ctx ends; at once returns without Recaps. A failed
@@ -560,6 +570,7 @@ func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id str
 		return
 	}
 	r.recapSucceeded(id)
+	r.kickSearch()
 	r.dropLog(ctx, api, id)
 }
 

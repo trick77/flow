@@ -29,8 +29,8 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   (`SessionSpec.scheduleRun`), which offers `report_run` unless `BACKEND_MCP_LEAD` is set too, and
   `BACKEND_MCP_CHILD`, set by both adapters for a started session (`SessionSpec.parentId`), which leaves out what Flow
   refuses it: `create_session`, `wait_for_sessions`, `end_session`, `report_run`, `deploy` and `deploy_status`, and
-  `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the nine
-  chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `sandbox_log`,
+  `BACKEND_MCP_CHAT`, set for the Flow chat only (`SessionSpec.chat`), which makes the server serve the ten
+  chat tools alone — `flow_status`, `system_load`, `usage_costs`, `list_activity`, `search_history`, `sandbox_log`,
   `schedules`, `flaky_tests`, `egress`, which read, and `propose_action` (see Flow chat) — and none of the others
   whatever else is set, so one server's count stays under the ceiling on its own. Under OpenCode a subagent's call
   reaches its parent's process, so they name the parent session.
@@ -263,7 +263,12 @@ write the address there.
   project and never wakes one: Flow answers from its own rows. `list_sessions` lists the caller's started sessions,
   with `scope` `all` the 30 most recently active others not archived (30 listed: the answer says there may be more);
   in both `query` keeps those whose title, recap, task,
-  branch, PR title, project or repository contains it. `get_status` takes any id, an archived session's too. A review
+  branch, PR title, project or repository contains it. With `scope` `archived` it is the search over archived sessions
+  (`internal/archivesearch`; deploy.md, "Embedding model"): the 8 of the caller's own project closest in meaning to
+  `query` (required there), best first, a line each with archive date, title, branch, id, thread file and recap. No
+  threshold, so a weak match is listed too; the last line counts the sessions not searchable yet. Search off or the
+  provider unreachable: a sentence that sends to `.history/INDEX.md`, no error. Why a scope and not a tool of its own:
+  a tool's text costs every session that loads it. `get_status` takes any id, an archived session's too. A review
   session's line says so (`review=<role>`). With `scope` `all` and in `get_status`, a started session's line carries
   `started_by=<id>` (it takes no message from a session that did not start it; the id names whom to write instead) and
   a session with a branch `branch=<name>`; the list of the caller's own sessions carries neither. A spec session's
@@ -531,8 +536,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
 
 - Its agent runs in a flowd unit like a session's, on `SessionSpec.chat`: no project, no worktrees, no claim, no
   `.scratch`, no `.history` file. Its directory and working directory are `/srv/flow-work/chats/<id>`
-  (`layout.ChatDir`). It reads every project — the checkouts and the archived sessions' threads in `.history`,
-  their index `INDEX.md` first —
+  (`layout.ChatDir`). It reads every project — the checkouts and the archived sessions' threads in `.history`, found
+  with `search_history` first, through their index `INDEX.md` when that is off or finds nothing fitting —
   and Flow's own docs, `layout.FlowDocs`, which flowd writes at every start from the docs embedded in it (the
   image build and `make build` copy `docs/*.md` in; a flowd from a plain `go build` carries none and leaves the
   sandbox's docs as they are). The conversations of sessions
@@ -563,8 +568,12 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   in a file instead of showing it to the model (measured). The log's and the journal's lines and what the egress log and its asks quote come back with their
   secrets masked (redact). Like everything the chat reads, the answers go to Anthropic with the conversation. Why
   the shape: no tool changes anything (`propose_action` stores a proposal, nothing more) and none runs a model
-  behind it (no API inference), so Opus stays the only model an answer comes from and a question costs reads
-  only; and the version an answer names is the one this Flow runs, never the newest one there is.
+  behind it (no API inference) but `search_history`, which embeds its query, so Opus stays the only model an answer
+  comes from and a question costs reads only; and the version an answer names is the one this Flow runs, never the newest one there is.
+- `search_history` is the search of `list_sessions`' `scope` `archived` ("Child-session tools") over all projects, or
+  the one `project` names: the 8 best hits with project, session id, title, branch, archive date, recap (300 bytes)
+  and, once its log is dropped, the `thread` file's pattern; `pending` counts what is not searchable yet. No query, the
+  search off or its provider unreachable: a `note` that sends to each project's `INDEX.md`, no error.
 - `propose_action` takes one `action` and its selection. Sessions (`archive`, `settle`, `unsettle`, `seen`, `pin`,
   `unpin`): `ids`, or a filter Flow resolves — `project`, `status`, `settled`, `settledDays` (on the Done shelf
   for more than n days, counted from `settled_at` whoever set the session aside), `idleDays` (last activity more than

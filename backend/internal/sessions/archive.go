@@ -470,6 +470,8 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		// open. Rows an earlier run left open stay as they are.
 		if err := s.Store.CloseRecap(ctx, id); err != nil {
 			s.Log.Warn("closing an archived session's recap", "session", id, logging.Err(err))
+		} else {
+			s.kickSearch()
 		}
 	}
 	// The follower goes first: it must never be attached to a log being removed.

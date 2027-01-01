@@ -13,7 +13,7 @@ func TestFlowNote(t *testing.T) {
 		"Never ask for secrets in chat: `request_secret`. " +
 		"Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call `preview` and share " +
 		"its address as a Markdown link named for what it shows. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' parent directory: an " +
-		"untracked file in a worktree blocks the push. Beside `.sessions/`: grep `.history/INDEX.md`, a line per archived session, then `.history/*.md`; " +
+		"untracked file in a worktree blocks the push. Past sessions: `list_sessions` (scope `archived`, `query`); beside `.sessions/`: `.history/*.md`; " +
 		"`.checks/flaky-tests.md`, the gate's flaky tests. " +
 		"A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow. " +
 		"Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
