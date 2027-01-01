@@ -71,43 +71,11 @@ const (
 // SQL is the schedules' store on Flow's database.
 type SQL struct{ DB *sql.DB }
 
-// querier is what *sql.DB and *sql.Tx share.
-type querier interface {
-	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
 func notFound(err error, what string) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("%w: %s", ErrNotFound, what)
 	}
 	return err
-}
-
-// changed reports whether a statement changed a row.
-func changed(res sql.Result, err error) (bool, error) {
-	if err != nil {
-		return false, err
-	}
-	n, err := res.RowsAffected()
-	return n > 0, err
-}
-
-func collect[T any](rows *sql.Rows, err error, scan func(interface{ Scan(...any) error }) (T, error)) ([]T, error) {
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = rows.Close() }()
-	var out []T
-	for rows.Next() {
-		v, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }
 
 const scheduleCols = `id, name, name_source, prompt, provider, model, effort, claude_auth, mode, interval_text,
@@ -178,7 +146,7 @@ func orNow(t time.Time) time.Time {
 }
 
 // fillProjects sets ProjectIDs on every schedule of list.
-func fillProjects(ctx context.Context, q querier, list []Schedule) error {
+func fillProjects(ctx context.Context, q store.Querier, list []Schedule) error {
 	if len(list) == 0 {
 		return nil
 	}
@@ -260,7 +228,7 @@ func (s SQL) Get(ctx context.Context, id string) (Schedule, error) {
 // List is every schedule with its projects, oldest first.
 func (s SQL) List(ctx context.Context) ([]Schedule, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+scheduleCols+` FROM schedules ORDER BY created_at, id`)
-	list, err := collect(rows, err, scanSchedule)
+	list, err := store.Collect(rows, err, scanSchedule)
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +267,7 @@ func (s SQL) SaveEdit(ctx context.Context, sch Schedule, named, newSlot bool) er
 		q, args = q+`, next_run_at = CASE WHEN enabled = 1 THEN ? ELSE NULL END`, append(args, store.Null(sch.NextRunAt))
 	}
 	// Only constant fragments are joined; every value is a parameter.
-	ok, err := changed(tx.ExecContext(ctx, q+` WHERE id = ?`, append(args, sch.ID)...)) //nolint:gosec // see above
+	ok, err := store.Changed(tx.ExecContext(ctx, q+` WHERE id = ?`, append(args, sch.ID)...)) //nolint:gosec // see above
 	if err != nil {
 		return err
 	}
@@ -325,7 +293,7 @@ func (s SQL) SetEnabled(ctx context.Context, id string, enabled bool, next *time
 			WHERE id = ? AND enabled = 1`
 		args = []any{store.Format(at), store.Format(at), id}
 	}
-	ok, err := changed(s.DB.ExecContext(ctx, q, args...))
+	ok, err := store.Changed(s.DB.ExecContext(ctx, q, args...))
 	if err != nil || ok {
 		return err
 	}
@@ -350,7 +318,7 @@ const bumped = `updated_at = max(?, strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '
 // the prompt's first line (SourcePrompt) and its prompt the one the name was written for. An owner's name, an edited
 // prompt or a helper's name that landed first keeps what it has. It reports whether it did.
 func (s SQL) HelperName(ctx context.Context, id, name, prompt string, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedules SET name = ?, name_source = ?, `+bumped+`
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE schedules SET name = ?, name_source = ?, `+bumped+`
 		WHERE id = ? AND name_source = ? AND prompt = ?`, name, SourceHelper, store.Format(at), id, SourcePrompt, prompt))
 }
 
@@ -360,8 +328,8 @@ func (s SQL) Disable(ctx context.Context, id, reason string, at time.Time) (bool
 	return disable(ctx, s.DB, id, reason, at)
 }
 
-func disable(ctx context.Context, q querier, id, reason string, at time.Time) (bool, error) {
-	return changed(q.ExecContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
+func disable(ctx context.Context, q store.Querier, id, reason string, at time.Time) (bool, error) {
+	return store.Changed(q.ExecContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
 		next_run_at = NULL, `+bumped+` WHERE id = ? AND enabled = 1`, reason, store.Format(at), store.Format(at), id))
 }
 
@@ -371,7 +339,7 @@ func (s SQL) DisableProjectless(ctx context.Context, at time.Time) ([]string, er
 		next_run_at = NULL, `+bumped+`
 		WHERE enabled = 1 AND NOT EXISTS (SELECT 1 FROM schedule_projects sp WHERE sp.schedule_id = schedules.id)
 		RETURNING id`, ReasonNoProjects, store.Format(at), store.Format(at))
-	return collect(rows, err, func(sc interface{ Scan(...any) error }) (string, error) {
+	return store.Collect(rows, err, func(sc interface{ Scan(...any) error }) (string, error) {
 		var id string
 		return id, sc.Scan(&id)
 	})
@@ -379,7 +347,7 @@ func (s SQL) DisableProjectless(ctx context.Context, at time.Time) ([]string, er
 
 // Delete removes the schedule with its runs and targets. Its sessions stay.
 func (s SQL) Delete(ctx context.Context, id string) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id))
+	ok, err := store.Changed(s.DB.ExecContext(ctx, `DELETE FROM schedules WHERE id = ?`, id))
 	if err == nil && !ok {
 		return fmt.Errorf("%w: schedule %s", ErrNotFound, id)
 	}
@@ -390,7 +358,7 @@ func (s SQL) Delete(ctx context.Context, id string) error {
 func (s SQL) Due(ctx context.Context, now time.Time, limit int) ([]Schedule, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+scheduleCols+` FROM schedules
 		WHERE enabled = 1 AND next_run_at <= ? ORDER BY next_run_at, id LIMIT ?`, store.Format(now), limit)
-	list, err := collect(rows, err, scanSchedule)
+	list, err := store.Collect(rows, err, scanSchedule)
 	if err != nil {
 		return nil, err
 	}
@@ -418,7 +386,7 @@ func (s SQL) Claim(ctx context.Context, scheduleID string, now time.Time, next *
 		return Run{}, notFound(err, "schedule "+scheduleID)
 	}
 	if !manual {
-		ok, err := changed(tx.ExecContext(ctx, `UPDATE schedules SET next_run_at = ?, `+bumped+`
+		ok, err := store.Changed(tx.ExecContext(ctx, `UPDATE schedules SET next_run_at = ?, `+bumped+`
 			WHERE id = ? AND enabled = 1 AND next_run_at <= ?`, store.Null(next), store.Format(now), scheduleID,
 			store.Format(now)))
 		if err != nil {
@@ -434,7 +402,7 @@ func (s SQL) Claim(ctx context.Context, scheduleID string, now time.Time, next *
 		WHERE sp.schedule_id = ? AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t
 			WHERE t.schedule_id = sp.schedule_id AND t.project_id = sp.project_id AND t.status IN ('pending', 'running'))
 		ORDER BY sp.position, sp.project_id`, scheduleID)
-	free, err := collect(rows, err, func(sc interface{ Scan(...any) error }) (project, error) {
+	free, err := store.Collect(rows, err, func(sc interface{ Scan(...any) error }) (project, error) {
 		var p project
 		return p, sc.Scan(&p.id, &p.name)
 	})
@@ -471,14 +439,14 @@ func (s SQL) targets(ctx context.Context, where string, args ...any) ([]Target, 
 	const from = `SELECT ` + targetCols + ` FROM schedule_run_targets t JOIN schedule_runs r ON r.id = t.run_id `
 	// Only constant fragments are joined; every value is a parameter.
 	rows, err := s.DB.QueryContext(ctx, from+where+` ORDER BY r.started_at, t.rowid`, args...) //nolint:gosec // see above
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // PendingTargets lists targets that wait for their session, oldest run first.
 func (s SQL) PendingTargets(ctx context.Context, limit int) ([]Target, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+targetCols+` FROM schedule_run_targets t
 		JOIN schedule_runs r ON r.id = t.run_id WHERE t.status = 'pending' ORDER BY r.started_at, t.rowid LIMIT ?`, limit)
-	return collect(rows, err, scanTarget)
+	return store.Collect(rows, err, scanTarget)
 }
 
 // RunningTargets lists the targets whose session runs, across all schedules.
@@ -510,7 +478,7 @@ func (s SQL) TargetBySession(ctx context.Context, sessionID string) (Target, err
 // StartTarget makes a pending target running with its session; it reports whether it did (false: not pending any
 // more).
 func (s SQL) StartTarget(ctx context.Context, id, sessionID string, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'running', session_id = ?,
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'running', session_id = ?,
 		started_at = ? WHERE id = ? AND status = 'pending'`, sessionID, store.Format(at), id))
 }
 
@@ -523,7 +491,7 @@ func (s SQL) TargetWaited(ctx context.Context, id string, at time.Time) error {
 
 // FailTarget fails a pending target that got no session, with an error code; it reports whether it did.
 func (s SQL) FailTarget(ctx context.Context, id, code string, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'failed', error = ?,
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'failed', error = ?,
 		finished_at = ? WHERE id = ? AND status = 'pending'`, code, store.Format(at), id))
 }
 
@@ -531,7 +499,7 @@ func (s SQL) FailTarget(ctx context.Context, id, code string, at time.Time) (boo
 // the open target; a later report replaces it, and with another sentence what was read in it (LeftOpen). A pending one is taken too: its session runs before StartTarget has
 // written it, and StartTarget leaves the report as it is. ErrNotFound for no such target and for one that ended.
 func (s SQL) Report(ctx context.Context, id, outcome, summary string) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET reported_outcome = ?, summary = ?,
+	ok, err := store.Changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET reported_outcome = ?, summary = ?,
 		left_open = left_open AND summary = ? WHERE id = ? AND status IN ('pending', 'running')`,
 		outcome, summary, summary, id))
 	if err == nil && !ok {
@@ -543,7 +511,7 @@ func (s SQL) Report(ctx context.Context, id, outcome, summary string) error {
 // LeftOpen records that something of the run stayed undone by summary, on the target while it is open and that is
 // still its sentence; it reports whether it did.
 func (s SQL) LeftOpen(ctx context.Context, id, summary string) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET left_open = 1
+	return store.Changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets SET left_open = 1
 		WHERE id = ? AND summary = ? AND status IN ('pending', 'running')`, id, summary))
 }
 
@@ -593,12 +561,12 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 	defer func() { _ = tx.Rollback() }()
 	var ok bool
 	if f.SessionID == "" {
-		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
+		ok, err = store.Changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
 			duration_ms = ?, cost_usd = ?, archive_pending = ?, left_open = left_open AND ?
 			WHERE id = ? AND status = 'running'`,
 			f.Status, f.Error, store.Format(f.At), f.DurationMs, cost, f.Status == StatusNothing, !f.Removed, id))
 	} else {
-		ok, err = changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
+		ok, err = store.Changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = ?, error = ?, finished_at = ?,
 			duration_ms = ?, cost_usd = ?, archive_pending = ?, left_open = left_open AND ?,
 			session_id = coalesce(session_id, ?),
 			started_at = coalesce(started_at, ?) WHERE id = ? AND status IN ('pending', 'running')`,
@@ -621,7 +589,7 @@ func (s SQL) Finalize(ctx context.Context, id string, f Final) (bool, error) {
 // nothing) and that no run has looked at yet. Nothing for a target without a session. Earlier is by the runs' start,
 // then by insertion: a nothing target that becomes changed long after its end (FlipChanged) must not take the
 // session of a run that started after it. The tries of an archive counted on the row before start again.
-func replaceEarlier(ctx context.Context, q querier, id string) error {
+func replaceEarlier(ctx context.Context, q store.Querier, id string) error {
 	_, err := q.ExecContext(ctx, `UPDATE schedule_run_targets SET replacement = 'pending', archive_tries = 0
 		WHERE replacement = '' AND session_id IS NOT NULL AND status IN ('changed', 'unreported', 'failed')
 			AND id IN (SELECT o.id FROM schedule_run_targets n
@@ -681,7 +649,7 @@ func (s SQL) FlipChanged(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	ok, err := changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0,
+	ok, err := store.Changed(tx.ExecContext(ctx, `UPDATE schedule_run_targets SET status = 'changed', archive_pending = 0,
 		acknowledged_at = NULL WHERE id = ? AND status = 'nothing'`, id))
 	if err != nil || !ok {
 		return false, err
@@ -730,7 +698,7 @@ func (s SQL) FinishRun(ctx context.Context, runID string, at time.Time) (finishe
 		return false, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	finished, err = changed(tx.ExecContext(ctx, `UPDATE schedule_runs SET finished_at = ?
+	finished, err = store.Changed(tx.ExecContext(ctx, `UPDATE schedule_runs SET finished_at = ?
 		WHERE id = ? AND finished_at IS NULL AND NOT EXISTS (SELECT 1 FROM schedule_run_targets t
 			WHERE t.run_id = schedule_runs.id AND t.status IN ('pending', 'running'))`, store.Format(at), runID))
 	if err != nil || !finished {
@@ -760,7 +728,7 @@ func (s SQL) FinishRun(ctx context.Context, runID string, at time.Time) (finishe
 func (s SQL) UnfinishedRuns(ctx context.Context) ([]Run, error) {
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM schedule_runs WHERE finished_at IS NULL
 		ORDER BY started_at, id`)
-	return collect(rows, err, scanRun)
+	return store.Collect(rows, err, scanRun)
 }
 
 // Runs lists the schedule's runs with their targets, newest first, limit at most.
@@ -768,7 +736,7 @@ func (s SQL) Runs(ctx context.Context, scheduleID string, limit int) ([]Run, err
 	const newest = `SELECT id FROM schedule_runs WHERE schedule_id = ? ORDER BY started_at DESC, id DESC LIMIT ?`
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+runCols+` FROM schedule_runs WHERE id IN (`+newest+`)
 		ORDER BY started_at DESC, id DESC`, scheduleID, limit)
-	runs, err := collect(rows, err, scanRun)
+	runs, err := store.Collect(rows, err, scanRun)
 	if err != nil || len(runs) == 0 {
 		return runs, err
 	}

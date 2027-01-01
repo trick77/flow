@@ -61,7 +61,7 @@ const openSpec = `SELECT 1 FROM schedule_run_targets o JOIN sessions se ON se.cl
 // none while an earlier one of the schedule in the project is open. One statement, so of two targets that ask for a
 // run's last place one gets it. The same request again is a yes. Its refusals are the ErrSpec* errors.
 func (s SQL) ReserveSpec(ctx context.Context, id, reqID, title string, limit int) error {
-	ok, err := changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets AS t SET spec_request = ?, spec_title = ?
+	ok, err := store.Changed(s.DB.ExecContext(ctx, `UPDATE schedule_run_targets AS t SET spec_request = ?, spec_title = ?
 		WHERE t.id = ? AND t.status IN ('pending', 'running') AND t.spec_request = ''
 			AND (SELECT count(*) FROM schedule_run_targets n WHERE n.run_id = t.run_id AND n.spec_request != '') < ?
 			AND NOT EXISTS (`+openSpec+`)`, reqID, title, id, limit))
@@ -105,7 +105,7 @@ func (s SQL) Specs(ctx context.Context, scheduleID, projectID string, limit int)
 		LEFT JOIN sessions se ON se.client_id = t.spec_request
 		WHERE t.spec_request != '' AND t.schedule_id = ? AND t.project_id = ?
 		ORDER BY r.started_at DESC, t.rowid DESC LIMIT ?`, scheduleID, projectID, limit)
-	return collect(rows, err, func(sc interface{ Scan(...any) error }) (Spec, error) {
+	return store.Collect(rows, err, func(sc interface{ Scan(...any) error }) (Spec, error) {
 		var sp Spec
 		var at string
 		err := sc.Scan(&sp.Title, &at, &sp.State)
