@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"iter"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -407,6 +408,53 @@ func TestWait_runningRequests(t *testing.T) {
 		}
 		close(release)
 		<-waited
+	})
+}
+
+// standing is a flowd whose control streams yield nothing and break after the time lives has for each, the last one's
+// for good; dials is when each was dialled.
+type standing struct {
+	*flowdfake.Fake
+	lives []time.Duration
+	dials chan time.Time
+}
+
+func (f *standing) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
+	return func(yield func(flowdproto.ControlRequest, error) bool) {
+		n := len(f.dials)
+		f.dials <- time.Now()
+		if n >= len(f.lives) {
+			<-ctx.Done()
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(f.lives[n]):
+			yield(flowdproto.ControlRequest{}, errors.New("cut"))
+		}
+	}
+}
+
+// Streams that break soon are dialled ever more rarely; one that stood is dialled again at once, and the wait after it
+// starts afresh.
+func TestRun_redialAfterAStreamThatStood(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &standing{Fake: flowdfake.New(), lives: []time.Duration{0, 0, 0, time.Hour, 0, 0},
+			dials: make(chan time.Time, 16)}
+		s, _ := service(t, api, newHeld().handle)
+		s.Retry = 2 * time.Second
+		stop := run(t, s)
+		time.Sleep(2 * time.Hour)
+		stop()
+		var gaps []time.Duration
+		for last := <-api.dials; len(api.dials) > 0; {
+			at := <-api.dials
+			gaps, last = append(gaps, at.Sub(last)), at
+		}
+		want := []time.Duration{2 * time.Second, 4 * time.Second, 8 * time.Second, time.Hour, 2 * time.Second, 4 * time.Second}
+		if !slices.Equal(gaps, want) {
+			t.Errorf("dialled again after %v, want %v", gaps, want)
+		}
 	})
 }
 

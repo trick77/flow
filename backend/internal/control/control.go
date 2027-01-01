@@ -74,7 +74,8 @@ func (s *Service) Wait() { s.running.Wait() }
 
 // Run reads flowd's control stream until ctx ends and decides each request in its own goroutine. A sandbox that does
 // not run and a stream that fails are asked again ever more rarely (as a follower does), at once when the sandbox
-// changes; a round that yielded a request starts the wait afresh.
+// changes; a round that yielded a request starts the wait afresh, and a stream that stood longer than the longest wait
+// is dialled again at once.
 func (s *Service) Run(ctx context.Context) {
 	retry, maxRetry := sandboxwait.FollowWaits(s.Retry, s.MaxRetry)
 	changes, unsubscribe := sandboxwait.Changes(s.Hub)
@@ -82,10 +83,11 @@ func (s *Service) Run(ctx context.Context) {
 	wait := retry
 	for ctx.Err() == nil {
 		sandboxwait.Drain(changes) // only changes after this look count
-		got := false
+		got, stood := false, false
 		api, err := s.Warm(ctx)
 		switch {
 		case err == nil:
+			dialled := time.Now()
 			for r, err := range api.Control(ctx) {
 				if err != nil {
 					if ctx.Err() == nil {
@@ -100,8 +102,13 @@ func (s *Service) Run(ctx context.Context) {
 				}
 				s.Dispatch(ctx, api, r)
 			}
+			stood = time.Since(dialled) > maxRetry
 		case !sandboxwait.NotRunning(err) && ctx.Err() == nil:
 			s.Log.Warn("reaching the sandbox for its control requests", logging.Err(err))
+		}
+		if stood {
+			wait = retry
+			continue
 		}
 		if got {
 			wait = retry
