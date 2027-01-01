@@ -14,6 +14,7 @@ import (
 
 	"github.com/trick77/ship/kit/env"
 
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/decide"
 	"github.com/trick77/flow/internal/helper"
 	"github.com/trick77/flow/internal/sandbox"
@@ -126,6 +127,9 @@ type Config struct {
 	// DecisionModel is an llmwire profile id (BACKEND_DECISION_MODEL). Empty: no reply is read, so no session shows
 	// that it asks the owner.
 	DecisionModel string
+	// EmbeddingModel is an llmwire profile id (BACKEND_EMBEDDING_MODEL): the search over archived sessions
+	// (internal/archivesearch). Empty: off. A model without its key is no fault here.
+	EmbeddingModel string
 }
 
 // Helper configures the helper model, through llmwire. Flow's setting is only which model; host and key are
@@ -342,6 +346,7 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.Helper = loadHelper(r, getenv)
 	cfg.DecisionModel = loadDecide(r, getenv)
+	cfg.EmbeddingModel = loadEmbedding(r)
 	if err := r.Err(); err != nil {
 		return Config{}, err
 	}
@@ -375,6 +380,20 @@ func loadDecide(r *env.Reader, getenv func(string) string) string {
 	model := r.String("BACKEND_DECISION_MODEL", "")
 	if _, err := decide.New(model, present(getenv), nil, nil); err != nil {
 		r.Fail("BACKEND_DECISION_MODEL: %v", err)
+		return ""
+	}
+	return model
+}
+
+// loadEmbedding reads the embeddings model. Only the model is judged, never the key: without one the server starts and
+// runs without the search (archivesearch.New names the key missing).
+func loadEmbedding(r *env.Reader) string {
+	model := r.String("BACKEND_EMBEDDING_MODEL", "")
+	if model == "" {
+		return ""
+	}
+	if err := archivesearch.Check(model); err != nil {
+		r.Fail("BACKEND_EMBEDDING_MODEL: %v", err)
 		return ""
 	}
 	return model

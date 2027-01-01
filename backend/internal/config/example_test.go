@@ -16,9 +16,9 @@ const exampleFile = "../../../deploy/flow.env.example"
 // notLoaded are settings the example lists that Load does not read: cmd/flow reads the log level itself.
 var notLoaded = []string{"BACKEND_LOG_LEVEL"}
 
-// notDefaults are commented lines that show how to turn a feature on, not a default: the helper model and the
-// decision model.
-var notDefaults = []string{"BACKEND_HELPER_MODEL", "BACKEND_DECISION_MODEL"}
+// notDefaults are commented lines that show how to turn a feature on, not a default: the helper model, the
+// decision model and the embedding model.
+var notDefaults = []string{"BACKEND_HELPER_MODEL", "BACKEND_DECISION_MODEL", "BACKEND_EMBEDDING_MODEL"}
 
 // modelsOn turns both models on, so Load has llmwire read the provider keys the example lists too.
 var modelsOn = map[string]string{"BACKEND_HELPER_MODEL": "glm-5.3-flash", "LLMWIRE_ZAI_API_KEY": "fixture-key",

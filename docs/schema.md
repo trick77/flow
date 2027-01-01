@@ -2,7 +2,7 @@
 
 # Database schema
 
-58 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
+59 tables; the diagram is at the end. Go types are the `model.go` structs whose rows they hold.
 
 ## api_tokens
 
@@ -1228,6 +1228,24 @@ Foreign keys:
 
 - `session_id` → `sessions` (`id`), on delete CASCADE
 
+## session_embeddings
+
+Go types:
+
+- `archivesearch.Embedding` (internal/archivesearch): Embedding is the vector of an archived session's text, one per session: a new one replaces it.
+
+| Column | Type | Null | Default | PK |
+| --- | --- | --- | --- | --- |
+| `session_id` | TEXT | no |  | 1 |
+| `model` | TEXT | no |  |  |
+| `text_hash` | TEXT | no |  |  |
+| `vector` | BLOB | yes |  |  |
+| `embedded_at` | TEXT | no |  |  |
+
+Foreign keys:
+
+- `session_id` → `sessions` (`id`), on delete CASCADE
+
 ## session_pending_settings
 
 Go types:
@@ -2183,6 +2201,13 @@ erDiagram
         TEXT version
         TEXT created_at
     }
+    session_embeddings {
+        TEXT session_id PK, FK
+        TEXT model
+        TEXT text_hash
+        BLOB vector
+        TEXT embedded_at
+    }
     session_pending_settings {
         INTEGER seq PK
         TEXT session_id FK
@@ -2377,6 +2402,7 @@ erDiagram
     schedule_run_targets }o--|| schedule_runs : "run_id"
     schedule_runs }o--|| schedules : "schedule_id"
     session_deploys }o--|| sessions : "session_id"
+    session_embeddings |o--|| sessions : "session_id"
     session_pending_settings }o--|| sessions : "session_id"
     session_recap_entries }o--|| sessions : "session_id"
     session_requests }o--|| sessions : "from_session"
