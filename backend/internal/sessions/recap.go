@@ -71,13 +71,14 @@ var recapSkipAfter = recapPauseAfter + len(recapPauses)
 var recapCloseAfterReads = recapPauseAfter + len(recapPauses)
 
 // recapFail is a session's failures on the cursor seq since its last recap, each kind counted in a row: input
-// faults shrink the next call's budget and lead to the skip, other helper failures and failed reads only pause.
-// until is the pause, at the last change (for recapStateTTL).
+// faults shrink the next call's budget and lead to the skip; other helper failures, failed reads and failures of the
+// store only pause. until is the pause, at the last change (for recapStateTTL).
 type recapFail struct {
 	seq    int64
 	input  int
 	helper int
 	reads  int
+	store  int
 	until  time.Time
 	at     time.Time
 }
@@ -89,6 +90,7 @@ const (
 	recapInputFault recapFailKind = iota
 	recapHelperFailed
 	recapReadFailed
+	recapStoreFault
 )
 
 // recapTurn is one finished turn's items; to is the seq of its turn.ended. said counts the runes of every top-level
@@ -330,6 +332,9 @@ func (r *recapRunner) recapFailed(id string, seq int64, kind recapFailKind, why 
 	case recapReadFailed:
 		f.reads++
 		n = f.reads
+	case recapStoreFault:
+		f.store++
+		n = f.store
 	}
 	f.at, f.until = now, time.Time{}
 	if n >= recapPauseAfter && (kind != recapInputFault || n < recapSkipAfter) {
@@ -367,6 +372,8 @@ func (k recapFailKind) String() string {
 		return "input"
 	case recapHelperFailed:
 		return "helper"
+	case recapStoreFault:
+		return "store"
 	}
 	return "read"
 }
@@ -395,12 +402,12 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 		switch {
 		case errors.Is(err, flowdproto.ErrNotFound):
 			r.log.With("part", "recap").Warn("log not found, final pass closed", "session", se.ID, logging.Err(err))
-			r.recapClose(ctx, api, se.ID)
+			r.recapClose(ctx, api, se.ID, se.RecapSeq)
 			return 0
 		case errors.Is(err, errRecapNoTurn) && end:
 			r.log.With("part", "recap").Debug("nothing to recap, final pass closed", "session", se.ID,
 				"from", se.RecapSeq+1)
-			r.recapClose(ctx, api, se.ID)
+			r.recapClose(ctx, api, se.ID, se.RecapSeq)
 			return 0
 		case err != nil:
 			// The stream ended before the log's end, failed or ran out of time: no fault of the input, read again,
@@ -408,7 +415,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 			if fails.reads+1 >= recapCloseAfterReads {
 				r.log.With("part", "recap").Warn("log unreadable through every pause, final pass closed", "session", se.ID,
 					"cursor", se.RecapSeq, logging.Err(err))
-				r.recapClose(ctx, api, se.ID)
+				r.recapClose(ctx, api, se.ID, se.RecapSeq)
 				return 0
 			}
 			r.recapFailed(se.ID, se.RecapSeq, recapReadFailed, err)
@@ -421,7 +428,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 		// flowd answered): it ends a row of failed reads, which no cursor move would prune here.
 		r.recapReadOK(se.ID, se.RecapSeq)
 		if err := r.store.RecapPostpone(ctx, se.ID, se.RecapSeq, r.now()); err != nil {
-			r.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, se.RecapSeq, err)
 		}
 		return 0
 	} else if errors.Is(err, errRecapNoTurn) || errors.Is(err, flowdproto.ErrNotFound) {
@@ -431,7 +438,8 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 			"from", se.RecapSeq+1, "to", se.TurnEndSeq, logging.Err(err))
 		if _, err := r.store.AddRecap(ctx, se.ID, false, se.RecapSeq, se.TurnEndSeq, se.TurnEndSeq, "", "",
 			r.now()); err != nil {
-			r.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, se.RecapSeq, err)
+			return 0
 		}
 		r.recapSucceeded(se.ID)
 		return 0
@@ -452,7 +460,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 	if len(chunks) > 0 && chunks[0].end != nil && chunks[0].to > se.RecapSeq {
 		entries, err := r.store.RecapEntries(ctx, se.ID)
 		if err != nil {
-			r.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, se.RecapSeq, err)
 			return 0
 		}
 		if len(entries) > 0 {
@@ -493,13 +501,13 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 			// with what follows. A quiet session or one with turns left past this chunk keeps today's cursor move.
 			if !skip && !archived && !quiet && i == len(chunks)-1 && c.to >= se.TurnEndSeq {
 				if err := r.store.RecapPostpone(ctx, se.ID, after, now); err != nil {
-					r.recapStoreFailed(ctx, se.ID, err)
+					r.recapStoreFailed(ctx, se.ID, after, err)
 				}
 				break
 			}
 			applied, err := r.store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, "", "", now)
 			if err != nil || !applied {
-				r.recapStoreFailed(ctx, se.ID, err)
+				r.recapStoreFailed(ctx, se.ID, after, err)
 				break
 			}
 			if skip {
@@ -514,7 +522,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 		}
 		entries, err := r.store.RecapEntries(ctx, se.ID)
 		if err != nil {
-			r.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, after, err)
 			break
 		}
 		texts := make([]string, len(entries))
@@ -537,7 +545,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 		next := nextRecap(recap, res)
 		applied, err := r.store.AddRecap(ctx, se.ID, archived, after, c.to, se.TurnEndSeq, res.Entry, next, now)
 		if err != nil || !applied { // applied false: another run wrote this delta, or the session was archived
-			r.recapStoreFailed(ctx, se.ID, err)
+			r.recapStoreFailed(ctx, se.ID, after, err)
 			break
 		}
 		r.recapSucceeded(se.ID)
@@ -550,7 +558,7 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 	}
 	// Every chunk handled up to the log's end: the archived session's final pass is done.
 	if end && handled == len(chunks) && ctx.Err() == nil {
-		r.recapClose(ctx, api, se.ID)
+		r.recapClose(ctx, api, se.ID, after)
 	}
 	// Every entry stored moved recap_at, which the UI reloads the entries on. Publish reports an archived session as
 	// removed again: the sidebar has dropped it already, and the Archived page reloads its list on that frame.
@@ -564,9 +572,9 @@ func (r *recapRunner) recapOne(ctx context.Context, api flowdproto.API, se Sessi
 // A failed write leaves the pass open: the next one reads the rest of the log again, which holds nothing new. Once
 // closed nothing reads the log any more: it is dropped through api (dropLogOf; a failure, and a child's
 // whose parent still has its own, is left to Sweep).
-func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id string) {
+func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id string, seq int64) {
 	if err := r.store.CloseRecap(ctx, id); err != nil {
-		r.recapStoreFailed(ctx, id, err)
+		r.recapStoreFailed(ctx, id, seq, err)
 		return
 	}
 	r.recapSucceeded(id)
@@ -574,11 +582,13 @@ func (r *recapRunner) recapClose(ctx context.Context, api flowdproto.API, id str
 	r.dropLog(ctx, api, id)
 }
 
-// recapStoreFailed logs a store error (nil: another run wrote first, which is fine); neither counts as the model's
-// failure.
-func (r *recapRunner) recapStoreFailed(ctx context.Context, id string, err error) {
+// recapStoreFailed logs a store error on cursor seq and counts it as a kind of its own, never the model's failure: the
+// next pass would pay for the same entry again, so a store that keeps failing (a full disk) pauses the session. err nil
+// is another run that wrote first, which is fine.
+func (r *recapRunner) recapStoreFailed(ctx context.Context, id string, seq int64, err error) {
 	if err != nil && ctx.Err() == nil {
 		r.log.Warn("storing a session recap", "session", id, logging.Err(err))
+		r.recapFailed(id, seq, recapStoreFault, err)
 	}
 }
 

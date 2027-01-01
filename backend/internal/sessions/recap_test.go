@@ -629,6 +629,42 @@ func TestRecap_streamError(t *testing.T) {
 	}
 }
 
+// fullStore is a store that cannot write a recap while full.
+type fullStore struct {
+	Store
+	full bool
+}
+
+func (s *fullStore) AddRecap(ctx context.Context, id string, archived bool, after, to, upTo int64, entry, recap string,
+	now time.Time) (bool, error) {
+	if s.full {
+		return false, errDown
+	}
+	return s.Store.AddRecap(ctx, id, archived, after, to, upTo, entry, recap, now)
+}
+
+// A recap the helper gave but the store does not take is paid for again at the next pass: from the third in a row the
+// session pauses like for any other failure, and it is never the model's.
+func TestRecap_notStored(t *testing.T) {
+	r, now, rc, lg := recapRig(t)
+	st := &fullStore{Store: r.svc.Store, full: true}
+	r.svc.Store = st
+	evs, ends := turns(t, 1, long(300))
+	id := dueSession(t, r, lg, evs, ends[0], now.Add(-time.Hour))
+	for range recapPauseAfter + 1 {
+		recapPass(t, r)
+	}
+	if f := recapFailsOf(r, id); len(rc.inputs()) != recapPauseAfter || f.input != 0 || f.helper != 0 {
+		t.Fatalf("%d helper calls, failures %+v, want a pause after %d", len(rc.inputs()), f, recapPauseAfter)
+	}
+	st.full = false
+	*now = now.Add(recapPauses[0])
+	recapPass(t, r)
+	if got := entryTexts(t, r, id); len(got) != 1 || len(rc.inputs()) != recapPauseAfter+1 {
+		t.Errorf("entries %v after %d helper calls, want the stage stored at the first try", got, len(rc.inputs()))
+	}
+}
+
 // flowd knowing no such session or log: nothing can ever be read, the cursor moves to the turn end without an entry.
 func TestRecap_logNotFound(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
