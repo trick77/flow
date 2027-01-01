@@ -214,8 +214,9 @@ func modelFrame(typ string) bool {
 // word in the right order: one read in the turn has its message.user out already (steerWords, readInRecord); with
 // none open the host would hand it back, and it would run twice. An end that says the process is gone (the host clears
 // what it handed and sends it again as an ordinary message) owes no word: each is taken back as far as the server
-// answers and forgotten. After any other end a held steer waits for the run the server starts for it, at most
-// SteerWait.
+// answers and forgotten; one whose take-back failed is remembered for the next post to take back first (unsureOf), or
+// the same id posted again would be the pending item answered back and nothing new (sweepInbox). After any other end a
+// held steer waits for the run the server starts for it, at most SteerWait.
 func (r *run) steersAtEnd(ctx context.Context, d event.EventDraft) {
 	var te event.TurnEnded
 	_ = json.Unmarshal(d.Data, &te)
@@ -224,6 +225,9 @@ func (r *run) steersAtEnd(ctx context.Context, d event.EventDraft) {
 		for _, h := range slices.Clone(r.steers) {
 			if !h.cancelAsked {
 				r.cancelSteer(ctx, h)
+			}
+			if !h.cancelAsked {
+				r.unsureOf(h.inbox)
 			}
 		}
 		r.steers = nil

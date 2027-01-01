@@ -330,11 +330,12 @@ func TestSteerThroughTheHost(t *testing.T) {
 		}
 		f.push(jsonFrame(typ, d))
 	}
-	run := func(t *testing.T) (*rig, *fakeServe) {
+	run := func(t *testing.T, o opts) (*rig, *fakeServe) {
 		t.Helper()
 		f := newFake(t)
 		f.onPrompt = func(int, string) {}
-		r := newRig(t, opts{serve: f})
+		o.serve = f
+		r := newRig(t, o)
 		r.send("m1", "one")
 		waitFor(t, "the post", func() bool { return f.promptCount() == 1 })
 		frame(f, "session.execution.started", "")
@@ -365,7 +366,7 @@ func TestSteerThroughTheHost(t *testing.T) {
 	}
 	t.Run("late", func(t *testing.T) {
 		t.Parallel()
-		r, f := run(t)
+		r, f := run(t, opts{})
 		frame(f, "session.inbox.delivered", "msg_m2")
 		frame(f, "session.execution.succeeded", "")
 		frame(f, "session.execution.started", "")
@@ -381,6 +382,28 @@ func TestSteerThroughTheHost(t *testing.T) {
 		}
 		if n := f.promptCount(); n != 3 {
 			t.Errorf("%d posts: nothing is posted again", n)
+		}
+	})
+	// The turn is given up after a break: the host sends its steers again as ordinary messages under the same ids, and
+	// one the server still holds, its take-back failed, would be answered back unrun.
+	t.Run("take-back failed at the give-up", func(t *testing.T) {
+		t.Parallel()
+		r, f := run(t, opts{resyncTimeout: 200 * time.Millisecond})
+		f.mu.Lock()
+		f.messageStatus = http.StatusInternalServerError // no record to read until the give-up
+		f.cancelStatusFor = func(n int) int {
+			if n == 0 {
+				return http.StatusInternalServerError
+			}
+			return 0
+		}
+		before := len(f.order)
+		f.mu.Unlock()
+		f.closeStreams()
+		r.waitKind(event.KindTurnEnded, 1)
+		waitFor(t, "the resend", func() bool { return slices.Contains(f.orderSince(before), "prompt") })
+		if got, want := f.cancelledIDs(), []string{"msg_m3", "msg_m2"}; !slices.Equal(got, want) {
+			t.Errorf("taken back %v, want %v: msg_m2 again before its resend", got, want)
 		}
 	})
 }
