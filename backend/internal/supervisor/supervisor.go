@@ -855,17 +855,34 @@ func (s *Supervisor) addWorktree(ctx context.Context, projectDir, session string
 	if w.RenamedFrom != w.Branch {
 		st.RenamedFrom = w.RenamedFrom
 	}
-	dir := s.p(rel)
-	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+	dir, checkout := s.p(rel), s.p(layout.Checkout(projectDir, name))
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	exists := err == nil
+	if exists {
+		half, err := s.halfMade(ctx, checkout, rel)
+		if err != nil {
+			return st, err
+		}
+		exists = !half
+	}
+	if !exists {
 		if _, err := s.EnsureRepo(ctx, flowdproto.RepoSpec{Repo: w.Repo, ProjectDir: projectDir}); err != nil {
 			return st, err
 		}
-		checkout := s.p(layout.Checkout(projectDir, name))
-		_, statErr := os.Stat(dir)
-		existed := statErr == nil
 		// The base is resolved under the lock and the worktree cut from that commit: a fetch by another session
 		// moves the ref once the lock is free, and the recorded base must be the commit the branch starts from.
 		unlock := s.lock(checkout)
+		half, err := s.halfMade(ctx, checkout, rel)
+		if err != nil {
+			unlock()
+			return st, err
+		}
+		if half {
+			s.o.Log.Info("worktree cut off while it was made, made again", "dir", rel)
+			s.dropWorktree(ctx, checkout, dir, false)
+		}
+		_, statErr := os.Stat(dir)
+		existed := statErr == nil
 		sha, err := s.git(ctx, checkout, "rev-parse", "--verify", w.BaseRef+"^{commit}")
 		if err == nil {
 			if err = s.newWorktree(ctx, checkout, dir, w, sha); err != nil {
@@ -910,14 +927,42 @@ func (s *Supervisor) newWorktree(ctx context.Context, checkout, dir string, w fl
 	return err
 }
 
-// dropWorktree undoes a worktree add that failed or was killed midway (a cancelled request kills git, whose own
-// cleanup then never runs): the half-made directory holds .git, and a later call would adopt it as finished.
+// halfMade reports whether git never finished making the worktree at rel (a layout path): git worktree add locks the
+// registration as "initializing" and unlocks it as its last step, so the lock is left only where the add was cut off
+// (the sandbox stopped hard), and nobody has worked there.
+func (s *Supervisor) halfMade(ctx context.Context, checkout, rel string) (bool, error) {
+	list, err := s.git(ctx, checkout, "worktree", "list", "--porcelain")
+	if err != nil {
+		return false, err
+	}
+	roots := rootPaths(s.o.Root)
+	for block := range strings.SplitSeq(list, "\n\n") {
+		at, locked := "", false
+		for line := range strings.SplitSeq(block, "\n") {
+			if v, ok := strings.CutPrefix(line, "worktree "); ok {
+				at = filepath.Clean(v)
+			}
+			locked = locked || line == "locked initializing"
+		}
+		if got, ok := layoutPathBelow(at, roots, rel); ok && got == rel {
+			return locked, nil
+		}
+	}
+	return false, nil
+}
+
+// dropWorktree undoes a worktree add that failed or was cut off midway (git killed before its own cleanup): the
+// half-made directory holds .git, and a later call would adopt it as finished.
 // Callers hold the checkout's lock. Runs on after ctx ended; failures are logged, the add's error stands.
 func (s *Supervisor) dropWorktree(ctx context.Context, checkout, dir string, existed bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 	defer cancel()
 	if _, err := s.git(ctx, checkout, "worktree", "remove", "--force", "--force", dir); err != nil {
 		s.o.Log.Debug("removing a failed worktree", "dir", dir, logging.Err(err))
+		// The prune below passes over a locked registration, and a cut-off add leaves its own locked.
+		if _, err := s.git(ctx, checkout, "worktree", "unlock", dir); err != nil {
+			s.o.Log.Debug("unlocking a failed worktree", "dir", dir, logging.Err(err))
+		}
 	}
 	if !existed {
 		// The session directory is the agent's: never removed through a link planted on the way.

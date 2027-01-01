@@ -92,6 +92,73 @@ func TestAddWorktree_failedAddLeavesNothing(t *testing.T) {
 	}
 }
 
+// A worktree add the sandbox's hard stop cut off is made again by the next start, never adopted half made and never
+// in the way; a finished one is adopted with what it holds. The cut is made from git's own worktree.
+func TestEnsureSession_remakesACutOffWorktree(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		cut  func(t *testing.T, gitDir, wt string)
+		want string // git status of the worktree after the start
+	}{
+		"while checking out": {cut: func(t *testing.T, gitDir, wt string) {
+			remove(t, filepath.Join(gitDir, "index"), filepath.Join(wt, "README"))
+			initializing(t, gitDir)
+		}},
+		"before HEAD": {cut: func(t *testing.T, gitDir, wt string) {
+			remove(t, filepath.Join(gitDir, "index"), filepath.Join(wt, "README"), filepath.Join(gitDir, "HEAD"))
+			initializing(t, gitDir)
+		}},
+		"before its directory": {cut: func(t *testing.T, gitDir, wt string) {
+			remove(t, filepath.Join(gitDir, "index"), filepath.Join(gitDir, "HEAD"), wt)
+			initializing(t, gitDir)
+		}},
+		"finished": {cut: func(t *testing.T, _, wt string) {
+			if err := os.WriteFile(filepath.Join(wt, "new"), []byte("x"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}, want: "?? new"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t)
+			checkout := filepath.Join(r.root, layout.Checkout(testPD, "toolkit"))
+			if err := os.MkdirAll(filepath.Dir(checkout), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			gitRun(t, "", "clone", "--quiet", "file://"+r.base+"trick77/toolkit.git", checkout)
+			wt := filepath.Join(r.root, layout.Worktree(testPD, "demo", "toolkit"))
+			gitRun(t, checkout, "worktree", "add", "--quiet", "--no-track", "-b", "flow/demo", wt, "origin/master")
+			tc.cut(t, gitOut(t, wt, "rev-parse", "--absolute-git-dir"), wt)
+			if _, err := r.api.EnsureSession(context.Background(), sessionSpec("s1", "demo", "trick77/toolkit")); err != nil {
+				t.Fatal(err)
+			}
+			if got := gitOut(t, wt, "status", "--porcelain"); got != tc.want {
+				t.Errorf("status %q, want %q", got, tc.want)
+			}
+			if got := gitOut(t, wt, "branch", "--show-current"); got != "flow/demo" {
+				t.Errorf("on branch %q", got)
+			}
+		})
+	}
+}
+
+func remove(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
+		if err := os.RemoveAll(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// initializing locks a worktree's registration as git worktree add does until it is done.
+func initializing(t *testing.T, gitDir string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(gitDir, "locked"), []byte("initializing"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // movingBase moves the base ref to a new commit right after `git worktree add`, as another session's fetch does once
 // the checkout's lock is free.
 type movingBase struct {
