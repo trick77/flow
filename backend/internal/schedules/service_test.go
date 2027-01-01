@@ -194,6 +194,32 @@ func TestUpdate_staleCopyDoesNotEnable(t *testing.T) {
 	}
 }
 
+// An edit saved while another one's interval is being read by the gate keeps its fields, and the other its interval.
+func TestUpdate_keepsAnEditSavedMeanwhile(t *testing.T) {
+	r := newWorkerRig(t)
+	v, err := r.svc.Create(t.Context(), input())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := v.Schedule.ID
+	r.svc.Gate = func(context.Context, string) (string, bool, error) {
+		_, err := r.svc.Update(t.Context(), id, Patch{Name: ptr("Second"), Prompt: ptr("The second edit"),
+			Model: ptr("sonnet"), Effort: ptr("high")})
+		return "~ 6~10 * * 1-5", true, err
+	}
+	v, err = r.svc.Update(t.Context(), id, Patch{Interval: ptr("every weekday morning"), Effort: ptr("low")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := v.Schedule
+	if got.Name != "Second" || got.Prompt != "The second edit" || got.Model != "sonnet" {
+		t.Errorf("the edit saved meanwhile is gone: %+v", got)
+	}
+	if got.IntervalText != "every weekday morning" || got.CronTemplate != "~ 6~10 * * 1-5" || got.Effort != "low" {
+		t.Errorf("the edit saved last is not stored: %+v", got)
+	}
+}
+
 // Report takes the outcomes of a running target's session only, its summary cut to MaxSummaryLength.
 func TestReport(t *testing.T) {
 	r := newWorkerRig(t)

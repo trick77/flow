@@ -129,8 +129,9 @@ type Service struct {
 	// mu guards Rand and closing.
 	mu sync.Mutex
 	// ending lets one run's end happen at a time (the failures count is read, then written); replacing one look at
-	// the sessions a later run replaces at a time; titling one syncTitles at a time.
-	ending, replacing, titling sync.Mutex
+	// the sessions a later run replaces at a time; titling one syncTitles at a time; editing one Update at a time, from
+	// its read of the row to its last write.
+	ending, replacing, titling, editing sync.Mutex
 }
 
 // TargetView is a target as the page shows it, with what its session says now.
@@ -531,52 +532,36 @@ func set(dst *string, v *string) {
 // the prompt stands: a pause asks for nothing and renames nothing. An update that changes neither name nor prompt
 // writes no name at all, so the helper's answer that lands while it runs stands. Once the edit is stored its name
 // reaches the sessions and the Namer, also when the switch after it fails.
+//
+// Two edits at a time keep each other's fields: one is read, changed and written under a lock. The helper model,
+// which takes seconds to read an interval, is asked before that, on a copy that is not written.
 func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) {
-	sch, err := s.Store.Get(ctx, id)
-	if err != nil {
-		return View{}, err
-	}
-	source, read := nameSource(sch), sch
-	if p.Name != nil {
-		source = SourcePrompt
-		if strings.TrimSpace(*p.Name) != "" {
-			source = SourceOwner
-		} else if sch.NameSource == SourceHelper {
-			source = SourceHelper // already Flow's
-		}
-	}
-	switch {
-	case source == SourceOwner:
-		set(&sch.Name, p.Name)
-	case source == SourceHelper && (p.Prompt == nil || strings.TrimSpace(*p.Prompt) == sch.Prompt):
-	default:
-		sch.Name = "" // check derives it
-	}
-	sch.NameSource = source
-	set(&sch.Prompt, p.Prompt)
-	set(&sch.Provider, p.Provider)
-	set(&sch.Model, p.Model)
-	set(&sch.Effort, p.Effort)
-	set(&sch.ClaudeAuth, p.ClaudeAuth)
-	set(&sch.Mode, p.Mode)
-	sch.ProjectIDs = p.ProjectIDs
-	if err := s.check(ctx, &sch); err != nil {
-		return View{}, err
-	}
-	now := s.now()
 	// A slot that stands is the row's to keep: counted from now, an edit just after a slot came due would skip that
 	// run, and written back from this copy, a slot the worker claimed since the read would run again. Only a new
 	// interval takes a new one, which the store takes only while the row is enabled, whatever this copy says.
 	newSlot := p.Interval != nil || p.Template != nil || p.Cron != nil
+	var sl slot
 	if newSlot {
+		sch, _, err := s.patched(ctx, id, p)
+		if err != nil {
+			return View{}, err
+		}
 		interval, template, cronExpr := sch.IntervalText, "", ""
 		set(&interval, p.Interval)
 		set(&template, p.Template)
 		set(&cronExpr, p.Cron)
-		sl, err := s.readSlot(ctx, interval, template, cronExpr)
-		if err != nil {
+		if sl, err = s.readSlot(ctx, interval, template, cronExpr); err != nil {
 			return View{}, err
 		}
+	}
+	s.editing.Lock()
+	defer s.editing.Unlock()
+	sch, read, err := s.patched(ctx, id, p)
+	if err != nil {
+		return View{}, err
+	}
+	now := s.now()
+	if newSlot {
 		sch.IntervalText, sch.CronTemplate, sch.Cron, sch.TimeZone = sl.text, sl.template, sl.cron, sl.zone
 		sch.NextRunAt = next(sch, now)
 	}
@@ -605,6 +590,42 @@ func (s *Service) Update(ctx context.Context, id string, p Patch) (View, error) 
 		return View{}, err
 	}
 	return s.Get(ctx, id)
+}
+
+// patched is the schedule as stored now (read) and with the set fields of p on it, checked; the interval is left as
+// it is.
+func (s *Service) patched(ctx context.Context, id string, p Patch) (sch, read Schedule, err error) {
+	sch, err = s.Store.Get(ctx, id)
+	if err != nil {
+		return sch, sch, err
+	}
+	read = sch
+	source := nameSource(sch)
+	if p.Name != nil {
+		source = SourcePrompt
+		if strings.TrimSpace(*p.Name) != "" {
+			source = SourceOwner
+		} else if sch.NameSource == SourceHelper {
+			source = SourceHelper // already Flow's
+		}
+	}
+	switch {
+	case source == SourceOwner:
+		set(&sch.Name, p.Name)
+	case source == SourceHelper && (p.Prompt == nil || strings.TrimSpace(*p.Prompt) == sch.Prompt):
+	default:
+		sch.Name = "" // check derives it
+	}
+	sch.NameSource = source
+	set(&sch.Prompt, p.Prompt)
+	set(&sch.Provider, p.Provider)
+	set(&sch.Model, p.Model)
+	set(&sch.Effort, p.Effort)
+	set(&sch.ClaudeAuth, p.ClaudeAuth)
+	set(&sch.Mode, p.Mode)
+	sch.ProjectIDs = p.ProjectIDs
+	err = s.check(ctx, &sch)
+	return sch, read, err
 }
 
 // Delete removes the schedule with its runs. Its sessions stay as they are, a running one too.
