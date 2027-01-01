@@ -67,8 +67,8 @@ func parseDraft(line []byte) (event.EventDraft, string) {
 
 // logStderr copies the sidecar's stderr (its own diagnostics and Claude Code's) into the journal line by line, at
 // most max bytes per process; beyond that it keeps reading, so the child never blocks on a full pipe, and drops.
-// Lines are cut at 4 KiB.
-func logStderr(r io.Reader, maxBytes int64, log *slog.Logger) {
+// Lines are cut at 4 KiB, then masked: a secret the cut splits is not recognised.
+func logStderr(r io.Reader, maxBytes int64, mask func(string) string, log *slog.Logger) {
 	br := bufio.NewReaderSize(r, 4<<10)
 	var total, dropped int64
 	for {
@@ -77,7 +77,7 @@ func logStderr(r io.Reader, maxBytes int64, log *slog.Logger) {
 			total += n
 			switch {
 			case total <= maxBytes:
-				log.Info("sidecar stderr", "line", string(bytes.TrimRight(chunk, "\n")))
+				log.Info("sidecar stderr", "line", mask(string(bytes.TrimRight(chunk, "\n"))))
 			case dropped == 0:
 				log.Warn("sidecar stderr over its cap, the rest is dropped", "cap_bytes", maxBytes)
 				dropped += n

@@ -14,6 +14,7 @@ import (
 
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/eventlog"
+	"github.com/trick77/flow/internal/host/claude"
 	"github.com/trick77/flow/internal/layout"
 )
 
@@ -81,6 +82,9 @@ func Run(ctx context.Context, args []string, version string, log *slog.Logger) e
 		return err
 	}
 	defer func() { _ = h.Close() }()
+	if a, ok := adapter.(*claude.Adapter); ok {
+		a.MaskStderr(h.maskString) // the secrets moved in later count too
+	}
 
 	_ = os.Remove(*socket) // a stale socket of a host that died
 	l, err := net.Listen("unix", *socket)
