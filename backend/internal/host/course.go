@@ -26,10 +26,11 @@ import (
 	"github.com/trick77/flow/internal/turnfacts"
 )
 
-// The course of an orchestrator session (internal/course): the host folds every event it logs or recovers, keeps
-// what git says about the worktrees, writes course.updated when a stamp changes and answers the merge guard's
-// course_check and the spec guard's plan_check. Only an orchestrator session and a spec session have one; every other session's log never carries
-// a course event.
+// The course of a session (internal/course): the host folds every event it logs or recovers, keeps what git says
+// about the worktrees, writes course.updated when a stamp changes and answers the merge guard's course_check and the
+// spec guard's plan_check. An orchestrator session and a spec session have one with steps of their own (courseOn), an
+// owner's own session one of shape ship without a guard (shipOn). Any other, a replay or a session another one
+// started, has none: its log never carries a course event.
 
 // PushReader reads a worktree's HEAD, remote-tracking ref, pre-push hook and commits ahead of base (turnfacts.Push);
 // nil reads no git, as Config.Facts nil runs none.

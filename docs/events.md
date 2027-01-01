@@ -378,8 +378,8 @@ mock, mock review, plan, plan check, units, code review, fixes, gate, merge, rel
 round (mock and mock review shown once a mock round ran). A spec session's host folds the first part only: mock, mock
 review, plan, plan check; nothing it runs is a unit, review, push, merge, release or deploy, it reads no git, and its
 guard lets every command through. An orchestrator started from an approved spec (`SessionSpec.fromSpec`) folds a third
-shape: step `spec` in place of mock, mock review, plan and plan check, then units to deploy as ever, with `acceptance` before the gate (below). Other sessions
-log none.
+shape: step `spec` in place of mock, mock review, plan and plan check, then units to deploy as ever, with `acceptance` before the gate (below). An owner's
+own session folds a ship course with no guard (below). Of the rest, a replay and a session another one started log none.
 
 From a spec: `spec` is `done` from the start, round 1; its `spec` object (`sessionId`, `title`, `version` when known)
 and `at` come from the first `message.user` that carries `spec`, absent until it is logged; a later one changes

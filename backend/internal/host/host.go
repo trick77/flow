@@ -316,9 +316,10 @@ type Host struct {
 	jobsCtx    context.Context
 	jobsCancel context.CancelFunc
 
-	// course is an orchestrator session's course (course.go), nil for every other session. courseGit is what git
-	// said last about the worktrees, courseLast the last course.updated logged (its data); courseReading: a git read
-	// runs, courseAgain: another was asked for meanwhile.
+	// course is the session's course (course.go), an owner's own session's one of shape ship; nil for a session with
+	// neither courseOn nor shipOn: a replay, one another session started. courseGit is what git said last about the
+	// worktrees, courseLast the last course.updated logged (its data); courseReading: a git read runs, courseAgain:
+	// another was asked for meanwhile.
 	course        *course.Fold
 	courseGit     []course.Git
 	courseLast    []byte
