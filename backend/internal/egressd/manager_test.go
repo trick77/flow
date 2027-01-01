@@ -318,13 +318,14 @@ func TestManager_halfDoneChangeTakenBackIsDoneAgain(t *testing.T) {
 		r.m.Set(2, &flowdproto.Egress{Proxy: "172.30.0.9:3128", Address: on.Address})
 		waittest.For(t, "the switch failed", func() bool { return r.m.Status(t.Context(), "").Error != "" })
 		r.fw.setBroken(false)
+		before := opened.Load() // no fixed number: the worker may have tried the switch twice
 		r.m.Set(3, on)
 		if !r.m.sync(t.Context()) {
 			t.Fatal("the setting pushed again is not settled")
 		}
-		// An interceptor keeps the proxy it was opened for: the first setting's, the switch's, the first's again.
-		if got := opened.Load(); got != 3 {
-			t.Errorf("interceptor opened %d times, want 3: it still sends to the other proxy", got)
+		// An interceptor keeps the proxy it was opened for.
+		if opened.Load() == before {
+			t.Error("interceptor not opened again: it still sends to the other proxy")
 		}
 	})
 }
@@ -360,6 +361,49 @@ func TestManager_restartsAnEndedInterceptor(t *testing.T) {
 	defer mu.Unlock()
 	if len(opened) != 2 {
 		t.Errorf("%d listeners opened, want 2", len(opened))
+	}
+}
+
+// A DNS listener that fails for good, on either transport, is opened again with its sibling; until then Status does
+// not call DNS healthy, and the rules and resolvers stay.
+func TestManager_restartsAnEndedDNSListener(t *testing.T) {
+	type pair struct {
+		udp net.PacketConn
+		tcp net.Listener
+	}
+	for name, end := range map[string]func(pair) error{
+		"udp": func(p pair) error { return p.udp.Close() },
+		"tcp": func(p pair) error { return p.tcp.Close() },
+	} {
+		t.Run(name, func(t *testing.T) {
+			opened := make(chan pair, 8)
+			r := newManagerRig(t, t.TempDir(), true, nil, func(o *Options) {
+				listen := o.ListenDNS
+				o.ListenDNS = func(addr string) (net.PacketConn, net.Listener, error) {
+					pc, l, err := listen(addr)
+					opened <- pair{pc, l}
+					return pc, l, err
+				}
+			})
+			r.m.Set(1, on)
+			waittest.For(t, "engaged", func() bool { return r.m.Engaged() != nil })
+			r.setProbe(false)
+			if err := end(waittest.Recv(t, "the first listeners", opened)); err != nil {
+				t.Fatal(err)
+			}
+			waittest.For(t, "reported as gone", func() bool {
+				st := r.m.Status(t.Context(), "")
+				return !st.DNS && st.Error != ""
+			})
+			if !r.fw.state() || r.dropIn() == "" {
+				t.Error("rules or resolvers gone with the listener: the sandbox goes direct")
+			}
+			r.setProbe(true)
+			waittest.For(t, "opened again", func() bool { return r.m.Status(t.Context(), "").DNS })
+			if n := len(opened); n != 1 {
+				t.Errorf("listeners opened again %d times, want once", n)
+			}
+		})
 	}
 }
 

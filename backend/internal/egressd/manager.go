@@ -84,7 +84,7 @@ type Manager struct {
 	reloadPending bool
 	dnsUDP        *dns.Server
 	dnsTCP        *dns.Server
-	// The DNS servers' sockets, closed by stopListeners itself: Shutdown of a server whose ActivateAndServe has not
+	// The DNS servers' sockets, closed by stopDNS itself: Shutdown of a server whose ActivateAndServe has not
 	// run yet answers "server not started" and closes nothing, the goroutine then serves on and holds :53.
 	dnsPC   net.PacketConn
 	dnsL    net.Listener
@@ -380,12 +380,9 @@ func (m *Manager) startListeners(want *flowdproto.Egress) error {
 	m.dnsPC, m.dnsL = pc, tl
 	m.dnsUDP = &dns.Server{PacketConn: pc, Handler: h}
 	m.dnsTCP = &dns.Server{Listener: tl, Handler: h}
+	dnsStarted := time.Now()
 	for _, s := range []*dns.Server{m.dnsUDP, m.dnsTCP} {
-		go func() {
-			if err := s.ActivateAndServe(); err != nil {
-				m.o.Log.Debug("egress dns stopped", logging.Err(err))
-			}
-		}()
+		go func() { m.dnsEnded(s, dnsStarted, s.ActivateAndServe()) }()
 	}
 	l, err := m.o.ListenIntercept()
 	if err != nil {
@@ -422,6 +419,28 @@ func (m *Manager) interceptorEnded(done chan struct{}, started time.Time, err er
 	m.stopInt, m.intDone = nil, nil
 	m.lastErr = fmt.Errorf("interception stopped: %w", err)
 	m.o.Log.Error("egress interception stopped (restarting)", logging.Err(err))
+	m.pokeEnded(started)
+}
+
+// dnsEnded is interceptorEnded for a DNS server: the other transport's goes with it, the next sync starts both.
+func (m *Manager) dnsEnded(s *dns.Server, started time.Time, err error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s != m.dnsUDP && s != m.dnsTCP {
+		return // stopped meanwhile
+	}
+	if err == nil {
+		err = net.ErrClosed
+	}
+	m.stopDNS()
+	m.lastErr = fmt.Errorf("dns stopped: %w", err)
+	m.o.Log.Error("egress dns stopped (restarting)", logging.Err(err))
+	m.pokeEnded(started)
+}
+
+// pokeEnded has the worker start a listener that ended by itself again, after Retry when it ended right after its
+// start.
+func (m *Manager) pokeEnded(started time.Time) {
 	if time.Since(started) < m.o.Retry {
 		time.AfterFunc(m.o.Retry, m.poke)
 		return
@@ -430,6 +449,15 @@ func (m *Manager) interceptorEnded(done chan struct{}, started time.Time, err er
 }
 
 func (m *Manager) stopListeners() {
+	m.stopDNS()
+	if m.stopInt != nil {
+		m.stopInt()
+		<-m.intDone
+		m.stopInt, m.intDone = nil, nil
+	}
+}
+
+func (m *Manager) stopDNS() {
 	for _, s := range []*dns.Server{m.dnsUDP, m.dnsTCP} {
 		if s != nil {
 			_ = s.Shutdown()
@@ -442,11 +470,6 @@ func (m *Manager) stopListeners() {
 		_ = m.dnsL.Close()
 	}
 	m.dnsUDP, m.dnsTCP, m.dnsPC, m.dnsL = nil, nil, nil, nil
-	if m.stopInt != nil {
-		m.stopInt()
-		<-m.intDone
-		m.stopInt, m.intDone = nil, nil
-	}
 }
 
 // setResolvers points eth0's DNS at servers through the drop-in (an empty DNS= first resets the base file's list),
