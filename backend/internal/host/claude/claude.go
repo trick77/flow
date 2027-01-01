@@ -539,6 +539,9 @@ func (r *run) command(c event.Command) {
 			return
 		}
 		r.unreadSteered(m.MessageID)
+		if r.p != nil && !r.turn && r.p.gone() {
+			r.ended() // Run has not taken its exit yet: the message goes to a new one, not to the dead one
+		}
 		if r.p == nil {
 			p, err := r.a.spawn()
 			if err != nil {
@@ -916,6 +919,16 @@ type proc struct {
 	queue   [][]byte
 	closing bool
 	inWake  chan struct{}
+}
+
+// gone reports whether the sidecar exited.
+func (p *proc) gone() bool {
+	select {
+	case <-p.exited:
+		return true
+	default:
+		return false
+	}
 }
 
 // write queues a command for stdin; it never blocks.
