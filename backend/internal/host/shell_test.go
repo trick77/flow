@@ -4,22 +4,11 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/event"
 )
-
-// none checks that the fake adapter got nothing more.
-func (f *fakeAdapter) none(t *testing.T) {
-	t.Helper()
-	select {
-	case c := <-f.got:
-		t.Errorf("the adapter got %s %s", c.Kind, c.Data)
-	case <-time.After(50 * time.Millisecond):
-	}
-}
 
 // A shell run goes to the adapter whether a turn runs or not, never queues and starts no turn; its tool rows are
 // written outside the turn, the agent's inside it. A stop of the shells reaches the adapter only while a shell run
@@ -50,16 +39,16 @@ func TestShellRun_routedAndTurnless(t *testing.T) {
 	f.out <- user("sh1")
 	r.waitKind(event.KindToolStarted, 1)
 	// A plain stop with no turn open is nothing, also while a user command runs: only a stop of the shells ends it.
+	// Commands reach the adapter in order: forwarded, i0 would come out before i1.
 	_, _ = r.h.Command(cmd(t, "i0", event.CmdTurnInterrupt, event.TurnInterrupt{}))
-	f.none(t)
 	_, _ = r.h.Command(cmd(t, "i1", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
 	if c := next(); c.Kind != event.CmdTurnInterrupt || c.ID != "i1" {
 		t.Errorf("shells stop with a shell running: adapter got %s %s", c.Kind, c.ID)
 	}
 	f.out <- finished("shell-sh1")
 	r.waitKind(event.KindToolFinished, 1)
+	// No shell runs any more: forwarded, i2 would come out before m1.
 	_, _ = r.h.Command(cmd(t, "i2", event.CmdTurnInterrupt, event.TurnInterrupt{Shells: true}))
-	f.none(t)
 
 	// With a turn open: the run is forwarded at once, not queued.
 	_, _ = r.h.Command(send(t, "m1", "hi"))

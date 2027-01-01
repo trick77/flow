@@ -144,7 +144,7 @@ func TestInvalidSessionIDs(t *testing.T) {
 			t.Errorf("%s %s: %d, want 400", method, path, resp.StatusCode)
 		}
 	}
-	if _, err := r.api.Session(context.Background(), "Bad.Name"); errors.Is(err, flowdproto.ErrNotFound) {
-		t.Error("an invalid id was looked up")
+	if _, err := r.api.Session(context.Background(), "Bad.Name"); !errors.Is(err, flowdproto.ErrInvalid) {
+		t.Errorf("an invalid id: %v, want ErrInvalid", err)
 	}
 }

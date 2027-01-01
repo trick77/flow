@@ -364,7 +364,7 @@ func TestProjectCleanup_setupJobs(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			setup := specOf(r.setupRepo("sleep 60\n"))
+			setup := specOf(r.setupRepo("sleep 600\n"))
 			if st, err := r.api.StartJob(ctx, setup); err != nil || !st.Running() {
 				t.Fatalf("setup %+v, %v", st, err)
 			}
@@ -434,7 +434,7 @@ func TestRepoCleanup_stopsARunningSetupJob(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			setup := specOf(r.setupRepo("sleep 60\n"))
+			setup := specOf(r.setupRepo("sleep 600\n"))
 			if st, err := r.api.StartJob(ctx, setup); err != nil || !st.Running() {
 				t.Fatalf("setup %+v, %v", st, err)
 			}

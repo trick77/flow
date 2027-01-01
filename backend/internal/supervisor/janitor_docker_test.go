@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
 )
@@ -56,7 +58,7 @@ func newDockerObjects(t *testing.T) *dockerObjects {
 	if err != nil {
 		t.Skipf("unix socket: %v", err)
 	}
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(d.serve)}
+	srv := &http.Server{ReadHeaderTimeout: waittest.HangGuard, Handler: http.HandlerFunc(d.serve)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return d

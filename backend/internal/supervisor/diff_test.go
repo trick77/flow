@@ -84,7 +84,9 @@ func TestDiff(t *testing.T) {
 	if after := gitOut(t, wt, "status", "--porcelain"); after != before {
 		t.Errorf("the worktree's index changed:\n%s\nwas\n%s", after, before)
 	}
-	if left, _ := filepath.Glob(filepath.Join(r.root, "home", "flow", "work", "toolkit", ".git", "worktrees", "*", "flow-diff-*")); len(left) != 0 {
+	// Beside the worktree's own index.
+	if left, _ := filepath.Glob(filepath.Join(r.root, layout.Checkout(testPD, "toolkit"), ".git", "worktrees", "*",
+		"flow-diff-*")); len(left) != 0 {
 		t.Errorf("temporary index left: %v", left)
 	}
 	if _, err := r.api.Diff(ctx, "s1", "trick77/ship"); !errors.Is(err, flowdproto.ErrNotFound) {

@@ -15,7 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdclient"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -37,7 +38,7 @@ func (r *rig) flowdWith(run Runner, sock string) {
 		log = slog.New(slog.DiscardHandler)
 	}
 	s := New(Options{Version: "test", Root: r.root, Units: units, Run: run, Exe: "flowd",
-		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log})
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: log, HostWait: rigHostWait})
 	if sock != "" {
 		s.dockerSock = sock
 	}
@@ -61,7 +62,7 @@ func newFakeDocker(t *testing.T, containers ...map[string]any) *fakeDocker {
 	t.Helper()
 	sock, ln := shortSocket(t)
 	d := &fakeDocker{sock: sock, containers: containers}
-	srv := &http.Server{ReadHeaderTimeout: time.Second, Handler: http.HandlerFunc(d.serve)}
+	srv := &http.Server{ReadHeaderTimeout: waittest.HangGuard, Handler: http.HandlerFunc(d.serve)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	return d

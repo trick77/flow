@@ -31,10 +31,11 @@ func upstreamPort(t *testing.T, srv *httptest.Server) int {
 	return n
 }
 
-// proxyServer serves RoutePort over a cache whose scan lists ports; scans counts the scans.
+// proxyServer serves RoutePort over a cache whose scan lists ports; scans counts the scans. Its clock stands still, so
+// a scan never expires however slow the run is.
 func proxyServer(t *testing.T, scans *atomic.Int32, ports ...int) *httptest.Server {
 	t.Helper()
-	c := &portCache{now: time.Now, log: slog.New(slog.DiscardHandler),
+	c := &portCache{now: func() time.Time { return time.Unix(1000, 0) }, log: slog.New(slog.DiscardHandler),
 		scan: func(context.Context) ([]flowdproto.Listener, error) {
 			if scans != nil {
 				scans.Add(1)

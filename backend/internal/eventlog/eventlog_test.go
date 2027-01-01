@@ -152,6 +152,35 @@ func TestWriter_logsAFailedSync(t *testing.T) {
 	}
 }
 
+// syncCounter counts the syncs of a log file.
+type syncCounter struct {
+	logFile
+	syncs int
+}
+
+func (c *syncCounter) Sync() error {
+	c.syncs++
+	return c.logFile.Sync()
+}
+
+// A turn's end is on disk when Append returns, not only at the owner's next tick.
+func TestWriter_syncsATurnsEndAtOnce(t *testing.T) {
+	w, _, err := Open(filepath.Join(t.TempDir(), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	c := &syncCounter{logFile: w.f}
+	w.f = c
+	w.synced = time.Now().Add(time.Hour) // the interval never asks for the sync
+	if _, err := w.Append(ev(t, event.KindTurnEnded, event.TurnEnded{Outcome: "completed"})); err != nil {
+		t.Fatal(err)
+	}
+	if c.syncs != 1 {
+		t.Errorf("%d syncs after turn.ended, want 1", c.syncs)
+	}
+}
+
 // Damage in the middle of a log is refused, never repaired by cutting: the valid events after it stay on disk.
 func TestOpen_refusesDamageInTheMiddle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "events.jsonl")

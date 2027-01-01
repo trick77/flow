@@ -1,6 +1,7 @@
 package host
 
 import (
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -96,4 +97,12 @@ func TestDeployCheck(t *testing.T) {
 	origin(done, tag, turnfacts.Tag{Name: "v1.3.0", SHA: "m1"})
 	check("another session's release of the same commit", "web", "1.3.0", false)
 	check("which of the two is the session's, nobody can tell", "web", "1.2.3", false)
+
+	origin(done, tag)
+	repos.set(func(r *fakeRepos) { r.runErr = errors.New("github away") })
+	check("the run unreadable", "web", "1.2.3", false)
+	repos.set(func(r *fakeRepos) { r.runErr, r.tagsErr = nil, errors.New("origin away") })
+	check("the tags unreadable", "web", "1.2.3", false)
+	repos.set(func(r *fakeRepos) { r.tagsErr = nil })
+	check("both readable again", "web", "1.2.3", true)
 }

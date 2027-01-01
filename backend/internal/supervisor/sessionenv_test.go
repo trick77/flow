@@ -52,7 +52,7 @@ func TestSessionEnv_oneCredentialPerMode(t *testing.T) {
 	t.Cleanup(units.stopAll)
 	// Everything flowd logs meanwhile is scanned for the secrets at the end.
 	logged := &lockedBuffer{}
-	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd",
+	s := New(Options{Version: "test", Root: root, Units: units, Run: ExecRunner{}, Exe: "flowd", HostWait: rigHostWait,
 		Log: slog.New(slog.NewTextHandler(logged, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	srv := httptest.NewServer(s.Handler("tok"))
 	t.Cleanup(srv.Close)
@@ -444,7 +444,8 @@ func TestSession_credentialFailed(t *testing.T) {
 	r := newRig(t)
 	ctx := context.Background()
 	s := New(Options{Version: "test", Root: r.root, Units: r.units, Run: ExecRunner{}, Exe: "flowd",
-		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler)})
+		HostArgs: []string{"--pace", "0"}, CloneBase: "file://" + r.base, Log: slog.New(slog.DiscardHandler),
+		HostWait: rigHostWait})
 	if err := s.PutEnv(ctx, flowdproto.Env{Revision: 10, ClaudeOAuthToken: "old"}); err != nil {
 		t.Fatal(err)
 	}
