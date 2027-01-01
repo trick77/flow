@@ -1,7 +1,9 @@
 package opencode
 
 import (
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/trick77/flow/internal/event"
@@ -88,7 +90,61 @@ func TestImplementerRulesFor(t *testing.T) {
 	}
 }
 
-// WantImplementerDenies are the git denies an implementer must get, for the external tests too.
+// shellEffect is what a rule list decides for one shell command, by the matching the comment on implementerDenies
+// measured: "*" is any text, "?" one character, a trailing " *" also matches the bare command, case counts, the last
+// matching rule wins, and no match is OpenCode's default, allow.
+func shellEffect(rules []Rule, command string) string {
+	effect := "allow"
+	for _, r := range rules {
+		if r.Action != "shell" {
+			continue
+		}
+		p := strings.NewReplacer(`\*`, `.*`, `\?`, `.`).Replace(regexp.QuoteMeta(r.Resource))
+		if bare, ok := strings.CutSuffix(p, " .*"); ok {
+			p = bare + "( .*)?"
+		}
+		if regexp.MustCompile(`(?s)^` + p + `$`).MatchString(command) {
+			effect = r.Effect
+		}
+	}
+	return effect
+}
+
+// What publishes or merges on GitHub is the orchestrator's, as the push and the merge are; the rest of gh stays open.
+func TestImplementerRules_gh(t *testing.T) {
+	t.Parallel()
+	for command, want := range map[string]string{
+		"git push origin x":                       "deny",
+		"git merge-base a b":                      "allow",
+		"gh pr merge 7 --rebase":                  "deny",
+		"gh pr":                                   "deny",
+		"gh pr -R o/r merge 7":                    "deny",
+		"gh -R o/r pr create --fill":              "deny",
+		"gh -Ro/r pr merge 7":                     "deny",
+		"gh --repo o/r pr merge 7":                "deny",
+		"gh --repo=o/r pr merge 7":                "deny",
+		"gh release create v1.2.0":                "deny",
+		"gh -R o/r release delete v1":             "deny",
+		"gh workflow run Release -f bump=patch":   "deny",
+		"gh -R o/r workflow run Release":          "deny",
+		"gh workflow -R o/r run Release":          "deny",
+		"gh workflow --repo=o/r run Release":      "deny",
+		"gh workflow list":                        "allow",
+		"gh -R o/r workflow view Release":         "allow",
+		"gh run view 5 --log":                     "allow",
+		"gh issue view 5":                         "allow",
+		"gh -R o/r issue list --label pr-blocker": "allow",
+	} {
+		for _, mode := range allModes {
+			if got := shellEffect(implementerRulesFor(mode), command); got != want {
+				t.Errorf("mode %q: %q is %s, want %s", mode, command, got, want)
+			}
+		}
+	}
+}
+
+// WantImplementerDenies are the denies an implementer must get, for the external tests too. Those of gh come from the
+// code: TestImplementerRules_gh checks what they decide.
 func WantImplementerDenies() []Rule {
 	var rules []Rule
 	for _, c := range []string{"commit", "push", "stash", "reset", "restore", "checkout", "switch", "rebase", "merge",
@@ -99,8 +155,9 @@ func WantImplementerDenies() []Rule {
 			rules = append(rules, Rule{Action: "shell", Resource: pattern, Effect: "deny"})
 		}
 	}
-	return append(rules, Rule{Action: "shell", Resource: "flowd land *", Effect: "deny"},
+	rules = append(rules, Rule{Action: "shell", Resource: "flowd land *", Effect: "deny"},
 		Rule{Action: "shell", Resource: "*/flowd land *", Effect: "deny"})
+	return append(rules, ghDenies()...)
 }
 
 // What cannot be taken back is denied in every list, after every shell rule that allows or asks: a later one would
