@@ -37,7 +37,7 @@ import type { MessageSpec, PermissionMode } from "../contract/events.gen";
 import { Composer } from "../composer";
 import {} from "../composer/catalog";
 import type { AttachmentSource, FailedDraft } from "../composer/attachments";
-import type { FailedSend, SendOutcome } from "../composer/Composer";
+import type { FailedSend, KeptDraft, SendOutcome } from "../composer/Composer";
 import { useComposerBox, useComposerFocus } from "../composer/useComposerFocus";
 import {
   SharedUsage,
@@ -512,6 +512,14 @@ const forgotten = new Set<string>();
 // The tracked sends whose POST has not ended, those that queue (never in the
 // store) among them.
 const openPosts = new Set<Promise<SendOutcome>>();
+// What each session's last composer held unsent as it went (another session
+// shows), until the next one takes it or the session's archive.
+const keptDrafts = new Map<string, KeptDraft>();
+
+function keepDraft(sessionId: string, draft: KeptDraft | null): void {
+  if (draft === null) keptDrafts.delete(sessionId);
+  else if (!forgotten.has(sessionId)) keptDrafts.set(sessionId, draft);
+}
 
 function updateSends(sessionId: string, fn: (s: Sends) => Sends): void {
   if (forgotten.has(sessionId)) return;
@@ -607,10 +615,11 @@ export function trackSend(
   return !running;
 }
 
-// holdsSends: a reload now would lose a message, one whose POST is still open
-// or a failed one no composer has taken back yet.
+// holdsSends: a reload now would lose a message, one whose POST is still
+// open, a failed one no composer has taken back yet, or the draft of a
+// session not shown.
 export function holdsSends(): boolean {
-  if (openPosts.size > 0) return true;
+  if (openPosts.size > 0 || keptDrafts.size > 0) return true;
   for (const s of sendStore.values()) {
     if (s.list.some((x) => x.failed)) return true;
   }
@@ -639,20 +648,23 @@ export function takeFailed(sessionId: string, id: string): void {
   );
 }
 
-// forgetSends drops a session's sends (its archive) and takes no more of it.
+// forgetSends drops a session's sends and its draft (its archive) and takes no
+// more of it.
 export function forgetSends(sessionId: string): void {
   updateSends(sessionId, () => NO_SENDS);
   cancelDrop(sessionId);
+  keptDrafts.delete(sessionId);
   forgotten.add(sessionId);
 }
 
-// clearSends forgets every send (tests).
+// clearSends forgets every send and draft (tests).
 export function clearSends(): void {
   for (const t of dropTimers.values()) clearTimeout(t);
   dropTimers.clear();
   sendStore.clear();
   forgotten.clear();
   openPosts.clear();
+  keptDrafts.clear();
 }
 
 // useSends is the session's sends. The ones the log holds go: from there on
@@ -2085,6 +2097,8 @@ function MainView({
             }
           }
           onSendLost={(lost) => keepFailed(session.id, lost)}
+          kept={keptDrafts.get(session.id)}
+          onKept={(d) => keepDraft(session.id, d)}
           initialDraft={draft}
           onDraftTaken={onDraftTaken}
           firstPending={firstPending}

@@ -74,6 +74,7 @@ import { useShiftTabToggle } from "./useShiftTabToggle";
 import { useTurnEnded, type UsageTurn } from "./usagePopup";
 
 const noTasks: readonly BackgroundTask[] = [];
+const noItems: readonly AttachmentSource[] = [];
 
 // ANSWER_FOLLOWS is the reply to a question answered with attachments, which a
 // reply cannot carry: the answer is the message queued before it. Without the
@@ -98,6 +99,17 @@ export interface FailedSend {
   // The question it answered.
   questionId?: string;
   items?: readonly AttachmentSource[];
+}
+
+// KeptDraft is what a composer that goes held unsent, for the session's next
+// one to go on with: the same message (clientId, when it was tried before).
+export interface KeptDraft {
+  text: string;
+  bash: boolean;
+  clientId: string | null;
+  // The client id was made for a shell command.
+  clientShell: boolean;
+  items: readonly AttachmentSource[];
 }
 
 // useSendIdea keeps an idea for a project. One whose answer was lost may be
@@ -186,6 +198,8 @@ export function Composer({
   onSendLost,
   initialDraft,
   onDraftTaken,
+  kept,
+  onKept,
   firstPending = false,
   status,
 }: {
@@ -277,6 +291,12 @@ export function Composer({
   // onDraftTaken is told once it is loaded, so it is loaded only once.
   initialDraft?: FailedDraft;
   onDraftTaken?: () => void;
+  // What the session's composer before this one held unsent, read once at the
+  // mount. onKept tells the parent what it is to keep: nothing (null) from
+  // the mount on, the box's text and images as this composer goes, unless a
+  // send has them (its failure hands them on: onSend, onSendLost).
+  kept?: KeptDraft;
+  onKept?: (draft: KeptDraft | null) => void;
   // The first message is still being sent by the app: nothing is taken
   // meanwhile, a follow-up would start the first turn before it.
   firstPending?: boolean;
@@ -289,7 +309,8 @@ export function Composer({
   const turn = usageTurn ?? { open: turnOpen };
   const ended = useTurnEnded(turn);
   const [stopped, markStopped] = useStoppedTurn(running, turn.startedAt);
-  const [text, setText] = useState("");
+  const [before] = useState(kept);
+  const [text, setText] = useState(before?.text ?? "");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
   // One notice slot per action: a new attempt takes its old failure down.
@@ -299,10 +320,10 @@ export function Composer({
   // One client id per draft: a retry after a lost answer reuses it, so the
   // server acknowledges it as a duplicate instead of sending the message twice.
   // It is renewed after a send succeeds and whenever the text changes.
-  const draftId = useRef<string | null>(null);
+  const draftId = useRef<string | null>(before?.clientId ?? null);
   // Whether the draft id was made for a shell command: a draft sent in the
   // other mode is another request, never a duplicate of it.
-  const draftShell = useRef(false);
+  const draftShell = useRef(before?.clientShell ?? false);
   const settings = useSessionSettings(
     sessionId,
     { effort, role },
@@ -316,7 +337,7 @@ export function Composer({
         );
     },
   );
-  const [bashOn, setBashOn] = useState(false);
+  const [bashOn, setBashOn] = useState(before?.bash ?? false);
   // A waiting question ends bash mode: the answer is never a shell command,
   // and after it the composer sends messages again.
   if (questionId && bashOn) setBashOn(false);
@@ -339,6 +360,38 @@ export function Composer({
   // Images go only with a message: a shell command carries none. Images
   // attached before a switch stay, but block the send.
   const attach = useAttachments();
+  // The kept images still to be shown: their previews are made after the
+  // mount.
+  const [toShow, setToShow] = useState(before?.items ?? noItems);
+  const showItems = attach.reset;
+  useEffect(() => {
+    if (toShow.length > 0) showItems(toShow);
+  }, [toShow, showItems]);
+  if (toShow.length > 0 && attach.items.length > 0) setToShow(noItems);
+  const held = useRef({ text, bash, sending, items: toShow, onKept });
+  useLayoutEffect(() => {
+    const items = toShow.length > 0 ? toShow : attach.items;
+    held.current = { text, bash, sending, items, onKept };
+  });
+  useEffect(() => {
+    held.current.onKept?.(null);
+    return () => {
+      const { text, bash, sending, items, onKept } = held.current;
+      if (sending || (text.trim() === "" && items.length === 0)) return;
+      onKept?.({
+        text,
+        bash,
+        clientId: draftId.current,
+        clientShell: draftShell.current,
+        items: items.map(({ id, name, mediaType, blob }) => ({
+          id,
+          name,
+          mediaType,
+          blob,
+        })),
+      });
+    };
+  }, []);
   // A failed send taken into the box; the parent hears of it once. A first
   // message still being sent, or failed and not loaded yet, goes first: it
   // takes the box, the failed send waits for it to be empty again.
@@ -349,6 +402,7 @@ export function Composer({
     failedSend.messageId !== taken?.messageId &&
     text === "" &&
     attach.items.length === 0 &&
+    toShow.length === 0 &&
     !attach.busy &&
     !sending &&
     !firstPending &&

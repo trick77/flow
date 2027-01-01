@@ -12,7 +12,12 @@ import { resources } from "../i18n/resources";
 import { Notifications, resetNotices } from "../notify";
 import { json, routeFetch } from "../test/routeFetch";
 import type { FailedDraft } from "./attachments";
-import { Composer, type FailedSend, type SendOutcome } from "./Composer";
+import {
+  Composer,
+  type FailedSend,
+  type KeptDraft,
+  type SendOutcome,
+} from "./Composer";
 
 const en = resources.en;
 
@@ -1095,6 +1100,56 @@ describe("Composer attachments", () => {
     );
     expect(screen.getByLabelText(c.placeholder)).toHaveValue("Look");
     await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+  });
+
+  it("hands an unsent draft to the session's next composer, the same message still", async () => {
+    let kept: KeptDraft | undefined;
+    const onKept = (d: KeptDraft | null) => (kept = d ?? undefined);
+    const view = (strict = false) =>
+      render(
+        <Composer
+          sessionId="s1"
+          running={false}
+          kept={kept}
+          onKept={onKept}
+          // Waits for the kept draft to be sent: the box is not empty.
+          failedSend={
+            strict
+              ? { messageId: "m9", text: "older", error: "internal" }
+              : undefined
+          }
+        />,
+        { reactStrictMode: strict },
+      );
+    const first = view();
+    pick(first.container, [png("a.png")]);
+    await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+    // Tried once: the upload got through, the message's answer did not.
+    const id = "0193a8f2-0000-7000-8000-000000000001";
+    const stored = { id, name: "a.png", mediaType: "image/png", size: 3 };
+    fetchMock.mockResolvedValueOnce(reply(200, stored));
+    fetchMock.mockResolvedValueOnce(reply(502));
+    const box = () => screen.getByLabelText(c.placeholder);
+    fireEvent.change(box(), { target: { value: "Look" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await screen.findByRole("alert");
+    await waitFor(() => expect(box()).not.toHaveAttribute("readonly"));
+    first.unmount();
+    expect(kept).toMatchObject({ text: "Look", items: [{ id }] });
+
+    const second = view(true);
+    expect(box()).toHaveValue("Look");
+    await waitFor(() => expect(thumbs()).toEqual(["a.png"]));
+    expect(kept).toBeUndefined();
+    fetchMock.mockResolvedValueOnce(reply(200, stored));
+    fetchMock.mockReturnValueOnce(new Promise(() => {}));
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(4));
+    const sent = (n: number) => String(fetchMock.mock.calls[n][1]?.body);
+    expect(sent(3)).toBe(sent(1));
+    // On its way, the send has it: nothing to keep.
+    second.unmount();
+    expect(kept).toBeUndefined();
   });
 
   it("retries a failed send with the same attachment and client ids", async () => {

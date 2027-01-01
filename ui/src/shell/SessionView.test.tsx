@@ -39,6 +39,7 @@ import type { SendOutcome } from "../composer/Composer";
 import {
   clearSends,
   forgetSends,
+  holdsSends,
   keepFailed,
   SessionView,
   shownTimeline,
@@ -260,6 +261,7 @@ describe("SessionView", () => {
 
   beforeEach(() => {
     FakeEventSource.reset();
+    clearSends();
     vi.stubGlobal("fetch", vi.fn(notFound));
     vi.mocked(api.listPreviews).mockResolvedValue({ items: [] });
     vi.mocked(api.getSessionUsage).mockResolvedValue(usageOf());
@@ -272,6 +274,51 @@ describe("SessionView", () => {
     vi.mocked(api.sendMessage).mockReset();
     vi.mocked(api.replyPlan).mockReset();
     vi.mocked(api.overrideCourse).mockReset();
+  });
+
+  describe("the composer's text over a look at another session", () => {
+    const show = (id: string) =>
+      render(
+        <SessionView
+          session={{ ...session, id }}
+          sandbox={{ state: "warm" }}
+          EventSource={FakeEventSource}
+        />,
+      );
+    const box = () => screen.getByLabelText(resources.en.composer.placeholder);
+    const look = (id: string) => show(id).unmount();
+
+    it("stays with its session, until the session's archive", () => {
+      const a = show("s1");
+      fireEvent.change(box(), { target: { value: "a long message" } });
+      expect(holdsSends()).toBe(false);
+      a.unmount();
+      // No box shows it now: a reload would lose it.
+      expect(holdsSends()).toBe(true);
+      const b = show("s2");
+      expect(box()).toHaveValue("");
+      b.unmount();
+      const back = show("s1");
+      expect(box()).toHaveValue("a long message");
+      // Its row goes first, then its view.
+      forgetSends("s1");
+      back.unmount();
+      expect(holdsSends()).toBe(false);
+      show("s1");
+      expect(box()).toHaveValue("");
+    });
+
+    it("keeps a failed send taken back into the box", () => {
+      keepFailed("s1", {
+        messageId: "m1",
+        text: "the lost one",
+        error: "internal",
+      });
+      look("s1");
+      look("s2");
+      show("s1");
+      expect(box()).toHaveValue("the lost one");
+    });
   });
 
   it("says a refused rename only while the view still stands", async () => {
