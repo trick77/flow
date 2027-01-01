@@ -63,6 +63,36 @@ func TestCommand_failedAppendIsRefused(t *testing.T) {
 	}
 }
 
+// A log that ends between a turn.ended and its session.status: the next host logs the status the turn's outcome owes.
+func TestAnnounce_statusOfAnEndedTurn(t *testing.T) {
+	for _, tc := range []struct {
+		logged  event.SessionStatus
+		outcome event.TurnOutcome
+		want    event.SessionStatus
+	}{
+		{event.SessionStatusWorking, event.TurnOutcomeCompleted, event.SessionStatusDone},
+		{event.SessionStatusWorking, event.TurnOutcomeLost, event.SessionStatusFailed},
+		{event.SessionStatusApproval, event.TurnOutcomeError, event.SessionStatusFailed},
+	} {
+		t.Run(string(tc.logged)+", "+string(tc.outcome), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			writeLog(t, path,
+				ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
+					Mode: event.PermissionModeAuto, Cwd: "/"}),
+				ev(t, event.KindMessageUser, "t-1", event.UserMessage{MessageID: "m1", Text: "go",
+					Origin: event.MessageOriginUser}),
+				ev(t, event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "m1", Provider: event.ProviderClaude}),
+				ev(t, event.KindSessionStatus, "t-1", event.SessionStatusChanged{Status: tc.logged}),
+				ev(t, event.KindTurnEnded, "t-1", event.TurnEnded{Outcome: tc.outcome}))
+			r := start(t, path, newFake())
+			if h, s := r.h.Hello(0), lastStatus(t, r.events()); h.Status != tc.want || h.Busy || s != tc.want {
+				t.Errorf("status %s (busy %v), logged %s, want %s", h.Status, h.Busy, s, tc.want)
+			}
+			r.stop()
+		})
+	}
+}
+
 // A log that ends behind a message.user, no turn.started after it, owes the message its turn: the next host starts it,
 // once and without logging the message again. A host started held leaves it to the sender's retry, but for the message
 // that tells of an answer to a late plan. A report whose outcome the log does not hold waits for its command. A log that

@@ -218,7 +218,10 @@ type Host struct {
 	turnStart time.Time
 	// turnEnd is when the log's last turn.ended was written (zero: none), rebuilt from the log on start: whether the
 	// provider's prompt cache can still be warm (AgentState.CacheCold).
-	turnEnd      time.Time
+	turnEnd time.Time
+	// endOutcome is the outcome of the last turn.ended recover read: the status it owes when the host before died
+	// ahead of its session.status (announce).
+	endOutcome   event.TurnOutcome
 	interruptCmd string
 	pendingID    string
 	pendingKind  event.EventKind
@@ -506,11 +509,18 @@ func (h *Host) announce() {
 	if s.Session.FromSpec && h.mode == event.PermissionModePlan {
 		h.append(event.KindSessionSettings, "", event.SessionSettings{Mode: event.PermissionModeAuto})
 	}
-	if (h.status == event.SessionStatusPlan || h.status == event.SessionStatusQuestion) &&
-		h.lateID == "" && h.owed == nil {
-		// The log closes the request and says nothing after it (the host before died there, e.g. behind the expiry a
-		// turn's start wrote): no request is open, so the session waits for none.
-		h.setStatus(event.SessionStatusDone)
+	switch h.status {
+	case event.SessionStatusPlan, event.SessionStatusQuestion:
+		if h.lateID == "" && h.owed == nil {
+			// The log closes the request and says nothing after it (the host before died there, e.g. behind the expiry a
+			// turn's start wrote): no request is open, so the session waits for none.
+			h.setStatus(event.SessionStatusDone)
+		}
+	case event.SessionStatusWorking, event.SessionStatusQueued, event.SessionStatusApproval:
+		// A status of an open turn, and none is open: the host before died between the turn's end and its status.
+		if h.owed == nil {
+			h.setStatus(h.endStatus(h.endOutcome))
+		}
 	}
 }
 
@@ -650,7 +660,7 @@ func (h *Host) recover(events []event.Event) []event.MessageSend {
 			}
 		case *event.TurnEnded:
 			h.turn, h.providerTurn, h.turnFrom = "", false, ""
-			h.turnEnd = e.TS
+			h.turnEnd, h.endOutcome = e.TS, p.Outcome
 			h.keepLate()
 			h.pendingID, h.pendingKind, h.pendingPerm = "", "", nil
 		case *event.PermissionRequested:
@@ -2610,16 +2620,7 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	h.lastSnaps = nil
 	h.blocks, h.blockOrder = map[string]string{}, nil
 	h.streams, h.shown = map[string]*redact.Stream{}, map[string]string{}
-	status := event.SessionStatusDone
-	if t.Outcome == event.TurnOutcomeError || t.Outcome == event.TurnOutcomeLost {
-		status = event.SessionStatusFailed
-	}
-	if h.lateID != "" {
-		status = event.SessionStatusPlan
-		if h.lateKind == event.KindQuestionAsked {
-			status = event.SessionStatusQuestion
-		}
-	}
+	status := h.endStatus(t.Outcome)
 	h.gateWaits = nil
 	for id := range h.turnTools {
 		h.toolEnded(id)
@@ -2629,6 +2630,19 @@ func (h *Host) endTurn(t event.TurnEnded, cmd string) {
 	if t.Outcome == event.TurnOutcomeLost {
 		h.setBackground(0) // the process that ran the tasks died with the host before
 	}
+}
+
+// endStatus is the session's status behind a turn that ended with outcome; callers hold mu.
+func (h *Host) endStatus(outcome event.TurnOutcome) event.SessionStatus {
+	switch {
+	case h.lateID != "" && h.lateKind == event.KindQuestionAsked:
+		return event.SessionStatusQuestion
+	case h.lateID != "":
+		return event.SessionStatusPlan
+	case outcome == event.TurnOutcomeError || outcome == event.TurnOutcomeLost:
+		return event.SessionStatusFailed
+	}
+	return event.SessionStatusDone
 }
 
 // keepLate takes an open plan or question out of its turn before the turn ends by no doing of the owner's (the host
