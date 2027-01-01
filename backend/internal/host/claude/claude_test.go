@@ -981,6 +981,26 @@ func TestCrash_backgroundTasksEnded(t *testing.T) {
 	}
 }
 
+// What the agent had scheduled dies with the sidecar process: the log's list is emptied, ahead of the turn's end.
+func TestCrash_scheduleEmptied(t *testing.T) {
+	t.Parallel()
+	script := `read start; read msg
+echo '{"kind":"schedule.updated","data":{"items":[{"id":"c1","schedule":"*/5 * * * *","prompt":"look","recurring":true}]}}'
+exit 137`
+	r := newRig(t, opts{argv: []string{"/bin/sh", "-c", script, "sidecar"}})
+	r.send("m1", "x")
+	var got []int
+	for _, e := range r.waitKind(event.KindTurnEnded, 1) {
+		var s event.ScheduleUpdated
+		if e.Kind == event.KindScheduleUpdated && json.Unmarshal(e.Data, &s) == nil {
+			got = append(got, len(s.Items))
+		}
+	}
+	if !slices.Equal(got, []int{1, 0}) {
+		t.Errorf("items per schedule.updated %v, want the one, then none", got)
+	}
+}
+
 // A steered message carries the context of the bash-mode commands before it. Handed back unread, the context goes with
 // the next message instead, once.
 func TestSteer_shellContext(t *testing.T) {

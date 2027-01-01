@@ -182,6 +182,8 @@ type run struct {
 	output func(id, file string)
 	// background is the last count of running background tasks sent to the host (session.background).
 	background int
+	// scheduled: the last schedule.updated sent to the host lists something, which goes with the sidecar process.
+	scheduled bool
 	// shells are the user's bash-mode commands (shell.go): they run beside the sidecar, not in it.
 	shells shells
 	// sentShell is the bash-mode context the turn's message.send carried, until the sidecar shows Claude Code took
@@ -676,6 +678,9 @@ func (r *run) forward(d event.EventDraft) {
 		}
 	case event.KindToolStarted:
 		r.noteTool(d)
+	case event.KindScheduleUpdated:
+		var s event.ScheduleUpdated
+		r.scheduled = json.Unmarshal(d.Data, &s) == nil && len(s.Items) > 0
 	}
 	// A task message the table handles goes to the host as the table's drafts, where the pass-through was.
 	ds, ok := r.taskDrafts(d)
@@ -748,6 +753,11 @@ func (r *run) ended() {
 	// those ends passed above; the rest get theirs here. Before the turn's end, so they land inside a turn still
 	// open, as the sidecar's own do.
 	r.endTasks()
+	// So did what the agent had scheduled: Flow keeps the host for it as long as the list is not empty, and the next
+	// sidecar reports only changes to its own.
+	if r.scheduled {
+		r.forward(adapterkit.Draft(event.KindScheduleUpdated, event.ScheduleUpdated{Items: []event.ScheduleItem{}}))
+	}
 	// So did the steered messages the agent had not read: they are the host's to send again.
 	for _, s := range r.steered {
 		r.handBack(messageIDOf(s.c.Data))
