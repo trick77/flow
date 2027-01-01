@@ -1612,6 +1612,9 @@ func (s *Service) childEnd(ctx context.Context, reqID string, caller Session, in
 		}
 	}
 	if err != nil {
+		if told == nil { // the stop may have ended the turn all the same (a terminal that did not close, the row not written)
+			told = s.cutOff(ctx, []Session{target})
+		}
 		return none, err
 	}
 	// Ended: told and withdrawn even when the row cannot be read again.

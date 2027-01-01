@@ -1173,6 +1173,47 @@ func TestChildEnd_ownWorktrees(t *testing.T) {
 	}
 }
 
+// A refused end whose stop cut the session's turn off counts that turn as told, one that left the host running does not.
+func TestChildEnd_failedAfterTheStop(t *testing.T) {
+	terminal := func(r *rig) {
+		r.svc.CloseTerminals = func(context.Context, flowdproto.API, string) error { return errors.New("hangs") }
+	}
+	for name, tc := range map[string]struct {
+		composition string
+		breaks      func(r *rig)
+		stopped     bool
+	}{
+		"implementer, terminal": {apitypes.OrchestratedOpencode, terminal, true},
+		"implementer, row":      {apitypes.OrchestratedOpencode, func(r *rig) { breakStore(r, "End") }, true},
+		"own worktrees":         {apitypes.Orchestrated, terminal, true},
+		"not stopped": {apitypes.OrchestratedOpencode, func(r *rig) {
+			r.svc.Sandboxes = &fakeSandboxesAPI{api: endFails{stopLog{API: r.sb.api, stops: new([]string)}, errDown}}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, lead := leadRig(t, tc.composition)
+			r.sb.api.Script = func(string) []event.EventDraft { return []event.EventDraft{flowdfake.Hold()} }
+			c := worker(t, r, "c1", lead)
+			tc.breaks(r)
+			if rep := end(t, r, lead.ID, c.ID); rep.Error == "" {
+				t.Fatalf("not refused: %s", rep.Data)
+			}
+			st, err := r.sb.api.Session(t.Context(), c.ID)
+			if err != nil || (st.Unit != flowdproto.UnitActive) != tc.stopped {
+				t.Fatalf("host %s, %v", st.Unit, err)
+			}
+			want := int64(0)
+			if tc.stopped {
+				want = st.LastSeq
+			}
+			if _, told := seqs(t, r, c.ID); told != want {
+				t.Errorf("told up to %d, want %d", told, want)
+			}
+			noHolds(t, r)
+		})
+	}
+}
+
 // endFails is a flowd whose EndSession answers err.
 type endFails struct {
 	stopLog
