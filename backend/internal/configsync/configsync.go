@@ -36,9 +36,6 @@ const (
 	stateFailed  = string(apitypes.ConfigSyncStateFailed)
 )
 
-// Exit codes of the config_sync job (flowdproto.JobConfigSync).
-const exitNoFastForward = 2
-
 // jobTimeout is the job's own limit in flowd; runTimeout bounds a whole run past it (flowd ends the job at its limit
 // and needs a moment to record the result).
 const (
@@ -354,7 +351,7 @@ func (s *Service) job(ctx context.Context, api flowdproto.API, spec flowdproto.J
 		return profile.ConfigSync{State: stateNever}
 	case st.ExitCode == 0:
 		return profile.ConfigSync{State: stateSynced, Commit: st.Commit, Files: st.Files}
-	case st.ExitCode == exitNoFastForward:
+	case st.ExitCode == flowdproto.ConfigSyncRefused:
 		return failed(apitypes.ErrorCodeConflict, nil)
 	default:
 		return failed(apitypes.ErrorCodeUpstream, nil)
