@@ -73,6 +73,38 @@ func TestVerify(t *testing.T) {
 	}
 }
 
+// An admitted request is a token's last use, stored at most once a minute: a polling agent must not write every time.
+func TestVerify_lastUse(t *testing.T) {
+	s, _, c := newService(t)
+	ctx := t.Context()
+	_, secret, err := s.Create(ctx, "ci", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := c.now()
+	for _, step := range []struct {
+		name string
+		at   time.Duration
+		want time.Time
+	}{
+		{"first use", 0, first},
+		{"59 s later", 59 * time.Second, first},
+		{"60 s later", time.Minute, first.Add(time.Minute)},
+	} {
+		c.t = first.Add(step.at)
+		if _, err := s.Verify(ctx, secret); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		list, err := s.List(ctx)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%s: %+v, %v", step.name, list, err)
+		}
+		if got := list[0].LastUsedAt; got == nil || !got.Equal(step.want) {
+			t.Errorf("%s: last used %v, want %s", step.name, got, step.want)
+		}
+	}
+}
+
 // The secret is shown once, at creation; the list never carries it or its hash.
 func TestAPI(t *testing.T) {
 	s, _, _ := newService(t)

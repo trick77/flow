@@ -7,13 +7,14 @@ import (
 	"testing"
 
 	"github.com/miekg/dns"
+	"github.com/trick77/ship/kit/waittest"
 )
 
 func ask(t *testing.T, addr, name string, qtype uint16) *dns.Msg {
 	t.Helper()
 	m := new(dns.Msg)
 	m.SetQuestion(dns.Fqdn(name), qtype)
-	r, _, err := new(dns.Client).Exchange(m, addr)
+	r, _, err := (&dns.Client{Timeout: waittest.HangGuard}).Exchange(m, addr)
 	if err != nil {
 		t.Fatal(err)
 	}

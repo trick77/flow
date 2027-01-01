@@ -412,35 +412,40 @@ func TestService_allowGlobalRefusesACoveringDeny(t *testing.T) {
 }
 
 func TestService_askOnceAnswerAlwaysLetsEveryWaiterThrough(t *testing.T) {
-	r := newSvc(t, ModeAsk)
-	o := Origin{SessionID: "s1", ProjectID: "p1"}
-	first := r.hold(t.Context(), "a.example", 443, o, time.Hour)
-	q := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk
-	if q == nil || q.Host != "a.example" || q.Port != 443 || q.ProjectName != "name-p1" {
-		t.Fatalf("asked %+v", q)
-	}
-	// A second connection to the same host and port joins the question.
-	second := r.hold(t.Context(), "a.example", 443, Origin{}, time.Hour)
-	waittest.For(t, "two waiters", func() bool { return len(r.svc.Asks()) == 1 })
-	if err := r.svc.Answer(t.Context(), q.ID, AnswerAlways); err != nil {
-		t.Fatal(err)
-	}
-	for _, ch := range []<-chan Verdict{first, second} {
-		if v := waittest.Recv(t, "verdict", ch); v != Allow {
-			t.Errorf("verdict %s, want allow", v)
+	synctest.Test(t, func(t *testing.T) {
+		r := newSvc(t, ModeAsk)
+		o := Origin{SessionID: "s1", ProjectID: "p1"}
+		first := r.hold(t.Context(), "a.example", 443, o, time.Hour)
+		q := r.nextEvent(t, apitypes.AppEventKindEgressAsked).EgressAsk
+		if q == nil || q.Host != "a.example" || q.Port != 443 || q.ProjectName != "name-p1" {
+			t.Fatalf("asked %+v", q)
 		}
-	}
-	if e := r.nextEvent(t, apitypes.AppEventKindEgressSettled); e.EgressOutcome != apitypes.EgressOutcomeAllowed {
-		t.Errorf("settled %+v", e)
-	}
-	rules := r.svc.RuleList()
-	if len(rules) != 1 || rules[0].Pattern != "a.example" || rules[0].Port != 0 || rules[0].ProjectID != "p1" {
-		t.Errorf("rules %+v", rules)
-	}
-	// The rule without a port covers port 80 too: no question.
-	if v := r.svc.Hold(t.Context(), "a.example", 80, Origin{}, time.Hour); v != Allow || len(r.svc.Asks()) != 0 {
-		t.Errorf("port 80: %s", v)
-	}
+		// A second connection to the same host and port joins the question; both wait when the answer comes.
+		second := r.hold(t.Context(), "a.example", 443, Origin{}, time.Hour)
+		synctest.Wait()
+		if asks := r.svc.Asks(); len(asks) != 1 {
+			t.Fatalf("open questions %+v, want one", asks)
+		}
+		if err := r.svc.Answer(t.Context(), q.ID, AnswerAlways); err != nil {
+			t.Fatal(err)
+		}
+		for _, ch := range []<-chan Verdict{first, second} {
+			if v := waittest.Recv(t, "verdict", ch); v != Allow {
+				t.Errorf("verdict %s, want allow", v)
+			}
+		}
+		if e := r.nextEvent(t, apitypes.AppEventKindEgressSettled); e.EgressOutcome != apitypes.EgressOutcomeAllowed {
+			t.Errorf("settled %+v", e)
+		}
+		rules := r.svc.RuleList()
+		if len(rules) != 1 || rules[0].Pattern != "a.example" || rules[0].Port != 0 || rules[0].ProjectID != "p1" {
+			t.Errorf("rules %+v", rules)
+		}
+		// The rule without a port covers port 80 too: no question.
+		if v := r.svc.Hold(t.Context(), "a.example", 80, Origin{}, time.Hour); v != Allow || len(r.svc.Asks()) != 0 {
+			t.Errorf("port 80: %s", v)
+		}
+	})
 }
 
 // A label glob replaces the single-host rules of its verdict and port it matches; other ports, verdicts and hosts

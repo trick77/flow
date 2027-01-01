@@ -184,6 +184,31 @@ func TestGate_refusesWithoutFlow(t *testing.T) {
 	}
 }
 
+// By default a connection waits 20 s for Flow. One flowd intercepted waits 8 s: its client gives up the handshake
+// after 10 s, and is to be refused before.
+func TestGateClient_defaultWaits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// No socket in the directory: every call fails at once.
+		c := &GateClient{Dir: t.TempDir(), Log: slog.New(slog.DiscardHandler)}
+		for _, tc := range []struct {
+			name      string
+			target    Target
+			min, less time.Duration
+		}{
+			{"sent here", Target{Host: "example.com", Port: 443, Session: "s"}, 20 * time.Second, 22 * time.Second},
+			{"intercepted", Target{Host: "example.com", Port: 443, Intercepted: true}, 8 * time.Second, 10 * time.Second},
+		} {
+			start := time.Now()
+			if _, err := c.Answer(t.Context(), tc.target); !errors.Is(err, ErrFlowAway) {
+				t.Errorf("%s: %v, want %v", tc.name, err, ErrFlowAway)
+			}
+			if waited := time.Since(start); waited < tc.min || waited >= tc.less {
+				t.Errorf("%s: refused after %s, want %s or more, under %s", tc.name, waited, tc.min, tc.less)
+			}
+		}
+	})
+}
+
 // The gate passes on what the client sent and refuses as Flow refuses; an address the sandbox may not reach is not
 // dialed even when Flow names it.
 func TestGate_carriesTheAnswer(t *testing.T) {
@@ -251,11 +276,11 @@ func TestGate_probeNeedsFlow(t *testing.T) {
 	}
 }
 
-// Every refusal keeps its meaning over the socket.
+// Every refusal keeps its meaning over the socket. Written out: one missing in gateCodes arrives as ErrDenied.
 func TestGate_codes(t *testing.T) {
-	for _, c := range gateCodes {
-		if got := gateErr(gateCode(c.err)); !errors.Is(got, c.err) {
-			t.Errorf("%v came back as %v", c.err, got)
+	for _, err := range []error{ErrIPLiteral, ErrRefusedIP, ErrNoAddress, ErrDenied, ErrBadRequest} {
+		if got := gateErr(gateCode(err)); !errors.Is(got, err) {
+			t.Errorf("%v came back as %v", err, got)
 		}
 	}
 	if got := gateErr("from-a-later-flow"); !errors.Is(got, ErrDenied) {

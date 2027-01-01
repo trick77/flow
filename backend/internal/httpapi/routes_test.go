@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -152,13 +154,49 @@ func concrete(path string) string {
 }
 
 func TestEveryRouteAnswersNotImplemented(t *testing.T) {
-	for _, guard := range []Guard{nil, passGuard{}} {
-		h := New(Options{Static: http.NotFoundHandler(), Guard: guard})
-		for _, r := range Routes {
-			rec := call(t, h, r.Method, concrete(r.Path), nil)
-			if rec.Code != http.StatusNotImplemented || errorCode(t, rec) != apitypes.ErrorCodeNotImplemented {
-				t.Errorf("%s %s (guard %T) = %d %s", r.Method, r.Path, guard, rec.Code, rec.Body)
-			}
+	h := New(Options{Static: http.NotFoundHandler()})
+	for _, r := range Routes {
+		rec := call(t, h, r.Method, concrete(r.Path), nil)
+		if rec.Code != http.StatusNotImplemented || errorCode(t, rec) != apitypes.ErrorCodeNotImplemented {
+			t.Errorf("%s %s = %d %s", r.Method, r.Path, rec.Code, rec.Body)
+		}
+	}
+}
+
+// refuseGuard lets nobody through; its answer tells a token route (418) from any other (401).
+type refuseGuard struct{}
+
+func (refuseGuard) Require(_ http.Handler, token bool) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if token {
+			w.WriteHeader(http.StatusTeapot)
+			return
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	})
+}
+
+// Every route but the public ones stands behind the Guard, which hears whether the route takes a token, and is served
+// by the handler its operation names.
+func TestEveryRouteIsGuardedAndServedByItsOperation(t *testing.T) {
+	h := New(Options{Static: http.NotFoundHandler(), Guard: refuseGuard{}})
+	areas := withDefaults(Areas{})
+	for _, r := range Routes {
+		want := http.StatusUnauthorized
+		switch {
+		case r.Public:
+			want = http.StatusNotImplemented
+		case r.Token:
+			want = http.StatusTeapot
+		}
+		if rec := call(t, h, r.Method, concrete(r.Path), nil); rec.Code != want {
+			t.Errorf("%s %s behind a refusing guard = %d, want %d", r.Method, r.Path, rec.Code, want)
+		}
+		// A method value's name ends in ".GetProject-fm".
+		name := runtime.FuncForPC(reflect.ValueOf(r.handler(areas)).Pointer()).Name()
+		name = strings.TrimSuffix(name[strings.LastIndex(name, ".")+1:], "-fm")
+		if !strings.EqualFold(name, r.OperationID) {
+			t.Errorf("%s %s is served by %s, want %s", r.Method, r.Path, name, r.OperationID)
 		}
 	}
 }
