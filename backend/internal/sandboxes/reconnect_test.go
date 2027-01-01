@@ -59,6 +59,52 @@ func TestWarm_failedReconnectKeepsTheSandboxWarm(t *testing.T) {
 	}
 }
 
+// slowHello is a flowd whose first Hellos time out, as in a loaded sandbox.
+type slowHello struct {
+	flowdproto.API
+	slow *atomic.Int32
+}
+
+func (s slowHello) Hello(ctx context.Context) (flowdproto.Hello, error) {
+	if s.slow.Add(-1) >= 0 {
+		return flowdproto.Hello{}, fmt.Errorf("%w: %w", flowdproto.ErrUnavailable, context.DeadlineExceeded)
+	}
+	return s.API.Hello(ctx)
+}
+
+type slowHelloDialer struct {
+	d    flowdproto.Dialer
+	slow *atomic.Int32
+}
+
+func (d slowHelloDialer) Dial(e flowdproto.Endpoint) flowdproto.API {
+	return slowHello{API: d.d.Dial(e), slow: d.slow}
+}
+
+// A reconnect to a flowd that runs the recorded release but is slow to answer greets it again instead of delivering
+// it anew, which restarts it under the running turns.
+func TestWarm_slowFlowdIsNotDeliveredAgain(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := len(r.rt.Execs)
+	slow := &atomic.Int32{}
+	slow.Store(2)
+	r.m.Dialer = slowHelloDialer{d: r.d, slow: slow}
+	r.m.Forget() // as after Flow's restart
+	if _, err := r.m.Warm(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if left := slow.Load(); left >= 0 {
+		t.Fatalf("flowd was not greeted past its slow answers: %d left", left)
+	}
+	if n := len(r.rt.Execs) - before; n != 0 {
+		t.Errorf("flowd delivered again: %d execs", n)
+	}
+}
+
 // While a bring-up holds the project, Warm answers at once (not warm, may run) and an Ensure whose caller leaves
 // returns instead of waiting minutes for the lock.
 func TestLock_bringUpHoldsNoWaiter(t *testing.T) {

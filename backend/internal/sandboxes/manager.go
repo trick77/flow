@@ -988,15 +988,23 @@ func (m *Manager) greet(ctx context.Context, sb *Sandbox, addr netip.Addr, start
 		return nil, err
 	}
 	// A sandbox that just booted with flowd delivered before needs a moment until flowd listens; delivering again
-	// would only restart it.
-	hello, err := m.hello(ctx, api, started && sb.FlowdVersion != "", true)
+	// would only restart it. So would delivering the recorded release again to a running one that is slow to answer
+	// (a loaded sandbox), and its restart drops the open control requests of running turns.
+	var wait time.Duration
+	switch {
+	case started && sb.FlowdVersion != "":
+		wait = m.Wait
+	case sb.FlowdVersion == rel:
+		wait = min(m.Wait, reconnectWait)
+	}
+	hello, err := m.hello(ctx, api, wait, true)
 	if err != nil || hello.Release != rel {
 		t2 := time.Now()
 		steps.set(apitypes.SandboxStepFlowd, "")
 		if err := m.deliver(ctx, sb.Instance, st.Arch, token, rel); err != nil {
 			return nil, fmt.Errorf("deliver flowd: %w", err)
 		}
-		if hello, err = m.hello(ctx, api, true, false); err != nil {
+		if hello, err = m.hello(ctx, api, m.Wait, false); err != nil {
 			return nil, err
 		}
 		if hello.Release != rel {
@@ -1092,10 +1100,15 @@ func (m *Manager) poll(ctx context.Context, f func() (sandbox.State, bool, error
 	}
 }
 
-// hello greets flowd, with wait retrying while it does not answer yet. refusedIsFinal: a token refusal ends the wait
-// at once (a flowd that runs with another token, after a rotation, answers that way until the delivery).
-func (m *Manager) hello(ctx context.Context, api flowdproto.API, wait, refusedIsFinal bool) (flowdproto.Hello, error) {
-	deadline := time.Now().Add(m.Wait)
+// reconnectWait is how long a reconnect to a running instance waits for the flowd recorded there before it delivers
+// it again: a few tries of hello. Shorter than Wait, as a Warm holds the sandbox's lock for it.
+const reconnectWait = 10 * time.Second
+
+// hello greets flowd, retrying for wait (0: one try) while it does not answer yet. refusedIsFinal: a token refusal
+// ends the wait at once (a flowd that runs with another token, after a rotation, answers that way until the delivery).
+func (m *Manager) hello(ctx context.Context, api flowdproto.API, wait time.Duration,
+	refusedIsFinal bool) (flowdproto.Hello, error) {
+	deadline := time.Now().Add(wait)
 	for {
 		hctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		h, err := api.Hello(hctx)
@@ -1103,7 +1116,7 @@ func (m *Manager) hello(ctx context.Context, api flowdproto.API, wait, refusedIs
 		if err == nil {
 			m.noteHello(h)
 		}
-		if err == nil || !wait || errors.Is(err, flowdproto.ErrProtocol) || time.Now().After(deadline) ||
+		if err == nil || wait == 0 || errors.Is(err, flowdproto.ErrProtocol) || time.Now().After(deadline) ||
 			refusedIsFinal && errors.Is(err, flowdproto.ErrUnauthorized) {
 			return h, err
 		}
@@ -1382,7 +1395,7 @@ func (m *Manager) WarmEnv(ctx context.Context) (flowdproto.API, error) {
 	if err != nil {
 		return nil, err
 	}
-	h, err := m.hello(ctx, api, false, false)
+	h, err := m.hello(ctx, api, 0, false)
 	if err != nil {
 		return nil, fmt.Errorf("greeting flowd: %w", err)
 	}
