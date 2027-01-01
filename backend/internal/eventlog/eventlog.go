@@ -248,8 +248,8 @@ const maxReadFailures = 10
 // Follow yields the events after seq after in order, then every new one as it is appended, until ctx ends or
 // yield returns false, or, read to its end, the file it follows is removed (an archived session's log): a caller that
 // wants more opens anew. wake (may be nil) makes it look at once. A missing file is waited for. caughtUp (may be nil) is
-// called once, the first time a read reaches the end of the log or finds no log, with the seq of the last event
-// yielded (after if none).
+// called once, the first time a read reaches the end of the log or finds no log, with the log's last seq (0 for no
+// log): below after when a crash lost lines the caller has seen.
 func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, yield func(event.Event) bool,
 	caughtUp func(last int64)) error {
 	var f *os.File
@@ -259,10 +259,10 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 		}
 	}()
 	var offset int64
-	last := after
+	var last int64
 	track := func(e event.Event) bool {
 		last = e.Seq
-		return yield(e)
+		return e.Seq <= after || yield(e)
 	}
 	failed := 0 // failed reads in a row: the streak is logged once, at its first
 	for {
@@ -276,14 +276,14 @@ func (r *Reader) Follow(ctx context.Context, after int64, wake <-chan struct{}, 
 				offset = r.seek(after)
 			} else if caughtUp != nil {
 				// An absent log is read to its end.
-				caughtUp(after)
+				caughtUp(0)
 				caughtUp = nil
 			}
 		}
 		if f != nil {
 			var stop bool
 			var err error
-			offset, stop, err = r.readFrom(f, offset, after, track)
+			offset, stop, err = r.readFrom(f, offset, 0, track) // every line: last counts those before after too
 			if err == nil && !stop && caughtUp != nil {
 				caughtUp(last)
 				caughtUp = nil

@@ -299,6 +299,36 @@ describe("session streams", () => {
     expect(seqs(view().renders[0])).toEqual([1, 2]);
   });
 
+  it("reads the log anew when it ends before what the view has", () => {
+    readWhole("s1", 5);
+    const { result } = view("s1", { sinceSeq: 5 });
+    const es = FakeEventSource.last();
+    expect(es.url).toBe(`${url("s1")}?after=5`);
+    // A crash lost seqs 4 and 5, the log goes on with another 4.
+    act(() => {
+      es.open();
+      es.caughtUp(4);
+    });
+    const again = FakeEventSource.last();
+    expect(es.closed).toBe(true);
+    expect(again.url).toBe(url("s1"));
+    act(() => again.open());
+    feed(again, 1, 2, 3);
+    act(() => {
+      again.emit(
+        "flow",
+        mk("turn.ended", { outcome: "lost", durationMs: 1 }, { seq: 4 }),
+      );
+      again.caughtUp(4);
+    });
+    expect(seqs(result.current)).toEqual([1, 2, 3, 4]);
+    expect(result.current.events[3].kind).toBe("turn.ended");
+    expect(result.current.caughtUp).toBe(true);
+    // All of it is the past, none of it news.
+    expect(result.current.replayTo).toBe(4);
+    expect(openCount()).toBe(1);
+  });
+
   it("is one connection under StrictMode, with every event once", () => {
     const onStatus = vi.fn();
     const es0 = warm();

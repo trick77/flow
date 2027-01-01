@@ -18,7 +18,10 @@ What a session's log looks like, how Flow and flowd talk, and where things lie i
   is refused (`eventlog.ErrCorrupt`, the host does not start) and nothing is cut: truncating would drop the valid
   events after it, skipping it would break the gapless seqs. `fsync` after each turn's
   `turn.ended` and at most every second while a turn runs; a crash may lose that last second, never corrupt
-  earlier lines. A line is at most `event.MaxLine` (1 MiB): tool output is cut to 16 KiB (head and tail).
+  earlier lines. The writer then gives the lost seqs out again, so a reader that had seen them holds events the log
+  does not: `stream.caught_up` names the log's real last seq (0 without a log), and a session's tab whose own is
+  higher drops what it has and reads the log anew. Not seen: a log that has grown past the tab's seq by the time it
+  reconnects. A line is at most `event.MaxLine` (1 MiB): tool output is cut to 16 KiB (head and tail).
 - **Ephemeral events** (`assistant.text_delta`, `tool.progress`, `live.snapshot`) are never logged and carry no
   seq; they travel only on the host's live subscription, then Flow's SSE. The durable `assistant.text` with the same
   `blockId` replaces the deltas. A late subscriber first gets `live.snapshot` of the open blocks, the agent's own (a subagent's, `parentTool`,

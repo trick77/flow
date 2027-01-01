@@ -160,6 +160,14 @@ function connect(
       }
       setState(entry, reduceStream(entry.state, { type: "open" }));
     },
+    onReset: (end) => {
+      for (const t of [timer, stall, cap]) clearTimeout(t);
+      timer = stall = cap = undefined;
+      queue = [];
+      marked = false;
+      reading = true;
+      setState(entry, startState(undefined, end));
+    },
     onEvent: (event) => {
       queue.push(event);
       if (event.kind === "stream.caught_up") markerless = false;

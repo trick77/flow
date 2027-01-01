@@ -962,8 +962,9 @@ export interface LiveSnapshot {
 }
 
 /**
- * Ephemeral: the stream has read the log to its end. seq is the highest durable seq it delivered so
- * far, the stream's start position if none. Sent again after every reconnect.
+ * Ephemeral: the stream has read the log to its end. seq is the log's last durable seq, 0 without a
+ * log; below the stream's start position when a crash lost the log's last lines: the reader has events
+ * the log does not, and reads it anew from the start. Sent again after every reconnect.
  */
 export interface StreamCaughtUp {
   seq: number;

@@ -50,7 +50,8 @@ name instead is listed under "Pass-through".
   command is refused and its sender tries again. The next start logs the turn `lost`. An event that is itself over
   the line limit is only logged (the host's own log) and left out: the next one fits.
 - A session stream sends the durable events after its position, then `stream.caught_up` once the log is read to
-  its end (again after every reconnect), then live events.
+  its end (again after every reconnect), then live events. Its `seq` is the log's last one, lower than the position
+  when a crash lost lines the reader has seen (transport.md, **Crash safety**).
 - Durable vs ephemeral is per kind (`ephemeral` in `x-unions`): deltas, tool progress, live snapshot, stream caught
   up.
 - Turns: `turn.started` has optional `messageId` and `origin` (`user` when absent, `provider`). A user turn answers

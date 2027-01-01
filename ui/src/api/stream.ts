@@ -69,6 +69,11 @@ interface GenericStream<T> extends StreamOptions {
   onEvent: (value: T) => void;
   onOpen?: () => void;
   after?: number;
+  // The log's end as a frame names it, if it does (0: no log).
+  endOf?: (value: T) => number | undefined;
+  // The log ends before what this stream delivered: it is read anew from its
+  // start. Without it the stream goes on from where it was.
+  onReset?: (end: number) => void;
 }
 
 function resolveCtor(ctor?: EventSourceCtor): EventSourceCtor | undefined {
@@ -146,6 +151,14 @@ function openStream<T>(o: GenericStream<T>): () => void {
         if (seq <= lastSeq) return;
         lastSeq = seq;
       }
+      const end = o.onReset && o.endOf?.(value);
+      if (end && end < lastSeq) {
+        es.close();
+        lastSeq = 0;
+        o.onReset?.(end);
+        redial();
+        return;
+      }
       o.onEvent(value);
     });
     es.addEventListener("error", () => {
@@ -171,6 +184,9 @@ interface LogStreamOptions extends StreamOptions {
   onEvent: (event: TypedEvent) => void;
   // Each (re)open: live blocks are stale until the next snapshot or delta.
   onOpen?: () => void;
+  // A crash lost the log's last events, and others may have their seqs by now:
+  // what was delivered is void, the log up to end and on comes again.
+  onReset?: (end: number) => void;
 }
 
 // streamLogEvents follows an event log at path: SSE frames named "flow", one
@@ -183,6 +199,7 @@ function streamLogEvents(path: string, opts: LogStreamOptions): () => void {
     eventName: "flow",
     parse: parseEvent,
     seqOf: (e) => (isDurable(e.kind) ? e.seq : undefined),
+    endOf: (e) => (e.kind === "stream.caught_up" ? e.data.seq : undefined),
   });
 }
 

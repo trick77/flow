@@ -219,6 +219,36 @@ func TestReader_seeksAndFollows(t *testing.T) {
 	}
 }
 
+// A follow from a seq the log does not reach any more (a crash lost its last lines) names the log's real end, not the
+// seq asked for; without a log, 0.
+func TestReader_followNamesTheLogsRealEnd(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	end := func(after int64) int64 {
+		ctx, cancel := context.WithCancel(t.Context())
+		got := int64(-1)
+		if err := NewReader(path).Follow(ctx, after, nil, func(e event.Event) bool {
+			t.Errorf("seq %d yielded after %d", e.Seq, after)
+			return false
+		}, func(last int64) { got = last; cancel() }); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := end(7); got != 0 {
+		t.Errorf("no log: end %d, want 0", got)
+	}
+	w, _, _ := Open(path)
+	defer w.Close()
+	for range 2*indexEvery + 3 {
+		_, _ = w.Append(ev(t, event.KindSessionStatus, event.SessionStatusChanged{Status: "working"}))
+	}
+	for _, after := range []int64{w.LastSeq(), w.LastSeq() + 1, 10 * indexEvery} {
+		if got := end(after); got != w.LastSeq() {
+			t.Errorf("after %d: end %d, want %d", after, got, w.LastSeq())
+		}
+	}
+}
+
 // A follow of a log that is removed (an archived session's) ends, after the events it has not yielded yet.
 func TestReader_followEndsOnceTheLogIsRemoved(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
