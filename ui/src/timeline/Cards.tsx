@@ -15,18 +15,19 @@ import {
   waitText,
 } from "./Activity";
 import { AttachmentThumbs } from "./Attachments";
-import type {
-  ActivityRow,
-  ChildReportedItem,
-  ChildStartedItem,
-  FilesItem,
-  NoticeItem,
-  ResumedItem,
-  TextItem,
-  Thinking,
-  TodoListItem,
-  ToolRow,
-  UserItem,
+import {
+  readPositive,
+  type ActivityRow,
+  type ChildReportedItem,
+  type ChildStartedItem,
+  type FilesItem,
+  type NoticeItem,
+  type ResumedItem,
+  type TextItem,
+  type Thinking,
+  type TodoListItem,
+  type ToolRow,
+  type UserItem,
 } from "./fold";
 import { CopyButton, Markdown } from "./Markdown";
 import { OpenDiff } from "./OpenDiff";
@@ -309,12 +310,6 @@ const rateLimitNames = new Map<
   ["overage", "credits"],
 ]);
 
-// positive reads a notice param, free-form text, as a number above 0.
-function positive(value: unknown): number | undefined {
-  const n = typeof value === "string" ? Number(value) : NaN;
-  return Number.isFinite(n) && n > 0 ? n : undefined;
-}
-
 // rateLimitText says which limit, how much is used and when it resets, as far
 // as the params tell; undefined when they tell nothing.
 function rateLimitText(
@@ -323,12 +318,12 @@ function rateLimitText(
 ): string | undefined {
   const name = rateLimitNames.get(params?.rateLimitType);
   const limit = t(`rateLimit.names.${name ?? "unknown"}`);
-  const utilization = positive(params?.utilization);
+  const utilization = readPositive(params?.utilization);
   const used =
     utilization &&
     formatNumber(utilization, { style: "percent", maximumFractionDigits: 0 });
   // Unix seconds; the formatter throws on an invalid Date.
-  const resets = new Date((positive(params?.resetsAt) ?? NaN) * 1000);
+  const resets = new Date((readPositive(params?.resetsAt) ?? NaN) * 1000);
   const when = Number.isNaN(resets.getTime())
     ? undefined
     : formatDateTime(resets);

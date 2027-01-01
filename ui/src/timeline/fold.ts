@@ -1098,7 +1098,7 @@ interface Folder {
 }
 
 // readPositive reads a notice param, free-form text, as a number above 0.
-function readPositive(value: unknown): number | undefined {
+export function readPositive(value: unknown): number | undefined {
   const n = typeof value === "string" ? Number(value) : NaN;
   return Number.isFinite(n) && n > 0 ? n : undefined;
 }
@@ -1322,6 +1322,15 @@ function createFolder(): Folder {
     !row.nested &&
     row.background !== true &&
     !(row.task !== undefined && taskRuns(row.task));
+
+  // opensNow: a question or plan of turn is open until resolved or another
+  // turn starts, its own turn's end or not; one logged after its turn ended
+  // and another began never was.
+  const opensNow = (turn: string | undefined): boolean =>
+    turn === undefined ||
+    !ended.has(turn) ||
+    startedLast === undefined ||
+    startedLast === turn;
 
   // spokenBelow: the owner's or the agent's word, or the owner's command,
   // stands below the group. What comes now belongs after it.
@@ -2269,14 +2278,7 @@ function createFolder(): Folder {
           request: e.data,
           ts: e.ts,
           turn: e.turn,
-          // Open until resolved or another turn starts, its own turn's end
-          // or not; one logged after its turn ended and another began never
-          // was.
-          open:
-            e.turn === undefined ||
-            !ended.has(e.turn) ||
-            startedLast === undefined ||
-            startedLast === e.turn,
+          open: opensNow(e.turn),
         };
         questions.set(e.data.requestId, q);
         // While it is open, the turn's rows still join the group above it,
@@ -2305,14 +2307,7 @@ function createFolder(): Folder {
           key: `plan:${e.data.requestId}`,
           request: e.data,
           turn: e.turn,
-          // Open until resolved or another turn starts, its own turn's end
-          // or not; one logged after its turn ended and another began never
-          // was.
-          open:
-            e.turn === undefined ||
-            !ended.has(e.turn) ||
-            startedLast === undefined ||
-            startedLast === e.turn,
+          open: opensNow(e.turn),
         };
         plans.set(e.data.requestId, p);
         // While it is open, the turn's rows still join the group above it,
@@ -2644,11 +2639,7 @@ function createFolder(): Folder {
       if (f?.running !== true) continue;
       const snap = snaps.get(row) as ToolRow;
       out.openTool = snap;
-      if (
-        row.background !== true &&
-        !row.nested &&
-        !(row.task !== undefined && taskRuns(row.task))
-      ) {
+      if (mainCall(row)) {
         runningTools.push(snap);
         const task = row.kind === "subagent" ? row.task : undefined;
         const rec = task && tasks.get(task.taskId);
