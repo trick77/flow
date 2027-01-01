@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/httpapi"
+	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/preview"
 	"github.com/trick77/flow/internal/sandbox/sandboxfake"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -108,7 +109,8 @@ func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 		t.Fatal(err)
 	}
 	t.Cleanup(eg.svc.Close)
-	obs, err := decisionObserver(db, cfg.DecisionModel, os.LookupEnv)
+	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+	obs, err := decisionObserver(db, meter, cfg.DecisionModel, os.LookupEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +118,7 @@ func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 	opts.Areas.Egress = eg.api
 	opts.Areas.Checks = &checks.API{Service: &checks.Service{Store: checks.SQL{DB: db}}}
 	svc, ctl, manager, notes, sched, sig, chatSvc, err := wire(ctx, cfg, db, sandboxfake.New(),
-		fakeDialer{flowdfake.New()}, hub, eg, obs, &opts.Areas, &bg,
+		fakeDialer{flowdfake.New()}, hub, eg, meter, obs, &opts.Areas, &bg,
 		func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 			return wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
 		})

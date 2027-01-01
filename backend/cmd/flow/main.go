@@ -242,7 +242,9 @@ func serve(logs *logstore.Store) (err error) {
 		}
 		opts.Areas.Egress = eg.api
 		var p *preview.Service
-		obs, err := decisionObserver(db, cfg.DecisionModel, os.LookupEnv)
+		// The one recorder of the server: it holds state in memory.
+		meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+		obs, err := decisionObserver(db, meter, cfg.DecisionModel, os.LookupEnv)
 		if err != nil {
 			return err
 		}
@@ -260,7 +262,7 @@ func serve(logs *logstore.Store) (err error) {
 			return err
 		}
 		svc, ctl, manager, notes, sched, sig, chatSvc, err := wire(base, cfg, db, runtime, flowdclient.NewDialer(), hub, eg,
-			obs, &opts.Areas, &bg, func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
+			meter, obs, &opts.Areas, &bg, func(svc *sessions.Service, manager *sandboxes.Manager) (*preview.Service, error) {
 				var err error
 				p, err = wirePreviews(cfg, sessions.SQL{DB: db}, manager, svc, &opts)
 				return p, err
@@ -704,8 +706,9 @@ func notifyService(cfg config.Config, db *sql.DB, log *slog.Logger) *notify.Serv
 // loops wire starts that end with ctx but may write the database after it (the GitHub renewal): the caller waits for
 // it before db.Close.
 func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Runtime, dialer flowdproto.Dialer,
-	hub *apphub.Hub[apitypes.AppEvent], eg *egressParts, obs *decisions.Observer, areas *httpapi.Areas,
-	bg *sync.WaitGroup, previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
+	hub *apphub.Hub[apitypes.AppEvent], eg *egressParts, meter *metering.Recorder, obs *decisions.Observer,
+	areas *httpapi.Areas, bg *sync.WaitGroup,
+	previews func(*sessions.Service, *sandboxes.Manager) (*preview.Service, error),
 ) (*sessions.Service, *control.Service, *sandboxes.Manager, *notify.Service, *schedules.Service, *signals.Service,
 	*chats.Service, error) {
 	key, err := sealKey(cfg)
@@ -733,7 +736,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 	creds.MCPHeaders = mcpSvc.Headers
 	gh := githubService(cfg, creds, hub)
 	creds.GitHub = gh
-	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
 	if err := meter.RecordCounter(ctx, metering.Counter{Counter: metering.CounterFlowRestart}); err != nil {
 		slog.Warn("metering the start", logging.Err(err))
 	}
@@ -743,7 +745,7 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 			slog.Warn("metering a GitHub renewal failure", logging.Err(err))
 		}
 	}
-	svc := sessionService(db, projectStore, manager, hub, obs)
+	svc := sessionService(db, meter, projectStore, manager, hub, obs)
 	obs.AsksOwner = svc.AsksOwner
 	svc.PullState, svc.RunPast = gh.PullState, gh.RunPast
 	// Before anything that may call a hook starts (the janitor, Reconcile, the followers, gh.Run).
@@ -1245,11 +1247,10 @@ func serialChanges(lookup func(context.Context) (apitypes.Sandbox, error), publi
 	}
 }
 
-// sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger and
-// the checks area's gate runs on the same database, and obs when it has a decision model to ask.
-func sessionService(db *sql.DB, projectStore projects.SQL, sb sessions.Sandboxes,
+// sessionService is the sessions area, its follower and its started sessions' waits feeding the metering ledger
+// through rec and the checks area's gate runs on the same database, and obs when it has a decision model to ask.
+func sessionService(db *sql.DB, rec *metering.Recorder, projectStore projects.SQL, sb sessions.Sandboxes,
 	hub *apphub.Hub[apitypes.AppEvent], obs *decisions.Observer) *sessions.Service {
-	rec := &metering.Recorder{Store: metering.SQL{DB: db}}
 	meter := sessions.Meters{rec, &checks.Recorder{Store: checks.SQL{DB: db}, Sandbox: sb, Log: areaLog("checks")}}
 	if obs.Asker != nil {
 		meter = append(meter, obs)
@@ -1274,10 +1275,11 @@ func controlService(warm func(context.Context) (flowdproto.API, error), hub *app
 }
 
 // decisionObserver reads every session's events beside the metering ledger and asks the decision model whether a
-// turn's final reply leaves a decision to the owner (internal/decisions); its calls are metered as helper calls.
+// turn's final reply leaves a decision to the owner (internal/decisions); rec meters its calls as helper calls.
 // Without a model (config.Config.DecisionModel) the observer has no Asker and only looks after the rows an earlier run
 // left. llmwire reads its variables through lookup, as in attachHelper.
-func decisionObserver(db *sql.DB, model string, lookup func(string) (string, bool)) (*decisions.Observer, error) {
+func decisionObserver(db *sql.DB, rec *metering.Recorder, model string, lookup func(string) (string, bool)) (
+	*decisions.Observer, error) {
 	log := areaLog("decisions")
 	rows := sessions.SQL{DB: db}
 	obs := &decisions.Observer{Store: decisions.SQL{DB: db}, Log: log,
@@ -1288,7 +1290,7 @@ func decisionObserver(db *sql.DB, model string, lookup func(string) (string, boo
 			}
 			return decisions.Info{Kind: se.Kind, Worker: se.ParentID != nil}, nil
 		}}
-	client, err := decide.New(model, lookup, &metering.Recorder{Store: metering.SQL{DB: db}}, log)
+	client, err := decide.New(model, lookup, rec, log)
 	if err != nil {
 		return nil, fmt.Errorf("BACKEND_DECISION_MODEL: %w", err)
 	}

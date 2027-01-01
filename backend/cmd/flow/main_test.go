@@ -97,14 +97,15 @@ func TestSessionServiceFeedsTheLedger(t *testing.T) {
 	var ms sessions.Meters
 	for _, model := range []string{"gpt-6-luna", ""} {
 		on := model != ""
-		obs, err := decisionObserver(db, model, envMap(map[string]string{"LLMWIRE_OPENAI_API_KEY": "unused"}))
+		meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+		obs, err := decisionObserver(db, meter, model, envMap(map[string]string{"LLMWIRE_OPENAI_API_KEY": "unused"}))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if st, ok := obs.Store.(decisions.SQL); !ok || st.DB != db {
 			t.Errorf("model %t: decisions store %T, not the server's database", on, obs.Store)
 		}
-		svc := sessionService(db, projects.SQL{DB: db}, sb, nil, obs)
+		svc := sessionService(db, meter, projects.SQL{DB: db}, sb, nil, obs)
 		want := 2
 		if on {
 			want = 3
@@ -580,11 +581,12 @@ func TestAttachNotes_asks(t *testing.T) {
 func TestScheduleService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db, "", nil)
+	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+	obs, err := decisionObserver(db, meter, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := sessionService(db, projects.SQL{DB: db}, nil, nil, obs)
+	svc := sessionService(db, meter, projects.SQL{DB: db}, nil, nil, obs)
 	sched, api := scheduleService(t.Context(), testConfig(), db, svc, projects.SQL{DB: db},
 		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
 		func(e apitypes.AppEvent) { events = append(events, e) })
@@ -610,11 +612,12 @@ func TestScheduleService_publishesFromTheStart(t *testing.T) {
 func TestSignalService_publishesFromTheStart(t *testing.T) {
 	db := testDB(t)
 	var events []apitypes.AppEvent
-	obs, err := decisionObserver(db, "", nil)
+	meter := &metering.Recorder{Store: metering.SQL{DB: db}}
+	obs, err := decisionObserver(db, meter, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := sessionService(db, projects.SQL{DB: db}, nil, nil, obs)
+	svc := sessionService(db, meter, projects.SQL{DB: db}, nil, nil, obs)
 	sig, api := signalService(db, svc, projects.SQL{DB: db},
 		notifyService(testConfig(), db, slog.New(slog.DiscardHandler)),
 		&mcpservers.Service{Store: mcpservers.SQL{DB: db}},
