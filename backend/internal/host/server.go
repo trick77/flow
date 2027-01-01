@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/trick77/ship/kit/logging"
@@ -17,8 +18,12 @@ import (
 	"github.com/trick77/flow/internal/hostproto"
 )
 
+// maxAcceptWait bounds the wait between accepts that fail for want of a resource.
+const maxAcceptWait = time.Second
+
 // Serve answers hostproto on l until ctx ends: requests and responses as JSON lines, a subscribe turning the
-// connection into a frame stream.
+// connection into a frame stream. Its return ends the host and its turn (Run), so an accept that fails for want of a
+// resource (file descriptors, buffers) is tried again.
 func (h *Host) Serve(ctx context.Context, l net.Listener) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -26,20 +31,43 @@ func (h *Host) Serve(ctx context.Context, l net.Listener) error {
 		<-ctx.Done()
 		_ = l.Close()
 	}()
+	var wait time.Duration
 	for {
 		conn, err := l.Accept()
 		if err != nil {
 			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
 				return nil
 			}
-			return err
+			if !temporaryAccept(err) {
+				return err
+			}
+			wait = min(max(2*wait, 5*time.Millisecond), maxAcceptWait)
+			h.cfg.Log.Warn("connection not accepted, trying again", logging.Err(err), "wait", wait)
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(wait):
+			}
+			continue
 		}
+		wait = 0
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			h.serveConn(ctx, conn)
 		}()
 	}
+}
+
+// temporaryAccept reports an accept error that says nothing about the listener: out of file descriptors or memory,
+// or a connection that ended before it was accepted.
+func temporaryAccept(err error) bool {
+	for _, e := range []error{syscall.EMFILE, syscall.ENFILE, syscall.ENOBUFS, syscall.ENOMEM, syscall.ECONNABORTED} {
+		if errors.Is(err, e) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Host) serveConn(ctx context.Context, conn net.Conn) {

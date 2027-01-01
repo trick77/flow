@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -698,6 +699,54 @@ func TestServe(t *testing.T) {
 	if err := <-served; err != nil {
 		t.Error(err)
 	}
+}
+
+// failingListener fails its first accepts with the errors of fail.
+type failingListener struct {
+	net.Listener
+	fail []error
+}
+
+func (l *failingListener) Accept() (net.Conn, error) {
+	if len(l.fail) > 0 {
+		err := l.fail[0]
+		l.fail = l.fail[1:]
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: os.NewSyscallError("accept4", err)}
+	}
+	return l.Listener.Accept()
+}
+
+// Running out of file descriptors for a moment does not end the host: the next connection is answered.
+func TestServe_acceptErrorPasses(t *testing.T) {
+	r := start(t, filepath.Join(t.TempDir(), "events.jsonl"), newFake())
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	served := make(chan error, 1)
+	go func() {
+		err := r.h.Serve(ctx, &failingListener{Listener: l, fail: []error{syscall.EMFILE, syscall.ENFILE}})
+		_ = l.Close() // a Serve that gave up leaves the connection below unanswered
+		served <- err
+	}()
+	if conn, err := net.Dial("tcp", l.Addr().String()); err != nil {
+		t.Errorf("dial: %v", err)
+	} else {
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+		_ = json.NewEncoder(conn).Encode(hostproto.Request{ID: "1", Op: hostproto.OpHello})
+		var resp hostproto.Response
+		if err := json.NewDecoder(conn).Decode(&resp); err != nil || resp.Hello == nil {
+			t.Errorf("hello %+v, %v", resp, err)
+		}
+	}
+	cancel()
+	if err := waittest.Recv(t, "Serve's return", served); err != nil {
+		t.Errorf("Serve = %v", err)
+	}
+	r.stop()
 }
 
 func TestRun(t *testing.T) {
