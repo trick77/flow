@@ -133,6 +133,27 @@ func TestSetupJob_runsOnceAndRecordsWhatRan(t *testing.T) {
 	}
 }
 
+// A result left empty or cut short (a power loss right after its rename) counts as none: the job is not known to have
+// ended, and the next start runs it again and records its result.
+func TestJob_unreadableResultCountsAsNone(t *testing.T) {
+	r := newRig(t)
+	configRemote(t, r.base)
+	ctx := context.Background()
+	for n, left := range map[string]string{"1": "", "2": `{"id":"con`} {
+		spec := syncSpec(n)
+		put(t, r.root, layout.JobResult(spec.ID), left)
+		if st, err := r.api.Job(ctx, spec.ID); !errors.Is(err, flowdproto.ErrNotFound) {
+			t.Errorf("result %q, before the start: %+v, %v", left, st, err)
+		}
+		if _, err := r.api.StartJob(ctx, spec); err != nil {
+			t.Fatalf("result %q: %v", left, err)
+		}
+		if st := r.waitJob(spec.ID); st.ExitCode != 0 || st.Lines == 0 {
+			t.Errorf("result %q, after the start: %+v", left, st)
+		}
+	}
+}
+
 // A wrong id is refused, and a link planted at a log's name is never read through.
 func TestSetupJob_refusals(t *testing.T) {
 	t.Parallel()

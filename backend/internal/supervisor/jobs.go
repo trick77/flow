@@ -20,6 +20,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/host/claude"
@@ -236,9 +238,12 @@ func (s *Supervisor) startJobUnit(ctx context.Context, j flowdproto.JobSpec,
 			return flowdproto.JobState{}, err
 		}
 	}
-	// A log left by a run that was cut off goes: the new run starts at line 1. Remove never follows a link.
-	if err := os.Remove(s.p(layout.JobLog(j.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return flowdproto.JobState{}, err
+	// A log left by a run that was cut off goes: the new run starts at line 1. So does a result that does not parse
+	// (readResult). Remove never follows a link.
+	for _, p := range []string{layout.JobLog(j.ID), layout.JobResult(j.ID)} {
+		if err := os.Remove(s.p(p)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return flowdproto.JobState{}, err
+		}
 	}
 	envFile, err := s.writeSessionEnv(layout.JobEnvFile(j.ID), flowdproto.SessionSpec{ID: "job-" + j.ID, Provider: event.ProviderClaude,
 		ClaudeAuth: event.ClaudeAuthSubscriptionLogin}, "")
@@ -306,6 +311,8 @@ func (s *Supervisor) job(ctx context.Context, id string) (flowdproto.JobState, e
 	return st, err
 }
 
+// readResult reads a job's result. One that does not parse (empty or cut short by a power loss: it is renamed into
+// place without a sync) counts as none, os.ErrNotExist: the job was cut off and may run again.
 func (s *Supervisor) readResult(id string) (jobResult, error) {
 	var r jobResult
 	f, err := openNoFollow(s.p(layout.JobResult(id)))
@@ -313,8 +320,13 @@ func (s *Supervisor) readResult(id string) (jobResult, error) {
 		return r, err
 	}
 	defer func() { _ = f.Close() }()
-	if err := json.NewDecoder(io.LimitReader(f, 64<<10)).Decode(&r); err != nil {
+	b, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil {
 		return r, fmt.Errorf("job %s result: %w", id, err)
+	}
+	if err := json.Unmarshal(b, &r); err != nil {
+		s.o.Log.Warn("job result unreadable, taken as none", "job", id, "size_bytes", len(b), logging.Err(err))
+		return jobResult{}, os.ErrNotExist
 	}
 	return r, nil
 }
