@@ -151,6 +151,9 @@ type follower struct {
 	cancel context.CancelFunc
 	msg    string // the id of the question this run waits for ("" : it is on file already)
 	seenQ  bool   // the question is on file: a turn end from here on may be its answer's
+	// resumed: a server start found the run, so its question may never have been sent (failIfUnasked); cleared once
+	// the log is known to hold it.
+	resumed bool
 }
 
 // lock takes the chat's lock and returns its unlock, as sessions.Service.Lock: every request and the follower of one
@@ -207,7 +210,7 @@ func (s *Service) Create(ctx context.Context, text string) (Chat, error) {
 		unlock()
 		return Chat{}, err
 	}
-	s.follow(c.ID, msg)
+	s.follow(c.ID, msg, false)
 	unlock()
 	s.evict(ctx)
 	s.retryCleanups(ctx)
@@ -284,7 +287,7 @@ func (s *Service) Ask(ctx context.Context, id, text string) error {
 		cancel()
 		return err
 	}
-	s.follow(id, msg)
+	s.follow(id, msg, false)
 	s.publish()
 	return nil
 }

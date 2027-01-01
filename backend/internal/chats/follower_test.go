@@ -318,6 +318,33 @@ func TestFollower_staleTurnEndNeverClosesALaterAnswer(t *testing.T) {
 	}
 }
 
+// The server ended between the start of a chat's unit and the send of its question: nobody sends it any more, so the
+// next server fails the run and stops the unit, and the chat can be asked again.
+func TestFollower_restartQuestionNeverSent(t *testing.T) {
+	h := newHarness(t)
+	if err := h.store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock, UpdatedAt: h.clock,
+		Running: true, WaitingMsg: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.fake.EnsureSession(t.Context(), flowdproto.SessionSpec{ID: "c1", Name: "c1", Chat: true,
+		Provider: event.ProviderClaude, Model: Model, Effort: Effort, Mode: event.PermissionModeAuto}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	if got := h.waitRow(t, "c1", "the run's end", func(c Chat) bool { return !c.Running }); !got.Failed {
+		t.Errorf("row %+v: want it failed", got)
+	}
+	waittest.For(t, "the unit's stop", func() bool {
+		st, err := h.fake.Session(t.Context(), "c1")
+		return err == nil && st.Unit == flowdproto.UnitInactive
+	})
+	h.fake.Script = endScript(t, event.TurnOutcomeCompleted)
+	if err := h.svc.Ask(t.Context(), "c1", "Why?"); err != nil {
+		t.Fatal(err)
+	}
+	h.waitRow(t, "c1", "the answer", func(c Chat) bool { return !c.Running && !c.Failed })
+}
+
 // The turn a crash left open is logged lost at the host's next start: a follower that a restart starts while that
 // end is still unread waits for the run's question all the same (its id is on the row), or the lost end fails the
 // chat under the answer being produced and stops its unit.

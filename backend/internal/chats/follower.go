@@ -30,7 +30,7 @@ func (s *Service) Start(ctx context.Context) error {
 		return err
 	}
 	for _, c := range list {
-		s.follow(c.ID, c.WaitingMsg)
+		s.follow(c.ID, c.WaitingMsg, true)
 	}
 	for _, c := range live {
 		if !c.Running {
@@ -49,8 +49,9 @@ func (s *Service) Start(ctx context.Context) error {
 func (s *Service) Wait() { s.wg.Wait() }
 
 // follow starts the follower of the chat's question msg ("" : the question is on file already) unless one runs.
-// The follower lives on the server's context, never the request's: net/http cancels that when its handler returns.
-func (s *Service) follow(id, msg string) {
+// resumed: the run is one a server start found, not one just asked. The follower lives on the server's context,
+// never the request's: net/http cancels that when its handler returns.
+func (s *Service) follow(id, msg string, resumed bool) {
 	s.mu.Lock()
 	if s.follows[id] != nil {
 		s.mu.Unlock()
@@ -61,7 +62,7 @@ func (s *Service) follow(id, msg string) {
 		base = context.Background()
 	}
 	fctx, cancel := context.WithCancel(base)
-	f := &follower{cancel: cancel, msg: msg, seenQ: msg == ""}
+	f := &follower{cancel: cancel, msg: msg, seenQ: msg == "", resumed: resumed}
 	if s.follows == nil {
 		s.follows = map[string]*follower{}
 	}
@@ -231,6 +232,11 @@ func (s *Service) mirror(ctx context.Context, api flowdproto.API, id string, f *
 			} else if broke {
 				return passBroke
 			}
+			if over, broke := p.failIfUnasked(); over {
+				return passDone
+			} else if broke {
+				return passBroke
+			}
 		}
 	}
 }
@@ -316,6 +322,60 @@ func (p *pass) failIfDead() (over, broke bool) {
 		return false, true
 	}
 	return true, false
+}
+
+// failIfUnasked fails a run a server start found whose question the log does not hold: the server before ended between
+// the unit's start and the send. The unit waits for a message nobody sends, and the question's text is not kept, so
+// the owner asks again. Only at a check, never as soon as the log is read: a send the server before had under way has
+// landed by then.
+func (p *pass) failIfUnasked() (over, broke bool) {
+	if p.f.seenQ || !p.f.resumed {
+		return false, false
+	}
+	asked, known := p.asked()
+	if !known {
+		return false, false
+	}
+	if asked {
+		p.f.resumed = false // it waits in the host's queue: its turn comes
+		return false, false
+	}
+	p.s.log().Warn("the chat's question was never sent, the run failed", "chat", p.id)
+	if err := p.s.fail(p.ctx, p.id, p.f); err != nil {
+		return false, true
+	}
+	p.s.stopIdle(p.id)
+	return true, false
+}
+
+// asked reports whether the chat's log holds the run's question, queued or delivered; known false when the log could
+// not be read to its end. From the log's start: a question queued before the restart may lie behind the progress.
+func (p *pass) asked() (asked, known bool) {
+	for e, err := range p.api.Events(p.ctx, p.id, 0) {
+		if err != nil {
+			return false, false
+		}
+		if e.Kind == event.KindStreamCaughtUp {
+			return false, true
+		}
+		if e.Kind != event.KindMessageQueued && e.Kind != event.KindMessageUser {
+			continue
+		}
+		pl, err := e.Payload()
+		if err != nil {
+			continue
+		}
+		switch m := pl.(type) {
+		case *event.MessageQueued:
+			asked = m.MessageID == p.f.msg
+		case *event.UserMessage:
+			asked = m.MessageID == p.f.msg
+		}
+		if asked {
+			return true, true
+		}
+	}
+	return false, false
 }
 
 // judge settles the log and then judges the unit: the stream is gone (or broke), and a run whose turn end is
