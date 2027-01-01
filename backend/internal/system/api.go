@@ -57,20 +57,56 @@ type API struct {
 	Now      func() time.Time // nil is time.Now
 	Log      *slog.Logger     // nil is slog.Default()
 
-	// The host's RAM does not change: asked until known, then remembered.
+	// The host's RAM does not change: asked until known, then remembered. mu guards hostMem.
 	mu      sync.Mutex
 	hostMem int64
 
-	// liveCall is the live read under way, nil when none: Warm can outlast the caller's deadline (a bring-up holds
-	// the manager), so a stuck read is waited for by no request longer than liveTimeout and never started twice.
-	liveMu   sync.Mutex
-	liveCall *liveRead
+	hostRead shared[int64]
+	liveRead shared[*apitypes.SystemLive]
 }
 
-// liveRead is one live read; out is set before done closes.
-type liveRead struct {
+// shared is a read the requests that come while it runs share; its result is not kept. Warm can outlast the caller's
+// deadline (a bring-up holds the manager), so a stuck read is waited for by no request longer than liveTimeout and
+// never started twice. The zero value is ready.
+type shared[T any] struct {
+	mu sync.Mutex
+	// call is the read under way, nil when none.
+	call *sharedRead[T]
+}
+
+// sharedRead is one read; out is set before done closes.
+type sharedRead[T any] struct {
 	done chan struct{}
-	out  *apitypes.SystemLive
+	out  T
+}
+
+// do waits for the read under way, or one it starts, until ctx ends or liveTimeout passed: ok false then.
+func (s *shared[T]) do(ctx context.Context, read func(context.Context) T) (out T, ok bool) {
+	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
+	defer cancel()
+	s.mu.Lock()
+	call := s.call
+	if call == nil {
+		call = &sharedRead[T]{done: make(chan struct{})}
+		s.call = call
+		// The read outlives this request when it is stuck; it gets its own bound, not the request's.
+		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), liveTimeout)
+		go func() {
+			defer rcancel()
+			call.out = read(rctx)
+			s.mu.Lock()
+			s.call = nil
+			s.mu.Unlock()
+			close(call.done)
+		}()
+	}
+	s.mu.Unlock()
+	select {
+	case <-call.done:
+		return call.out, true
+	case <-ctx.Done():
+		return out, false
+	}
 }
 
 var _ httpapi.System = (*API)(nil)
@@ -81,12 +117,14 @@ func (a *API) GetSystem(w http.ResponseWriter, r *http.Request) {
 }
 
 // Status is the server's version, start time, database size and host memory, with the warm sandbox's load (Live nil
-// when there is none).
+// when there is none). Host and sandbox are asked side by side, so it answers within liveTimeout.
 func (a *API) Status(ctx context.Context) apitypes.SystemStatus {
 	out := apitypes.SystemStatus{Version: a.Version, StartedAt: a.Started.UTC()}
 	out.DatabaseBytes = a.databaseBytes()
-	out.HostMemoryBytes = a.hostMemory(ctx)
+	var host sync.WaitGroup
+	host.Go(func() { out.HostMemoryBytes = a.hostMemory(ctx) })
 	out.Live = a.live(ctx)
+	host.Wait()
 	return out
 }
 
@@ -107,50 +145,33 @@ func (a *API) databaseBytes() int64 {
 // hostMemory is the host's RAM, 0 while unknown.
 func (a *API) hostMemory(ctx context.Context) int64 {
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.hostMem > 0 || a.Host == nil {
-		return a.hostMem
+	known := a.hostMem
+	a.mu.Unlock()
+	if known > 0 || a.Host == nil {
+		return known
 	}
-	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
-	defer cancel()
-	n, err := a.Host.HostMemory(ctx)
-	if err != nil {
-		a.log().Debug("system host memory", logging.Err(err))
-		return 0
-	}
-	a.hostMem = n
+	n, _ := a.hostRead.do(ctx, func(ctx context.Context) int64 {
+		n, err := a.Host.HostMemory(ctx)
+		if err != nil {
+			a.log().Debug("system host memory", logging.Err(err))
+			return 0
+		}
+		a.mu.Lock()
+		a.hostMem = n
+		a.mu.Unlock()
+		return n
+	})
 	return n
 }
 
 // live is the warm sandbox's load, nil when it is not warm, its flowd cannot say or the read under way does not
-// answer within liveTimeout. A read is shared by the requests that come while it runs; its result is not kept.
+// answer within liveTimeout.
 func (a *API) live(ctx context.Context) *apitypes.SystemLive {
-	ctx, cancel := context.WithTimeout(ctx, liveTimeout)
-	defer cancel()
-	a.liveMu.Lock()
-	call := a.liveCall
-	if call == nil {
-		call = &liveRead{done: make(chan struct{})}
-		a.liveCall = call
-		// The read outlives this request when it is stuck; it gets its own bound, not the request's.
-		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), liveTimeout)
-		go func() {
-			defer rcancel()
-			call.out = a.readLive(rctx)
-			a.liveMu.Lock()
-			a.liveCall = nil
-			a.liveMu.Unlock()
-			close(call.done)
-		}()
+	out, ok := a.liveRead.do(ctx, a.readLive)
+	if !ok {
+		a.log().Debug("system live: no answer in time")
 	}
-	a.liveMu.Unlock()
-	select {
-	case <-call.done:
-		return call.out
-	case <-ctx.Done():
-		a.log().Debug("system live: no answer in time", logging.Err(ctx.Err()))
-		return nil
-	}
+	return out
 }
 
 // readLive asks the sandbox for its load.

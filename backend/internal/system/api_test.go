@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +14,10 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -130,6 +134,58 @@ func TestGetSystem_notWarm(t *testing.T) {
 	if strings.Contains(w.Body.String(), `"live"`) || got.Version != "1.2.3" || got.DatabaseBytes != 1234 {
 		t.Errorf("body %s, want version and database size without live", w.Body)
 	}
+}
+
+// hangingHost tells of each call, which then answers with its context's end only.
+type hangingHost struct{ calls chan struct{} }
+
+func (h hangingHost) HostMemory(ctx context.Context) (int64, error) {
+	h.calls <- struct{}{}
+	<-ctx.Done()
+	return 0, ctx.Err()
+}
+
+// hangingSandbox answers with its context's end only.
+type hangingSandbox struct{}
+
+func (hangingSandbox) Warm(ctx context.Context) (flowdproto.API, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// A request that comes while another one asks a hanging host makes no call of its own and ends with its context.
+func TestStatus_hangingHostIsAskedOnce(t *testing.T) {
+	r := newAPIRig(t)
+	host := hangingHost{calls: make(chan struct{}, 8)}
+	r.api.Host = host
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go r.api.Status(ctx)
+	waittest.Recv(t, "the first request's call", host.calls)
+	gone, leave := context.WithCancel(t.Context())
+	leave()
+	over := make(chan struct{})
+	go func() {
+		defer close(over)
+		r.api.Status(gone)
+	}()
+	waittest.Done(t, "the second request", over)
+	if n := len(host.calls); n != 0 {
+		t.Errorf("%d more calls for the second request", n)
+	}
+}
+
+// With host and sandbox both hanging the page is there after liveTimeout, not after one wait each.
+func TestStatus_boundedWhileAllHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		api := &API{Version: "1.2.3", Host: hangingHost{calls: make(chan struct{}, 8)}, Sandbox: hangingSandbox{},
+			Log: slog.New(slog.DiscardHandler)}
+		start := time.Now()
+		got := api.Status(t.Context())
+		if took := time.Since(start); took != liveTimeout || got.Version != "1.2.3" || got.Live != nil {
+			t.Errorf("after %v: %+v", took, got)
+		}
+	})
 }
 
 // Samples in buckets make one point each; samples outside the window are left out; an unknown range is refused.
