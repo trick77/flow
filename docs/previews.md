@@ -25,8 +25,8 @@ the window closes; a browser that went away mid-request stays debug.
 
 Instead, each request once its session is known (the 503 and other-session pages included) goes to that session's
 request log in Flow's memory: method, path, port, status (101 for a WebSocket upgrade, its duration the socket's
-life), duration. The path goes without the query, and an opaque segment (32 or more of `A-Za-z0-9_-` with a letter
-and a digit: a token or signed id) reads `…`, as a query could carry one; at most 2048 bytes. Two rings: the last
+life), duration. The path goes without the query, and an opaque segment or dot-separated part of one (32 or more of
+`A-Za-z0-9_-` with a letter and a digit: a token, a JWT's parts or a signed id) reads `…`, as a query could carry one; at most 2048 bytes. Two rings: the last
 5000 requests and, apart, the last 1000 with status 400 and up, so an asset flood never pushes a 5xx out;
 `errors=true` reads that ring alone. Owner decision: no database; a restart empties it. `Forget` (the sessions area's
 `Archived` hook: an archive, a failed create's delete) drops it with the rest; a request in flight takes its log inside

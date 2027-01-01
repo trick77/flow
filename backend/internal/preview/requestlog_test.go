@@ -29,13 +29,16 @@ func TestRequestLog_rings(t *testing.T) {
 	}
 }
 
-// A token-like segment (32+ of [A-Za-z0-9_-], a letter and a digit) is masked; an ordinary path and a long one
-// clipped at maxPath are kept.
+// A token-like segment or dot-separated part of one (32+ of [A-Za-z0-9_-], a letter and a digit) is masked; an
+// ordinary path, short dotted names and a long path clipped at maxPath are kept.
 func TestStoredPath(t *testing.T) {
 	long := "/" + strings.Repeat("a", maxPath+100)
+	part := strings.Repeat("aB3_", 8) // opaqueMin long
 	for in, want := range map[string]string{
 		"/reset/eyJhbGciOiJIUzI1NiJ9abcdef0123456789/done": "/reset/…/done",
+		"/verify/" + part + ".short." + part + "/done":     "/verify/….short.…/done",
 		"/node_modules/.vite/deps/react-dom_client.js":     "/node_modules/.vite/deps/react-dom_client.js",
+		"/static/v1.2.3/main.3f9a2c1b.js/app.min.js":       "/static/v1.2.3/main.3f9a2c1b.js/app.min.js",
 		long: long[:maxPath] + "…",
 	} {
 		if got := storedPath(in); got != want {
