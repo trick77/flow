@@ -23,16 +23,8 @@ func (s *Service) retitle(id, projectID, text string) {
 	if s.Titles == nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.flushing {
-		return // shutting down: the next Start ends the pending state
-	}
-	ctx := s.base
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	s.titling.Go(func() {
+	// Refused while shutting down: the next Start ends the pending state.
+	s.goTitling(func(ctx context.Context) {
 		title, ok := s.Titles.Title(ctx, id, projectID, text)
 		// The base context ends at shutdown, before the database closes: nothing is stored after it (the next Start
 		// ends the pending state).
