@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -117,6 +118,46 @@ func helper(t *testing.T, sock string, args []string, in string) (stdout, stderr
 	var out, errw bytes.Buffer
 	gitCredential(args, strings.NewReader(in), &out, &errw, sock, waittest.HangGuard)
 	return out.String(), errw.String()
+}
+
+// failsOnce is a listener whose first accept finds no file descriptor; it then accepts conn and is closed.
+type failsOnce struct {
+	net.Listener
+	conn    net.Conn
+	accepts int
+}
+
+func (l *failsOnce) Accept() (net.Conn, error) {
+	l.accepts++
+	switch l.accepts {
+	case 1:
+		return nil, &net.OpError{Op: "accept", Net: "unix", Err: syscall.EMFILE}
+	case 2:
+		return l.conn, nil
+	}
+	return nil, net.ErrClosed
+}
+
+func TestAcceptSocket_acceptErrorPasses(t *testing.T) {
+	s, _, logged := credSupervisor(t)
+	client, conn := net.Pipe()
+	defer func() { _ = client.Close() }()
+	l := &failsOnce{conn: conn}
+	s.acceptSocket(context.Background(), l)
+	if l.accepts != 3 {
+		t.Fatalf("one failed accept: flowd's socket ended after %d accepts", l.accepts)
+	}
+	if !strings.Contains(logged.String(), syscall.EMFILE.Error()) {
+		t.Errorf("failed accept not logged: %q", logged.String())
+	}
+	_ = client.SetDeadline(time.Now().Add(waittest.HangGuard))
+	if _, err := client.Write([]byte("nonsense\n")); err != nil {
+		t.Fatal(err)
+	}
+	var a credAnswer
+	if err := json.NewDecoder(client).Decode(&a); err != nil || a.Code != "invalid" {
+		t.Errorf("request after the failed accept: %+v, %v", a, err)
+	}
 }
 
 const githubGet = "protocol=https\nhost=github.com\npath=octo/private.git\n\n"

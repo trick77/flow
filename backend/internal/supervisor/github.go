@@ -16,6 +16,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/hostproto"
@@ -352,34 +354,53 @@ func (s *Supervisor) serveCredentials(ctx context.Context) error {
 		_ = l.Close()
 		return err
 	}
-	slots := make(chan struct{}, 32) // an agent opening connections in a loop cannot pile up goroutines
-	ctlSlots := make(chan struct{}, controlSlots)
-	admSlots := make(chan struct{}, admitSlots)
 	go func() {
 		<-ctx.Done()
 		_ = l.Close()
 	}()
-	go func() {
-		for {
-			conn, err := l.Accept()
-			if err != nil {
-				return
-			}
-			select {
-			case slots <- struct{}{}:
-			default:
-				_ = conn.Close()
-				continue
-			}
-			go func() {
-				var once sync.Once
-				release := func() { once.Do(func() { <-slots }) }
-				defer release()
-				s.serveSocket(ctx, conn, release, ctlSlots, admSlots)
-			}()
-		}
-	}()
+	go s.acceptSocket(ctx, l)
 	return nil
+}
+
+// maxAcceptWait bounds the wait between failing accepts.
+const maxAcceptWait = time.Second
+
+// acceptSocket serves l's connections until l is closed. Nothing opens the socket again, so an accept that fails
+// (out of file descriptors, say) is tried again.
+func (s *Supervisor) acceptSocket(ctx context.Context, l net.Listener) {
+	slots := make(chan struct{}, 32) // an agent opening connections in a loop cannot pile up goroutines
+	ctlSlots := make(chan struct{}, controlSlots)
+	admSlots := make(chan struct{}, admitSlots)
+	var wait time.Duration
+	for {
+		conn, err := l.Accept()
+		if errors.Is(err, net.ErrClosed) {
+			return
+		}
+		if err != nil {
+			wait = min(max(2*wait, 5*time.Millisecond), maxAcceptWait)
+			s.o.Log.Warn("flowd's socket did not accept a connection, trying again", logging.Err(err), "wait", wait)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			continue
+		}
+		wait = 0
+		select {
+		case slots <- struct{}{}:
+		default:
+			_ = conn.Close()
+			continue
+		}
+		go func() {
+			var once sync.Once
+			release := func() { once.Do(func() { <-slots }) }
+			defer release()
+			s.serveSocket(ctx, conn, release, ctlSlots, admSlots)
+		}()
+	}
 }
 
 // serveSocket reads one request line and dispatches it. A control request or an admit gives the accept slot back

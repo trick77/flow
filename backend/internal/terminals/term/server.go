@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/flowdproto"
 )
@@ -242,16 +245,24 @@ func (s *Server) drop(c *client) {
 	c.close()
 }
 
-// Serve accepts clients on l until it is closed.
+// maxAcceptWait bounds the wait between failing accepts.
+const maxAcceptWait = time.Second
+
+// Serve accepts clients on l until it is closed. An accept that fails (out of file descriptors, say) is tried again.
 func (s *Server) Serve(l net.Listener) error {
+	var wait time.Duration
 	for {
 		conn, err := l.Accept()
-		if err != nil {
-			if errors.Is(err, net.ErrClosed) {
-				return nil
-			}
-			return err
+		if errors.Is(err, net.ErrClosed) {
+			return nil
 		}
+		if err != nil {
+			wait = min(max(2*wait, 5*time.Millisecond), maxAcceptWait)
+			slog.Warn("terminal did not accept a client, trying again", "terminal", s.info.ID, logging.Err(err), "wait", wait)
+			time.Sleep(wait)
+			continue
+		}
+		wait = 0
 		go s.handle(conn)
 	}
 }
