@@ -721,17 +721,14 @@ const logDropBatch = 50
 
 // logDue: the archived session's log directory may go. Its cleanup is done (flowd refuses before) and its final
 // recap pass is closed: nothing reads the log any more. A pass left open keeps its log until a recap pass closes it,
-// also while recaps are off (an archive made then closes its pass itself). A child has no recap, but the owner reads
-// it from its parent (a plan check, an implementer's turn) long after it ended: its log goes only once the parent's
-// went (parentDropped). LogsDue is the same rule.
+// also while recaps are off (an archive made then closes its pass itself). The owner reads a child from its parent
+// (a plan check, an implementer's turn) long after it ended: its log waits for the parent's to go too
+// (parentDropped). LogsDue is the same rule.
 func logDue(se Session, parentDropped bool) bool {
-	if se.ArchivedAt == nil || se.CleanupPending || se.LogDropped {
+	if se.ArchivedAt == nil || se.CleanupPending || se.LogDropped || !se.RecapClosed {
 		return false
 	}
-	if se.ParentID != nil {
-		return parentDropped
-	}
-	return se.RecapClosed
+	return se.ParentID == nil || parentDropped
 }
 
 // dropLogs drops the log directory of up to logDropBatch archived sessions that are due (logDue), longest archived

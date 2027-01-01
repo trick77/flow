@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 
@@ -64,8 +65,48 @@ func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 	}
 }
 
+// A child's log goes once its own final recap pass closed and its parent's log went, whichever comes first.
+func TestLogDrop_childFinalRecap(t *testing.T) {
+	for _, parentFirst := range []bool{true, false} {
+		t.Run(fmt.Sprint("parent first ", parentFirst), func(t *testing.T) {
+			r, _, _, lg := recapRig(t)
+			ctx := t.Context()
+			par, child := newSession(t, r), newSession(t, r)
+			childOf(t, r, par, child)
+			lg.mu.Lock()
+			for _, id := range []string{par, child} {
+				lg.logs[id] = []event.Event{owner(t, 1, long(300)), agentText(t, 2, "done"), turnEnd(t, 3)}
+			}
+			lg.mu.Unlock()
+			if err := r.svc.Archive(ctx, par); err != nil {
+				t.Fatal(err)
+			}
+			order := []string{par, child}
+			if !parentFirst {
+				order = []string{child, par}
+			}
+			r.svc.recaps().recapOne(ctx, lg, row(t, r, order[0]))
+			r.svc.Sweep(ctx, r.sb.api)
+			r.svc.dropLogOf(ctx, r.sb.api, child) // logDue refuses it as LogsDue does
+			if p, c := row(t, r, par), row(t, r, child); p.LogDropped != parentFirst || c.RecapClosed == parentFirst ||
+				c.LogDropped {
+				t.Fatalf("first pass: parent dropped %v, child closed %v, dropped %v", p.LogDropped, c.RecapClosed,
+					c.LogDropped)
+			}
+			r.svc.recaps().recapOne(ctx, lg, row(t, r, order[1]))
+			if !parentFirst { // the parent's close drops its own log alone
+				r.svc.Sweep(ctx, r.sb.api)
+			}
+			if c := row(t, r, child); c.Recap == "" || !c.LogDropped ||
+				!slices.Equal(r.sb.api.SessionLogDrops(), []string{par, child}) {
+				t.Errorf("child: recap %q, dropped %v, drops %v", c.Recap, c.LogDropped, r.sb.api.SessionLogDrops())
+			}
+		})
+	}
+}
+
 // A child ended by its parent keeps its log while the parent keeps its own: neither its archive nor a sweep drops it,
-// whatever its recap columns say. The parent's archive (recaps off: its log goes at once) takes it along, and the next
+// its final recap pass closed (recaps off). The parent's archive (recaps off: its log goes at once) takes it along, and the next
 // sweep drops the child's log.
 func TestLogDrop_child(t *testing.T) {
 	r := newRig(t)
