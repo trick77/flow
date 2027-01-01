@@ -888,6 +888,33 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 		active, err = sig.Active(ctx)
 		return err == nil && !active
 	}
+	// A project's rows go only when no session of it is in use (archived ones go with them).
+	active := func(ctx context.Context, projectID string) (int, error) {
+		list, err := svc.Store.List(ctx, sessions.ListFilter{ProjectID: projectID})
+		return len(list), err
+	}
+	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
+		ActiveSessions: active, Retry: manager.RetrySetup, MCP: mcpSvc, Publish: func(e apitypes.AppEvent) {
+			publish(e)
+			// The pushed set carries the project list: the warm sandbox gets a change of it at once.
+			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
+				go manager.PushProjects(context.WithoutCancel(ctx))
+			}
+			// The delete took the rules the project asked first: the proxy decides without them from now on.
+			if e.Kind == apitypes.AppEventKindProjectRemoved {
+				if err := eg.svc.Reload(context.WithoutCancel(ctx)); err != nil {
+					slog.Error("egress rules not read after a project's delete", logging.Err(err))
+				}
+			}
+		}}
+	areas.Projects = projectsAPI
+	// A repository's setup state reaches the owner as project.updated (Project.setup).
+	// Set before the manager's workers start: they read the hook without a lock.
+	manager.ProjectChanged = func(projectID string) {
+		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
+		defer cancel()
+		projectsAPI.PublishProject(pctx, projectID)
+	}
 	manager.GoAutoUpdate(ctx)
 	// The janitor starts before any bring-up can call its hook; its first pass waits minutes anyway.
 	janitorAfterStart := manager.GoJanitor(ctx)
@@ -909,11 +936,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 		// Last: a deleted project's removal may take minutes, and nothing above waits for it. Shutdown ends the wait;
 		// the record stays for the next start.
 		manager.Cleanup(ctx, api)
-	}
-	// A project's rows go only when no session of it is in use (archived ones go with them).
-	active := func(ctx context.Context, projectID string) (int, error) {
-		list, err := svc.Store.List(ctx, sessions.ListFilter{ProjectID: projectID})
-		return len(list), err
 	}
 	// Before the followers start: nothing runs yet, so a setup, stop or delete still recorded was cut off. It also
 	// reports the instances without a sandbox row, once per start, whether the janitor runs or not.
@@ -942,27 +964,6 @@ func wire(ctx context.Context, cfg config.Config, db *sql.DB, runtime sandbox.Ru
 		Sync: func(ctx context.Context) (profile.ConfigSync, bool, error) { return cs.Start(ctx, nil) }}
 	areas.Connections = &credentials.API{Service: creds, GitHub: gh}
 	areas.Deploy = &deploy.API{Service: deploySvc}
-	projectsAPI := &projects.API{Store: projectStore, Sandboxes: manager, DefaultBranch: gh.DefaultBranch,
-		ActiveSessions: active, Retry: manager.RetrySetup, MCP: mcpSvc, Publish: func(e apitypes.AppEvent) {
-			publish(e)
-			// The pushed set carries the project list: the warm sandbox gets a change of it at once.
-			if e.Kind == apitypes.AppEventKindProjectUpdated || e.Kind == apitypes.AppEventKindProjectRemoved {
-				go manager.PushProjects(context.WithoutCancel(ctx))
-			}
-			// The delete took the rules the project asked first: the proxy decides without them from now on.
-			if e.Kind == apitypes.AppEventKindProjectRemoved {
-				if err := eg.svc.Reload(context.WithoutCancel(ctx)); err != nil {
-					slog.Error("egress rules not read after a project's delete", logging.Err(err))
-				}
-			}
-		}}
-	areas.Projects = projectsAPI
-	// A repository's setup state reaches the owner as project.updated (Project.setup).
-	manager.ProjectChanged = func(projectID string) {
-		pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), changeLookupTimeout)
-		defer cancel()
-		projectsAPI.PublishProject(pctx, projectID)
-	}
 	// An activation changes Project.mcpServerIds: the owner's other tabs see it through project.updated.
 	areas.MCPServers = &mcpservers.API{Service: mcpSvc, SignalServer: sig.MCPServerID,
 		ProjectChanged: func(ctx context.Context, projectID string) {
