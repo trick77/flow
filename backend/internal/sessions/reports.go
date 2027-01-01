@@ -356,10 +356,11 @@ func (s *Service) runStuck(ctx context.Context) {
 }
 
 // endStuck ends the review sessions waiting for the owner that nobody will use again (abandoned), and those of an ended
-// signal target that its own end (EndReviews) left, mid-turn too: that one tries once, and Flow may stop before it. One
-// that fails or is left for a message in its queue is tried again after its back-off (by session id, gone once it is
-// listed no more); one no longer abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended
-// one is never listed again (Store.StuckReviews).
+// signal target that its own end (EndReviews) left, mid-turn too: that one tries once, and Flow may stop before it. So
+// may it before the end of an approved spec's (keepEndingSpecReview): those likewise. One that fails or is left for a
+// message in its queue is tried again after its back-off (by session id, gone once it is listed no more); one no longer
+// abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended one is never listed again
+// (Store.StuckReviews).
 func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
 		return // startReports logs it
@@ -374,15 +375,13 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	stuck := map[string]bool{}
 	for _, se := range list {
 		stuck[se.ID] = true
-		targetOver := !stuckReview(se) // not waiting: listed for its signal target's end, which nothing takes back
-		if !targetOver && !s.abandoned(se) || backoff.wait(se.ID, s.now()) > 0 {
+		roundOver := !stuckReview(se) // not waiting: listed for its signal target's end or its spec's approval
+		if !roundOver && !s.abandoned(se) || backoff.wait(se.ID, s.now()) > 0 {
 			continue
 		}
 		var queued bool
-		if targetOver {
-			unlock := s.Lock(se.ID)
-			err = s.endLocked(ctx, se.ID)
-			unlock()
+		if roundOver {
+			err = s.endOfRound(ctx, se)
 		} else {
 			queued, err = s.endUnlessQueued(ctx, se.ID)
 		}
@@ -400,6 +399,28 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 		}
 	}
 	backoff.keep(func(id string) bool { return stuck[id] })
+}
+
+// endOfRound ends a review session whose signal target ended, which nothing takes back, or whose spec's plan was
+// approved: a new plan does take that back, so it is asked again under the children lock, as in endSpecReview. Taken,
+// it is left for the next tick: a create holds that lock across a sandbox start.
+func (s *Service) endOfRound(ctx context.Context, se Session) error {
+	if se.ParentID != nil {
+		unlock, ok := s.tryLock("children-" + *se.ParentID)
+		if !ok {
+			return nil
+		}
+		defer unlock()
+		lead, err := s.Store.Get(ctx, *se.ParentID)
+		if err != nil {
+			return err
+		}
+		if lead.SignalTargetID == nil && lead.SpecApprovedAt == nil {
+			return nil
+		}
+	}
+	defer s.Lock(se.ID)()
+	return s.endLocked(ctx, se.ID)
 }
 
 // report tells child's parent the child's status, read again under the report's lock: still due, the same status,

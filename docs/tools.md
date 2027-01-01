@@ -429,7 +429,8 @@ write the address there.
   round, side by side) starts each one's next turn with the version it read and its objections still in its context.
   A spec session has no `end_session`: at the owner's approval (`plan.resolved` approved, mirrored) Flow ends every
   session of the round as `childEnd` would,
-  mid-turn too, beside the mirror (`endSpecReview`); a failure is tried again until a new plan is proposed or Flow stops. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
+  mid-turn too, beside the mirror (`endSpecReview`); a failure is tried again until a new plan is proposed. One Flow stopped before is ended by the loop above after its
+  next start: every session of an approved spec's round that was started before the approval, while the sandbox is warm. The owner's model change (Opus → Sonnet) leaves them warm: the reviewers do not follow the writer's model.
   A signal session (lifecycles.md, Signals) starts a round the same way, but never keeps one warm: it has no `end_session`
   either, and a reviewer that hangs would hold every round after it, so its next create with `role` ends an open
   round's sessions as the approval does and starts the new one. Its create without `role` is an ordinary child and

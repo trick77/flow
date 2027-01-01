@@ -138,7 +138,8 @@ type Store interface {
 	// Unreported lists the sessions neither archived nor ended, started by another session, whose status is done, failed or
 	// waiting for the owner and not told their parent yet (status_seq > reported_seq), oldest status first.
 	Unreported(ctx context.Context) ([]Session, error)
-	// StuckReviews lists the review sessions not archived that wait for the owner (stuckReview).
+	// StuckReviews lists the review sessions neither archived nor ended that wait for the owner (stuckReview), and, in any
+	// status, those started before their signal target ended or their spec's plan was approved. Oldest status first.
 	StuckReviews(ctx context.Context) ([]Session, error)
 	// MarkReported records that the parent was told the session's status up to seq; it never moves backwards.
 	MarkReported(ctx context.Context, id string, seq int64) error

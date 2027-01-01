@@ -616,12 +616,15 @@ func (s SQL) Unreported(ctx context.Context) ([]Session, error) {
 }
 
 // StuckReviews implements Store, oldest status first. Beside those waiting it lists, in any status, the ones a signal
-// session started before its target ended: a round the owner has it start later is not the target's.
+// session started before its target ended: a round the owner has it start later is not the target's. Likewise those a
+// spec session started before its plan was approved: one started later checks the next plan.
 func (s SQL) StuckReviews(ctx context.Context) ([]Session, error) {
 	return s.oldestStatus(ctx, `review_role != '' AND ended_at IS NULL AND (status IN ('approval', 'question', 'plan')
 		OR EXISTS (SELECT 1 FROM sessions p JOIN signal_targets t ON t.id = p.signal_target_id
 			WHERE p.id = sessions.parent_id AND t.status NOT IN ('pending', 'running')
-			AND sessions.created_at <= t.finished_at))`)
+			AND sessions.created_at <= t.finished_at)
+		OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = sessions.parent_id AND p.kind = 'spec'
+			AND sessions.created_at <= p.spec_approved_at))`)
 }
 
 // oldestStatus lists the sessions not archived that where, a constant, keeps, oldest status first.

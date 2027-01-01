@@ -1064,7 +1064,8 @@ func (s *Service) endSpecReview(ctx context.Context, id string) bool {
 }
 
 // keepEndingSpecReview is endSpecReview, tried again ever more rarely while it fails. Until ctx, the follower's, ends and
-// not the pass's as keepWorkersStopped: no later pass sees the approval again.
+// not the pass's as keepWorkersStopped: no later pass of the mirror sees the approval again. What Flow's stop leaves
+// here, endStuck ends after the next start.
 func (s *Service) keepEndingSpecReview(ctx context.Context, id string) {
 	s.keepTrying(ctx, func() bool { return s.endSpecReview(ctx, id) })
 }

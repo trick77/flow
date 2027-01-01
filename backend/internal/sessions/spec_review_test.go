@@ -9,10 +9,12 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/store"
 )
 
 // specRig is a rig with a spec session on a Claude model, the DeepSeek key stored so its reviewer can run.
@@ -78,6 +80,53 @@ func TestSpecReview_endRetried(t *testing.T) {
 				t.Errorf("ended %v after %d tries", ended, api.ends.Load())
 			}
 		})
+	}
+}
+
+// The review session of an approved spec that Flow stopped before ending is ended by the report loop, mid-turn too; one
+// started after the approval goes on, and so does every one once a new plan is proposed.
+func TestSpecReview_endedLater(t *testing.T) {
+	r, spec := specRig(t)
+	shortReports(r.svc)
+	ctx := t.Context()
+	rev := reviewer(t, r, "c1", spec)
+	move(t, r, rev.ID, "working", 100, "")
+	mirror := func(m Mirror) {
+		t.Helper()
+		if err := r.svc.Store.ApplyMirror(ctx, spec.ID, m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stuck := func(want string) {
+		t.Helper()
+		if list, err := r.svc.Store.StuckReviews(ctx); err != nil || idsOf(list) != want {
+			t.Errorf("stuck %q, %v, want %q", idsOf(list), err, want)
+		}
+	}
+	stuck("")
+	approved := time.Now().Add(time.Second)
+	mirror(Mirror{SpecApproved: &approved})
+	if err := r.svc.Store.Create(ctx, Session{ID: "later", ProjectID: "p1", Name: "later", Provider: "opencode",
+		Model: "m", Mode: "plan", ParentID: &spec.ID, WorksIn: &spec.ID, ReviewRole: flowdproto.ReviewRolePlan,
+		Status: "working"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET created_at = ? WHERE id = 'later'`,
+		store.Format(approved.Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	stuck(rev.ID)
+	mirror(Mirror{SpecProposed: true})
+	stuck("")
+	mirror(Mirror{SpecApproved: &approved})
+	goReports(t, r.svc)
+	eventually(t, "the review session ended", func() bool { return row(t, r, rev.ID).EndedAt != nil })
+	stuck("")
+	if u := hostUnit(t, r, rev.ID); u != flowdproto.UnitInactive {
+		t.Errorf("its host is %s", u)
+	}
+	if over(row(t, r, "later")) {
+		t.Error("a review session started after the approval is ended too")
 	}
 }
 
