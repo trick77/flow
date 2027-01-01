@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/redact"
 )
@@ -480,6 +482,74 @@ func TestDecide_caps(t *testing.T) {
 	}
 	if n := m["sessionsOmitted"]; n != float64(10) {
 		t.Errorf("sessionsOmitted %v, want 10", n)
+	}
+}
+
+// fakeArchive answers a search with its hits in the project asked for ("" all).
+type fakeArchive struct {
+	hits []archivesearch.Hit
+	err  error
+}
+
+func (f fakeArchive) Search(_ context.Context, _, projectID string, _ int) (archivesearch.Result, error) {
+	res := archivesearch.Result{Pending: 2}
+	for _, h := range f.hits {
+		if projectID == "" || h.ProjectID == projectID {
+			res.Hits = append(res.Hits, h)
+		}
+	}
+	return res, f.err
+}
+
+// search_history reaches every project, or the one named, and points each hit in .history to its thread file.
+func TestSearchHistory(t *testing.T) {
+	r := newRig(t)
+	r.projects.list = []projects.Project{{ID: "p1", Name: "demo", Dir: "demo-p1"}, {ID: "p2", Name: "other"}}
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	r.svc.Archive = fakeArchive{hits: []archivesearch.Hit{
+		{SessionID: "s2", ProjectID: "p2", Project: "other", Title: "B", ArchivedAt: at},
+		{SessionID: "s1", ProjectID: "p1", Project: "demo", Title: "A", Branch: "flow/a", ArchivedAt: at, InHistory: true,
+			Recap: strings.Repeat("x", historyRecapMax+1)}}}
+	s2 := `{"project":"other","session":"s2","title":"B","archivedAt":"2026-12-01T10:00:00Z"}`
+	s1 := `{"project":"demo","session":"s1","title":"A","branch":"flow/a","archivedAt":"2026-12-01T10:00:00Z",` +
+		`"recap":"` + strings.Repeat("x", historyRecapMax) + `","thread":"` + layout.HistoryDir("demo-p1") + `/*-s1.md"}`
+	for args, want := range map[string]string{
+		`{"query":"login"}`:                  s2 + "," + s1,
+		`{"query":"login","project":"demo"}`: s1,
+	} {
+		text, err := r.call(t, "search_history", args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := `{"pending":2,"sessions":[` + want + `]}`; text != want {
+			t.Errorf("%s: %s, want %s", args, text, want)
+		}
+	}
+	_, err := r.call(t, "search_history", `{"query":"login","project":"nope"}`)
+	refused(t, err, apitypes.ErrorCodeNotFound)
+}
+
+// No query, no search and a failing one are notes that send to the index, never a tool error.
+func TestSearchHistory_notes(t *testing.T) {
+	on := fakeArchive{hits: []archivesearch.Hit{{SessionID: "s1", ProjectID: "p1"}}}
+	for name, tc := range map[string]struct {
+		archive    Archive
+		args, note string
+	}{
+		"no query": {on, `{"query":" "}`, historyNoQuery},
+		"off":      {nil, `{"query":"login"}`, historyOff},
+		"failing":  {fakeArchive{err: errors.New("dial tcp: timeout")}, `{"query":"login"}`, historyOff},
+	} {
+		r := newRig(t)
+		r.svc.Archive = tc.archive
+		text, err := r.call(t, "search_history", tc.args)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		m := object(t, text)
+		if hits, _ := m["sessions"].([]any); m["note"] != tc.note || len(hits) != 0 {
+			t.Errorf("%s: %s", name, text)
+		}
 	}
 }
 

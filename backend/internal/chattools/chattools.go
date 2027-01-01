@@ -5,14 +5,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/trick77/ship/kit/logging"
+
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/chats"
 	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/projects"
 	"github.com/trick77/flow/internal/redact"
 )
@@ -49,6 +55,17 @@ const (
 	limitHistoryCap = 100
 	// dayCap is the most days of the usage report's daily rows: its longest window, so only the byte budget sheds.
 	dayCap = 30
+	// historyCap is the most hits of search_history, historyRecapMax the bytes of each one's recap.
+	historyCap      = 8
+	historyRecapMax = 300
+)
+
+// What search_history says in place of hits.
+const (
+	historyGrep    = "grep each project's .history/INDEX.md instead."
+	historyOff     = "The search is off or unreachable: " + historyGrep
+	historyNoQuery = "Needs a `query`: what the sessions looked for were about. Without one, " + historyGrep
+	historyNone    = "No archived session found, or none searchable yet: " + historyGrep
 )
 
 // Chats finds the calling chat (chats.SQL); a removed or unknown chat is chats.ErrNotFound.
@@ -116,6 +133,11 @@ type Projects interface {
 	Repos(ctx context.Context, projectID string) ([]projects.Repo, error)
 }
 
+// Archive finds archived sessions by meaning (*archivesearch.Service); projectID "" is every project.
+type Archive interface {
+	Search(ctx context.Context, query, projectID string, limit int) (archivesearch.Result, error)
+}
+
 // Service decides the chat's tool calls on the areas' reads; every field names the area that answers one kind of
 // question. It only reads, but for propose_action's one write: a proposal stored for the owner to apply
 // (chats.Service.Apply), never the action itself, a session's start included.
@@ -137,6 +159,10 @@ type Service struct {
 	Checks    Checks
 	Egress    Egress
 	Projects  Projects
+	// Archive is search_history's search; nil: off, the answer says where to grep instead.
+	Archive Archive
+	// Log takes a search that failed, which the answer only calls unreachable; slog.Default by default.
+	Log *slog.Logger
 }
 
 // ControlHandlers is the control request this area decides, for the control loop (internal/control). A chat's id names
@@ -200,6 +226,8 @@ func (s *Service) text(ctx context.Context, chatID, tool string, args map[string
 		return s.usageCosts(ctx, args)
 	case "list_activity":
 		return s.listActivity(ctx, args)
+	case "search_history":
+		return s.searchHistory(ctx, args)
 	case "sandbox_log":
 		return s.sandboxLog(ctx, args)
 	case "schedules":
@@ -427,6 +455,90 @@ func (s *Service) listActivity(ctx context.Context, args map[string]json.RawMess
 		out := map[string]any{"projects": groups}
 		if omitted > 0 {
 			out["sessionsOmitted"] = omitted
+		}
+		return out
+	})
+}
+
+// historyHit is a hit of search_history.
+type historyHit struct {
+	Project    string    `json:"project"`
+	Session    string    `json:"session"`
+	Title      string    `json:"title"`
+	Branch     string    `json:"branch,omitempty"`
+	ArchivedAt time.Time `json:"archivedAt"`
+	Recap      string    `json:"recap,omitempty"`
+	// Thread is the pattern its thread file matches; empty while the thread is not in .history yet.
+	Thread string `json:"thread,omitempty"`
+}
+
+// searchHistory is the archived sessions closest in meaning to the query, best first, of every project or the one
+// named. No query, a search that is off and one that fails are notes saying where to grep instead, never an error.
+func (s *Service) searchHistory(ctx context.Context, args map[string]json.RawMessage) (string, error) {
+	var in struct {
+		Query   string `json:"query"`
+		Project string `json:"project"`
+	}
+	if err := decodeArgs(args, []string{"query", "project"}, &in); err != nil {
+		return "", err
+	}
+	list, err := s.projectsOf(ctx, in.Project)
+	if err != nil {
+		return "", err
+	}
+	id := ""
+	if in.Project != "" {
+		id = list[0].ID
+	}
+	dirs := map[string]string{}
+	for _, p := range list {
+		dirs[p.ID] = p.Dir
+	}
+	var res archivesearch.Result
+	note := ""
+	switch {
+	case strings.TrimSpace(in.Query) == "":
+		note = historyNoQuery
+	case s.Archive == nil:
+		note = historyOff
+	default:
+		res, err = s.Archive.Search(ctx, in.Query, id, historyCap)
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		switch {
+		case err != nil:
+			if !errors.Is(err, archivesearch.ErrOff) {
+				cmp.Or(s.Log, slog.Default()).Warn("searching archived sessions for a chat", logging.Err(err))
+			}
+			note = historyOff
+		case len(res.Hits) == 0:
+			note = historyNone
+		}
+	}
+	hits := make([]historyHit, 0, len(res.Hits))
+	for _, h := range res.Hits {
+		hit := historyHit{Project: h.Project, Session: h.SessionID, Title: h.Title, Branch: h.Branch,
+			ArchivedAt: h.ArchivedAt, Recap: apitypes.CutBytes(h.Recap, historyRecapMax)}
+		if h.InHistory {
+			hit.Thread = "*-" + h.SessionID + ".md"
+			if dir := dirs[h.ProjectID]; dir != "" {
+				hit.Thread = layout.HistoryDir(dir) + "/" + hit.Thread
+			}
+		}
+		hits = append(hits, hit)
+	}
+	return fit(func(shift int) any {
+		kept, omitted := cut(hits, historyCap, shift, false)
+		out := map[string]any{"sessions": kept}
+		if omitted > 0 {
+			out["sessionsOmitted"] = omitted
+		}
+		if res.Pending > 0 {
+			out["pending"] = res.Pending
+		}
+		if note != "" {
+			out["note"] = note
 		}
 		return out
 	})

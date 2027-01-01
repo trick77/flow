@@ -39,6 +39,8 @@ func TestSpec_limitsAndReplay(t *testing.T) {
 // with the session's credential running.
 func TestArchive_closesTheTerminal(t *testing.T) {
 	r := newRig(t)
+	search := &fakeSearch{}
+	r.svc.Search = search
 	var closed []string
 	r.svc.CloseTerminals = func(ctx context.Context, api flowdproto.API, id string) error {
 		closed = append(closed, id)
@@ -73,6 +75,10 @@ func TestArchive_closesTheTerminal(t *testing.T) {
 	}
 	if se, _ := r.svc.Store.Get(ctx, id); se.ArchivedAt == nil || !se.LogDropped {
 		t.Errorf("row archived %v, log dropped %v", se.ArchivedAt != nil, se.LogDropped)
+	}
+	// The archive closed the recap pass itself: no pass comes that would kick the search.
+	if n := search.kicked(); n != 1 {
+		t.Errorf("search kicked %d times", n)
 	}
 	if c := archive(id); c != http.StatusNoContent || len(closed) != 1 {
 		t.Errorf("second archive: %d, closed %v", c, closed)

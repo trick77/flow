@@ -203,18 +203,24 @@ func TestEmbedDue_changedRecapAndModel(t *testing.T) {
 }
 
 func TestEmbedDue_outageLeavesDue(t *testing.T) {
-	for name, err := range map[string]error{
-		"network":      errors.New("connection refused"),
-		"rate limited": &llmwire.APIError{StatusCode: http.StatusTooManyRequests, Class: llmwire.ErrRateLimited},
+	for name, tc := range map[string]struct {
+		err  error
+		sent int // calls with each text
+	}{
+		"network": {errors.New("connection refused"), 1},
+		"rate limited": {&llmwire.APIError{StatusCode: http.StatusTooManyRequests,
+			Class: llmwire.ErrRateLimited}, 1},
+		// Every text refused, the batch and each alone: a misconfigured gateway, not the texts.
+		"all refused": {&llmwire.APIError{StatusCode: http.StatusBadRequest, Class: llmwire.ErrBadRequest}, 2},
 	} {
 		f := setup(t)
 		f.archive(t, "a", "p1", "a", "")
 		f.archive(t, "b", "p1", "b", "")
-		f.fake.fail = err
+		f.fake.fail = tc.err
 		f.embedDue(t.Context())
 		f.wantRows(t, name, map[string]bool{})
-		if got := f.fake.times(); got["a"] != 1 {
-			t.Errorf("%s: sent %v, want one call", name, got)
+		if got := f.fake.times(); got["a"] != tc.sent {
+			t.Errorf("%s: sent %v, want %d", name, got, tc.sent)
 		}
 		f.fake.fail = nil
 		f.embedDue(t.Context())

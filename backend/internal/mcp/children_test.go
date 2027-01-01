@@ -197,6 +197,17 @@ func TestChildTools(t *testing.T) {
 			flowdproto.ControlChildList, `{"scope":"all"}`,
 			`c1 "A" status=working mode=auto project="demo" started_by=p0 branch=flow/a` + "\n" +
 				`c2 "B" status=done mode=auto project="demo" started_by=p1 branch=flow/b`},
+		{"list_sessions", `{"scope":"archived","query":"login"}`,
+			`{"hits":[{"session":"s1","title":"Fix \"x\"","branch":"flow/x","archivedAt":"2026-12-01T10:00:00Z",` +
+				`"recap":"One.\nTwo.","inHistory":true},` +
+				`{"session":"s2","title":"B","archivedAt":"2026-12-02T10:00:00Z"}],"pending":4}`,
+			flowdproto.ControlChildList, `{"scope":"archived","query":"login"}`,
+			`2026-12-01 "Fix \"x\"" branch=flow/x s1 .history/*-s1.md: One. Two.` + "\n" +
+				`2026-12-02 "B" s2 (` + childNotInHistory + ")\n4" + childPending},
+		{"list_sessions", `{"scope":"archived","query":"login"}`, `{"hits":[]}`,
+			flowdproto.ControlChildList, `{"scope":"archived","query":"login"}`, childNoneArchived},
+		{"list_sessions", `{"scope":"archived","query":"login"}`, `{"hits":[],"off":true}`,
+			flowdproto.ControlChildList, `{"scope":"archived","query":"login"}`, childSearchOff},
 		{"wait_for_sessions", `{"sessions":["c1","c2"],"any":true,"timeout_seconds":30}`,
 			`[{"session":"c1","title":"A","mode":"plan","status":"done","lastText":"ok"},` +
 				`{"session":"c2","title":"B","mode":"plan","status":"working"}]`,

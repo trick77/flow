@@ -18,6 +18,7 @@ import (
 	"github.com/trick77/ship/kit/logging"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -38,6 +39,7 @@ import (
 // for good, no report; one with worktrees of its own only when no work in them would be lost.
 // Reading (get_status, list_sessions) reaches every session of every project, from a started session too. So does a
 // message, from a turn the owner's own message started: it is a request the other session's turn answers (replies.go).
+// The search over archived sessions (list_sessions, scope archived) stays in the caller's project.
 // A request flowd drops unanswered (its caller left, its hold ran out) stops being
 // decided: a child.wait lets its holds go, a child.create stops unless its session is being made.
 
@@ -54,6 +56,8 @@ const (
 	childWaitMax = 600
 	// listRecapMax bounds the bytes of each session's recap in a child.list.
 	listRecapMax = 300
+	// listArchivedMax is how many sessions child.list with scope "archived" answers at most.
+	listArchivedMax = 8
 )
 
 // ControlHandlers are the control requests this area decides, for the control loop (internal/control). They read the
@@ -221,9 +225,39 @@ func (s *Service) controlChild(ctx context.Context, caller Session, r flowdproto
 			return s.listStarted(ctx, caller, in.Query)
 		case "all":
 			return s.listAll(ctx, caller, in.Query)
+		case "archived":
+			if strings.TrimSpace(in.Query) == "" {
+				return nil, refuse("scope %q needs a query: what the sessions looked for were about", in.Scope)
+			}
+			return s.listArchived(ctx, caller, in.Query)
 		}
-		return nil, refuse("scope %q is neither started nor all", in.Scope)
+		return nil, refuse("scope %q is none of started, all and archived", in.Scope)
 	}
+}
+
+// listArchived is what caller is told of its project's archived sessions, those closest in meaning to query first. A
+// search that is not there or fails is no error: the agent is told to grep the threads instead.
+func (s *Service) listArchived(ctx context.Context, caller Session, query string) (flowdproto.ArchivedList, error) {
+	off := flowdproto.ArchivedList{Hits: []flowdproto.ArchivedHit{}, Off: true}
+	if s.Search == nil {
+		return off, nil
+	}
+	res, err := s.Search.Search(ctx, query, caller.ProjectID, listArchivedMax)
+	if ctx.Err() != nil { // the caller left
+		return flowdproto.ArchivedList{}, ctx.Err()
+	}
+	if err != nil {
+		if !errors.Is(err, archivesearch.ErrOff) {
+			s.Log.Warn("searching archived sessions", "session", caller.ID, logging.Err(err))
+		}
+		return off, nil
+	}
+	out := flowdproto.ArchivedList{Hits: []flowdproto.ArchivedHit{}, Pending: res.Pending}
+	for _, h := range res.Hits {
+		out.Hits = append(out.Hits, flowdproto.ArchivedHit{Session: h.SessionID, Title: h.Title, Branch: h.Branch,
+			ArchivedAt: h.ArchivedAt, Recap: apitypes.CutBytes(h.Recap, listRecapMax), InHistory: h.InHistory})
+	}
+	return out, nil
 }
 
 // listStarted is what caller is told of the sessions it started that query matches.

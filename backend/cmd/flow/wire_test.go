@@ -92,6 +92,7 @@ func wired(t *testing.T) (*sessions.Service, *sandboxes.Manager) {
 	cfg.PreviewDomain = "localhost" // no name of Flow's own to look up
 	cfg.Helper.Model = "glm-5.3-flash"
 	cfg.DecisionModel = "gpt-6-luna"
+	cfg.EmbeddingModel = "text-embedding-3-small"
 
 	db := testDB(t)
 	ctx, cancel := context.WithCancel(t.Context())

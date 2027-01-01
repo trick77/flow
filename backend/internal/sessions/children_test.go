@@ -17,6 +17,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/archivesearch"
 	"github.com/trick77/flow/internal/control"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
@@ -1443,6 +1444,77 @@ func TestChildList_startedQuery(t *testing.T) {
 	rep := ask(t, r, "n", par, flowdproto.ControlChildList, flowdproto.ChildList{Query: "no such text"})
 	if rep.Error != "" || string(rep.Data) != "[]" {
 		t.Errorf("no match: %s %s", rep.Error, rep.Data)
+	}
+}
+
+// fakeSearch answers a search with its hits in the project asked for ("" all) and counts the kicks.
+type fakeSearch struct {
+	mu    sync.Mutex
+	hits  []archivesearch.Hit
+	err   error
+	kicks int
+}
+
+func (f *fakeSearch) Search(_ context.Context, _, projectID string, limit int) (archivesearch.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	res := archivesearch.Result{Pending: 3}
+	for _, h := range f.hits {
+		if (projectID == "" || h.ProjectID == projectID) && len(res.Hits) < limit {
+			res.Hits = append(res.Hits, h)
+		}
+	}
+	return res, f.err
+}
+
+func (f *fakeSearch) Kick() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.kicks++
+}
+
+func (f *fakeSearch) kicked() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.kicks
+}
+
+// child.list of scope archived: the caller's project alone, a query required, and a search that is not there or fails
+// is told as off, never as an error.
+func TestChildList_archived(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		search ArchiveSearch
+		off    bool
+	}{
+		{"none", nil, true},
+		{"failing", &fakeSearch{err: errors.New("dial tcp: timeout")}, true},
+		{"on", &fakeSearch{hits: []archivesearch.Hit{{SessionID: "other", ProjectID: "p2"},
+			{SessionID: "old", ProjectID: "p1", Title: "T", Branch: "flow/t", InHistory: true,
+				Recap: strings.Repeat("x", listRecapMax-1) + "€"}}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r, par := childRig(t, parentAuto, func(s *Service) { s.Search = tc.search })
+			list := flowdproto.ChildList{Scope: "archived", Query: " "}
+			refused(t, ask(t, r, "blank", par, flowdproto.ControlChildList, list), apitypes.ErrorCodeInvalidRequest)
+			list.Query = "login"
+			rep := ask(t, r, "q", par, flowdproto.ControlChildList, list)
+			var got flowdproto.ArchivedList
+			if err := json.Unmarshal(rep.Data, &got); rep.Error != "" || err != nil {
+				t.Fatalf("%s %s: %v", rep.Error, rep.Data, err)
+			}
+			if tc.off {
+				if !got.Off || len(got.Hits) != 0 {
+					t.Errorf("list %+v, want off", got)
+				}
+				return
+			}
+			want := flowdproto.ArchivedHit{Session: "old", Title: "T", Branch: "flow/t",
+				Recap: strings.Repeat("x", listRecapMax-1), InHistory: true}
+			if got.Off || got.Pending != 3 || !slices.Equal(got.Hits, []flowdproto.ArchivedHit{want}) {
+				t.Errorf("list %+v, want %+v alone", got, want)
+			}
+		})
 	}
 }
 

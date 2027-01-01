@@ -171,9 +171,9 @@ whole afterwards, under the same per-session lock as the archive. It refuses wit
 nothing, while the host unit runs or the claim of the spec's session directory still names the session (the archive
 is not finished: retry it first); a log directory that is not there answers `not_found`, which counts as done; a
 removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
-(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else. A child has no recap, but
-the owner reads it from its parent (a plan check, an implementer's turn) long after `end_session`: its log goes only
-once its parent's `log_dropped` is set, whatever its own recap columns say; the parent's archive takes its children along, the next sweep drops their logs. Done or `not_found` sets
+(`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else. A child
+needs one thing more: the owner reads it from its parent (a plan check, an implementer's turn) long after
+`end_session`, so its log goes only once its own final pass closed and its parent's `log_dropped` is set; the parent's archive takes its children along, the next sweep drops their logs. Done or `not_found` sets
 the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
 at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
 pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still
@@ -336,7 +336,9 @@ turn, and the last entry ending inside that same turn says an entry found it run
 archived tail ends mid-turn): at the cursor, or before it with no turn boundary between, when the skip below moved
 the cursor on (one more short read); a cursor the skip moved into a turn no entry ends in forces nothing. A good read with nothing to store ends a row of
 failed reads too: a postponed look moves no cursor, so the count would never reset. Several entries per long turn, never one rewritten: each covers its own seqs. A
-child is never due, live or archived: its parent's recap covers the work. Archiving opens one final pass (`recap_closed = 0`)
+child is never due while live: its parent's recap covers the work. Archived it gets its final pass like any other
+session: that recap is what the archive search finds it by. A closed final pass kicks that search's worker
+(`internal/archivesearch`). Archiving opens one final pass (`recap_closed = 0`)
 that reads the log to its end whatever was mirrored, counts a cut-off last turn with owner or agent text as a stage
 and, for a session without a recap, re-reads from the start and recaps its first stage however short, so a short
 session still gets one; sessions archived before the column existed are closed by its migration unless turns were

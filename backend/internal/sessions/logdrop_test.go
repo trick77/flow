@@ -10,9 +10,11 @@ import (
 )
 
 // With recaps on the archive never drops the log: the final pass reads it, still there, closes, and only then is
-// the log dropped. A later pass and a sweep ask nothing more.
+// the log dropped and the archive search kicked. A later pass and a sweep ask nothing more.
 func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 	r, now, rc, lg := recapRig(t)
+	search := &fakeSearch{}
+	r.svc.Search = search
 	ctx := t.Context()
 	id := newSession(t, r)
 	lg.mu.Lock()
@@ -33,11 +35,15 @@ func TestLogDrop_afterTheFinalRecap(t *testing.T) {
 		_, readErr = r.sb.api.Session(ctx, id)
 		atRead = r.sb.api.SessionLogDrops()
 	}
+	before := search.kicked()
 	if n := recapPass(t, r); n != 1 {
 		t.Fatalf("stored %d", n)
 	}
 	if readErr != nil || len(atRead) != 0 {
 		t.Errorf("log at the final pass: %v, drops %v", readErr, atRead)
+	}
+	if after := search.kicked(); before != 0 || after != 1 {
+		t.Errorf("search kicked %d times before the pass closed, %d after", before, after)
 	}
 	if se := row(t, r, id); !se.RecapClosed || !se.LogDropped ||
 		!slices.Equal(r.sb.api.SessionLogDrops(), []string{id}) {

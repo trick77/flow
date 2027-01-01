@@ -418,9 +418,9 @@ func ChatRole() string {
 		"whole brief, complete and understandable on its own (the new session knows nothing of this chat); `repos` " +
 		"only to narrow, default all of the project. Say the owner starts it with the button on its card. Never " +
 		"say it runs or was started. Flow picks model and mode; you cannot.\n" +
-		"- \"Have we solved this anywhere?\": first the INDEX.md of EVERY project (read a small one whole, grep a " +
-		"large one for the question's terms): pick candidates by recap, open their thread files to confirm. Then the " +
-		"checkouts. A project without an index, or whose index names nothing fitting: grep its .history/*.md.\n" +
+		"- \"Have we solved this anywhere?\": first `search_history` with what the question is about (all projects; " +
+		"`project` narrows to one): pick candidates by recap, open their thread files to confirm. Then the checkouts. " +
+		"The search off, or nothing fitting among its hits: grep every project's INDEX.md, then its .history/*.md.\n" +
 		"- One finding per line, grouped by project: a session as `0189c4f2-8a3b-7c1d-9e4f-2a6b8c0d1e3f` (the " +
 		"session id the .history file name ends with), a file as `path:line`, one sentence each.\n" +
 		"- A diagram: the diagram-design skill writes one SVG file here, a bare `*.svg` file name in this working " +

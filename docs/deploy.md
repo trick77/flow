@@ -43,8 +43,8 @@ runs in the sandbox; systemd-tmpfiles ages `/tmp` and `/var/tmp` (7 and 14 days,
 sandbox rebuilt on that). What stays unbounded is the work of live sessions (worktrees, logs) and running containers. An archived session's
 log and attachments go once its final recap pass closed (an archive made without recaps closes it at once; one
 left open by an earlier run keeps its log until a recap pass closes it); a session another one started (a plan check,
-an implementer) keeps its log, ended or not, until the starting session's log went, so a long-lived lead piles up its
-children's logs. Up to 50 per sweep, retried at every sandbox start and
+an implementer) keeps its log, ended or not, until its own final recap pass closed and the starting session's log
+went, so a long-lived lead piles up its children's logs. Up to 50 per sweep, retried at every sandbox start and
 every 10 minutes while it is warm; a flowd too old for that keeps them until it is updated. Where that matters, give the pool a partition of its own with `POOL_PATH` (below), which caps it at the
 partition's size. Watch `/` with the host's usual disk monitoring.
 
@@ -310,7 +310,8 @@ What leaves the server, always with Flow's fixed instruction, to that provider (
   the built-in list), 20 per call, once per host; never ports, projects or sessions.
 
 No repository content, no credential, nothing else of the session. One attempt per call, 20 s. Every call is a row in
-`metering_helper_calls` with its task (`title`, `recap`, `doing`, `schedule`, `schedule_name`, `egress_hosts`; tokens; cost at llmwire's list rate where it has one),
+`metering_helper_calls` with its task (`title`, `recap`, `doing`, `schedule`, `schedule_name`, `egress_hosts`; the
+embedding model's are `embed` and `embed_query`; tokens; cost at llmwire's list rate where it has one),
 except one still running when the server shuts down: Flow ends it, waits up to 5 s, and writes no row for it.
 
 Push notifications: with push on (`BACKEND_SEAL_KEY` set), the server posts to the push service of each subscribed
@@ -332,6 +333,29 @@ decisions"). Host, key and the LiteLLM route are llmwire's, as for the helper mo
 an unknown model, one that is no decision model, a missing key. The start-up log says `decision model on` with model,
 provider and the key's variable. Without a model nothing is read, and it says `decision model off`; a key alone does
 not turn it on.
+
+## Embedding model
+
+Optional. `BACKEND_EMBEDDING_MODEL=text-embedding-3-small` (OpenAI, `LLMWIRE_OPENAI_API_KEY`) turns on the search over
+archived sessions by meaning: an agent's `list_sessions` with `scope` `archived` in its own project, the Flow chat's
+`search_history` in all of them (docs/tools.md). Without it both send the agent to grep `.history/INDEX.md`. Host, key
+and the LiteLLM route are llmwire's, as for the helper model.
+
+A model llmwire does not know, or one that is no embeddings model, fails the start, naming `BACKEND_EMBEDDING_MODEL`.
+A missing key does not, unlike the other two models': the log warns, naming the key's variable, and the search stays
+off. The start-up log says `embedding model on` with model, provider and the key's variable, or `embedding model off`
+without a model; a key alone does not turn it on.
+
+What leaves the server, to that provider (or the gateway), redacted and cut to 8000 bytes:
+- title and recap of every archived session of every project, sessions archived before the model was set included:
+  once per state of that text, once its final recap pass closed. Up to 64 sessions per call;
+- every search query.
+
+Nothing else of a session. Both are metered as helper calls (tasks `embed` and `embed_query`). The vectors are in
+Flow's database (`session_embeddings`) and go with their session or project. Another model embeds everything again;
+until then the old vectors find nothing. What a failed call left is sent again at the next archived session or within
+10 minutes, with or without a sandbox running. A text the provider refuses while it takes others stays unsearchable
+until it changes.
 
 ## Previews
 
