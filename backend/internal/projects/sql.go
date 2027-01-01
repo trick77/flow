@@ -288,6 +288,16 @@ func (s SQL) SetRepoSetup(ctx context.Context, id, hash string, attempt int, sta
 		WHERE id = ?`, hash, attempt, status, id)
 }
 
+// repoSessions joins each session p with a worktree w to the sessions s that go with it: itself and the sessions working
+// in its directory: those it started, a build forked from it and the workers of such a build, which would otherwise be
+// left working in no directory (works_in NULL). Shared, so the count ArchivedSessions announces is what RemoveRepo
+// deletes.
+const repoSessions = `session_worktrees w JOIN sessions p ON p.id = w.session_id
+		JOIN sessions s ON s.id = p.id OR s.parent_id = p.id OR s.works_in = p.id
+			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND s.works_in = f.id)
+			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND f.archived_at IS NOT NULL
+				AND s.parent_id = f.id)`
+
 // RemoveRepo implements Store: the archived sessions with a worktree of the repository first (their worktree rows
 // cascade) with the archived sessions those started (their parent_id would go NULL: main sessions all
 // at once), the archived builds forked from them (works_in), the archived workers of those builds (works_in two
@@ -320,13 +330,7 @@ func (s SQL) RemoveRepo(ctx context.Context, projectID, repoID string) ([]string
 	if n > 0 {
 		return nil, fmt.Errorf("%w: repo %s has %d", ErrRepoInUse, repoID, n)
 	}
-	// With each one the sessions working in its directory: those it started, a build forked from it and the workers of
-	// such a build, which would otherwise be left working in no directory (works_in NULL).
-	ids, err := textColumn(ctx, tx, `SELECT DISTINCT s.id FROM session_worktrees w JOIN sessions p ON p.id = w.session_id
-		JOIN sessions s ON s.id = p.id OR s.parent_id = p.id OR s.works_in = p.id
-			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND s.works_in = f.id)
-			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND f.archived_at IS NOT NULL
-				AND s.parent_id = f.id)
+	ids, err := textColumn(ctx, tx, `SELECT DISTINCT s.id FROM `+repoSessions+`
 		WHERE w.repo_id = ? AND p.archived_at IS NOT NULL AND s.archived_at IS NOT NULL ORDER BY s.id`, repoID)
 	if err != nil {
 		return nil, err
@@ -382,11 +386,7 @@ func textColumn(ctx context.Context, tx *sql.Tx, q string, args ...any) ([]strin
 
 // ArchivedSessions implements Store in one grouped query.
 func (s SQL) ArchivedSessions(ctx context.Context, projectID string) (map[string]int, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT w.repo_id, count(DISTINCT s.id) FROM session_worktrees w
-		JOIN sessions p ON p.id = w.session_id JOIN sessions s ON s.id = p.id OR s.parent_id = p.id OR s.works_in = p.id
-			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND s.works_in = f.id)
-			OR EXISTS (SELECT 1 FROM sessions f WHERE f.works_in = p.id AND f.archived_at IS NOT NULL
-				AND s.parent_id = f.id)
+	rows, err := s.DB.QueryContext(ctx, `SELECT w.repo_id, count(DISTINCT s.id) FROM `+repoSessions+`
 		WHERE p.project_id = ? AND p.archived_at IS NOT NULL AND s.archived_at IS NOT NULL GROUP BY w.repo_id`, projectID)
 	if err != nil {
 		return nil, err
