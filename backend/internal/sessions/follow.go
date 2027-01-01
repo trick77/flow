@@ -127,6 +127,7 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 	unknown := map[string]bool{}
 	tools := map[string]toolInfo{} // open tools, kept across stream reconnects
 	notes := &noteState{}          // likewise
+	untold := recoverSchedule      // the session ran before Flow did: its last done may not be told yet
 	for ctx.Err() == nil {
 		sandboxwait.Drain(changes) // only changes after this look count
 		next := retry
@@ -153,6 +154,10 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 					// Beside the mirror, which reads on from the row's last seq: the snapshot may lie before it.
 					recoverSchedule = false
 					s.recovering.Go(func() { s.recoverScheduled(ctx, api, id) })
+				}
+				if untold {
+					untold = false
+					s.holdUntold(notes, se)
 				}
 				if se, err = s.rewound(ctx, api, se); err != nil {
 					s.partLog("follow").Warn("taking the row back to its log's end", "session", id, logging.Err(err))

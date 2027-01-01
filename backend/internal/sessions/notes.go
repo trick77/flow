@@ -103,6 +103,18 @@ func (s *Service) note(id string, ns *noteState, status string, fresh bool) {
 	}
 }
 
+// holdUntold holds the done the stored row rests on, as a fresh one: Flow may have stopped within its quiet time.
+// Nothing stored says whether it was told, so one that was is told again, unless the owner has seen the session. The
+// row has no duration of the turn.
+func (s *Service) holdUntold(ns *noteState, se Session) {
+	if se.Status != string(event.SessionStatusDone) || !se.Unseen || se.StatusAt.Before(s.now().Add(-noteMaxAge)) {
+		return
+	}
+	ns.mu.Lock()
+	defer ns.mu.Unlock()
+	ns.held, ns.heldStatus, ns.heldDetail = NoteDone, se.Status, NoteDetail{Excerpt: se.LastText}
+}
+
 // detail is the NoteDetail of a note about to be made or held, from what the follower saw so far.
 func (ns *noteState) detail(what string) NoteDetail {
 	switch what {

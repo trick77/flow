@@ -292,8 +292,11 @@ than 2 minutes, or 2 s without an event) if the stored row still has that status
 queued message, so a `turn.started` or any other status in that time drops it, and nothing
 is announced between queued turns. The decision model reads the reply meanwhile (p99 about 3 s): its yes makes the
 note a `needs you` that quotes the reply's end, where the question stands; an answer after the 3 s changes nothing,
-no second note follows. A row that cannot be read keeps a held note for the next try, 5 times. A repeated
-status, a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. The
+no second note follows. Flow may stop within the 3 s: after its start a session that rests on an unseen `done`
+younger than 2 minutes once its log is followed again gets that note, held the same way, without the duration.
+Nothing stored says whether it was told before the stop, so one that was comes twice (same tag, it replaces the
+first). A row that cannot be read keeps a held note for the next try, 5 times. A repeated status,
+a refused mirror, `Reconcile`'s repair at startup and a failed state that stays failed send nothing. The
 title says the event and the agent ("Claude is done"); the body gives the session's title as stored when the note is
 made, the project's name, the turn's duration and error code (done, failed), and up to 120 characters of agent text
 (the last reply, the question, the plan's first line, the approval's command; a secret's name only). The owner

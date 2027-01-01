@@ -210,6 +210,53 @@ func TestMirror_doneThatAsks(t *testing.T) {
 	}
 }
 
+// A done Flow stopped on within its quiet time is told after the next start; one the owner has seen or an old one is
+// not, nor is any other status.
+func TestStart_tellsTheDoneHeldAtTheStop(t *testing.T) {
+	r := newRig(t)
+	id := newSession(t, r)
+	r.svc.WaitFollowers()
+	n := &noted{}
+	start := func(quiet time.Duration) (*Service, func()) {
+		svc := &Service{Store: r.svc.Store, Projects: r.svc.Projects, Sandboxes: r.sb, Hub: r.hub, Log: r.svc.Log,
+			Retry: 10 * time.Millisecond, doneQuiet: quiet, Notify: func(_, what string, _ NoteDetail) {
+				n.mu.Lock()
+				defer n.mu.Unlock()
+				n.got = append(n.got, what)
+			}}
+		ctx, cancel := context.WithCancel(t.Context())
+		stop := func() { cancel(); svc.WaitFollowers() }
+		t.Cleanup(stop)
+		if err := svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return svc, stop
+	}
+	one, stop := start(time.Hour)
+	if _, err := one.Command(t.Context(), id, "m1", event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "hi",
+		Origin: event.MessageOriginUser}); err != nil {
+		t.Fatal(err)
+	}
+	waitRow(t, r, id, func(se Session) bool { return se.Status == "done" && se.Unseen })
+	stop()
+	if got := n.list(); len(got) > 0 {
+		t.Fatalf("notified %q before the quiet time passed", got)
+	}
+	for name, change := range map[string]func(se *Session){
+		"seen":    func(se *Session) { se.Unseen = false },
+		"old":     func(se *Session) { se.StatusAt = se.StatusAt.Add(-time.Hour) },
+		"working": func(se *Session) { se.Status = string(event.SessionStatusWorking) },
+	} {
+		se, ns := row(t, r, id), &noteState{}
+		change(&se)
+		if one.holdUntold(ns, se); ns.held != "" {
+			t.Errorf("%s: %q held", name, ns.held)
+		}
+	}
+	start(5 * time.Millisecond)
+	waittest.For(t, "the held done", func() bool { return slices.Equal(n.list(), []string{NoteDone}) })
+}
+
 // An old approval with the stream quiet after it is sent once the quiet passes, while the session still waits;
 // the timer ends with the pass.
 func TestMirror_heldNoteSentWhenQuiet(t *testing.T) {
