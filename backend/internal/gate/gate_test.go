@@ -13,6 +13,7 @@ import (
 type fakePressure struct {
 	mu    sync.Mutex
 	s     Sample
+	err   error
 	reads int
 }
 
@@ -20,7 +21,13 @@ func (p *fakePressure) Pressure() (Sample, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reads++
-	return p.s, nil
+	return p.s, p.err
+}
+
+func (p *fakePressure) fail(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.err = err
 }
 
 func (p *fakePressure) set(avg10 float64) {
@@ -190,6 +197,25 @@ func TestAdmittedOnPressureDropAfterSettle(t *testing.T) {
 			t.Fatal(res.err)
 		}
 		res.t.Release()
+	})
+}
+
+// A pressure that cannot be read holds nobody: it would hold every further heavy call up to the longest wait.
+func TestUnreadablePressureAdmits(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		first := mustAdmit(t, r, r.req("a", heavyCmd))
+		defer first.Release()
+		time.Sleep(r.cfg.Settle)
+		r.p.fail(errors.New("unreadable"))
+		second := mustAdmit(t, r, r.req("b", heavyCmd))
+		defer second.Release()
+		if r.p.readCount() == 0 {
+			t.Fatal("pressure never read")
+		}
+		if second.Waited >= r.cfg.MaxWait {
+			t.Errorf("held for %v", second.Waited)
+		}
 	})
 }
 

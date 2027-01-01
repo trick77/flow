@@ -219,6 +219,7 @@ type fakeFlowd struct {
 	places chan int // 0: started
 	pushes chan string
 	ends   chan string
+	held   func() // what happens while a push is held, nil: nothing
 }
 
 func newFakeFlowd() *fakeFlowd {
@@ -231,6 +232,9 @@ func (f *fakeFlowd) failed(context.Context) { f.ends <- "failed" }
 func (f *fakeFlowd) merged(context.Context) { f.ends <- "merged" }
 func (f *fakeFlowd) admit(_ context.Context, repo string) func() {
 	f.pushes <- repo
+	if f.held != nil {
+		f.held()
+	}
 	return func() {}
 }
 
@@ -678,33 +682,73 @@ func TestLand_renamedSincePushed(t *testing.T) {
 	wantErr(t, r.land(other, 2), "this worktree is on stacked")
 }
 
-// What the session commits or checks out while its landing waits is not merged with it.
+// What the session commits or checks out while its landing waits is not merged with it, be it in the queue or while its
+// push is held for load.
 func TestLand_worktreeMovedWhileWaiting(t *testing.T) {
-	for name, move := range map[string]func(r *rig, dir string){
-		"commit": func(r *rig, dir string) {
-			r.write(dir, "new.txt", "new\n")
-			r.commit(dir, "new work")
-		},
-		"branch": func(r *rig, dir string) { r.git(dir, "checkout", "-q", "-b", "elsewhere") },
+	commit := func(r *rig, dir string) {
+		r.write(dir, "new.txt", "new\n")
+		r.commit(dir, "new work")
+	}
+	branch := func(r *rig, dir string) { r.git(dir, "checkout", "-q", "-b", "elsewhere") }
+	queued := func(t *testing.T, r *rig, dir string, move func(*rig, string)) error {
+		ahead, err := r.queue().enter(entry{PR: 9, Files: []string{"a.txt"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, f, _ := r.lander(dir)
+		done := make(chan error, 1)
+		go func() { done <- l.land(waittest.Context(t), 1, "--rebase") }()
+		waittest.Recv(t, "its place", f.places)
+		move(r, dir)
+		ahead.leave()
+		return waittest.Recv(t, "the landing", done)
+	}
+	held := func(t *testing.T, r *rig, dir string, move func(*rig, string)) error {
+		// Not pushed yet, so the landing must push.
+		r.write(dir, "a.txt", "mine again\n")
+		r.commit(dir, "more")
+		l, f, _ := r.lander(dir)
+		f.held = func() { move(r, dir) }
+		return l.land(waittest.Context(t), 1, "--rebase")
+	}
+	for name, c := range map[string]struct {
+		move func(*rig, string)
+		land func(*testing.T, *rig, string, func(*rig, string)) error
+	}{
+		"commit, in the queue":  {commit, queued},
+		"branch, in the queue":  {branch, queued},
+		"commit, held for load": {commit, held},
+		"branch, held for load": {branch, held},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t)
 			dir := r.open(1, map[string]string{"a.txt": "mine\n"})
-			ahead, err := r.queue().enter(entry{PR: 9, Files: []string{"a.txt"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			l, f, _ := r.lander(dir)
-			done := make(chan error, 1)
-			go func() { done <- l.land(waittest.Context(t), 1, "--rebase") }()
-			waittest.Recv(t, "its place", f.places)
-			move(r, dir)
-			ahead.leave()
-			wantErr(t, waittest.Recv(t, "the landing", done), "the worktree moved")
+			wantErr(t, c.land(t, r, dir, c.move), "the worktree moved")
 			if g := r.gates(); len(g) != 0 || len(r.merges()) != 0 {
 				t.Fatalf("gates %v, merges %v", g, r.merges())
 			}
 		})
+	}
+}
+
+// A commit somebody else pushes to the branch once the landing has begun is not overwritten: the push's lease holds it.
+func TestLand_foreignPushWhileHeld(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	r.write(dir, "a.txt", "mine again\n")
+	r.commit(dir, "more")
+	mac := filepath.Join(r.root, "mac-clone")
+	r.git(r.root, "clone", "-q", "-b", "pr1", r.origin, mac)
+	r.write(mac, "c.txt", "c\n")
+	r.commit(mac, "theirs")
+	l, f, _ := r.lander(dir)
+	f.held = func() { r.git(mac, "push", "-q", "origin", "pr1") }
+	wantErr(t, l.land(waittest.Context(t), 1, "--rebase"), "the push did not pass")
+	if got, want := r.git(r.origin, "rev-parse", "pr1"), r.git(mac, "rev-parse", "HEAD"); got != want {
+		t.Errorf("the origin's pr1 is %s, want the foreign %s", got, want)
+	}
+	if len(r.merges()) != 0 {
+		t.Errorf("merged %v", r.merges())
 	}
 }
 
@@ -784,10 +828,40 @@ func TestLand_pullChangedWhileWaiting(t *testing.T) {
 	}
 }
 
+// silentHub is GitHub answering the first view only.
+type silentHub struct {
+	hub
+	err   error
+	views int
+}
+
+func (h *silentHub) view(ctx context.Context, n int) (pull, error) {
+	if h.views++; h.views > 1 {
+		return pull{}, h.err
+	}
+	return h.hub.view(ctx, n)
+}
+
+// A pull request GitHub no longer tells about may be a draft or have another base by now: it is not merged.
+func TestLand_gitHubSilentSinceTheStart(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	l, _, _ := r.lander(dir)
+	h := &silentHub{hub: r, err: errors.New("no answer")}
+	l.hub = h
+	if err := l.land(waittest.Context(t), 1, "--rebase"); !errors.Is(err, h.err) {
+		t.Errorf("error %v, want %v", err, h.err)
+	}
+	if g := r.gates(); len(g) != 0 || len(r.merges()) != 0 {
+		t.Errorf("gates %v, merges %v", g, r.merges())
+	}
+}
+
 // Whatever ends a landing without a merge, its last line says so: behind a pipe nothing else does.
 func TestRun_saysItMergedNothing(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, args := range []string{"", "7 --delete-branch", "7"} {
+	// A number no pull request has: Run tells a flowd running on this machine, which would fail that one's real landing.
+	for _, args := range []string{"", "2147483647 --delete-branch", "2147483647"} {
 		out := &output1{}
 		if status := Run(t.Context(), strings.Fields(args), out); status == 0 {
 			t.Errorf("%q: status 0", args)
