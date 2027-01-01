@@ -19,6 +19,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxes"
 	"github.com/trick77/flow/internal/sandboxwait"
 )
 
@@ -167,7 +168,7 @@ func Undropped(ctx context.Context) context.Context {
 	return ctx
 }
 
-// Dispatch runs one request in its own goroutine, which Wait waits for, and replies on the api it was read from. A
+// Dispatch runs one request in its own goroutine, which Wait waits for, and replies, first on the api it was read from. A
 // request flowd sends again on a new stream while its first run is still going starts nothing. A drop cancels the
 // run's context, and a run whose request was dropped sends no reply and counts as not delivered.
 func (s *Service) Dispatch(ctx context.Context, api flowdproto.API, r flowdproto.ControlRequest) {
@@ -191,16 +192,39 @@ func (s *Service) Dispatch(ctx context.Context, api flowdproto.API, r flowdproto
 			}
 			return
 		}
-		// Not pending: the caller left. Unavailable: flowd sends the request again on its next stream.
-		err := api.ReplyControl(ctx, reply)
+		err := s.reply(rctx, api, reply)
 		if after != nil {
 			after(err == nil && ctx.Err() == nil)
 		}
-		if err != nil && ctx.Err() == nil &&
+		// Not pending: the caller left.
+		if err != nil && rctx.Err() == nil &&
 			!errors.Is(err, flowdproto.ErrNotPending) && !errors.Is(err, flowdproto.ErrUnavailable) {
 			s.Log.Warn("replying to a control request", "request", r.ID, "kind", r.Kind, logging.Err(err))
 		}
 	})
+}
+
+// reply sends r until flowd took it or refused it, as one whose request is not pending any more: flowd sends a request
+// once per stream, so a reply that did not reach it is not asked for again while the stream stands. Of a reply sent
+// twice flowd takes the first. It gives up when the request is dropped (ctx), and with the sandbox stopped: flowd
+// holds its requests in memory only.
+func (s *Service) reply(ctx context.Context, api flowdproto.API, r flowdproto.ControlReply) error {
+	wait, maxWait := sandboxwait.FollowWaits(s.Retry, s.MaxRetry)
+	for {
+		err := api.ReplyControl(ctx, r)
+		if !errors.Is(err, flowdproto.ErrUnavailable) {
+			return err
+		}
+		sandboxwait.Wait(ctx, nil, wait)
+		wait = min(wait*2, maxWait)
+		next, werr := s.Warm(ctx)
+		switch {
+		case ctx.Err() != nil, errors.Is(werr, sandboxes.ErrNotWarm), errors.Is(werr, sandboxes.ErrNotFound):
+			return err
+		case werr == nil:
+			api = next
+		}
+	}
 }
 
 // decide answers one request: its data, or a refusal whose Data is one sentence for the agent as a JSON string (the

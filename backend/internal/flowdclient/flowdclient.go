@@ -491,9 +491,13 @@ func (c *Client) Control(ctx context.Context) iter.Seq2[flowdproto.ControlReques
 	}
 }
 
+// replyTimeout bounds a ReplyControl: flowd only hands the reply on, and one lost on a dead connection has to be sent
+// again while the caller still waits (30 s for a chat tool).
+const replyTimeout = 10 * time.Second
+
 // ReplyControl implements flowdproto.API: a request no longer open is flowdproto.ErrNotPending.
 func (c *Client) ReplyControl(ctx context.Context, r flowdproto.ControlReply) error {
-	return c.call(ctx, http.MethodPost, "/v1/control/"+url.PathEscape(r.ID), r, nil)
+	return c.callWithin(ctx, replyTimeout, http.MethodPost, "/v1/control/"+url.PathEscape(r.ID), r, nil)
 }
 
 // StartJob implements flowdproto.API: it returns once the job's unit runs (or the job is known), never waiting for

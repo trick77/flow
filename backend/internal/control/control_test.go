@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"iter"
 	"log/slog"
 	"strings"
@@ -250,12 +251,119 @@ func TestDispatch_refusals(t *testing.T) {
 	}
 }
 
+// firstReplyLost is a flowd that the first reply does not reach: its call fails, once gate is closed when one is set.
+// cut ends the open control stream.
+type firstReplyLost struct {
+	*flowdfake.Fake
+	gate    chan struct{}
+	posts   atomic.Int32
+	streams atomic.Int32
+	cut     atomic.Pointer[context.CancelFunc]
+}
+
+func (f *firstReplyLost) ReplyControl(ctx context.Context, r flowdproto.ControlReply) error {
+	if f.posts.Add(1) > 1 {
+		return f.Fake.ReplyControl(ctx, r)
+	}
+	if f.gate != nil {
+		<-f.gate
+	}
+	return fmt.Errorf("%w: connection reset", flowdproto.ErrUnavailable)
+}
+
+func (f *firstReplyLost) Control(ctx context.Context) iter.Seq2[flowdproto.ControlRequest, error] {
+	ctx, cut := context.WithCancel(ctx)
+	f.cut.Store(&cut)
+	f.streams.Add(1)
+	return f.Fake.Control(ctx)
+}
+
+// A reply that did not reach flowd is sent again, without a second run: flowd sends a request once per stream, and
+// one it sent again on a new stream while the reply was still out was not run.
+func TestRun_replyLost(t *testing.T) {
+	for name, redial := range map[string]bool{"stream stands": false, "stream dialled anew while the reply is out": true} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				api := &firstReplyLost{Fake: flowdfake.New()}
+				if redial {
+					api.gate = make(chan struct{})
+				}
+				h := newHeld()
+				close(h.release)
+				s, _ := service(t, api, h.handle)
+				run(t, s)
+				ctx, cancel := context.WithTimeout(t.Context(), 5*time.Minute) // as long as flowd holds a create's caller
+				defer cancel()
+				got := make(chan error, 1)
+				go func() {
+					_, err := api.Request(ctx, flowdproto.ControlRequest{ID: "q1", Kind: kind})
+					got <- err
+				}()
+				synctest.Wait()
+				if redial {
+					(*api.cut.Load())()
+					time.Sleep(time.Second) // the redial's wait
+					synctest.Wait()
+					if n := api.streams.Load(); n != 2 {
+						t.Fatalf("%d streams, want a second one", n)
+					}
+					close(api.gate)
+				}
+				if err := <-got; err != nil {
+					t.Fatalf("the caller got no reply: %v", err)
+				}
+				if !<-h.after || len(h.started) != 1 {
+					t.Errorf("told as not delivered, or %d runs", len(h.started))
+				}
+			})
+		})
+	}
+}
+
+// A reply flowd cannot be reached for is given up when its request is dropped, and when the sandbox stopped: flowd
+// forgot the request.
+func TestDispatch_unreachedReplyGivenUp(t *testing.T) {
+	for _, name := range []string{"dropped", "sandbox stopped"} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h := newHeld()
+				close(h.release)
+				api := takeReplies(flowdproto.ErrUnavailable)
+				s, log := service(t, api, h.handle)
+				var stopped atomic.Bool
+				s.Warm = func(context.Context) (flowdproto.API, error) {
+					if stopped.Load() {
+						return nil, sandboxes.ErrNotWarm
+					}
+					return api, nil
+				}
+				s.Dispatch(t.Context(), api, flowdproto.ControlRequest{ID: "q1", Kind: kind})
+				rctx := <-h.started
+				<-api.got
+				<-api.got // sent again
+				if name == "dropped" {
+					DropOf(rctx)()
+				} else {
+					stopped.Store(true)
+				}
+				s.Wait()
+				if <-h.after {
+					t.Error("told as delivered")
+				}
+				if log.Len() != 0 {
+					t.Errorf("logged: %s", log)
+				}
+			})
+		})
+	}
+}
+
 // A reply that fails is not delivered; only a failure flowd does not explain is logged.
 func TestDispatch_replyFails(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
 		logged bool
-	}{{flowdproto.ErrNotPending, false}, {flowdproto.ErrUnavailable, false}, {errors.New("bad gateway"), true}} {
+	}{{flowdproto.ErrNotPending, false}, {errors.New("bad gateway"), true}} {
 		h := newHeld()
 		close(h.release)
 		api := takeReplies(tc.err)

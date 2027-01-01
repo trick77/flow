@@ -146,6 +146,27 @@ func TestStreams_idleBreaks(t *testing.T) {
 	}
 }
 
+// A control reply flowd does not answer fails with ErrUnavailable well within the shortest time flowd holds a caller
+// (a chat tool's 30 s), so it can be sent again.
+func TestReplyControl_unansweredFailsSoon(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		tr := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() {
+				defer func() { _ = server.Close() }()
+				_, _ = io.Copy(io.Discard, server) // silent until the client hangs up
+			}()
+			return client, nil
+		}}
+		c := (&Dialer{HTTP: &http.Client{Transport: tr}}).Dial(flowdproto.Endpoint{Address: "flowd", Token: "t"})
+		start := time.Now()
+		err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: "q1"})
+		if got := time.Since(start); !errors.Is(err, flowdproto.ErrUnavailable) || got > 15*time.Second {
+			t.Errorf("ended after %v with %v", got, err)
+		}
+	})
+}
+
 // drain counts a stream's items up to its error.
 func drain[T any](items iter.Seq2[T, error]) (int, error) {
 	n := 0
