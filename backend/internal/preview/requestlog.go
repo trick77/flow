@@ -25,7 +25,8 @@ const (
 // maxPath bounds a stored path in bytes: 5000 entries per session stay small whatever a client sends.
 const maxPath = 2048
 
-// opaqueMin is the shortest path segment masked as opaque (a token, a signed id): 32 characters.
+// opaqueMin is the shortest path segment, or dot-separated part of one, masked as opaque (a token, a signed id): 32
+// characters.
 const opaqueMin = 32
 
 // previewRequest is one request through a session's preview host.
@@ -172,8 +173,8 @@ func storedPath(p string) string {
 	return clipTo(maskPath(p), maxPath)
 }
 
-// maskPath replaces each opaque segment (opaqueMin or more of [A-Za-z0-9_-], a letter and a digit among them: a
-// token or signed id in the path, as a query's would be) with "…".
+// maskPath replaces each opaque segment, or opaque dot-separated part of one (opaqueMin or more of [A-Za-z0-9_-], a
+// letter and a digit among them: a token, a JWT's parts or a signed id in the path, as a query's would be) with "…".
 func maskPath(p string) string {
 	if len(p) < opaqueMin {
 		return p
@@ -181,8 +182,15 @@ func maskPath(p string) string {
 	segs := strings.Split(p, "/")
 	masked := false
 	for i, s := range segs {
-		if opaque(s) {
-			segs[i], masked = "…", true
+		parts := strings.Split(s, ".")
+		hit := false
+		for j, part := range parts {
+			if opaque(part) {
+				parts[j], hit = "…", true
+			}
+		}
+		if hit {
+			segs[i], masked = strings.Join(parts, "."), true
 		}
 	}
 	if !masked {
