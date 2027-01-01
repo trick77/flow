@@ -126,7 +126,7 @@ var implementerGit = []string{"commit", "push", "stash", "reset", "restore", "ch
 // the command ("git --git-dir=x commit") passes.
 var implementerGitForms = []string{"git %s *", "git -C * %s *", "git -c * %s *", "git --no-pager %s *"}
 
-// implementerDenies deny implementerGit in each of implementerGitForms. Measured, opencode serve 2.4.5: a shell rule's resource is matched against each command of the
+// implementerDenies deny implementerGit in each of implementerGitForms, flowd land and ghDenies. Measured, opencode serve 2.4.5: a shell rule's resource is matched against each command of the
 // line, so "cd x && git commit" and "if …; then git commit; fi" are denied and `echo "git commit"` is not. A trailing
 // " *" also matches the bare command, and leaves "git merge-base" alone, which "git merge*" would not; case counts. The
 // deny wins over an earlier ask or allow and loses to a later allow: none may follow it, so the read-only forms of a
@@ -142,6 +142,30 @@ func implementerDenies() []Rule {
 		}
 	}
 	for _, form := range []string{"flowd land *", "*/flowd land *"} {
+		rules = append(rules, Rule{Action: "shell", Resource: form, Effect: "deny"})
+	}
+	return append(rules, ghDenies()...)
+}
+
+// implementerGH are the gh commands that publish or merge, the orchestrator's part. pr and release whole, as in a spec
+// session: their reading forms ("gh pr view") are denied too.
+var implementerGH = []string{"pr", "release", "workflow run"}
+
+// implementerGHForms are the ways a denied gh command is written: right after gh, and after the repository option, which
+// gh also takes there and attached ("-Ro/r", "--repo=o/r"). What they cost: another gh command with that option in front
+// and a listed word as a later argument ("gh -R o/r issue list --search pr") is denied.
+var implementerGHForms = []string{"gh %s *", "gh -R* %s *", "gh --repo* %s *"}
+
+// ghDenies deny implementerGH in each of implementerGHForms, and "workflow run" with the repository option between its
+// two words. What passes implementerDenies passes here too, and so do "gh api" and gh's aliases.
+func ghDenies() []Rule {
+	var rules []Rule
+	for _, c := range implementerGH {
+		for _, form := range implementerGHForms {
+			rules = append(rules, Rule{Action: "shell", Resource: fmt.Sprintf(form, c), Effect: "deny"})
+		}
+	}
+	for _, form := range []string{"gh workflow -R* run *", "gh workflow --repo* run *"} {
 		rules = append(rules, Rule{Action: "shell", Resource: form, Effect: "deny"})
 	}
 	return rules
