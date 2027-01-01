@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -118,6 +119,9 @@ func (f *foundTags) add(repo, tag string) {
 	f.got = append(f.got, repo+" "+tag)
 	f.mu.Unlock()
 }
+
+func (f *foundTags) tag(repo, tag string, _ time.Time) { f.add(repo, tag) }
+
 func (f *foundTags) list() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -139,7 +143,7 @@ func runStamper(t *testing.T) (*stamper, *fakeRepos, *foundTags, func() int) {
 	git := newFakeRepos()
 	git.runs = map[string]turnfacts.Run{}
 	ended := &foundTags{}
-	s := newStamper(git, func(string, string) { t.Error("found") }, slog.New(slog.DiscardHandler))
+	s := newStamper(git, func(string, string, time.Time) { t.Error("found") }, slog.New(slog.DiscardHandler))
 	s.ended = ended.add
 	go s.run(t.Context())
 	synctest.Wait()
@@ -250,7 +254,7 @@ func TestStamper_findsTheTagThatHoldsTheMerge(t *testing.T) {
 		git.tagsErr = errors.New("network")
 		git.tip = "later"
 		found := &foundTags{}
-		s := newStamper(git, found.add, slog.New(slog.DiscardHandler))
+		s := newStamper(git, found.tag, slog.New(slog.DiscardHandler))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go s.run(ctx)
@@ -301,7 +305,7 @@ func TestStamper_givesUp(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		git := newFakeRepos()
 		git.tip = "m1"
-		s := newStamper(git, func(string, string) { t.Error("found") }, slog.New(slog.DiscardHandler))
+		s := newStamper(git, func(string, string, time.Time) { t.Error("found") }, slog.New(slog.DiscardHandler))
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { s.run(ctx); close(done) }()
@@ -353,7 +357,7 @@ func TestStamper_aReleaseByHandIsReadAfterPokes(t *testing.T) {
 		git := newFakeRepos()
 		git.tags = []turnfacts.Tag{{Name: "v0.1.9", SHA: "old"}}
 		found := &foundTags{}
-		s := newStamper(git, found.add, slog.New(slog.DiscardHandler))
+		s := newStamper(git, found.tag, slog.New(slog.DiscardHandler))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go s.run(ctx)
@@ -420,7 +424,7 @@ func TestStamper_checksEveryTagInBatches(t *testing.T) {
 		git.tags = tags
 		git.holds["m1>fix"] = true
 		found := &foundTags{}
-		s := newStamper(git, found.add, slog.New(slog.DiscardHandler))
+		s := newStamper(git, found.tag, slog.New(slog.DiscardHandler))
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go s.run(ctx)
@@ -459,6 +463,56 @@ func TestStamper_checksEveryTagInBatches(t *testing.T) {
 			t.Fatalf("the new tag not first: %q", last)
 		}
 	})
+}
+
+// A tag found for one merge, told only once the next merge is logged and pinned, is not that one's release: the next
+// merge's own tag is.
+func TestCourse_aTagIsOnlyItsMergesRelease(t *testing.T) {
+	repos := newFakeRepos()
+	repos.tip = "M1"
+	repos.holds["M1>t1"], repos.holds["M2>t2"] = true, true
+	s := orchestrator()
+	dir := t.TempDir()
+	s.Worktrees[0].Path = dir
+	f := newFake()
+	r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: f, Repos: repos})
+	openTurn(t, r, f)
+	finding, pinned2 := make(chan string, 2), make(chan struct{})
+	goOn := sync.OnceFunc(func() { close(pinned2) })
+	t.Cleanup(goOn)
+	r.h.tags.mu.Lock()
+	tagged := r.h.tags.found
+	r.h.tags.found = func(repo, tag string, merged time.Time) {
+		finding <- tag
+		<-pinned2
+		tagged(repo, tag, merged)
+	}
+	r.h.tags.mu.Unlock()
+	merge := func(id string) {
+		f.out <- draft(event.KindToolStarted, event.ToolStarted{ToolID: id, Name: "Bash", Kind: event.ToolKindBash,
+			Command: "gh pr merge 1 --rebase"})
+		f.out <- draft(event.KindToolFinished, event.ToolFinished{ToolID: id, Status: event.ToolStatusOk, Cwd: dir})
+	}
+	merge("m1")
+	r.waitKind(event.KindCoursePinned, 1)
+	repos.set(func(r *fakeRepos) { r.tags = []turnfacts.Tag{{Name: "v0.0.1", SHA: "t1"}} })
+	r.h.tags.poke()
+	if tag := waittest.Recv(t, "the first merge's tag", finding); tag != "v0.0.1" {
+		t.Fatalf("found %q", tag)
+	}
+	repos.set(func(r *fakeRepos) {
+		r.tip, r.tags = "M2", append(r.tags, turnfacts.Tag{Name: "v0.0.2", SHA: "t2"})
+	})
+	merge("m2")
+	r.waitKind(event.KindCoursePinned, 2)
+	goOn()
+	var got event.CourseTagged
+	if err := json.Unmarshal(last(t, r.waitKind(event.KindCourseTagged, 1), event.KindCourseTagged).Data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Tag != "v0.0.2" {
+		t.Errorf("the second merge's release is %q, want v0.0.2", got.Tag)
+	}
 }
 
 // fakePushes is each directory's push state.

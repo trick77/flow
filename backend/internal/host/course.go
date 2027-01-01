@@ -503,12 +503,13 @@ func (h *Host) coursePin(a course.Awaiting, dir, def string) {
 	}()
 }
 
-// courseTagged logs a tag the watch found holding a repository's pinned merge, while it still waits for one.
-func (h *Host) courseTagged(repo, tag string) {
+// courseTagged logs a tag the watch found holding a repository's pinned merge (merged: when it ended), while that
+// merge still waits for one: a later merge is not in the tag.
+func (h *Host) courseTagged(repo, tag string, merged time.Time) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.course == nil || h.stopped || !slices.ContainsFunc(h.course.AwaitingTag(), func(w course.Awaiting) bool {
-		return w.Repo == repo && w.Pin != ""
+		return w.Repo == repo && w.Pin != "" && w.Merged.Equal(merged)
 	}) {
 		return
 	}

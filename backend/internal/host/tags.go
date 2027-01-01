@@ -68,10 +68,11 @@ func (w *tagWatch) clocked(now time.Time) bool { return w.self || now.Before(w.u
 
 // stamper reads origin's tags for the merged repositories that wait for one, right after a merge and when poked (a
 // turn's end), and every tagEvery for tagLimit after the merge (self-releasing) or the last poke (others); until ctx
-// ends. found is called without the stamper's lock held; a read that fails is read again next time.
+// ends. found is told the merge its tag was read for (tagWait.merged), without the stamper's lock held: a later merge
+// may be waiting by then. A read that fails is read again next time.
 type stamper struct {
 	git   turnfacts.RepoGit
-	found func(repo, tag string)
+	found func(repo, tag string, merged time.Time)
 	log   *slog.Logger
 
 	// ended is told what a read of a dispatched release's run found (a course.run conclusion), without the
@@ -107,7 +108,7 @@ var (
 	runErrLimit = 30
 )
 
-func newStamper(git turnfacts.RepoGit, found func(repo, tag string), log *slog.Logger) *stamper {
+func newStamper(git turnfacts.RepoGit, found func(repo, tag string, merged time.Time), log *slog.Logger) *stamper {
 	return &stamper{git: git, found: found, log: log, watches: map[string]*tagWatch{}, over: map[string]time.Time{},
 		runs: map[string]*runWatch{}, told: map[string]int{}, kick: make(chan struct{}, 1)}
 }
@@ -345,7 +346,7 @@ func (s *stamper) round(ctx context.Context, all bool) {
 		s.mu.Unlock()
 		if tag != "" {
 			if ok {
-				s.found(w.repo, tag)
+				s.found(w.repo, tag, w.merged)
 			}
 			s.telling.Unlock()
 		}
