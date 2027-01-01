@@ -30,7 +30,7 @@ type fakeSessions struct {
 	// createErr fails every create; created runs once the session is there and before the create answers.
 	createErr error
 	created   func(id string)
-	// archiveErr, when set, is ArchiveUnlessLoss's answer; archiveCalls counts its calls.
+	// archiveErr, when set, is ArchiveUnlessLossIf's answer; archiveCalls counts its calls.
 	archiveErr   error
 	archiveCalls int
 	archived     []string
@@ -115,16 +115,17 @@ func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.
 	return nil
 }
 
-func (f *fakeSessions) ArchiveUnlessLoss(_ context.Context, id string) error {
+func (f *fakeSessions) ArchiveUnlessLossIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.archiveCalls++
+	if !may(*f.states[id]) {
+		return sessions.ErrKept
+	}
 	if f.archiveErr != nil {
 		return f.archiveErr
 	}
-	if st, ok := f.states[id]; ok {
-		st.Archived = true
-	}
+	f.states[id].Archived = true
 	f.archived = append(f.archived, id)
 	return nil
 }

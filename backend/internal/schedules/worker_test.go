@@ -30,7 +30,7 @@ type fakeSessions struct {
 	// createErr fails every create; created runs once the session is there and before the create answers.
 	createErr error
 	created   func(id string)
-	// archiveErr, when set, is ArchiveUnlessLoss's answer; archiveCalls counts its calls.
+	// archiveErr, when set, is ArchiveUnlessLossIf's answer; archiveCalls counts its calls.
 	archiveErr   error
 	archiveCalls int
 	archived     []string
@@ -105,15 +105,11 @@ func (f *fakeSessions) SettleIf(_ context.Context, id string, may func(sessions.
 	return nil
 }
 
-func (f *fakeSessions) ArchiveUnlessLoss(ctx context.Context, id string) error {
-	return f.ArchiveUnlessLossIf(ctx, id, nil)
-}
-
 func (f *fakeSessions) ArchiveUnlessLossIf(_ context.Context, id string, may func(sessions.RunState) bool) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.archiveCalls++
-	if may != nil && !may(*f.states[id]) {
+	if !may(*f.states[id]) {
 		return sessions.ErrKept
 	}
 	if f.archiveErr != nil {
@@ -444,6 +440,57 @@ func TestPass_archiveRetries(t *testing.T) {
 	}
 	if n := r.sent(); len(n) != 1 || r.fs.archiveCalls != runs.MaxArchiveTries {
 		t.Errorf("%d notes, %d archive calls", len(n), r.fs.archiveCalls)
+	}
+}
+
+// The session of a nothing target that is the owner's by the time it would be archived stays as it is, for good: the
+// target stays nothing and nobody is told. Timers not read yet decide nothing: the archive waits for them.
+func TestPass_nothingTakenOverStays(t *testing.T) {
+	type state = sessions.RunState
+	for name, tc := range map[string]struct {
+		before, between func(*state) // before the first try; before the second one, the first undecided
+		archived        bool
+	}{
+		"pinned before the first try": {before: func(st *state) { st.Pinned = true }},
+		"owner's turn after an undecided try": {between: func(st *state) {
+			st.OwnerWrote, st.Status, st.TurnOpen = true, "working", true
+		}},
+		"timers read late": {between: func(st *state) { st.ScheduledKnown = false }, archived: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			addSchedule(t, r.st, "sc1", "p1")
+			r.pass()
+			p1 := r.of(r.runs("sc1")[0], "p1")
+			r.report(p1, OutcomeNothing, "Nothing to do.")
+			r.endQuiet(p1, "done")
+			if tc.before != nil {
+				r.fs.set(*p1.SessionID, tc.before)
+			} else {
+				r.fs.archiveErr = lost(false)
+			}
+			r.pass()
+			r.fs.archiveErr = nil
+			if tc.between != nil {
+				r.fs.set(*p1.SessionID, tc.between)
+			}
+			r.pass()
+			if len(r.fs.archived) != 0 || len(r.fs.seen) != 0 {
+				t.Fatalf("archived %v, seen %v", r.fs.archived, r.fs.seen)
+			}
+			if got := target(t, r.st, p1.ID); got.Status != StatusNothing || got.ArchivePending != tc.archived {
+				t.Errorf("target %+v", got)
+			}
+			// What held it is over: only an archive that waited still comes.
+			r.fs.set(*p1.SessionID, func(st *state) {
+				st.Status, st.TurnOpen, st.ScheduledKnown, st.OwnerWrote, st.Pinned = "done", false, true, false, false
+			})
+			r.pass()
+			if got := target(t, r.st, p1.ID); (len(r.fs.archived) == 1) != tc.archived || got.ArchivePending ||
+				got.Status != StatusNothing || len(r.sent()) != 0 {
+				t.Errorf("a later pass: archived %v, target %+v", r.fs.archived, got)
+			}
+		})
 	}
 }
 

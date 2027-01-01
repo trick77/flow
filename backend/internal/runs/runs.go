@@ -100,8 +100,9 @@ type Sessions interface {
 	// RecoverScheduled has the agent's timers of a session read whose RunState does not know them (ScheduledKnown).
 	RecoverScheduled(ctx context.Context, id string)
 	MarkAllSeen(ctx context.Context, id string) error
-	// ArchiveUnlessLoss archives a session unless work would be lost (work_would_be_lost with its check).
-	ArchiveUnlessLoss(ctx context.Context, id string) error
+	// ArchiveUnlessLossIf archives a session unless work would be lost (work_would_be_lost with its check), once may,
+	// asked of the session with its lock held, says yes; sessions.ErrKept for a no, the session untouched.
+	ArchiveUnlessLossIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
 	// SettleIf sets a session aside (the sidebar's Done shelf) once may, asked of the session with its lock held,
 	// says yes; sessions.ErrKept for a no, the session untouched.
 	SettleIf(ctx context.Context, id string, may func(sessions.RunState) bool) error

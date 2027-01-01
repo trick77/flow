@@ -477,14 +477,17 @@ schedules and signals each supply what differs. In order:
   over (a message of the owner's, a pin) stays as it is, `unreported` and `failed` stay in the main list, and so does a
   `changed` one that left something open without a spec session for it (*Left open*). A settle
   is tried once: one that fails leaves the session unseen in the main list, where the owner sees it; there is no retry.
-- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`), then marked seen: it shows in the run
-  history only. The report is believed only as far as it can be checked, which is the session's local work: an
-  archive check that reached the sandbox and found work proves it wrong, the target flips to `changed` and the owner
+- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLossIf`), then marked seen: it shows in the run
+  history only. One that is the owner's by then stays as it is, for good, its target `nothing`, by the rule and under
+  the lock *Replace* has (an owner's turn under way would be cut off); timers not read since Flow started are read
+  first there too, which counts as no try. The report is believed only as far as it can be checked, which is the
+  session's local work: an archive check that reached the sandbox and found work proves it wrong, the target flips to `changed` and the owner
   is told. What left the sandbox (a push, a PR, an issue) no check sees; there the agent's word stands. An archive
   that cannot be decided (the sandbox stopped or not reachable) is tried once per pass, 5 times in all
   (`archive_tries`), then flips the same way: a session that cannot be put away follows the `changed` rule, set aside
   and marked seen, and counted on Schedules. Seen is written after the archive, not before.
-  `archive_pending` ends with the archive or the flip: a session the owner brings back is not archived again.
+  `archive_pending` ends with the archive, the flip or a session that stays: a session the owner brings back is not
+  archived again.
 - *Left open.* `nothing` says that nothing was changed, not that all is well: on 13. and 14.12.2026 the daily pin run
   reported it with a bump the proxy had blocked, and was archived unseen. A sentence read as leaving something undone
   puts "Left open" before the note; a `nothing` target is then told too (its session is archived all the same, the
@@ -771,7 +774,8 @@ own between passes: everything a run knows is on the row, so nothing is lost to 
   without a report") and stay in the main list; a target whose session the owner archived or deleted while it ran
   ends without a note, `unreported` with `session_removed`. A `changed` without release and deploy is not done for
   the owner: it counts on Signals until acknowledged (see "Signals").
-- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLoss`) and marked seen, with no note; an
+- *Nothing.* A `nothing` target's session is archived (`ArchiveUnlessLossIf`) and marked seen, with no note; one that
+  is the owner's by then stays, as with a schedule's. An
   archive whose check finds work proves the report wrong and flips the target to what the work says the run did:
   `changed`, or under the standing word without its deploy `failed` "reported nothing, left work" (the report's rule,
   and with it the count on Signals). One that cannot be

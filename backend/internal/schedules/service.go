@@ -58,9 +58,6 @@ type Sessions interface {
 	CheckSettings(provider, claudeAuth, model, effort, mode string) (runsAt string, err error)
 	// CreateForSchedule makes a target's session, idempotent by the target: its id.
 	CreateForSchedule(ctx context.Context, in sessions.ScheduleStart) (string, error)
-	// ArchiveUnlessLossIf is ArchiveUnlessLoss once may, asked of the session with its lock held, says yes;
-	// sessions.ErrKept for a no, the session untouched.
-	ArchiveUnlessLossIf(ctx context.Context, id string, may func(sessions.RunState) bool) error
 	// RetitleForSchedule gives name to the schedule's live sessions whose title is still the schedule's.
 	RetitleForSchedule(ctx context.Context, scheduleID, name string) error
 }

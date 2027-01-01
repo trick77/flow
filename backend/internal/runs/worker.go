@@ -489,13 +489,26 @@ func (w Worker[T]) ArchiveNothing(ctx context.Context) error {
 // shows in the run history only. An archive whose check finds work proves the report wrong: the area ends the target
 // as what the run really did, and tells the owner (Area.LeftWork). An archive that cannot be done now (the sandbox
 // does not run or cannot be reached, so nothing could be checked) is tried again by later passes, MaxArchiveTries
-// times in all, and then counts the same.
+// times in all, and then counts the same. A session that is the owner's by then (Keeps) stays as it is, for good: the
+// archive would stop its host under the owner's turn. Timers not read yet (Flow started again) are read first, and a
+// later pass decides.
 func (w Worker[T]) archive(ctx context.Context, t T, tell Tell[T]) error {
 	sh := w.Area.Shared(t)
 	if sh.SessionID == nil {
 		return w.Store.ArchiveDone(ctx, sh.ID)
 	}
-	err := w.Sessions.ArchiveUnlessLoss(ctx, *sh.SessionID)
+	unknown := false
+	err := w.Sessions.ArchiveUnlessLossIf(ctx, *sh.SessionID, func(st sessions.RunState) bool {
+		unknown = !st.ScheduledKnown
+		return !Keeps(st)
+	})
+	if errors.Is(err, sessions.ErrKept) {
+		if unknown {
+			w.Sessions.RecoverScheduled(ctx, *sh.SessionID)
+			return nil
+		}
+		return w.Store.ArchiveDone(ctx, sh.ID)
+	}
 	var ae *apitypes.Error
 	gone := errors.As(err, &ae) && ae.Code == apitypes.ErrorCodeNotFound
 	if err == nil || gone {
