@@ -5,13 +5,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
+	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -221,6 +228,70 @@ func TestArchive_callerGoneBeforeRemoval(t *testing.T) {
 			t.Errorf("drop %v: worktrees %v, %v", drop, st.Worktrees, err)
 		}
 	}
+}
+
+// lateEnd is a stream that lags: a turn.ended comes a second late.
+type lateEnd struct{ flowdproto.API }
+
+func (l lateEnd) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	return func(yield func(event.Event, error) bool) {
+		for e, err := range l.API.Events(ctx, id, after) {
+			if err == nil && e.Kind == event.KindTurnEnded {
+				select {
+				case <-time.After(time.Second):
+				case <-ctx.Done():
+					return
+				}
+			}
+			if !yield(e, err) {
+				return
+			}
+		}
+	}
+}
+
+// keptKinds is a Meter that keeps the kinds it was handed.
+type keptKinds struct {
+	mu    sync.Mutex
+	kinds []event.EventKind
+}
+
+func (k *keptKinds) Observe(_ context.Context, _ metering.Session, e event.Event) error {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.kinds = append(k.kinds, e.Kind)
+	return nil
+}
+
+func (*keptKinds) Forget(string) {}
+
+// The end of a turn the archive cuts off reaches the meter, however late the follower's stream brings it: the log goes
+// with the archive.
+func TestArchive_metersTheCutOffTurn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := newRig(t)
+		meter := &keptKinds{}
+		r.svc.Meter = meter
+		r.sb.api.Script = func(string) []event.EventDraft { return []event.EventDraft{flowdfake.Hold()} }
+		r.svc.Sandboxes = &fakeSandboxesAPI{api: lateEnd{r.sb.api}}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer r.svc.WaitFollowers()
+		defer cancel()
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		id := newSession(t, r)
+		say(t, r, id, "go", event.MessageOriginUser)
+		waitRow(t, r, id, func(se Session) bool { return se.TurnStartedAt != nil })
+		if err := r.svc.Archive(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		r.svc.WaitFollowers()
+		if !slices.Contains(meter.kinds, event.KindTurnEnded) {
+			t.Errorf("metered %v", meter.kinds)
+		}
+	})
 }
 
 // The session's idle clock goes with its follower at the archive, not left behind for every session there ever was.

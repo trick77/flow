@@ -453,6 +453,9 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 			return err // a retry removes nothing twice and archives the rest
 		}
 	}
+	if api != nil {
+		s.awaitMirror(ctx, api, id) // before the row says archived: a follower whose stream broke would not read on
+	}
 	err = s.Store.Archive(ctx, id, pending)
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return err
@@ -500,6 +503,45 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 		s.Archived(id)
 	}
 	return nil
+}
+
+// mirrorWait bounds awaitMirror, mirrorPoll is how often it looks.
+const (
+	mirrorWait = 10 * time.Second
+	mirrorPoll = 50 * time.Millisecond
+)
+
+// awaitMirror waits, for up to mirrorWait, until the session's follower has mirrored what its stopped host logged: the
+// cut-off turn's end carries its usage, and the log may be gone right after the archive. No follower: nothing to wait for.
+func (s *Service) awaitMirror(ctx context.Context, api flowdproto.API, id string) {
+	ctx, cancel := context.WithTimeout(ctx, mirrorWait)
+	defer cancel()
+	st, err := api.Session(ctx, id)
+	if err != nil {
+		if !errors.Is(err, flowdproto.ErrNotFound) {
+			s.Log.Warn("reading the log's end before an archive", "session", id, logging.Err(err))
+		}
+		return
+	}
+	tick := time.NewTicker(mirrorPoll)
+	defer tick.Stop()
+	for {
+		s.mu.Lock()
+		followed := s.follows[id] != nil
+		s.mu.Unlock()
+		if !followed {
+			return
+		}
+		if se, err := s.Store.Get(ctx, id); err == nil && se.LastSeq >= st.LastSeq {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			s.Log.Warn("archiving a session whose log is not mirrored to its end", "session", id, "seq", st.LastSeq)
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 // stopForGood is the stop of endLocked: an open plan or question expires (closePlan), the host, its terminals and
