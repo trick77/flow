@@ -23,9 +23,14 @@ name instead is listed under "Pass-through".
   `gh pr create` names in its output: command line and output in, `{repo, number}` or nothing out), `agenttype.jsonl`
   (the cut of a subagent call's type), `secretrequest.jsonl` (which `request_secret` calls are refused, the messages
   the agent hears), `attachments.jsonl` (the attachment limits of an image and a PDF, `maxPdfBytes` among them), `names.jsonl` (the valid names of a secret and ids of an
-  attachment). The Go suite validates every fixture against the schema and round-trips it through the
-  generated types; the sidecar and UI suites read the same files. The mapping fixtures are synthetic, written from the documentation: the adapters'
-  contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
+  attachment), `merge.jsonl` (which commands merge, push or land, and where: the host's reader and the sidecar's
+  prefilter), `spec-model.jsonl` (the model a new spec session gets, by login and Fable's limit: server and UI),
+  `background/claude-bash.jsonl` (logged events of a Claude background shell: the adapter's list of running tasks and the
+  UI's), `mapping/claude-schedules/` (recorded SDK messages of cron, loop, wakeup and workflow runs: sidecar and UI).
+  The Go suite (`internal/event`) validates `events.jsonl`, `commands.jsonl` and the drafts of the two mapping files
+  against the schema and round-trips the first two through the generated types; every other fixture is held only by the
+  suites that read it. The sidecar and UI suites read the shared ones from the same place. The two mapping files are
+  synthetic, written from the documentation: the adapters' contract tests replace them with recorded real streams (`opencode/text-turn.sse` is one recorded OpenCode turn;
   `opencode/tool-turn.sse` a tool turn and a reasoning turn that is interrupted; `opencode/denied-turn.sse` one with a
   failed read, a rule-allowed command and a rejected permission; `opencode/request-turn.sse` two writes asking for
   permission at once, a failing shell command and a question answered through the form API;
@@ -33,7 +38,10 @@ name instead is listed under "Pass-through".
   command that outlives its timeout and the run the server starts for its result, and
   `opencode/background-shell.messages.json` that session's message list; `opencode/edit-search.sse` an edit, greps and
   globs with and without a match, a failed edit and a write over an existing file, and
-  `opencode/edit-search.messages.json` that session's message list).
+  `opencode/edit-search.messages.json` that session's message list; `opencode/user-shell.sse` two commands the owner ran
+  outside any turn, one failing and one killed; `opencode/subagent.sse` a turn whose subagent outlives it and the run
+  the server starts for its result, `opencode/subagent-woken.sse` a subagent its own background shell wakes for a second
+  round, `opencode/subagent-persistent.sse` the same with a persistent shell, which holds no result back).
 
 ## Envelope, ids, ordering
 
