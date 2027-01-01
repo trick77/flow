@@ -653,10 +653,11 @@ func (s SQL) ReplaceDone(ctx context.Context, id string) error {
 	return err
 }
 
-// NothingToArchive lists the nothing targets whose session is still to be archived. One leaves the list by
-// ArchiveDone or FlipChanged, so a session the owner brings back later is not archived again.
+// NothingToArchive lists the nothing targets whose session is still to be archived, one whose session was deleted
+// meanwhile too: Prune keeps its run until ArchiveDone. One leaves the list by ArchiveDone or FlipChanged, so a
+// session the owner brings back later is not archived again.
 func (s SQL) NothingToArchive(ctx context.Context) ([]Target, error) {
-	return s.targets(ctx, `WHERE t.archive_pending = 1 AND t.session_id IS NOT NULL`)
+	return s.targets(ctx, `WHERE t.archive_pending = 1`)
 }
 
 // ArchiveDone marks a nothing target's session archived.

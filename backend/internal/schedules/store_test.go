@@ -231,6 +231,28 @@ func TestDelete_leavesSessions(t *testing.T) {
 	}
 }
 
+// A nothing run whose session was deleted before its archive could be done is pruned like any other.
+func TestPrune_sessionDeletedBeforeItsArchive(t *testing.T) {
+	r := newWorkerRig(t)
+	addSchedule(t, r.st, "sc1", "p1")
+	r.pass()
+	p1 := r.of(r.runs("sc1")[0], "p1")
+	r.report(p1, OutcomeNothing, "All deps are current.")
+	r.fs.archiveErr = lost(false)
+	r.endQuiet(p1, "done")
+	r.pass()
+	if got := target(t, r.st, p1.ID); !got.ArchivePending {
+		t.Fatalf("the archive is not pending: %+v", got)
+	}
+	if _, err := r.st.DB.ExecContext(t.Context(), `DELETE FROM sessions WHERE id = ?`, *p1.SessionID); err != nil {
+		t.Fatal(err)
+	}
+	r.pass()
+	if n, err := r.st.Prune(t.Context(), r.clock().Add(KeepFor+time.Hour)); err != nil || n != 1 {
+		t.Errorf("Prune = %d, %v; want the run gone", n, err)
+	}
+}
+
 // Prune drops finished runs past KeepFor and beyond the newest KeepRuns, never an unfinished one.
 func TestPrune(t *testing.T) {
 	s := newStore(t)
