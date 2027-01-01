@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorCode, listSignals } from "../api";
 import type { AppEvent, ErrorCode, Signal } from "../api/types.gen";
+import { useRetry } from "../egress/useEgressAsks";
 import type { StreamFollower } from "../sidebar/useSessions";
 import { byNewest } from "./parts";
 
@@ -41,8 +42,8 @@ export interface SignalsState {
 // signal.removed frames in between. Changes that arrive while a load is
 // under way are applied again on top of its answer; only the newest of
 // overlapping loads counts. A failed load's error stands until a load
-// succeeds (reload: the pages' Retry) or the stream brings a signal's
-// change. The stream is useSessions's: follower hears it.
+// succeeds (useRetry, or reload: the pages' Retry) or the stream brings a
+// signal's change. The stream is useSessions's: follower hears it.
 export function useSignals(): SignalsState {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -51,28 +52,36 @@ export function useSignals(): SignalsState {
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<AppEvent[] | null>(null);
 
-  const reload = useCallback((): Promise<void> => {
-    const gen = ++generation.current;
-    during.current = [];
-    return listSignals("all").then(
-      (list) => {
-        if (gen !== generation.current) return;
-        const events = during.current ?? [];
-        during.current = null;
-        setSignals(
-          events.reduce(applySignalEvent, [...list.items].sort(byNewest)),
-        );
-        setError(null);
-        setLoaded(true);
-      },
-      (err: unknown) => {
-        if (gen !== generation.current) return;
-        during.current = null;
-        setError(errorCode(err));
-        setLoaded(true);
-      },
-    );
-  }, []);
+  const retry = useRetry();
+
+  const reload = useCallback(
+    function load(): Promise<void> {
+      const gen = ++generation.current;
+      during.current = [];
+      retry.started();
+      return listSignals("all").then(
+        (list) => {
+          if (gen !== generation.current) return;
+          retry.loaded();
+          const events = during.current ?? [];
+          during.current = null;
+          setSignals(
+            events.reduce(applySignalEvent, [...list.items].sort(byNewest)),
+          );
+          setError(null);
+          setLoaded(true);
+        },
+        (err: unknown) => {
+          if (gen !== generation.current) return;
+          during.current = null;
+          setError(errorCode(err));
+          setLoaded(true);
+          retry.failed(load);
+        },
+      );
+    },
+    [retry],
+  );
 
   useEffect(() => {
     void reload();
@@ -85,7 +94,7 @@ export function useSignals(): SignalsState {
     during.current?.push(e);
     setSignals((prev) => applySignalEvent(prev, e));
     // The stream brings signals again: a load that failed before is no
-    // reason to hide them. Only a reload makes the list whole (Retry).
+    // reason to hide them. Only a reload makes the list whole.
     setError(null);
   }, []);
   const follower = useMemo<StreamFollower>(

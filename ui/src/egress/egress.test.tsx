@@ -18,6 +18,7 @@ import type {
   Project,
 } from "../api/types.gen";
 import { resources } from "../i18n/resources";
+import { RETRY_BASE_MS } from "../sidebar/useSessions";
 import {
   json,
   routeFetch,
@@ -247,6 +248,62 @@ describe("useEgressUnseen", () => {
     );
     await answer(1, 9);
     expect(result.current.count).toBe(3);
+  });
+});
+
+describe("a failed read on reopen", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const failed = json(503, { code: "internal" });
+
+  it("of the open questions is tried again, waiting longer, until unmounted", async () => {
+    const calls = routeFetch({
+      "GET /api/egress/asks": [
+        json(200, []),
+        failed,
+        failed,
+        json(200, [ask("a")]),
+        failed,
+      ],
+    });
+    const { result, unmount } = renderHook(() => useEgressAsks());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(calls).toHaveLength(2);
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(calls).toHaveLength(3);
+    // The wait doubles.
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(calls).toHaveLength(3);
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(result.current.asks.map((a) => a.id)).toEqual(["a"]);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(calls).toHaveLength(4);
+
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(vi.getTimerCount()).toBe(1);
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("of the unseen count is tried again", async () => {
+    routeFetch({
+      "GET /api/egress/unseen": [
+        json(200, { count: 0 }),
+        failed,
+        json(200, { count: 1 }),
+      ],
+    });
+    const { result } = renderHook(() => useEgressUnseen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.count).toBe(0);
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(result.current.count).toBe(1);
   });
 });
 

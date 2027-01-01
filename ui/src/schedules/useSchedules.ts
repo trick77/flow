@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorCode, listSchedules } from "../api";
 import type { AppEvent, ErrorCode, Schedule } from "../api/types.gen";
+import { useRetry } from "../egress/useEgressAsks";
 import type { StreamFollower } from "../sidebar/useSessions";
 
 // applyScheduleEvent changes the list by one /api/events frame; other kinds
@@ -70,8 +71,8 @@ const replay = (list: Schedule[], c: Change) =>
 // schedule.removed frames in between. Changes that arrive while a load is
 // under way are applied again on top of its answer; only the newest of
 // overlapping loads counts. A failed load's error stands until a load
-// succeeds (reload: the pages' Retry) or the stream brings a schedule's
-// change. The stream is useSessions's: follower hears it.
+// succeeds (useRetry, or reload: the pages' Retry) or the stream brings a
+// schedule's change. The stream is useSessions's: follower hears it.
 export function useSchedules(): SchedulesState {
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -80,26 +81,34 @@ export function useSchedules(): SchedulesState {
   // Changes since the newest load started; null while no load is under way.
   const during = useRef<Change[] | null>(null);
 
-  const reload = useCallback((): Promise<void> => {
-    const gen = ++generation.current;
-    during.current = [];
-    return listSchedules().then(
-      (list) => {
-        if (gen !== generation.current) return;
-        const changes = during.current ?? [];
-        during.current = null;
-        setSchedules(changes.reduce(replay, list.items));
-        setError(null);
-        setLoaded(true);
-      },
-      (err: unknown) => {
-        if (gen !== generation.current) return;
-        during.current = null;
-        setError(errorCode(err));
-        setLoaded(true);
-      },
-    );
-  }, []);
+  const retry = useRetry();
+
+  const reload = useCallback(
+    function load(): Promise<void> {
+      const gen = ++generation.current;
+      during.current = [];
+      retry.started();
+      return listSchedules().then(
+        (list) => {
+          if (gen !== generation.current) return;
+          retry.loaded();
+          const changes = during.current ?? [];
+          during.current = null;
+          setSchedules(changes.reduce(replay, list.items));
+          setError(null);
+          setLoaded(true);
+        },
+        (err: unknown) => {
+          if (gen !== generation.current) return;
+          during.current = null;
+          setError(errorCode(err));
+          setLoaded(true);
+          retry.failed(load);
+        },
+      );
+    },
+    [retry],
+  );
 
   useEffect(() => {
     void reload();
@@ -112,7 +121,7 @@ export function useSchedules(): SchedulesState {
     during.current?.push(c);
     setSchedules((prev) => replay(prev, c));
     // The stream brings schedules again: a load that failed before is no
-    // reason to hide them. Only a reload makes the list whole (Retry).
+    // reason to hide them. Only a reload makes the list whole.
     if (!c.answer) setError(null);
   }, []);
   const apply = useCallback(

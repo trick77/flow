@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getEgressUnseen } from "../api";
 import type { StreamFollower } from "../sidebar/useSessions";
+import { useRetry } from "./useEgressAsks";
 
 interface UnseenHosts {
   // count is the unapproved hosts newer than the seen mark.
@@ -14,20 +15,30 @@ interface UnseenHosts {
 // mount and on every (re)open of /api/events (it has no replay), set by
 // egress.unseen in between (no field means 0). A frame that arrives while a
 // read is under way wins over its answer; only the newest read counts. A
-// failed read keeps what is shown.
+// failed read keeps what is shown and is tried again (useRetry).
 export function useEgressUnseen(): UnseenHosts {
   const [count, setCount] = useState(0);
   const generation = useRef(0);
 
-  const reload = useCallback(() => {
-    const gen = ++generation.current;
-    getEgressUnseen().then(
-      (u) => {
-        if (gen === generation.current) setCount(u.count);
-      },
-      () => {},
-    );
-  }, []);
+  const retry = useRetry();
+
+  const reload = useCallback(
+    function load() {
+      const gen = ++generation.current;
+      retry.started();
+      getEgressUnseen().then(
+        (u) => {
+          if (gen !== generation.current) return;
+          retry.loaded();
+          setCount(u.count);
+        },
+        () => {
+          if (gen === generation.current) retry.failed(load);
+        },
+      );
+    },
+    [retry],
+  );
 
   useEffect(() => {
     reload();

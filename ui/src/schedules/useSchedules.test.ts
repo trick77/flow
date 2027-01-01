@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 import type { Schedule } from "../api/types.gen";
-import { useSessions } from "../sidebar/useSessions";
+import { RETRY_BASE_MS, useSessions } from "../sidebar/useSessions";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { json, routeFetch } from "../test/routeFetch";
 import { run, schedule, target } from "../test/schedules";
@@ -68,7 +68,10 @@ describe("applyScheduleAnswer", () => {
 
 describe("useSchedules", () => {
   beforeEach(() => FakeEventSource.reset());
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
 
   const items = (...list: Schedule[]) => json(200, { items: list });
 
@@ -121,6 +124,7 @@ describe("useSchedules", () => {
   });
 
   it("says when the list could not be loaded, and recovers on the next load", async () => {
+    vi.useFakeTimers();
     const a = schedule({ id: "a" });
     routeFetch({
       "GET /api/schedules": [
@@ -129,9 +133,30 @@ describe("useSchedules", () => {
       ],
     });
     const { result } = renderHook(() => useSchedules());
-    await waitFor(() => expect(result.current.loaded).toBe(true));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.loaded).toBe(true);
     expect(result.current.error).toBe("sandbox_unavailable");
     await act(() => result.current.reload());
+    expect(result.current.error).toBeNull();
+    expect(result.current.schedules).toEqual([a]);
+  });
+
+  it("tries a load again that failed on reopen", async () => {
+    vi.useFakeTimers();
+    const a = schedule({ id: "a" });
+    routeFetch({
+      "GET /api/schedules": [
+        items(),
+        json(503, { code: "internal" }),
+        items(a),
+      ],
+    });
+    const { result } = renderHook(() => useSchedules());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.error).toBe("internal");
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
     expect(result.current.error).toBeNull();
     expect(result.current.schedules).toEqual([a]);
   });

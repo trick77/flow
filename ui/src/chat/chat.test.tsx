@@ -2,6 +2,7 @@ import {
   act,
   fireEvent,
   render,
+  renderHook,
   screen,
   waitFor,
   within,
@@ -17,6 +18,7 @@ import type {
 } from "../api/types.gen";
 import type { ToolKind, TurnOutcome } from "../contract/events.gen";
 import { resources } from "../i18n/resources";
+import { RETRY_BASE_MS } from "../sidebar/useSessions";
 import { FakeEventSource } from "../test/fakeEventSource";
 import { mk } from "../test/flowEvents";
 import { json, routeFetch } from "../test/routeFetch";
@@ -529,17 +531,20 @@ describe("Flow chat panel", () => {
   });
 
   it("says when the recent chats could not be loaded and loads them again on Try again", async () => {
+    // Fails until the click: the list's own retry must not come before it.
+    let up = false;
     setup({
-      "GET /api/chats": [
-        json(500, { code: "internal" }),
-        json(200, [chat({ id: "c1", title: "Question 1" })]),
-      ],
+      "GET /api/chats": () =>
+        up
+          ? json(200, [chat({ id: "c1", title: "Question 1" })])
+          : json(500, { code: "internal" }),
     });
     openPanel();
     toRecent();
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(en.listFailed);
     expect(alert).toHaveTextContent(errs.internal);
+    up = true;
     fireEvent.click(within(alert).getByRole("button", { name: en.retry }));
     expect(await screen.findByText("Question 1")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -782,6 +787,29 @@ describe("Flow chat panel", () => {
         2,
       ),
     );
+  });
+});
+
+describe("useChats", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it("tries a load again that failed on reopen", async () => {
+    vi.useFakeTimers();
+    routeFetch({
+      "GET /api/chats": [
+        json(200, []),
+        json(503, { code: "internal" }),
+        json(200, [chat({ id: "c1" })]),
+      ],
+    });
+    const { result } = renderHook(() => useChats());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    act(() => result.current.follower.onOpen());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(result.current.error).toBe("internal");
+    await act(() => vi.advanceTimersByTimeAsync(RETRY_BASE_MS));
+    expect(result.current.error).toBeNull();
+    expect(result.current.chats.map((c) => c.id)).toEqual(["c1"]);
   });
 });
 

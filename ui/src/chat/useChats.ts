@@ -2,11 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { errorCode, listChats } from "../api";
 import type { AppEvent, Chat, ErrorCode } from "../api/types.gen";
+import { useRetry } from "../egress/useEgressAsks";
 import type { StreamFollower } from "../sidebar/useSessions";
 
 // useChats keeps the Flow chats (at most 5, newest first): loaded on mount and
 // on every (re)open of /api/events (it has no replay), reloaded whenever the
 // stream says chats.updated (a create, a turn's end, a seen, an eviction).
+// A failed load is tried again (useRetry).
 // Only the newest of overlapping loads counts; a chat our own request created
 // stays until a load that started after it says otherwise (the load that
 // races a creation may not hold it yet and must not read as its eviction).
@@ -33,38 +35,46 @@ export function useChats(): ChatsState {
   // Chats our own request made, with the load count when they were made.
   const fresh = useRef(new Map<string, number>());
 
-  const reload = useCallback((): Promise<void> => {
-    const gen = ++generation.current;
-    const at = ++started.current;
-    return listChats().then(
-      (list) => {
-        if (gen !== generation.current) return;
-        const listed = new Set(list.map((c) => c.id));
-        for (const [id, madeAt] of [...fresh.current]) {
-          // A load that started after the creation is what it answers for;
-          // one listing the chat has taken it over.
-          if (madeAt < at || listed.has(id)) fresh.current.delete(id);
-        }
-        setChats((prev) => {
-          const merged = new Map(list.map((c) => [c.id, c]));
-          const made: Chat[] = [];
-          for (const [id, madeAt] of fresh.current) {
-            if (madeAt < at || merged.has(id)) continue;
-            const known = prev.find((c) => c.id === id);
-            if (known) made.push(known);
+  const retry = useRetry();
+
+  const reload = useCallback(
+    function load(): Promise<void> {
+      const gen = ++generation.current;
+      const at = ++started.current;
+      retry.started();
+      return listChats().then(
+        (list) => {
+          if (gen !== generation.current) return;
+          retry.loaded();
+          const listed = new Set(list.map((c) => c.id));
+          for (const [id, madeAt] of [...fresh.current]) {
+            // A load that started after the creation is what it answers for;
+            // one listing the chat has taken it over.
+            if (madeAt < at || listed.has(id)) fresh.current.delete(id);
           }
-          return [...made.reverse(), ...merged.values()];
-        });
-        setError(null);
-        setLoaded(true);
-      },
-      (err: unknown) => {
-        if (gen !== generation.current) return;
-        setError(errorCode(err));
-        setLoaded(true);
-      },
-    );
-  }, []);
+          setChats((prev) => {
+            const merged = new Map(list.map((c) => [c.id, c]));
+            const made: Chat[] = [];
+            for (const [id, madeAt] of fresh.current) {
+              if (madeAt < at || merged.has(id)) continue;
+              const known = prev.find((c) => c.id === id);
+              if (known) made.push(known);
+            }
+            return [...made.reverse(), ...merged.values()];
+          });
+          setError(null);
+          setLoaded(true);
+        },
+        (err: unknown) => {
+          if (gen !== generation.current) return;
+          setError(errorCode(err));
+          setLoaded(true);
+          retry.failed(load);
+        },
+      );
+    },
+    [retry],
+  );
 
   useEffect(() => {
     void reload();

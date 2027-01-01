@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { listEgressAsks } from "../api";
 import type { AppEvent, EgressAsk } from "../api/types.gen";
-import type { StreamFollower } from "../sidebar/useSessions";
+import { RETRY_BASE_MS, type StreamFollower } from "../sidebar/useSessions";
 
 interface EgressAsks {
   // asks are the open questions, oldest first.
@@ -43,28 +43,37 @@ function applyAskEvent(list: EgressAsk[], e: AppEvent): EgressAsk[] {
 // suggested pattern may have changed, changed by egress.asked and
 // egress.settled in between. Frames that arrive while a read is under way are
 // applied again on top of its answer; only the newest read counts. A failed
-// read keeps what is shown.
+// read keeps what is shown and is tried again (useRetry).
 export function useEgressAsks(): EgressAsks {
   const [asks, setAsks] = useState<EgressAsk[]>([]);
   const [described, setDescribed] = useState(0);
   const generation = useRef(0);
   const during = useRef<AppEvent[] | null>(null);
 
-  const reload = useCallback(() => {
-    const gen = ++generation.current;
-    during.current = [];
-    listEgressAsks().then(
-      (list) => {
-        if (gen !== generation.current) return;
-        const frames = during.current ?? [];
-        during.current = null;
-        setAsks(frames.reduce(applyAskEvent, [...list].sort(byAskedAt)));
-      },
-      () => {
-        if (gen === generation.current) during.current = null;
-      },
-    );
-  }, []);
+  const retry = useRetry();
+
+  const reload = useCallback(
+    function load() {
+      const gen = ++generation.current;
+      during.current = [];
+      retry.started();
+      listEgressAsks().then(
+        (list) => {
+          if (gen !== generation.current) return;
+          retry.loaded();
+          const frames = during.current ?? [];
+          during.current = null;
+          setAsks(frames.reduce(applyAskEvent, [...list].sort(byAskedAt)));
+        },
+        () => {
+          if (gen !== generation.current) return;
+          during.current = null;
+          retry.failed(load);
+        },
+      );
+    },
+    [retry],
+  );
 
   useEffect(() => {
     reload();
@@ -120,6 +129,47 @@ export function useEgressAsks(): EgressAsks {
   );
 
   return { asks, drop, described, follower };
+}
+
+const RETRY_MAX_MS = 30_000;
+
+interface Retry {
+  // started: a load goes out, a pending retry is no longer needed.
+  started: () => void;
+  // loaded: the list is current, the next failure waits from the start again.
+  loaded: () => void;
+  // failed: load runs again after the wait, which doubles per failure.
+  failed: (load: () => unknown) => void;
+}
+
+// useRetry tries a follower's failed load again: the stream reopens only
+// after a drop, a list that failed on an open stream would stay old. Nothing
+// runs once unmounted. What it returns never changes.
+export function useRetry(): Retry {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const wait = useRef(RETRY_BASE_MS);
+  const live = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => {
+      live.current = false;
+      clearTimeout(timer.current);
+    };
+  }, []);
+  return useMemo(
+    () => ({
+      started: () => clearTimeout(timer.current),
+      loaded: () => {
+        wait.current = RETRY_BASE_MS;
+      },
+      failed: (load) => {
+        if (!live.current) return;
+        timer.current = setTimeout(load, wait.current);
+        wait.current = Math.min(wait.current * 2, RETRY_MAX_MS);
+      },
+    }),
+    [],
+  );
 }
 
 // joinFollowers hands each frame and (re)open to every follower in turn.
