@@ -133,11 +133,9 @@ func (s *Service) stopFrozen(ctx context.Context, id string) {
 	if err != nil || !running {
 		return
 	}
-	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := s.stopHost(ctx, api, id); err != nil {
 		s.Log.Warn("stopping a built spec session's host", "session", id, logging.Err(err))
-		return
 	}
-	s.hostStopped(ctx, api, id)
 }
 
 // settleBuilt sets spec session id, built just now, aside (setAside); a refusal (a status mirrored busy meanwhile) is

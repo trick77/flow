@@ -1071,6 +1071,16 @@ func (s *Service) hostStopped(ctx context.Context, api flowdproto.API, id string
 	s.dropChecked(id)
 }
 
+// stopHost stops the session's host and records it (hostStopped); one flowd does not know counts as stopped. Its
+// terminals stay, see stop.
+func (s *Service) stopHost(ctx context.Context, api flowdproto.API, id string) error {
+	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		return err
+	}
+	s.hostStopped(ctx, api, id)
+	return nil
+}
+
 // knownNew records that a host just started for a new session has nothing scheduled, unless the mirror said
 // otherwise already.
 func (s *Service) knownNew(id string) {
@@ -2030,10 +2040,8 @@ func (s *Service) commandHeldLocked(ctx context.Context, id string, c event.Comm
 		stopAfter = replyStops(ctx, api, id, stopAfter, answer, err)
 	}
 	if started && stopAfter {
-		if serr := api.StopSession(ctx, id, false); serr != nil && !errors.Is(serr, flowdproto.ErrNotFound) {
+		if serr := s.stopHost(ctx, api, id); serr != nil {
 			s.Log.Warn("stopping the host started for a command", "session", id, logging.Err(serr))
-		} else {
-			s.hostStopped(ctx, api, id)
 		}
 	}
 	return res, true, commandError(err)
@@ -2137,12 +2145,10 @@ func (s *Service) closeLostTurn(ctx context.Context, api flowdproto.API, id stri
 	if !st.Started {
 		return
 	}
-	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+	if err := s.stopHost(ctx, api, id); err != nil {
 		s.Log.Warn("stopping the host that closed a lost turn", "session", id, logging.Err(err))
 		return
 	}
-	// A schedule the started host logged died with it, as at every stop.
-	s.hostStopped(ctx, api, id)
 	s.Log.Info("host started and stopped to close a lost turn", "session", id)
 }
 
