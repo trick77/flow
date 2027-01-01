@@ -583,15 +583,7 @@ func (r *run) loop() {
 			r.shells.probeDetached()
 		case <-r.a.q.Wake():
 		case fr, ok := <-r.frames:
-			if !ok {
-				r.frames = nil
-				continue
-			}
-			if fr.err != nil {
-				r.broke(fr.err)
-				continue
-			}
-			r.frame(fr.env)
+			r.framed(fr, ok)
 		case <-r.retryC:
 			r.retryC = nil
 			r.open()
@@ -765,6 +757,18 @@ func (r *run) read(stctx context.Context, s *Stream, ch chan<- frameMsg) {
 		case <-stctx.Done():
 			return
 		}
+	}
+}
+
+// framed takes what read sent: a frame, the error the stream broke with, or, not ok, the end of the channel.
+func (r *run) framed(fr frameMsg, ok bool) {
+	switch {
+	case !ok:
+		r.frames = nil
+	case fr.err != nil:
+		r.broke(fr.err)
+	default:
+		r.frame(fr.env)
 	}
 }
 
@@ -5392,15 +5396,7 @@ func (r *run) awaitConnected() bool {
 		case <-r.ctx.Done():
 			return false
 		case fr, ok := <-r.frames:
-			if !ok {
-				r.frames = nil
-				continue
-			}
-			if fr.err != nil {
-				r.broke(fr.err)
-				continue
-			}
-			r.frame(fr.env)
+			r.framed(fr, ok)
 		case <-r.retryC:
 			r.retryC = nil
 		case <-deadline.C:
