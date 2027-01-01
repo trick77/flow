@@ -461,9 +461,10 @@ func sessionOf(h string) string {
 	return id
 }
 
-// validHost reports whether h can be a DNS name or an IPv4 literal: letters, digits, '-', '_' and dots.
+// validHost reports whether h, normalized (NormalizeHost), can be a DNS name or an IPv4 literal: letters, digits, '-',
+// '_' and dots, no label empty.
 func validHost(h string) bool {
-	if h == "" || len(h) > 253 {
+	if h == "" || len(h) > 253 || h[0] == '.' || h[len(h)-1] == '.' || strings.Contains(h, "..") {
 		return false
 	}
 	for _, c := range h {
