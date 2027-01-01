@@ -17,7 +17,8 @@ What Flow gives an agent to call, and the chat that answers through the same ser
   that waits (`wait_for_sessions`) holds back no other request. `notifications/cancelled` cancels the call it names
   and the end of stdin cancels every running one: a canceled call closes its `flowd.sock` connection at once (flowd
   drops the request) and writes no result. `create_session`, `end_session`, `deploy` and `deploy_status` wait up to
-  360 s (flowd's 300 s hold plus the way), the other non-waiting tools 150 s.
+  360 s (flowd's 300 s hold plus the way), the other non-waiting tools 150 s, a chat's tools
+  35 s (flowd's 30 s hold plus the way).
 - **Caller.** Each adapter puts `BACKEND_SESSION_ID` (the Flow session), `BACKEND_PROJECT_ID` (its project,
   `SessionSpec.projectId`) and `BACKEND_MCP_TOKEN` (the session's token, when the host has one) into the server's own
   process environment (Claude: the start spec's `env`; OpenCode: the registration's `environment`), never the
