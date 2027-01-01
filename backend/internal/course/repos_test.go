@@ -717,14 +717,28 @@ func TestCourse_aBarePushsOutputNamesTheBranch(t *testing.T) {
 	}
 }
 
-// An implementer and a review whose agent process died get no tool.finished: their turn's end closes them, so the
-// unit after the merge opens the next round and needs a review of its own.
+// An implementer and a review whose agent process died get no tool.finished: their turn's end closes them, or the next
+// host's start where the end does not tell of it, so the unit after the merge opens the next round and needs a review of
+// its own.
 func TestCourse_aLostTurnEndsItsUnits(t *testing.T) {
-	for _, end := range []event.TurnEnded{{Outcome: event.TurnOutcomeLost},
-		{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}} {
+	for _, tc := range []struct {
+		end     event.TurnEnded
+		resumed bool
+	}{
+		{end: event.TurnEnded{Outcome: event.TurnOutcomeLost}},
+		{end: event.TurnEnded{Outcome: event.TurnOutcomeError, ErrorCode: "adapter_exited"}},
+		{end: event.TurnEnded{Outcome: event.TurnOutcomeInterrupted}, resumed: true},
+		{end: event.TurnEnded{Outcome: event.TurnOutcomeCompleted}, resumed: true},
+	} {
+		end := tc.end
 		l := newLog(t).proposed().approved().agent("u0", "implementer").done("u0").agent("u1", "implementer")
-		if l.add(event.KindTurnEnded, end); l.f.unitRuns() || len(l.f.runs) > 0 {
-			t.Fatalf("%+v: a unit still runs", end)
+		l.add(event.KindTurnEnded, end)
+		if tc.resumed {
+			l.add(event.KindSessionResumed, event.SessionResumed{Reason: event.ResumeReasonMessage})
+		}
+		if l.f.unitRuns() || len(l.f.runs) > 0 {
+			t.Errorf("%+v: a unit still runs", end)
+			continue
 		}
 		l.review("r1", twoFindings).bash("m1", "gh pr merge 1", event.ToolStatusOk).agent("u2", "implementer").done("u2")
 		if len(l.f.Earlier()) != 1 {

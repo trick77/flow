@@ -1091,6 +1091,8 @@ func (f *Fold) apply(e event.Event) {
 	case *event.SessionResumed:
 		// A host started again, as Recovered told the fold then: the old agent process ended with the log before.
 		f.shellsGone(last)
+		// Units too: one in the background outlives its turn, and a turn the host ended itself (interrupted) ended none.
+		f.unitsGone(last)
 	case *event.WorktreeAdded:
 		f.Worktree(p)
 	}
