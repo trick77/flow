@@ -178,7 +178,49 @@ type configSync struct {
 	outcome string
 }
 
+// configSyncLock is the file in layout.JobDir a running sync holds a lock on, to its process's end.
+const configSyncLock = layout.ConfigSyncJobPrefix + "running.lock"
+
+// alone waits, within the sync's time limit, until no other sync runs; release lets the next one run. Flow starts
+// one at a time, but a Flow or flowd restarted during a sync loses track of its unit, which runs on.
+func (c *configSync) alone(ctx context.Context) (release func(), e step) {
+	// JobDir is root's: no link planted there, and the lock goes with the process however it ends.
+	f, err := os.OpenFile(filepath.Join(filepath.Dir(c.a.log), configSyncLock), //nolint:gosec // flowd's path
+		os.O_RDWR|os.O_CREATE|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, step{err: err}
+	}
+	for waited := false; ; waited = true {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { _ = f.Close() }, step{}
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			_ = f.Close()
+			return nil, step{err: err}
+		}
+		if !waited {
+			c.w.note("[flow] waiting for the config sync still running")
+		}
+		if time.Until(c.deadline) <= 0 {
+			_ = f.Close()
+			return nil, step{timedOut: true}
+		}
+		select {
+		case <-ctx.Done():
+			_ = f.Close()
+			return nil, step{err: ctx.Err()}
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 func (c *configSync) run(ctx context.Context, r *jobResult) step {
+	release, e := c.alone(ctx)
+	if e.failed() {
+		return e
+	}
+	defer release()
 	if c.a.repo == "" {
 		return c.unlink()
 	}

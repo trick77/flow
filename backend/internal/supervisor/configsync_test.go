@@ -9,7 +9,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/layout"
@@ -69,6 +72,43 @@ func readFile(t *testing.T, p string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+// A sync started while another one still runs (Flow restarted during it) touches nothing until that one ended.
+func TestConfigSync_waitsForTheOneRunning(t *testing.T) {
+	r := newRig(t)
+	configRemote(t, r.base)
+	if err := os.MkdirAll(filepath.Join(r.root, layout.JobDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	running, err := os.Create(filepath.Join(r.root, layout.JobDir, configSyncLock))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = running.Close() }()
+	if err := syscall.Flock(int(running.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	spec := syncSpec("2")
+	if _, err := r.api.StartJob(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the sync waiting", func() bool {
+		if st, err := r.api.Job(context.Background(), spec.ID); err == nil && st.Done {
+			t.Fatalf("the sync ran beside the other one: %+v %q", st, r.jobLog(spec.ID))
+		}
+		b, _ := os.ReadFile(filepath.Join(r.root, layout.JobLog(spec.ID)))
+		return strings.Contains(string(b), "waiting for the config sync still running")
+	})
+	if _, err := os.Lstat(filepath.Join(r.checkout(), ".git")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the waiting sync cloned: %v", err)
+	}
+	if err := running.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.waitJob(spec.ID); st.ExitCode != 0 || st.Files != 2 {
+		t.Errorf("the sync after the other one ended: %+v %q", st, r.jobLog(spec.ID))
+	}
 }
 
 // The first sync clones and writes the memory link; the next pulls a new commit, and starting it prunes the earlier
