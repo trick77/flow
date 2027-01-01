@@ -254,7 +254,7 @@ func (p *idleStopper) dropChecked(id string) {
 // the agent scheduled (schedule): a wake-up or cron dies with the host. Running background tasks keep it too, for up
 // to backgroundKeep. A sandbox that does not run is never started for it.
 // A host an older flowd release started stops sooner, after upgradeStopAfter, and also while IdleStopAfter is 0
-// (upgradeStopOne). A turn at work whose host died is closed (closeDeadTurn). The count of hosts stopped; a session
+// (upgradeStopOne). An open turn without a host is closed (closeDeadTurn). The count of hosts stopped; a session
 // that failed is logged and tried again by the next pass.
 // Each pass, also one with no sandbox running, ends with forgetting what is still held of sessions archived or deleted
 // (forgetMissing): the paths that end one do so themselves, this is for what one of them missed.
@@ -301,7 +301,7 @@ func (p *idleStopper) pass(ctx context.Context) (int, error) {
 		}
 		idle := p.host.now().Sub(p.idleClock(se.ID))
 		if busy(se) {
-			if idle >= deadHostAfter && atWork(se) {
+			if idle >= deadHostAfter && !over(se) {
 				if err := p.closeDeadTurn(ctx, api, se.ID); err != nil {
 					p.host.logger().Warn("looking after a working session's host", "session", se.ID, logging.Err(err))
 				}
@@ -342,17 +342,13 @@ func (p *idleStopper) pass(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// deadHostAfter is how long a turn at work logs nothing before its host is looked at (closeDeadTurn).
+// deadHostAfter is how long an open turn logs nothing before its host is looked at (closeDeadTurn).
 const deadHostAfter = 15 * time.Minute
-
-// atWork: the session's turn is open, waits on nobody and was not cut off by a sandbox stop (turnCutOff).
-func atWork(se Session) bool {
-	return busy(se) && event.SessionStatus(se.Status) != event.SessionStatusFailed
-}
 
 // closeDeadTurn closes the turn of a session whose host died alone (a crash, a full work volume): nothing in the log
 // says so and nobody may write to it, so its row would say working for good, its parent wait for a report that never
-// comes, and the auto-update with it. A session somebody uses right now is left for the next pass, and so is one whose
+// comes, and the auto-update with it. So is one a sandbox stop cut off (turnCutOff) whose close at the bring-up
+// (CloseLostTurns) failed. A session somebody uses right now is left for the next pass, and so is one whose
 // log holds more than its row: the turn may have ended there. The clock starts anew, so a close that failed is tried
 // again after deadHostAfter, not every pass.
 func (p *idleStopper) closeDeadTurn(ctx context.Context, api flowdproto.API, id string) error {
@@ -365,8 +361,8 @@ func (p *idleStopper) closeDeadTurn(ctx context.Context, api flowdproto.API, id 
 	return nil
 }
 
-// hostDied reports whether the session's turn is at work by its row, its log fully mirrored, while its host does not
-// run; asked under the session's lock, as a start may be on its way.
+// hostDied reports whether the session's turn is open by its row and waits on nobody, its log fully mirrored, while its
+// host does not run; asked under the session's lock, as a start may be on its way.
 func (p *idleStopper) hostDied(ctx context.Context, api flowdproto.API, id string) (bool, error) {
 	unlock, ok := p.host.tryLock(id)
 	if !ok {
@@ -384,7 +380,7 @@ func (p *idleStopper) hostDied(ctx context.Context, api flowdproto.API, id strin
 	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
-	return err == nil && !over(se) && atWork(se) && st.LastSeq <= se.LastSeq, err
+	return err == nil && !over(se) && busy(se) && st.LastSeq <= se.LastSeq, err
 }
 
 // clearDeadHost forgets the scheduled work and the background tasks of a session whose host does not run (killed, or

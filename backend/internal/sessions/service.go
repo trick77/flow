@@ -2195,7 +2195,8 @@ const (
 // Such a host leaves queued messages queued (nobody asked for a turn) and is stopped again right after: no idle host
 // stays, and the owner's next message starts one that drains the queue. Every other host starts on demand. Called
 // after every bring-up, in the Warmed goroutine, so the sandbox turns warm without waiting for it. A host that runs
-// already (a reconnect) is left as it is. Failures are logged; the next message closes the turn then.
+// already (a reconnect) is left as it is. Failures are logged; the idle pass tries again (closeDeadTurn), and the next
+// message closes the turn too.
 func (s *Service) CloseLostTurns(ctx context.Context, api flowdproto.API) {
 	list, err := s.Store.List(ctx, ListFilter{})
 	if err != nil {

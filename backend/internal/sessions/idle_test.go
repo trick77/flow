@@ -16,6 +16,7 @@ import (
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/store"
 )
 
@@ -150,6 +151,56 @@ func TestIdleStop_openTurn(t *testing.T) {
 	}
 	if u := hostUnit(t, r, approval); u == flowdproto.UnitActive {
 		t.Error("waiting session still runs")
+	}
+}
+
+// A turn a sandbox stop cut off, whose close at the bring-up failed, is tried again every deadHostAfter, not every
+// pass, until its host logged it lost.
+func TestIdleStop_lostTurnTriedAgain(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	r.sb.api.Script = func(string) []event.EventDraft { return []event.EventDraft{flowdfake.Hold()} }
+	c, err := event.NewCommand("m1", id, event.CmdMessageSend, event.MessageSend{MessageID: "m1", Text: "go",
+		Origin: event.MessageOriginUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.sb.api.Command(t.Context(), c); err != nil {
+		t.Fatal(err)
+	}
+	st, err := r.sb.api.Session(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{LastSeq: st.LastSeq, Status: "working",
+		TurnStarted: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.svc.turnCutOff(t.Context(), row(t, r, id))
+	r.sb.api.KillUnit(id)
+	api := breakAPI(r, flowdproto.ErrUnavailable, "EnsureSession")
+	r.svc.CloseLostTurns(t.Context(), api)
+	idlePass(t, r) // first sight
+	*now = now.Add(deadHostAfter)
+	for range 3 { // the one that tries, first sight again, one too early
+		idlePass(t, r)
+		*now = now.Add(time.Minute)
+	}
+	if n := api.calls["EnsureSession"]; n != 2 {
+		t.Errorf("tried %d times, want at the bring-up and once since", n)
+	}
+	delete(api.fail, "EnsureSession")
+	*now = now.Add(deadHostAfter)
+	idlePass(t, r)
+	lost := 0
+	for _, e := range logOf(t, r, id) {
+		var end event.TurnEnded
+		if e.Kind == event.KindTurnEnded && json.Unmarshal(e.Data, &end) == nil && end.Outcome == event.TurnOutcomeLost {
+			lost++
+		}
+	}
+	if lost != 1 || hostUnit(t, r, id) == flowdproto.UnitActive {
+		t.Errorf("turn logged lost %d times, host %s", lost, hostUnit(t, r, id))
 	}
 }
 
