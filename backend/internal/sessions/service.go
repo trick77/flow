@@ -318,6 +318,26 @@ func (s *Service) partLog(part string) *slog.Logger { return s.Log.With("part", 
 // session nobody works on (an archived one, an id that named nothing).
 func (s *Service) Lock(id string) func() {
 	s.mu.Lock()
+	l := s.useLockLocked(id)
+	s.mu.Unlock()
+	l.mu.Lock()
+	return func() { s.unlock(id, l) }
+}
+
+// tryLock is Lock for a caller that does not wait: ok false when someone holds the lock or waits for it.
+func (s *Service) tryLock(id string) (unlock func(), ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.locks[id] != nil {
+		return nil, false
+	}
+	l := s.useLockLocked(id)
+	l.mu.Lock() // new, so free
+	return func() { s.unlock(id, l) }, true
+}
+
+// useLockLocked is id's lock with one more user; the caller holds mu.
+func (s *Service) useLockLocked(id string) *sessionLock {
 	if s.locks == nil {
 		s.locks = map[string]*sessionLock{}
 	}
@@ -327,15 +347,15 @@ func (s *Service) Lock(id string) func() {
 		s.locks[id] = l
 	}
 	l.users++
-	s.mu.Unlock()
-	l.mu.Lock()
-	return func() {
-		l.mu.Unlock()
-		s.mu.Lock()
-		if l.users--; l.users == 0 {
-			delete(s.locks, id)
-		}
-		s.mu.Unlock()
+	return l
+}
+
+func (s *Service) unlock(id string, l *sessionLock) {
+	l.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l.users--; l.users == 0 {
+		delete(s.locks, id)
 	}
 }
 

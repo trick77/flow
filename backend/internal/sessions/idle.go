@@ -624,10 +624,16 @@ func (s *Service) dropHalfMade(ctx context.Context) {
 }
 
 // dropHalfMadeOne removes se unless it is in use after all: asked again under the create's lock, which a retry holds
-// from its look at the row to its answer, and the session's, as a message may be on its way.
+// from its look at the row to its answer, and the session's, as a message may be on its way. Either one taken: left
+// for the next pass, as a create may run for longer than createPendingKeep and RunIdle waits for nobody's setup.
 func (s *Service) dropHalfMadeOne(ctx context.Context, api flowdproto.API, se Session) error {
-	defer s.Lock("create-" + se.ClientID)()
-	defer s.Lock(se.ID)()
+	for _, id := range []string{"create-" + se.ClientID, se.ID} {
+		unlock, ok := s.tryLock(id)
+		if !ok {
+			return nil
+		}
+		defer unlock()
+	}
 	se, err := s.Store.Get(ctx, se.ID)
 	if errors.Is(err, ErrNotFound) {
 		return nil

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -44,6 +45,45 @@ func idlePass(t *testing.T, r *rig) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// A create still running after createPendingKeep (a long setup script) holds up no other session's idle stop, and is not
+// taken for one cut off.
+func TestIdle_runningCreate(t *testing.T) {
+	r, now := idleRig(t)
+	quiet := newSession(t, r)
+	idlePass(t, r) // its clock starts
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(proceed) })
+	defer release()
+	r.svc.ProjectReady = func(context.Context, flowdproto.API, string, bool) error {
+		close(entered)
+		<-proceed
+		return nil
+	}
+	created := make(chan int, 1)
+	go func() {
+		created <- create(t, r, `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"m","mode":"auto",
+			"message":{"clientId":"c1","text":"go"}}`).Code
+	}()
+	waittest.Done(t, "the create's setup", entered)
+	*now = now.Add(2 * time.Hour)
+	passed := make(chan struct{})
+	go func() {
+		defer close(passed)
+		r.svc.dropHalfMade(t.Context())
+		if _, err := r.svc.IdleStop(t.Context()); err != nil {
+			t.Error(err)
+		}
+	}()
+	waittest.Done(t, "the idle pass", passed)
+	if u := hostUnit(t, r, quiet); u != flowdproto.UnitInactive {
+		t.Errorf("the quiet session's host is %s", u)
+	}
+	release()
+	if code := waittest.Recv(t, "the create", created); code != 201 {
+		t.Errorf("create: %d", code)
+	}
 }
 
 // A quiet session's host is stopped one period after it was first seen; one touched meanwhile keeps running.
