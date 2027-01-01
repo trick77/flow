@@ -454,6 +454,69 @@ func TestObserve_rowsPerEvent(t *testing.T) {
 	}
 }
 
+// A turn the next host ends as lost 60 h after its last event: its row and the status it held end with that event, so
+// the downtime is no agent time and no wait for an approval. An open plan goes on waiting for the owner.
+func TestObserve_lostTurnEndsWithItsLastEvent(t *testing.T) {
+	t0 := ts("2026-12-11T18:00:00Z")
+	last, restart := t0.Add(10*time.Minute), t0.Add(60*time.Hour)
+	for _, tc := range []struct {
+		held      event.SessionStatus
+		wantAt    time.Time // the end of the held status
+		waitMs    int64     // of the wait for the owner, 0: none
+		wantAfter event.SessionStatus
+	}{
+		{held: event.SessionStatusWorking, wantAt: last, wantAfter: event.SessionStatusFailed},
+		{held: event.SessionStatusApproval, wantAt: last, waitMs: (9 * time.Minute).Milliseconds(),
+			wantAfter: event.SessionStatusFailed},
+		{held: event.SessionStatusPlan},
+	} {
+		t.Run(string(tc.held), func(t *testing.T) {
+			r := newRig(t, demoSession, "claude", "subscription_token")
+			at := func(seq int64, when time.Time, kind event.EventKind, payload any) event.Event {
+				e := mustTurnEvent(t, seq, kind, payload)
+				e.TS = when
+				return e
+			}
+			events := []event.Event{
+				at(1, t0, event.KindTurnStarted, event.TurnStarted{MessageID: "m1"}),
+				at(2, t0.Add(time.Minute), event.KindSessionStatus, event.SessionStatusChanged{Status: tc.held}),
+				at(3, restart, event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeLost,
+					DurationMs: last.Sub(t0).Milliseconds()}),
+			}
+			if tc.wantAfter != "" {
+				events = append(events, at(4, restart, event.KindSessionStatus, event.SessionStatusChanged{Status: tc.wantAfter}))
+			}
+			r.feed(t, r.rec(), events)
+			r.feed(t, r.rec(), events)
+
+			var started, ended string
+			if err := r.db.QueryRowContext(t.Context(), `SELECT started_at, ended_at FROM metering_turns`).
+				Scan(&started, &ended); err != nil {
+				t.Fatal(err)
+			}
+			if !store.Parse(started).Equal(t0) || !store.Parse(ended).Equal(last) {
+				t.Errorf("turn %s to %s, want %s to %s", started, ended, t0, last)
+			}
+			c, ok, err := SQL{DB: r.db}.LastStatusChange(t.Context(), demoSession, 4)
+			if err != nil || !ok {
+				t.Fatal(ok, err)
+			}
+			if tc.wantAfter == "" {
+				if c.ToStatus != string(tc.held) {
+					t.Errorf("status %s ended with the turn: %+v", tc.held, c)
+				}
+			} else if c.FromStatus != string(tc.held) || c.ToStatus != string(tc.wantAfter) || !c.At.Equal(tc.wantAt) {
+				t.Errorf("%s ended %s at %s, want %s at %s", c.FromStatus, c.ToStatus, c.At, tc.wantAfter, tc.wantAt)
+			}
+			var waitMs int64
+			if err := r.db.QueryRowContext(t.Context(), `SELECT COALESCE(SUM(duration_ms), 0) FROM metering_waits`).
+				Scan(&waitMs); err != nil || waitMs != tc.waitMs {
+				t.Errorf("waited %d ms %v, want %d", waitMs, err, tc.waitMs)
+			}
+		})
+	}
+}
+
 // events.jsonl has every kind: pass-through, an unknown tool, a child's report; plus an unknown kind and a failed
 // turn.
 func TestObserve_counters(t *testing.T) {

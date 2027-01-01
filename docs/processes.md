@@ -77,7 +77,9 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   nothing the agent does is missed), and at the end it compares that snapshot with the tree now and logs
   `files.changed` and `commits.added` per worktree, which `turn.ended` waits for: the session shows working while the
   facts are read, and the reported duration does not include that time (`turn.ended.durationMs` is the adapter's own
-  figure; only a turn the host ends itself carries the host's measure). The snapshots' objects go to a side store in
+  figure; only a turn the host ends itself carries the host's measure, for a lost one from its start to its last
+  event before the restart; the ledger ends the turn and its `working` or `approval` there, so the downtime is no
+  agent time and no wait for an approval). The snapshots' objects go to a side store in
   the worktree's git admin directory (`flow-turn/`), never into the repository's object store, and are removed with
   the worktree. A worktree whose start snapshot ran into the bound gets no facts until the host restarts: taken
   again, every message would wait the full 5 s before the agent got it. Off for a replay session (its recording plays

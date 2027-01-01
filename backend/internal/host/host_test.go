@@ -604,6 +604,47 @@ func TestRestart_drainsTheRecoveredQueue(t *testing.T) {
 	}
 }
 
+// A turn the host before left open is ended as lost with the time up to its last event, not up to the restart.
+func TestRestart_lostTurnWithoutTheDowntime(t *testing.T) {
+	t0 := time.Date(2026, 12, 11, 18, 0, 0, 0, time.UTC)
+	at := func(e event.Event, d time.Duration) event.Event {
+		e.TS = t0.Add(d)
+		return e
+	}
+	begun := []event.Event{
+		at(ev(t, event.KindSessionStarted, "", event.SessionStarted{Provider: event.ProviderClaude, Model: "m",
+			Mode: event.PermissionModeAuto, Cwd: "/"}), 0),
+		at(ev(t, event.KindMessageUser, "t-1", event.UserMessage{MessageID: "m1", Text: "go",
+			Origin: event.MessageOriginUser}), 0),
+		at(ev(t, event.KindTurnStarted, "t-1", event.TurnStarted{MessageID: "m1", Provider: event.ProviderClaude}), 0),
+	}
+	for name, tc := range map[string]struct {
+		events  []event.Event
+		atMost  time.Duration
+		atLeast time.Duration
+	}{
+		"ten minutes of work": {append(slices.Clone(begun),
+			at(ev(t, event.KindSessionStatus, "t-1", event.SessionStatusChanged{Status: event.SessionStatusWorking}), 0),
+			at(ev(t, event.KindAssistantText, "t-1", event.AssistantText{BlockID: "b1", Text: "on it"}), 10*time.Minute)),
+			10 * time.Minute, 10 * time.Minute},
+		"nothing after its start": {begun, time.Millisecond, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "events.jsonl")
+			writeLog(t, path, tc.events...)
+			r := startCfg(t, Config{LogPath: path, Adapter: newFake(), Now: func() time.Time { return t0.Add(60 * time.Hour) }})
+			var end event.TurnEnded
+			if err := json.Unmarshal(last(t, r.events(), event.KindTurnEnded).Data, &end); err != nil {
+				t.Fatal(err)
+			}
+			d := time.Duration(end.DurationMs) * time.Millisecond
+			if end.Outcome != event.TurnOutcomeLost || d > tc.atMost || d < tc.atLeast {
+				t.Errorf("turn ended %s after %s, want lost after %s", end.Outcome, d, tc.atMost)
+			}
+		})
+	}
+}
+
 func TestPump_failsTheTurnWhenTheAdapterDies(t *testing.T) {
 	f := newFake()
 	path := filepath.Join(t.TempDir(), "events.jsonl")

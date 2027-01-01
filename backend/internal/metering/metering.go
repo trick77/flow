@@ -540,9 +540,14 @@ func (r *Recorder) decision(ctx context.Context, se Session, e event.Event, p *e
 
 func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event.TurnEnded) error {
 	defer r.dropTokens(se.ID)
-	start, _, err := r.Store.TurnStart(ctx, se.ID, e.Turn, e.Seq)
+	start, started, err := r.Store.TurnStart(ctx, se.ID, e.Turn, e.Seq)
 	if err != nil {
 		return err
+	}
+	ended := e.TS
+	if started && p.Outcome == event.TurnOutcomeLost {
+		// Logged by the next host, maybe days later: the turn ended with its last event, which its duration reaches to.
+		ended = start.At.Add(time.Duration(p.DurationMs) * time.Millisecond)
 	}
 	repos, err := r.Store.SessionRepos(ctx, se.ID)
 	if err != nil {
@@ -552,7 +557,7 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 		Turn: e.Turn, Repos: repos, Provider: firstOf(string(p.Provider), start.Provider, se.Provider),
 		Model:     firstOf(p.Model, start.Model, se.Model),
 		Effort:    firstOf(start.Effort, se.Effort, string(event.EffortDefault)),
-		StartedAt: e.TS.Add(-time.Duration(p.DurationMs) * time.Millisecond), EndedAt: e.TS, DurationMs: p.DurationMs,
+		StartedAt: ended.Add(-time.Duration(p.DurationMs) * time.Millisecond), EndedAt: ended, DurationMs: p.DurationMs,
 		Outcome: string(p.Outcome), ErrorCode: p.ErrorCode, CostUSD: p.CostUSD}
 	if p.Usage != nil {
 		t.InputTokens, t.OutputTokens = p.Usage.InputTokens, p.Usage.OutputTokens
@@ -585,9 +590,26 @@ func (r *Recorder) turn(ctx context.Context, se Session, e event.Event, p *event
 			return r.counter(ctx, se, e, CounterProviderError, cls)
 		}
 	case event.TurnOutcomeLost:
+		if err := r.lostStatus(ctx, se, e, ended); err != nil {
+			return err
+		}
 		return r.counter(ctx, se, e, CounterTurnLost, "")
 	}
 	return nil
+}
+
+// lostStatus ends the status a lost turn held where the turn ended: the host logs failed only at its restart, and the
+// downtime between is neither work nor a wait for an approval. An open plan or question outlives the turn.
+func (r *Recorder) lostStatus(ctx context.Context, se Session, e event.Event, ended time.Time) error {
+	prev, ok, err := r.Store.LastStatusChange(ctx, se.ID, e.Seq)
+	if err != nil || !ok || prev.ToStatus == string(event.SessionStatusPlan) ||
+		prev.ToStatus == string(event.SessionStatusQuestion) {
+		return err
+	}
+	if e.TS = ended; ended.Before(prev.At) { // the duration is cut to the millisecond
+		e.TS = prev.At
+	}
+	return r.status(ctx, se, e, string(event.SessionStatusFailed))
 }
 
 // turnModels records one row per model that worked in the turn. Entries of the same model are summed into one row,

@@ -216,6 +216,8 @@ type Host struct {
 	ending    *turnEnding
 	turns     int
 	turnStart time.Time
+	// lastLogged is when the last event recover read was logged: where a turn the host before left open ended.
+	lastLogged time.Time
 	// turnEnd is when the log's last turn.ended was written (zero: none), rebuilt from the log on start: whether the
 	// provider's prompt cache can still be warm (AgentState.CacheCold).
 	turnEnd time.Time
@@ -474,7 +476,9 @@ func (h *Host) announce() {
 	h.setBackground(0)
 	if h.turn != "" {
 		h.keepLate()
-		h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeLost}, "")
+		// Up to the turn's last event, the downtime left out; at least 1 ms, since endTurn measures a 0 up to now.
+		h.endTurn(event.TurnEnded{Outcome: event.TurnOutcomeLost,
+			DurationMs: max(1, h.lastLogged.Sub(h.turnStart).Milliseconds())}, "")
 	}
 	s := h.cfg.Spec
 	if !h.started {
@@ -601,6 +605,7 @@ func (h *Host) maskPayload(data []byte) []byte {
 func (h *Host) recover(events []event.Event) []event.MessageSend {
 	var leaving []event.MessageSend // dequeued for the turn about to be logged
 	for _, e := range events {
+		h.lastLogged = e.TS
 		if u := h.unstarted; u != nil && (e.Kind == event.KindTurnStarted ||
 			e.Turn == u.turn && e.Kind != event.KindChildReported) {
 			h.unstarted = nil
