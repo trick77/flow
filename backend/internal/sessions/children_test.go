@@ -23,6 +23,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto/flowdfake"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -505,6 +506,42 @@ func TestChildList_all(t *testing.T) {
 	}
 	refused(t, ask(t, r, "bad", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "mine"}),
 		apitypes.ErrorCodeInvalidRequest)
+}
+
+// A token in another session's title, task, recap or last text is masked in what a session is told of it, before the
+// list cuts the recap; the rest of the text stays.
+func TestChild_tokensMasked(t *testing.T) {
+	r, par := childRig(t, parentAuto)
+	token := "ghp" + "_" + strings.Repeat("Ab1", 12)
+	pad := strings.Repeat("x", listRecapMax-len("recap  ")-5) // the list's cut falls into the token
+	if err := r.svc.Store.Create(t.Context(), Session{ID: "c1", ProjectID: "p1", ParentID: &par, Name: "c1",
+		Title: "title " + token, Provider: "claude", Model: "m", Mode: "auto"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(t.Context(), `UPDATE sessions SET status = 'done', recap = ?,
+		turn_prompt = ?, last_text = ? WHERE id = 'c1'`, "recap "+pad+" "+token, "task "+token,
+		"text "+token); err != nil {
+		t.Fatal(err)
+	}
+	status := ask(t, r, "st", par, flowdproto.ControlChildStatus, flowdproto.ChildRef{Session: "c1"})
+	if got := info(t, status); got.Title != "title "+redact.Mask || got.Task != "task "+redact.Mask ||
+		got.Recap != "recap "+pad+" "+redact.Mask || got.LastText != "text "+redact.Mask {
+		t.Errorf("status: %+v", got)
+	}
+	list := ask(t, r, "ls", par, flowdproto.ControlChildList, flowdproto.ChildList{Scope: "all"})
+	if got := infos(t, list); len(got) != 1 || got[0].Title != "title "+redact.Mask ||
+		got[0].Task != "task "+redact.Mask || !strings.HasPrefix(got[0].Recap, "recap "+pad+" ") {
+		t.Errorf("list: %+v", got)
+	}
+	wait := ask(t, r, "wt", par, flowdproto.ControlChildWait, flowdproto.ChildWait{Sessions: []string{"c1"}})
+	if got := infos(t, wait); len(got) != 1 || got[0].LastText != "text "+redact.Mask {
+		t.Errorf("wait: %+v", got)
+	}
+	for name, rep := range map[string]flowdproto.ControlReply{"status": status, "list": list, "wait": wait} {
+		if strings.Contains(string(rep.Data), token[:5]) {
+			t.Errorf("%s carries the token: %s", name, rep.Data)
+		}
+	}
 }
 
 // A wait's target must be a session the caller started in its project: another parent's, another project's and an

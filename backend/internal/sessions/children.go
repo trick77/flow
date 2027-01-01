@@ -23,6 +23,7 @@ import (
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/metering"
 	"github.com/trick77/flow/internal/projects"
+	"github.com/trick77/flow/internal/redact"
 	"github.com/trick77/flow/internal/sandboxes"
 )
 
@@ -400,7 +401,8 @@ func (s *Service) childInfo(ctx context.Context, se Session) (flowdproto.ChildIn
 	return s.infoOf(ctx, se, s.worktreesOnce(ctx, se), newNameCache())
 }
 
-// infoOf is childInfo with the session's worktrees (worktreesOnce).
+// infoOf is childInfo with the session's worktrees (worktreesOnce). Its texts, and those peerInfo adds, are masked:
+// they go to the asking session's model provider, and the owner may have pasted a token into the other session.
 func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Worktree, error), names nameCache) (
 	flowdproto.ChildInfo, error) {
 	wts, err := worktrees()
@@ -411,9 +413,9 @@ func (s *Service) infoOf(ctx context.Context, se Session, worktrees func() ([]Wo
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	return flowdproto.ChildInfo{Session: se.ID, Title: se.Title, Repos: repos, Mode: event.PermissionMode(se.Mode),
-		Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole, LastText: childText(se),
-		Ended: over(se)}, nil
+	return flowdproto.ChildInfo{Session: se.ID, Title: redact.String(se.Title), Repos: repos,
+		Mode: event.PermissionMode(se.Mode), Status: event.SessionStatus(childStatus(se)), ReviewRole: se.ReviewRole,
+		LastText: redact.String(childText(se)), Ended: over(se)}, nil
 }
 
 // peerInfo is what any session is told of another: infoOf plus its project, task, recap, starter and branch.
@@ -427,7 +429,7 @@ func (s *Service) peerInfo(ctx context.Context, se Session, worktrees func() ([]
 	if err != nil {
 		return flowdproto.ChildInfo{}, err
 	}
-	info.Project, info.Task, info.Recap = project, se.TurnPrompt, se.Recap
+	info.Project, info.Task, info.Recap = project, redact.String(se.TurnPrompt), redact.String(se.Recap)
 	if se.ParentID != nil {
 		info.StartedBy = *se.ParentID
 	}
