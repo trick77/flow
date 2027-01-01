@@ -173,7 +173,7 @@ func (s *Supervisor) stopJobUnit(ctx context.Context, id string) error {
 	if err != nil {
 		return fmt.Errorf("setup job %s: %w", id, err)
 	}
-	if st == flowdproto.UnitActive || st == flowdproto.UnitActivating {
+	if st.Running() {
 		return fmt.Errorf("setup job %s still runs (%s) after its stop", id, st)
 	}
 	s.areaLog("cleanup").Info("setup job stopped", "job", id)
@@ -237,7 +237,7 @@ func (s *Supervisor) inUseByAnother(ctx context.Context, id string, sp host.Spec
 		if err != nil {
 			return true
 		}
-		if st != flowdproto.UnitActive && st != flowdproto.UnitActivating {
+		if !st.Running() {
 			continue
 		}
 		if osp, err := s.readSpec(other); err == nil && path.Clean(osp.Dir) == dir {

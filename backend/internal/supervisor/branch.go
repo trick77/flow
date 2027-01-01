@@ -48,7 +48,7 @@ func (s *Supervisor) RenameBranch(ctx context.Context, id string, r flowdproto.B
 	}
 	running := false
 	if st, err := s.o.Units.State(ctx, unit); err == nil {
-		running = st == flowdproto.UnitActive || st == flowdproto.UnitActivating
+		running = st.Running()
 	}
 	for i, w := range sp.Worktrees {
 		dir, ok := repoDir(w.Repo)

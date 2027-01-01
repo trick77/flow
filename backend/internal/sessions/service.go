@@ -1870,7 +1870,7 @@ func (s *Service) setWorktreesUnsure(id string, unsure bool) {
 // not running.
 func hostRunning(ctx context.Context, api flowdproto.API, id string) (bool, error) {
 	st, err := api.Session(ctx, id)
-	return err == nil && (st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating), err
+	return err == nil && st.Unit.Running(), err
 }
 
 // CommandHeld sends a command that must not set the session's queue moving. A host Command starts drains the queue

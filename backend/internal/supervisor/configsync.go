@@ -106,7 +106,7 @@ func (s *Supervisor) pruneConfigSyncs(ctx context.Context, keep string) error {
 		if err != nil {
 			return err
 		}
-		if unit == flowdproto.UnitActive || unit == flowdproto.UnitActivating {
+		if unit.Running() {
 			continue
 		}
 		for _, p := range []string{layout.JobLog(id), layout.JobResult(id)} {

@@ -330,7 +330,7 @@ func (s *Service) closePlan(ctx context.Context, api flowdproto.API, id string) 
 	if err != nil || (st.Status != event.SessionStatusPlan && st.Status != event.SessionStatusQuestion) {
 		return false
 	}
-	if st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating {
+	if st.Unit.Running() {
 		return true // the remove stop tells this host
 	}
 	defer s.markSend()()
