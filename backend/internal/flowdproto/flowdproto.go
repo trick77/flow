@@ -950,6 +950,9 @@ const (
 	JobRepoCleanup JobKind = "repo_cleanup"
 )
 
+// ConfigSyncRefused is JobConfigSync's exit code for a checkout it cannot fast-forward or replace.
+const ConfigSyncRefused = 2
+
 // JobSpec starts a job; idempotent by ID (a running or finished job with the ID is reported, not started again).
 // A job whose unit ended without recording a result (the sandbox stopped under it) is started again.
 type JobSpec struct {

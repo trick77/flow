@@ -32,11 +32,9 @@ import (
 // the owner keeps a directory or link of their own there. A sync with no repository only removes the sync's memory
 // file and skills link (unlink).
 
-// Exit statuses of a config sync besides 0 and git's own.
-const (
-	syncRefused = 2 // the checkout cannot be fast-forwarded
-	syncFailed  = 1 // a memory or skills link could not be written, or git said 2 (which means refused here)
-)
+// syncFailed is a config sync's exit status besides 0, flowdproto.ConfigSyncRefused and git's own: a memory or skills
+// link could not be written, or git said 2 (which means refused here).
+const syncFailed = 1
 
 // memoryMarker is the first line of a memory file the config sync wrote: only such a file is rewritten or removed.
 const memoryMarker = "<!-- Written by Flow's config sync: imports the config repository. " +
@@ -163,7 +161,7 @@ func (e step) failed() bool { return e.code != 0 || e.timedOut || e.err != nil }
 
 // gitFailure is a failed git command's end as the sync's: git's 2 would read as refused, so it becomes 1.
 func (e step) gitFailure() step {
-	if e.code == syncRefused {
+	if e.code == flowdproto.ConfigSyncRefused {
 		e.code = syncFailed
 	}
 	return e
@@ -325,7 +323,7 @@ func (c *configSync) checkout(ctx context.Context) step {
 		}
 		if len(entries) > 0 {
 			c.w.note(fmt.Sprintf("[flow] %s holds files but no git checkout: left as it is, nothing cloned", dir))
-			return step{code: syncRefused}
+			return step{code: flowdproto.ConfigSyncRefused}
 		}
 		return c.clone(ctx, nil)
 	} else if err != nil {
@@ -347,7 +345,7 @@ func (c *configSync) checkout(ctx context.Context) step {
 		for l := range strings.SplitSeq(changes, "\n") {
 			c.w.line([]byte(l))
 		}
-		return step{code: syncRefused}
+		return step{code: flowdproto.ConfigSyncRefused}
 	}
 	pulled := c.git(ctx, dir, "pull", "--ff-only", "--quiet")
 	if pulled.timedOut || pulled.err != nil {
@@ -364,18 +362,18 @@ func (c *configSync) checkout(ctx context.Context) step {
 	}
 	if e.code != 0 {
 		c.w.note(fmt.Sprintf("[flow] %s has no upstream branch: not fast-forwarded, left as it is", dir))
-		return step{code: syncRefused}
+		return step{code: flowdproto.ConfigSyncRefused}
 	}
 	if pulled.code == 0 {
 		if head != upstream {
 			c.w.note(fmt.Sprintf("[flow] %s has local commits: not fast-forwarded, left as it is", dir))
-			return step{code: syncRefused}
+			return step{code: flowdproto.ConfigSyncRefused}
 		}
 		return step{}
 	}
 	if _, e := c.out(ctx, "merge-base", "--is-ancestor", "HEAD", "@{upstream}"); e.code == 1 {
 		c.w.note(fmt.Sprintf("[flow] %s has local commits: not fast-forwarded, left as it is", dir))
-		return step{code: syncRefused}
+		return step{code: flowdproto.ConfigSyncRefused}
 	}
 	return pulled.gitFailure()
 }
@@ -398,7 +396,7 @@ func (c *configSync) nothingOwn(ctx context.Context, url string) step {
 	refuse := func(why string) step {
 		c.w.note(fmt.Sprintf("[flow] %s is a checkout of %q, not of %s, and %s: left as it is", dir, url,
 			c.a.cloneURL, why))
-		return step{code: syncRefused}
+		return step{code: flowdproto.ConfigSyncRefused}
 	}
 	changes, e := c.out(ctx, "status", "--porcelain")
 	if e.timedOut || e.err != nil {
