@@ -435,8 +435,9 @@ func (w *pullPoller) askGitHub(ctx context.Context, q pullAsk, before pullRead) 
 	return r
 }
 
-// readPulls asks GitHub what is due about every session at rest and announces those it says something else of.
-func (w *pullPoller) readPulls(ctx context.Context) error {
+// readPulls asks GitHub what is due about every session at rest and announces those it says something else of. A round
+// that fails leaves the sessions whose turn ended to the next one.
+func (w *pullPoller) readPulls(ctx context.Context) (err error) {
 	if !w.hooks().set() {
 		return nil
 	}
@@ -446,6 +447,15 @@ func (w *pullPoller) readPulls(ctx context.Context) error {
 	fresh, last, held := w.fresh, w.read, maps.Clone(w.asked)
 	w.fresh = nil
 	w.mu.Unlock()
+	defer func() {
+		if err == nil || len(fresh) == 0 {
+			return
+		}
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		maps.Copy(fresh, w.fresh)
+		w.fresh = fresh
+	}()
 	list, err := w.store.List(ctx, ListFilter{})
 	if err != nil {
 		return err

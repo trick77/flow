@@ -331,6 +331,28 @@ func TestOpenPulls_turn(t *testing.T) {
 	}
 }
 
+// A turn reopened the pull request GitHub had called closed, and the round its end woke failed: the next one still
+// asks about it, where a closed one is otherwise never asked about again.
+func TestReadPulls_failedRoundAsksAgain(t *testing.T) {
+	r, f, _ := pullRig(t)
+	st := breakStore(r)
+	pr := apitypes.OpenPull{Repo: "trick77/toolkit", Number: 7}
+	f.set(pr, false, false)
+	pullRow(t, r, "one", onePull, "r1")
+	readPulls(t, r)
+	f.set(pr, true, false)
+	r.svc.pullsAgain("one")
+	st.fail["List"] = true
+	if err := r.svc.readPulls(t.Context()); !errors.Is(err, errDown) {
+		t.Fatalf("the round returned %v, want %v", err, errDown)
+	}
+	st.fail["List"] = false
+	readPulls(t, r)
+	if got := summaryOf(t, r, "one").OpenPulls; len(got) != 1 {
+		t.Errorf("open %v, want the reopened pull request", got)
+	}
+}
+
 // The idle rule leaves a session whose pull request is open, also in the first pass after a start.
 func TestSettleIdle_openPull(t *testing.T) {
 	r, f, now := pullRig(t)
