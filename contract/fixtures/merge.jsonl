@@ -171,3 +171,14 @@
 {"case":"hooks path read before the push","command":"git config core.hooksPath; git config --get core.hooksPath 2>/dev/null; git push origin feature","defaults":["master"],"out":null}
 {"case":"hooks path configured after the push","command":"git push origin feature && git config core.hooksPath .githooks","defaults":["master"],"out":null}
 {"case":"hooks path configured without a push","command":"git config core.hooksPath .githooks && git status","defaults":["master"],"out":null}
+{"case":"directory moved by pushd","command":"pushd ../ship && git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
+{"case":"pushd only mentioned","command":"echo pushd ../ship && git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"defaultPush":true}}
+{"case":"another git directory","command":"git --git-dir ../ship/.git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
+{"case":"another git option with a value","command":"git --namespace x push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"defaultPush":true}}
+{"case":"another git directory in the environment","command":"GIT_DIR=../ship/.git git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
+{"case":"another git variable in the environment","command":"GIT_TRACE=1 git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"defaultPush":true}}
+{"case":"directory moved by env","command":"env -C ../ship git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"","out":{"defaultPush":true}}
+{"case":"env that moves no directory","command":"env -u X git push origin HEAD:master","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"defaultPush":true}}
+{"case":"after a cd in a subshell","command":"(cd ../ship && true); gh pr merge 5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":5}}
+{"case":"after a subshell without a cd","command":"(git status); gh pr merge 5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":5}}
+{"case":"behind a cd in its own subshell","command":"(cd ../ship && gh pr merge 5)","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"prMerge":true,"pr":5}}

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 )
 
@@ -37,7 +38,8 @@ type Target struct {
 // TargetOf is the target of the first segment of command for which act holds, the command started in cwd (""
 // unknown): cd segments before it move the directory (absolute, or relative to a known one; a target with $, a
 // backtick, ~, * or ?, a bare cd and cd - make it unknown), git -C <dir> moves only its own segment, gh -R/--repo
-// names the repository. false when no segment acts. Not a shell: a cd inside a subshell is taken as if it stayed.
+// names the repository. Unknown too behind what moves the target and is not followed (placedIn, placed.target). false
+// when no segment acts. Not a shell.
 func TargetOf(cwd, command string, act func(seg string) bool) (Target, bool) {
 	ts := targetsOf(cwd, command, act, true)
 	if len(ts) == 0 {
@@ -64,29 +66,11 @@ type segTarget struct {
 // segTargets is targetsOf with each target's segment.
 func segTargets(cwd, command string, act func(seg string) bool, first bool) []segTarget {
 	var out []segTarget
-	dir := ""
-	if path.IsAbs(cwd) {
-		dir = path.Clean(cwd)
-	}
-	for _, seg := range segments(command) {
-		words := shellWords(seg)
-		if len(words) > 0 && words[0].text == "cd" {
-			dir = cdTo(dir, words[1:])
+	for _, p := range placedIn(cwd, command) {
+		if !act(p.seg) {
 			continue
 		}
-		if !act(seg) {
-			continue
-		}
-		t := Target{Dir: dir}
-		if at := len(words) - len(launched(texts(words))); at < len(words) {
-			switch path.Base(words[at].text) {
-			case "git":
-				t.Dir = gitDir(t.Dir, words[at+1:])
-			case "gh":
-				t.Repo, t.Unnamed = ghRepo(words[at+1:])
-			}
-		}
-		if out = append(out, segTarget{seg, t}); first {
+		if out = append(out, segTarget{p.seg, p.target()}); first {
 			return out
 		}
 	}
@@ -102,6 +86,176 @@ func segTargets(cwd, command string, act func(seg string) bool, first bool) []se
 		}
 	}
 	return out
+}
+
+// placed is a command of a line and what the commands before it left: the shell's directory ("" unknown), and whether
+// one exported GIT_DIR or GH_REPO.
+type placed struct {
+	piece, seg     string // with and without what stands in front of the command (pieces, segments)
+	dir            string
+	gitEnv, ghRepo bool
+}
+
+// placedIn are the commands of a line started in cwd ("" unknown), those that only move the shell (movesTo) left out.
+// Once a subshell or substitution closes, the directory is the one before it; unknown when a cd in it moved it and
+// where it closes is not sure (parenDepths).
+func placedIn(cwd, command string) []placed {
+	var out []placed
+	p := placed{}
+	if path.IsAbs(cwd) {
+		p.dir = path.Clean(cwd)
+	}
+	s := adapterkit.JoinLines(withoutText(command))
+	depth, sure := parenDepths(s)
+	var before []string // the directory in front of each open parenthesis
+	parens := func(from, to int) {
+		for i := from; i < to; i++ {
+			switch n := len(before) - 1; {
+			case depth[i+1] > depth[i]:
+				before = append(before, p.dir)
+			case depth[i+1] < depth[i]:
+				if p.dir != before[n] && i >= sure {
+					p.dir = ""
+				} else {
+					p.dir = before[n]
+				}
+				before = before[:n]
+			}
+		}
+	}
+	end, read := 0, 0 // where the piece before ended; up to where the parentheses are followed
+	for _, piece := range pieces(s) {
+		for strings.IndexByte(";&|\n", s[end]) >= 0 {
+			end++
+		}
+		end += len(piece)
+		p.piece, p.seg = piece, adapterkit.SkipPrefix(piece)
+		parens(read, end-len(p.seg))
+		read = end
+		words := shellWords(p.seg)
+		if to, moves := movesTo(p.dir, words); moves {
+			p.dir = to
+		} else {
+			out = append(out, p)
+			if len(words) > 0 && words[0].text == "export" {
+				vars := texts(words[1:]) // the name alone exports a value set before
+				p.gitEnv = p.gitEnv || setsVar(vars, "GIT_DIR") || slices.Contains(vars, "GIT_DIR")
+				p.ghRepo = p.ghRepo || setsVar(vars, "GH_REPO") || slices.Contains(vars, "GH_REPO")
+			}
+		}
+		parens(end-len(p.seg), end)
+	}
+	return out
+}
+
+// target is where the command acts. What names another repository in a way not followed makes that unknown: GIT_DIR,
+// --git-dir and env -C the directory, GH_REPO the repository gh takes without -R or a URL.
+func (p placed) target() Target {
+	front, _ := frontAndCommand(p.piece)
+	t := Target{Dir: p.dir}
+	if envMovesDir(front) {
+		t.Dir = ""
+	}
+	words := shellWords(p.seg)
+	if at := len(words) - len(launched(texts(words))); at < len(words) {
+		name := path.Base(words[at].text)
+		switch name {
+		case "git":
+			t.Dir = gitDir(t.Dir, words[at+1:])
+		case "gh":
+			t.Repo, t.Unnamed = ghRepo(words[at+1:])
+		}
+		if (name == "gh" || name == "flowd") && t.Repo == "" && (p.ghRepo || setsVar(front, "GH_REPO")) {
+			t.Unnamed = true
+		}
+	}
+	if p.gitEnv || setsVar(front, "GIT_DIR") {
+		t.Dir = ""
+	}
+	return t
+}
+
+// movesTo is the directory a command (its words) moves the shell to from dir; false when it is none that moves it.
+// Where pushd and popd lead is not followed: unknown.
+func movesTo(dir string, words []shellWord) (string, bool) {
+	if len(words) == 0 {
+		return "", false
+	}
+	switch words[0].text {
+	case "cd":
+		return cdTo(dir, words[1:]), true
+	case "pushd", "popd":
+		return "", true
+	}
+	return "", false
+}
+
+// setsVar: one of words assigns the variable.
+func setsVar(words []string, name string) bool {
+	return slices.ContainsFunc(words, func(w string) bool { return strings.HasPrefix(w, name+"=") })
+}
+
+// envMovesDir: the words in front of a command hold an env -C <dir>, which runs it there. sudo's -C is no directory.
+func envMovesDir(front []string) bool {
+	i := slices.IndexFunc(front, func(w string) bool { return path.Base(w) == "env" })
+	return i >= 0 && slices.ContainsFunc(front[i+1:], func(w string) bool {
+		opt, _, _ := strings.Cut(w, "=")
+		return strings.HasPrefix(w, "-C") || shortens(opt, "--chdir", "--c")
+	})
+}
+
+// parenDepths is, before each byte of s and at its end, how many parentheses are open: a subshell's or a
+// substitution's, not one in quotes or a comment. Up to sure a closing one is where it looks to be: none with one left
+// over on either side, else to the first case, heredoc, $'…' or unclosed quote.
+func parenDepths(s string) (out []int, sure int) {
+	out, sure = make([]int, len(s)+1), len(s)
+	if at := caseHead.FindStringIndex(s); at != nil {
+		sure = at[0]
+	}
+	var open []byte // the parentheses and double quotes still open, innermost last
+	depth, skip, stray := 0, 0, false
+	for i := range len(s) {
+		out[i] = depth
+		if i < skip {
+			continue
+		}
+		quoted := len(open) > 0 && open[len(open)-1] == '"'
+		switch c := s[i]; {
+		case c == '\\':
+			skip = i + 2
+		case c == '"' && quoted:
+			open = open[:len(open)-1]
+		case c == '"':
+			open = append(open, c)
+		case c == '(' && (!quoted || i > 0 && s[i-1] == '$'):
+			open = append(open, c)
+			depth++
+		case quoted:
+		case c == ')' && depth > 0:
+			open = open[:len(open)-1]
+			depth--
+		case c == ')':
+			stray = true
+		case c == '\'':
+			n := strings.IndexByte(s[i+1:], '\'')
+			if skip = i + 2 + n; n < 0 || i > 0 && s[i-1] == '$' { // none closes it: the next byte
+				sure = min(sure, i)
+			}
+		case strings.HasPrefix(s[i:], "<<<"):
+			skip = i + 3
+		case strings.HasPrefix(s[i:], "<<"):
+			sure = min(sure, i)
+		case c == '#' && (i == 0 || strings.IndexByte(" \t\n;&|(", s[i-1]) >= 0):
+			if skip = len(s); strings.IndexByte(s[i:], '\n') >= 0 {
+				skip = i + strings.IndexByte(s[i:], '\n')
+			}
+		}
+	}
+	out[len(s)] = depth
+	if stray || len(open) > 0 {
+		sure = 0
+	}
+	return out, sure
 }
 
 // sawDefault keeps a repository's default branch: its own (defs), and among those a push to any of counts as a merge
@@ -164,14 +318,11 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 	}
 	// Beside a flowd land they count too: a merge among them does not run the gate itself.
 	if m.Land || !m.PRMerge && !m.DefaultPush && !m.NoVerify {
-		for _, seg := range hid {
+		for _, piece := range hiddenIn(withoutText(command)) {
+			seg := adapterkit.SkipPrefix(piece)
 			dirs := slices.Clone(places)
-			if words := shellWords(seg); len(words) > 0 {
-				if at := len(words) - len(launched(texts(words))); at < len(words) && path.Base(words[at].text) == "git" {
-					for i := range dirs {
-						dirs[i] = gitDir(dirs[i], words[at+1:])
-					}
-				}
+			for i, d := range dirs {
+				dirs[i] = placed{piece: piece, seg: seg, dir: d}.target().Dir
 			}
 			take(seg, Target{}, dirs)
 		}
@@ -188,15 +339,12 @@ func (f *Fold) mergingIn(git []Git, command, cwd, output string, guard bool) (Me
 // nobody can tell, so a bare push among them counts in each. inner are those only a hidden cd leads to; none without
 // such a push, a cd in a substitution moves nothing outside it.
 func hiddenPlaces(cwd, command string, hid []string) (places, inner []string) {
-	dir := ""
-	if path.IsAbs(cwd) {
-		dir = path.Clean(cwd)
-	}
-	for _, seg := range segments(command) {
-		if words := shellWords(seg); len(words) > 0 && words[0].text == "cd" {
-			dir = cdTo(dir, words[1:])
-		} else if !slices.Contains(places, dir) {
-			places = append(places, dir)
+	for _, p := range placedIn(cwd, command) {
+		if p.gitEnv {
+			p.dir = ""
+		}
+		if !slices.Contains(places, p.dir) {
+			places = append(places, p.dir)
 		}
 	}
 	if !slices.ContainsFunc(hid, func(seg string) bool { m, _ := Merging(seg, nil); return m.Bare }) {
@@ -204,11 +352,8 @@ func hiddenPlaces(cwd, command string, hid []string) (places, inner []string) {
 	}
 	for _, seg := range hid {
 		words := shellWords(seg)
-		if len(words) == 0 || words[0].text != "cd" {
-			continue
-		}
 		for _, d := range slices.Clone(places) {
-			if to := cdTo(d, words[1:]); !slices.Contains(places, to) {
+			if to, moves := movesTo(d, words); moves && !slices.Contains(places, to) {
 				places, inner = append(places, to), append(inner, to)
 			}
 		}
@@ -388,11 +533,15 @@ func join(dir, p string) string {
 	return path.Join(dir, p)
 }
 
-// gitDir is the directory git runs in, given its words after git: each -C before the subcommand moves it.
+// gitDir is the directory git runs in, given its words after git: each -C before the subcommand moves it. Unknown with
+// --git-dir, whose repository need not be the one the directory lies in.
 func gitDir(dir string, words []shellWord) string {
 	opts := words[:gitSubAt(texts(words))]
-	for i := 0; i+1 < len(opts); i++ {
+	for i := 0; i < len(opts); i++ {
 		switch {
+		case opts[i].text == "--git-dir" || strings.HasPrefix(opts[i].text, "--git-dir="):
+			return ""
+		case i+1 == len(opts):
 		case opts[i].text == "-C":
 			i++
 			if !opts[i].readable || strings.ContainsAny(opts[i].text, "$`~*?") {
@@ -662,8 +811,9 @@ func (f *Fold) shellCwd() string {
 }
 
 // CommandDirs are the directories below the session directory a command started in cwd ("": where the shell stood
-// last) names that no worktree or known clone holds: its start, every cd and git -C target. The host looks for a
-// repository in each (SawRepo) before the fold reads the command.
+// last) names that no worktree or known clone holds: its start, every cd, pushd and git -C target. The host looks for
+// a repository in each (SawRepo) before the fold reads the command: the strict reading of an unknown target covers
+// only repositories the fold knows.
 func (f *Fold) CommandDirs(command, cwd string) []string {
 	if cwd == "" {
 		cwd = f.shellCwd()
@@ -681,7 +831,7 @@ func (f *Fold) CommandDirs(command, cwd string) []string {
 	add(dir)
 	for _, seg := range segments(command) {
 		words := shellWords(seg)
-		if len(words) > 0 && words[0].text == "cd" {
+		if len(words) > 0 && (words[0].text == "cd" || words[0].text == "pushd") {
 			dir = cdTo(dir, words[1:])
 			add(dir)
 			continue
