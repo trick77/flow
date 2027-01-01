@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/ship/kit/waittest"
@@ -271,8 +272,28 @@ func (f *flaky) Job(ctx context.Context, id string) (flowdproto.JobState, error)
 	return f.API.Job(ctx, id)
 }
 
-// Waiting for a job rides out flowd being away for a moment; a job that ended without a result is a failure. The
-// poll is fast at first, slow past the fast window and while flowd is away.
+// restarted is a flowd that just restarted: it starts no job before it holds the environment again.
+type restarted struct {
+	flowdproto.API
+	refused, pushes int
+}
+
+func (f *restarted) PutEnv(ctx context.Context, e flowdproto.Env) error {
+	f.pushes++
+	return f.API.PutEnv(ctx, e)
+}
+
+func (f *restarted) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
+	if f.pushes == 0 {
+		f.refused++
+		return flowdproto.JobState{}, flowdproto.ErrUnavailable
+	}
+	return f.API.StartJob(ctx, j)
+}
+
+// Waiting for a job rides out flowd being away for a moment and gives a restarted one its environment again, without
+// which it starts no job; a job that ended without a result is a failure. The poll is fast at first, slow past the
+// fast window and while flowd is away.
 func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	for _, c := range []struct {
 		err    error
@@ -289,7 +310,7 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	}
 
 	fastSetupPoll(t)
-	r := newRig(t)
+	r := envRig(t)
 	if _, err := r.m.Ensure(t.Context()); err != nil { // only a running instance's flowd is waited for
 		t.Fatal(err)
 	}
@@ -306,6 +327,16 @@ func TestWaitJob_flowdAwayAndCutOff(t *testing.T) {
 	st, err := r.m.RunJob(t.Context(), api, spec)
 	if err != nil || !st.Done || len(r.d.fake.JobSpecs()) != 1 {
 		t.Errorf("wait: %+v, %v, %d starts", st, err, len(r.d.fake.JobSpecs()))
+	}
+
+	r.d.fake.HoldJobs = false
+	next := spec
+	next.ID = setupID("demo-b3324e", "trick77/toolkit", 1)
+	back := &restarted{API: r.d.fake}
+	st, err = r.m.RunJob(waittest.Context(t), back, next)
+	if err != nil || !st.Done || back.refused != 1 || back.pushes != 1 {
+		t.Errorf("job of a restarted flowd: %+v, %v, %d starts refused, %d environment pushes", st, err, back.refused,
+			back.pushes)
 	}
 
 	cut := &cutOff{API: r.d.fake}
@@ -417,54 +448,60 @@ func (r *rig) oneRepoProjects(t *testing.T, n int) []string {
 // A bring-up runs several projects' scripts at once, bounded: none is finished until setupParallel of them run. The
 // setup log meanwhile ends with the first running one, so no number it gave out changes later.
 func TestSetup_projectsAtOnce(t *testing.T) {
-	fastSetupPoll(t)
-	r := newRig(t)
-	ids := r.oneRepoProjects(t, setupParallel+1)
-	ctx := t.Context()
-	done := make(chan error, 1)
-	go func() { _, err := r.m.Ensure(ctx); done <- err }()
-	started := func() int { return len(r.d.fake.JobSpecs()) }
-	waittest.For(t, "scripts at once", func() bool { return started() >= setupParallel })
-	if n := started(); n != setupParallel {
-		t.Errorf("%d scripts at once, want %d", n, setupParallel)
-	}
-	log, err := r.m.SetupLog(ctx, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	headers := 0
-	for _, l := range log.Lines {
-		if l.Header {
-			headers++
+	synctest.Test(t, func(t *testing.T) {
+		fastSetupPoll(t)
+		r := newRig(t)
+		// One connection, so none finds the database busy: SQLite then sleeps with the connection's mutex held, and a
+		// goroutine waiting for a mutex stops the bubble's clock for good.
+		r.db.SetMaxOpenConns(1)
+		ids := r.oneRepoProjects(t, setupParallel+1)
+		ctx := t.Context()
+		done := make(chan error, 1)
+		go func() { _, err := r.m.Ensure(ctx); done <- err }()
+		started := func() int { return len(r.d.fake.JobSpecs()) }
+		waittest.For(t, "scripts at once", func() bool { return started() >= setupParallel })
+		synctest.Wait() // one more that may start has started
+		if n := started(); n != setupParallel {
+			t.Errorf("%d scripts at once, want %d", n, setupParallel)
 		}
-	}
-	if headers != 1 {
-		t.Errorf("%d parts while the first script runs: %+v", headers, log.Lines)
-	}
-	for _, j := range r.d.fake.JobSpecs() {
-		if j.Limits.MemoryMaxBytes != 5<<30 {
-			t.Errorf("%s: %d bytes, want its share", j.Repo, j.Limits.MemoryMaxBytes)
+		log, err := r.m.SetupLog(ctx, 0)
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	// One that ends out of order is read at once, under another run's name.
-	r.d.fake.FinishJob(ids[1])
-	ended, err := r.m.SetupLog(ctx, 0)
-	if err != nil || ended.Run == log.Run || len(ended.Lines) < 3 ||
-		!strings.Contains(ended.Lines[0].Text, "dev/p1") || !strings.Contains(ended.Lines[2].Text, "dev/p0") {
-		t.Errorf("log after the second ended: %+v, %v", ended, err)
-	}
-	for _, id := range ids {
-		finishWhenStarted(t, r, id)
-	}
-	if err := waittest.Recv(t, "bring-up", done); err != nil {
-		t.Fatal(err)
-	}
-	if n := started(); n != len(ids) {
-		t.Errorf("%d scripts ran, want %d", n, len(ids))
-	}
-	if log, err = r.m.SetupLog(ctx, 0); err != nil || len(log.Lines) != 2*len(ids) {
-		t.Errorf("log at the end: %d lines, %v", len(log.Lines), err)
-	}
+		headers := 0
+		for _, l := range log.Lines {
+			if l.Header {
+				headers++
+			}
+		}
+		if headers != 1 {
+			t.Errorf("%d parts while the first script runs: %+v", headers, log.Lines)
+		}
+		for _, j := range r.d.fake.JobSpecs() {
+			if j.Limits.MemoryMaxBytes != 5<<30 {
+				t.Errorf("%s: %d bytes, want its share", j.Repo, j.Limits.MemoryMaxBytes)
+			}
+		}
+		// One that ends out of order is read at once, under another run's name.
+		r.d.fake.FinishJob(ids[1])
+		ended, err := r.m.SetupLog(ctx, 0)
+		if err != nil || ended.Run == log.Run || len(ended.Lines) < 3 ||
+			!strings.Contains(ended.Lines[0].Text, "dev/p1") || !strings.Contains(ended.Lines[2].Text, "dev/p0") {
+			t.Errorf("log after the second ended: %+v, %v", ended, err)
+		}
+		for _, id := range ids {
+			finishWhenStarted(t, r, id)
+		}
+		if err := waittest.Recv(t, "bring-up", done); err != nil {
+			t.Fatal(err)
+		}
+		if n := started(); n != len(ids) {
+			t.Errorf("%d scripts ran, want %d", n, len(ids))
+		}
+		if log, err = r.m.SetupLog(ctx, 0); err != nil || len(log.Lines) != 2*len(ids) {
+			t.Errorf("log at the end: %d lines, %v", len(log.Lines), err)
+		}
+	})
 }
 
 // failingGets is a projects store that fails its next Gets, as a locked database does.

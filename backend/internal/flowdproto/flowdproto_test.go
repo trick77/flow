@@ -26,11 +26,16 @@ func TestAttachmentLimitsFixture(t *testing.T) {
 	}
 }
 
-// A PDF by its bytes is one, text that only claims to be one is not; each type is bounded by its own limit.
+// A PDF by its bytes is one, text that only claims to be one is not; only raster images pass beside it, an SVG or
+// HTML upload could run script where it is shown. Each type is bounded by its own limit.
 func TestAttachmentTypeAndLimits(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{string(append([]byte("%PDF-1.4\n"), make([]byte, 64)...)), "application/pdf"},
 		{"hello %PDF-1.4", ""},
+		{string(append([]byte("\x89PNG\r\n\x1a\n"), make([]byte, 24)...)), "image/png"},
+		{"\xff\xd8\xff\xe0" + "0000000000", "image/jpeg"},
+		{"<svg xmlns='http://www.w3.org/2000/svg'/>", ""},
+		{"<html></html>", ""},
 	} {
 		got, ok := AttachmentType([]byte(c.in))
 		if got != c.want || ok != (c.want != "") {

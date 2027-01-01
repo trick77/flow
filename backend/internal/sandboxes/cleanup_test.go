@@ -3,6 +3,7 @@ package sandboxes
 import (
 	"context"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -126,6 +127,57 @@ func TestCleanup_pendingRunsAtBringUp(t *testing.T) {
 	}
 	if list, err := r.ps.Cleanups(ctx); err != nil || len(list) != 0 {
 		t.Errorf("after a done job: %+v, %v", list, err)
+	}
+}
+
+// askedJobs tells every job asked of flowd once flowd has answered.
+type askedJobs struct {
+	flowdproto.API
+	asked chan string
+}
+
+func (a askedJobs) StartJob(ctx context.Context, j flowdproto.JobSpec) (flowdproto.JobState, error) {
+	st, err := a.API.StartJob(ctx, j)
+	a.asked <- j.ID
+	return st, err
+}
+
+// The previous attempt's job still on the directory is waited for, never joined by a second one that deletes there
+// too; one that ended well meanwhile only drops the record.
+func TestCleanup_previousJobIsNotJoined(t *testing.T) {
+	const prev = "cleanup-gone-abc123-2"
+	for _, running := range []bool{true, false} {
+		t.Run("running "+strconv.FormatBool(running), func(t *testing.T) {
+			fastSetupPoll(t)
+			r := newRig(t)
+			ctx := waittest.Context(t)
+			if _, err := r.db.ExecContext(ctx, `INSERT INTO project_cleanups (project_dir, session_ids, attempt)
+				VALUES ('gone-abc123', '[]', 2)`); err != nil {
+				t.Fatal(err)
+			}
+			r.d.fake.HoldJobs = running
+			if _, err := r.d.fake.StartJob(ctx, flowdproto.JobSpec{ID: prev, Kind: flowdproto.JobProjectCleanup,
+				ProjectDir: "gone-abc123"}); err != nil {
+				t.Fatal(err)
+			}
+			api := askedJobs{API: r.d.fake, asked: make(chan string, 4)}
+			done := make(chan struct{})
+			go func() { defer close(done); r.m.Cleanup(ctx, api) }()
+			if running {
+				id := waittest.Recv(t, "the pass asking for a job", api.asked)
+				if list, err := r.ps.Cleanups(ctx); id != prev || err != nil || len(list) != 1 || list[0].Attempt != 2 {
+					t.Errorf("while the job runs: asked for %s, records %+v, %v", id, list, err)
+				}
+				r.d.fake.FinishJob(id)
+			}
+			waittest.Done(t, "the pass", done)
+			if jobs := r.cleanupJobs(); len(jobs) != 1 {
+				t.Errorf("cleanup jobs %+v, want only %s", jobs, prev)
+			}
+			if list, err := r.ps.Cleanups(ctx); err != nil || len(list) != 0 {
+				t.Errorf("records after the job's end: %+v, %v", list, err)
+			}
+		})
 	}
 }
 

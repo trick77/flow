@@ -112,6 +112,39 @@ func TestStart_setsLimits(t *testing.T) {
 	}
 }
 
+// A changed process limit reaches a running sandbox only when its processes fit below it: one below their count would
+// fail every fork there. With the count unknown, only a limit not below the one it has is set.
+func TestEnsure_liveProcessLimit(t *testing.T) {
+	for _, c := range []struct {
+		name                   string
+		processes, limit, want int
+	}{
+		{"below the running count", 100, 50, 8192},
+		{"above the running count", 100, 200, 200},
+		{"count unknown, lower", 0, 4096, 8192},
+		{"count unknown, higher", 0, 16384, 16384},
+		{"lifted", 100, 0, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t)
+			ctx := t.Context()
+			r.m.Processes = 8192
+			if _, err := r.m.Ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r.rt.StateFunc = func(s sandbox.State) sandbox.State { s.Processes = c.processes; return s }
+			r.m.Forget()
+			r.m.Processes = c.limit
+			if _, err := r.m.Ensure(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if in, _ := r.rt.Instance(instance); in.Limits.Processes != c.want || r.rt.Starts != 1 {
+				t.Errorf("process limit %d after %d starts, want %d live", in.Limits.Processes, r.rt.Starts, c.want)
+			}
+		})
+	}
+}
+
 // A reserve that leaves the sandbox less than 2048 MiB, or a host whose RAM cannot be read, fails the bring-up
 // before anything is created: never a sandbox without a limit.
 func TestEnsure_memoryReserveTooBig(t *testing.T) {

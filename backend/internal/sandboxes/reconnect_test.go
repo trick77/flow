@@ -11,6 +11,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandbox"
 )
 
 // failingRepo fails EnsureRepo while fails is above zero with flowd unreachable, as during a flowd restart: the
@@ -181,6 +182,45 @@ func TestWarm_cutOffSandboxIsRecordedFailed(t *testing.T) {
 	}
 	if d := r.m.Describe(ctx); d.State != "failed" || d.ErrorCode != "sandbox_network_missing" {
 		t.Errorf("cut-off sandbox after Warm: %+v", d)
+	}
+}
+
+// bridgeGoneBlind is a runtime that reads the bridge's ports once and fails every later look.
+type bridgeGoneBlind struct {
+	sandbox.Runtime
+	looks atomic.Int32
+}
+
+func (b *bridgeGoneBlind) BridgePorts(ctx context.Context, bridge string) ([]string, error) {
+	if b.looks.Add(1) > 1 {
+		return nil, errors.New("incus away")
+	}
+	return b.Runtime.BridgePorts(ctx, bridge)
+}
+
+// A look at the bridge that fails says nothing about the sandbox: the bring-up ends with the error and never restarts
+// a running one for it, which would end every running turn.
+func TestEnsure_failedLookAtTheBridgeRestartsNothing(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	if _, err := r.m.Ensure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	starts := r.rt.Starts
+	blind := &bridgeGoneBlind{Runtime: r.rt}
+	r.m.Runtime = blind
+	r.m.Forget()
+	if _, err := r.m.Ensure(ctx); err == nil {
+		t.Error("Ensure with a failed look at the bridge: no error")
+	}
+	if n := blind.looks.Load(); n != 2 {
+		t.Errorf("%d looks at the bridge, want 2", n)
+	}
+	if in, _ := r.rt.Instance(instance); in.Status != sandbox.StatusRunning || r.rt.Starts != starts {
+		t.Errorf("instance %s, starts %d → %d", in.Status, starts, r.rt.Starts)
+	}
+	if sb, err := r.m.Store.Get(ctx); err != nil || sb.State != StateWarm {
+		t.Errorf("row %+v, %v, want warm", sb, err)
 	}
 }
 
