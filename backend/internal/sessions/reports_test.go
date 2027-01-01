@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -424,6 +425,46 @@ func TestReport_cutOffConfirmed(t *testing.T) {
 	r.svc.reportPass(ctx, backoff)
 	if got := api.sentTo("par"); len(got) != 1 || got[0] != "report-c1-5" {
 		t.Errorf("sent %v", got)
+	}
+}
+
+// A started session whose host died in its turn, the sandbox up, is closed by the idle pass once it was quiet for
+// deadHostAfter and reported failed once; no host stays. One at work in a long silent tool call is left alone.
+func TestReport_hostDied(t *testing.T) {
+	start := time.Now()
+	var ahead atomic.Int64 // the followers read the clock too
+	r, par := childRig(t, parentAuto, func(s *Service) {
+		s.Now = func() time.Time { return start.Add(time.Duration(ahead.Load())) }
+	})
+	r.sb.api.Script = func(string) []event.EventDraft { return []event.EventDraft{flowdfake.Hold()} }
+	dead := startChild(t, r, "q1", par, flowdproto.ChildCreate{Title: "dies", Prompt: "go"})
+	alive := startChild(t, r, "q2", par, flowdproto.ChildCreate{Title: "works", Prompt: "go"})
+	for _, id := range []string{dead.ID, alive.ID} {
+		waitRow(t, r, id, func(se Session) bool {
+			st, err := r.sb.api.Session(t.Context(), id)
+			return err == nil && se.Status == "working" && se.LastSeq == st.LastSeq
+		})
+	}
+	r.sb.api.KillUnit(dead.ID)
+	idlePass(t, r)
+	if se := row(t, r, dead.ID); se.Status != "working" {
+		t.Errorf("looked at too soon: %s", se.Status)
+	}
+	ahead.Store(int64(deadHostAfter))
+	idlePass(t, r)
+	waitRow(t, r, dead.ID, func(se Session) bool { return se.Status == "failed" && se.TurnStartedAt == nil })
+	ahead.Store(int64(2 * deadHostAfter)) // past the report's quiet time
+	r.svc.reportPass(t.Context(), backoffs{})
+	r.svc.reportPass(t.Context(), backoffs{})
+	got := reportsIn(t, r, par)
+	if len(got) != 1 || got[0].Session != dead.ID || got[0].Outcome != event.ReportOutcomeFailed {
+		t.Errorf("reports %+v", got)
+	}
+	if u := hostUnit(t, r, dead.ID); u == flowdproto.UnitActive {
+		t.Error("the host that closed the turn still runs")
+	}
+	if se := row(t, r, alive.ID); se.Status != "working" || hostUnit(t, r, alive.ID) != flowdproto.UnitActive {
+		t.Errorf("the working one is %s", se.Status)
 	}
 }
 

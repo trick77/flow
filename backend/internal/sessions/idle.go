@@ -114,6 +114,8 @@ type idleHost interface {
 	idleStopAfter() time.Duration
 
 	Lock(id string) func()
+	tryLock(id string) (unlock func(), ok bool)
+	closeLostTurn(ctx context.Context, api flowdproto.API, id string)
 	stop(ctx context.Context, api flowdproto.API, id string, remove bool) error
 	hostStopped(ctx context.Context, api flowdproto.API, id string)
 
@@ -252,7 +254,8 @@ func (p *idleStopper) dropChecked(id string) {
 // the agent scheduled (schedule): a wake-up or cron dies with the host. Running background tasks keep it too, for up
 // to backgroundKeep. A sandbox that does not run is never started for it.
 // A host an older flowd release started stops sooner, after upgradeStopAfter, and also while IdleStopAfter is 0
-// (upgradeStopOne). The count of hosts stopped; a session that failed is logged and tried again by the next pass.
+// (upgradeStopOne). A turn at work whose host died is closed (closeDeadTurn). The count of hosts stopped; a session
+// that failed is logged and tried again by the next pass.
 // Each pass, also one with no sandbox running, ends with forgetting what is still held of sessions archived or deleted
 // (forgetMissing): the paths that end one do so themselves, this is for what one of them missed.
 func (s *Service) IdleStop(ctx context.Context) (int, error) { return s.stopper().pass(ctx) }
@@ -293,10 +296,18 @@ func (p *idleStopper) pass(ctx context.Context) (int, error) {
 		if ctx.Err() != nil {
 			return n, ctx.Err()
 		}
-		if se.ArchivedAt != nil || busy(se) {
+		if se.ArchivedAt != nil {
 			continue
 		}
 		idle := p.host.now().Sub(p.idleClock(se.ID))
+		if busy(se) {
+			if idle >= deadHostAfter && atWork(se) {
+				if err := p.closeDeadTurn(ctx, api, se.ID); err != nil {
+					p.host.logger().Warn("looking after a working session's host", "session", se.ID, logging.Err(err))
+				}
+			}
+			continue
+		}
 		if idle >= upgradeStopAfter && (se.BackgroundTasks > 0 || p.host.scheduleKeeps(se.ID)) {
 			if err := p.clearDeadHost(ctx, api, se.ID); err != nil {
 				p.host.logger().Warn("looking after a session host's own work", "session", se.ID, logging.Err(err))
@@ -329,6 +340,51 @@ func (p *idleStopper) pass(ctx context.Context) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// deadHostAfter is how long a turn at work logs nothing before its host is looked at (closeDeadTurn).
+const deadHostAfter = 15 * time.Minute
+
+// atWork: the session's turn is open, waits on nobody and was not cut off by a sandbox stop (turnCutOff).
+func atWork(se Session) bool {
+	return busy(se) && event.SessionStatus(se.Status) != event.SessionStatusFailed
+}
+
+// closeDeadTurn closes the turn of a session whose host died alone (a crash, a full work volume): nothing in the log
+// says so and nobody may write to it, so its row would say working for good, its parent wait for a report that never
+// comes, and the auto-update with it. A session somebody uses right now is left for the next pass, and so is one whose
+// log holds more than its row: the turn may have ended there. The clock starts anew, so a close that failed is tried
+// again after deadHostAfter, not every pass.
+func (p *idleStopper) closeDeadTurn(ctx context.Context, api flowdproto.API, id string) error {
+	dead, err := p.hostDied(ctx, api, id)
+	if err != nil || !dead {
+		return err
+	}
+	p.dropClock(id)
+	p.host.closeLostTurn(ctx, api, id)
+	return nil
+}
+
+// hostDied reports whether the session's turn is at work by its row, its log fully mirrored, while its host does not
+// run; asked under the session's lock, as a start may be on its way.
+func (p *idleStopper) hostDied(ctx context.Context, api flowdproto.API, id string) (bool, error) {
+	unlock, ok := p.host.tryLock(id)
+	if !ok {
+		return false, nil
+	}
+	defer unlock()
+	st, err := api.Session(ctx, id)
+	if errors.Is(err, flowdproto.ErrNotFound) {
+		return false, nil // no log, so no turn in it to close
+	}
+	if err != nil || st.Unit == flowdproto.UnitActive || st.Unit == flowdproto.UnitActivating {
+		return false, err
+	}
+	se, err := p.host.idleStore().Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && !over(se) && atWork(se) && st.LastSeq <= se.LastSeq, err
 }
 
 // clearDeadHost forgets the scheduled work and the background tasks of a session whose host does not run (killed, or
