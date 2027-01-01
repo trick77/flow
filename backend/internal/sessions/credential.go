@@ -65,11 +65,9 @@ func (s *Service) refreshCredential(ctx context.Context, id string) func(started
 		// No host came up: a plain stop takes the secrets the restart kept, no later pass looks at a host that is down.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), restartUndoWait)
 		defer cancel()
-		if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
+		if err := s.stopHost(ctx, api, id); err != nil {
 			s.Log.Warn("removing the secrets of a session whose restart failed", "session", id, logging.Err(err))
-			return
 		}
-		s.hostStopped(ctx, api, id)
 	}
 	if err := api.StopForRestart(ctx, id); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
 		s.Log.Warn("stopping a session host on an old credential", "session", id, logging.Err(err))

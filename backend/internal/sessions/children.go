@@ -1119,11 +1119,7 @@ func (s *Service) stopWorker(ctx context.Context, api flowdproto.API, id string)
 	if running, err := hostRunning(ctx, api, id); err != nil || !running {
 		return err
 	}
-	if err := api.StopSession(ctx, id, false); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-		return err
-	}
-	s.hostStopped(ctx, api, id)
-	return nil
+	return s.stopHost(ctx, api, id)
 }
 
 // worksIn lists the workers (isWorker) of the session neither archived nor ended: the sessions it started that work in its
