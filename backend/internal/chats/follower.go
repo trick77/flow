@@ -296,21 +296,47 @@ func (p *pass) handle(e event.Event) (over, broke bool) {
 	return false, false
 }
 
+// settleReads is how many reads of the log in a row must fail, its unit known dead at each, before the unit is judged
+// without them.
+const settleReads = 3
+
 // settle reads the chat's log to its end (up to stream.caught_up) before the unit is judged: what the stream holds
-// is more than one parked event, and a turn end in the backlog is the answer's end.
+// is more than one parked event, and a turn end in the backlog is the answer's end. A log that could not be read to
+// its end breaks the pass while the unit runs or flowd cannot say. Of a dead unit it is read again, settleReads times in
+// all: a log nobody can read would keep the chat running for good.
 func (p *pass) settle() (over, broke bool) {
-	for e, err := range p.api.Events(p.ctx, p.id, p.seq) {
-		if err != nil {
-			return false, false // a settle that cannot read leaves the judgment to the unit check
-		}
-		if e.Kind == event.KindStreamCaughtUp {
-			return false, false
-		}
-		if over, broke := p.handle(e); over || broke {
+	retry, _ := p.s.waits()
+	for try := 1; ; try++ {
+		over, broke, read := p.readOn()
+		if over || broke || read {
 			return over, broke
 		}
+		if running, known := unitRunning(p.ctx, p.api, p.id); !known || running {
+			return false, true
+		}
+		if try == settleReads {
+			p.s.log().Warn("the chat's log cannot be read and its unit is dead", "chat", p.id)
+			return false, false
+		}
+		sandboxwait.Wait(p.ctx, nil, retry)
 	}
-	return false, false
+}
+
+// readOn reads the chat's log on from the pass's position; read: up to its end. A session flowd does not know has no
+// log to read.
+func (p *pass) readOn() (over, broke, read bool) {
+	for e, err := range p.api.Events(p.ctx, p.id, p.seq) {
+		if err != nil {
+			return false, false, errors.Is(err, flowdproto.ErrNotFound)
+		}
+		if e.Kind == event.KindStreamCaughtUp {
+			return false, false, true
+		}
+		if over, broke := p.handle(e); over || broke {
+			return over, broke, false
+		}
+	}
+	return false, false, false
 }
 
 // failIfDead fails the run when the unit died without a turn end; broke when the row could not say so.

@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"log/slog"
+	"math"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -294,6 +297,63 @@ func TestFollower_unitUnknown(t *testing.T) {
 	got := h.waitRow(t, "ghost", "the failure", func(c Chat) bool { return !c.Running })
 	if !got.Failed || !got.Unread() {
 		t.Errorf("row %+v, want failed and unread", got)
+	}
+}
+
+// brokenLog fails the first reads of a log.
+type brokenLog struct {
+	flowdproto.API
+	left atomic.Int64
+}
+
+func (b *brokenLog) Events(ctx context.Context, id string, after int64) iter.Seq2[event.Event, error] {
+	if b.left.Add(-1) >= 0 {
+		return func(yield func(event.Event, error) bool) { yield(event.Event{}, errors.New("flowd restarts")) }
+	}
+	return b.API.Events(ctx, id, after)
+}
+
+// An answered chat whose unit has stopped is not failed on a log that cannot be read just then: neither the stream nor
+// the read ahead of the unit's judgment gets through, and the answer's end is still found.
+func TestFollower_unreadLogJudgesNoUnit(t *testing.T) {
+	h := newHarness(t)
+	log, last := seededLog(t, "c1", event.TurnOutcomeCompleted)
+	h.fake.Seed("c1", log, last) // no unit runs
+	broken := &brokenLog{API: h.fake}
+	broken.left.Store(2)
+	h.sbx.api = broken
+	if err := h.store.Insert(t.Context(), Chat{ID: "c1", Title: "Why?", CreatedAt: h.clock, UpdatedAt: h.clock,
+		Running: true, FollowedSeq: 2}); err != nil {
+		t.Fatal(err)
+	}
+	h.start(t)
+	if got := h.waitRow(t, "c1", "the end", func(c Chat) bool { return !c.Running }); got.Failed || got.AnsweredSeq != last {
+		t.Errorf("row %+v: want it answered at %d", got, last)
+	}
+}
+
+// A log that can never be read fails no chat whose unit runs, and the chat fails once the unit died: it would read as
+// running for good, and every question be refused.
+func TestFollower_unreadableLogOfADeadUnit(t *testing.T) {
+	h := newHarness(t)
+	h.fake.Script = askScript(t)
+	broken := &brokenLog{API: h.fake}
+	broken.left.Store(math.MaxInt64)
+	h.sbx.api = broken
+	h.start(t)
+	c, err := h.svc.Create(t.Context(), "Why?")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waittest.For(t, "the log read again and again", func() bool {
+		return math.MaxInt64-broken.left.Load() > 4*settleReads
+	})
+	if got := h.row(t, c.ID); !got.Running || got.Failed {
+		t.Fatalf("row %+v: an unreadable log failed a chat whose unit runs", got)
+	}
+	h.fake.KillUnit(c.ID)
+	if got := h.waitRow(t, c.ID, "the failure", func(c Chat) bool { return !c.Running }); !got.Failed {
+		t.Errorf("row %+v, want failed", got)
 	}
 }
 
