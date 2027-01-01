@@ -526,7 +526,8 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
 
 - Its agent runs in a flowd unit like a session's, on `SessionSpec.chat`: no project, no worktrees, no claim, no
   `.scratch`, no `.history` file. Its directory and working directory are `/srv/flow-work/chats/<id>`
-  (`layout.ChatDir`). It reads every project — the checkouts and the archived sessions' threads in `.history` —
+  (`layout.ChatDir`). It reads every project — the checkouts and the archived sessions' threads in `.history`,
+  their index `INDEX.md` first —
   and Flow's own docs, `layout.FlowDocs`, which flowd writes at every start from the docs embedded in it (the
   image build and `make build` copy `docs/*.md` in; a flowd from a plain `go build` carries none and leaves the
   sandbox's docs as they are). The conversations of sessions

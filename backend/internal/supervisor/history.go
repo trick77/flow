@@ -8,7 +8,9 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -22,12 +24,25 @@ import (
 // entries, the middle left out with a line saying how many. Texts only, so most sessions stay far below it.
 const historyMaxBytes = 1 << 20
 
+// historyArchivedFormat is the head's Archived field; readHistoryHead orders the index by it.
+const historyArchivedFormat = "2006-01-02 15:04 UTC"
+
+// What the index reads and shows of a history file. The bounds cut what is read of a file, never the file's line: a
+// file put there by hand may have no thread heading to stop at.
+const (
+	historyRecapMaxBytes = 1000    // a recap in the index
+	historyHeadKeepBytes = 4 << 10 // kept of one line of a head, and of a recap before the rest is not read
+	historyHeadReadBytes = 1 << 20 // read of one file in search of its thread heading
+)
+
 // writeHistory writes the thread of session id (its log, read before DropSessionLog removes it) to the history file
 // of the spec's project (layout.HistoryFile), headed by h: the owner's and other sessions' messages, the agent's
 // texts, its plans and questions with their answers. No tool calls or output, no thinking, nothing of a subagent: what
 // a grep for a topic should hit. The file is the agent's, written through a temporary name and renamed, no link
-// followed below the work volume. A log that is not there writes nothing. A chat gets no history file: it has no
-// project (its empty one would name a .history in layout.Work itself).
+// followed below the work volume. The project's index (layout.HistoryIndex) is rebuilt after it, both under the
+// directory's lock: of two sessions dropped at once, the later index lists both. An index that fails is returned, the
+// thread file written by then. A log that is not there writes nothing. A chat gets no history file: it has no project
+// (its empty one would name a .history in layout.Work itself).
 func (s *Supervisor) writeHistory(id string, sp host.Spec, h flowdproto.SessionHistory) error {
 	if sp.Session.Chat {
 		return nil
@@ -66,12 +81,73 @@ func (s *Supervisor) writeHistory(id string, sp host.Spec, h flowdproto.SessionH
 	if err := w.Flush(); err != nil {
 		return err
 	}
+	defer s.lock("history-" + pd)()
 	uid, gid := agentOwner(privileged)
 	if err := writeInRoot(root, dir+"/"+path.Base(file), b.String(), 0o640, uid, gid); err != nil {
 		return err
 	}
 	dropOtherHistory(root, dir, path.Base(file), id)
-	return nil
+	return writeHistoryIndex(root, dir, privileged)
+}
+
+// writeHistoryIndex writes the index of the history directory dir: every thread file's name, title, branch and recap
+// on one line, newest first. Always rebuilt whole from the files' heads, never appended to: files older than the
+// index are in it and a retried drop leaves no second line. A file whose head cannot be read is listed by its name.
+func writeHistoryIndex(root *os.Root, dir string, privileged bool) error {
+	hist, err := root.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = hist.Close() }()
+	d, err := hist.Open(".")
+	if err != nil {
+		return err
+	}
+	names, err := d.Readdirnames(-1)
+	_ = d.Close()
+	if err != nil {
+		return err
+	}
+	index := path.Base(layout.HistoryIndex(""))
+	type entry struct {
+		name string
+		head historyHead
+	}
+	var entries []entry
+	for _, n := range names {
+		if !strings.HasSuffix(n, ".md") || strings.HasPrefix(n, ".") || n == index {
+			continue
+		}
+		h := historyHeadOf(hist, n)
+		if h.archived.IsZero() && len(n) >= len(time.DateOnly) {
+			h.archived, _ = time.Parse(time.DateOnly, n[:len(time.DateOnly)])
+		}
+		entries = append(entries, entry{n, h})
+	}
+	slices.SortFunc(entries, func(a, b entry) int {
+		if c := b.head.archived.Compare(a.head.archived); c != 0 {
+			return c
+		}
+		return strings.Compare(a.name, b.name)
+	})
+	var b strings.Builder
+	b.WriteString("# Archived sessions\n\n" +
+		"One line per archived session, newest first: thread file, title, (branch), recap.\n\n")
+	for _, e := range entries {
+		fmt.Fprintf(&b, "- `%s`", oneLine(e.name))
+		if e.head.title != "" {
+			b.WriteString(" " + e.head.title)
+		}
+		if e.head.branch != "" {
+			b.WriteString(" (" + e.head.branch + ")")
+		}
+		if e.head.recap != "" {
+			b.WriteString(": " + e.head.recap)
+		}
+		b.WriteByte('\n')
+	}
+	uid, gid := agentOwner(privileged)
+	return writeInRoot(root, dir+"/"+index, b.String(), 0o640, uid, gid)
 }
 
 // dropOtherHistory removes the session's history files other than keep: a drop retried after a written history (the
@@ -107,12 +183,95 @@ func writeHistoryHead(w io.Writer, id, provider string, at time.Time, h flowdpro
 	field("Project", h.Project)
 	field("Branch", h.Branch)
 	field("Provider", provider)
-	field("Archived", at.UTC().Format("2006-01-02 15:04 UTC"))
+	field("Archived", at.UTC().Format(historyArchivedFormat))
 	field("Session", id)
 	if r := strings.TrimSpace(h.Recap); r != "" {
 		_, _ = fmt.Fprintf(w, "\n## Recap\n\n%s\n", r)
 	}
 	_, _ = io.WriteString(w, "\n## Thread\n")
+}
+
+// historyHead is what the index shows of a history file, each text on one line; the zero value is a file without a
+// readable head.
+type historyHead struct {
+	title, branch, recap string
+	archived             time.Time
+}
+
+// historyHeadOf reads the head of the file name in hist. The directory is the agent's: no link is followed, a pipe
+// does not block, and only a regular file with one link is read.
+func historyHeadOf(hist *os.Root, name string) historyHead {
+	f, err := openLeafNoFollow(hist, name, os.O_RDONLY|syscall.O_NONBLOCK)
+	if err != nil {
+		return historyHead{}
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		return historyHead{}
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); ok && st.Nlink > 1 {
+		return historyHead{}
+	}
+	return readHistoryHead(f)
+}
+
+// readHistoryHead is writeHistoryHead's counterpart: it reads up to the thread heading.
+func readHistoryHead(r io.Reader) historyHead {
+	br := bufio.NewReader(io.LimitReader(r, historyHeadReadBytes))
+	var h historyHead
+	first, _ := headLine(br)
+	title, ok := strings.CutPrefix(first, "# ")
+	if !ok {
+		return h
+	}
+	h.title = oneLine(title)
+	var recap strings.Builder
+	inRecap := false
+	for recap.Len() <= historyHeadKeepBytes {
+		line, ok := headLine(br)
+		if !ok || line == "## Thread" {
+			break
+		}
+		if inRecap {
+			if line = oneLine(line); line != "" {
+				recap.WriteString(line + " ")
+			}
+			continue
+		}
+		if line == "## Recap" {
+			inRecap = true
+		} else if v, ok := strings.CutPrefix(line, "- Branch: "); ok {
+			h.branch = oneLine(v)
+		} else if v, ok := strings.CutPrefix(line, "- Archived: "); ok {
+			h.archived, _ = time.Parse(historyArchivedFormat, strings.TrimSpace(v))
+		}
+	}
+	h.recap = strings.TrimSpace(recap.String())
+	if cut := historyRecapMaxBytes; len(h.recap) > cut {
+		for cut > 0 && !utf8.RuneStart(h.recap[cut]) {
+			cut--
+		}
+		h.recap = h.recap[:cut] + "…"
+	}
+	return h
+}
+
+// headLine is r's next line, of any length, its first historyHeadKeepBytes kept; false at the end.
+func headLine(r *bufio.Reader) (string, bool) {
+	var b []byte
+	read := false
+	for {
+		part, more, err := r.ReadLine()
+		if err != nil && !read {
+			return "", false
+		}
+		read = true
+		b = append(b, part[:min(len(part), historyHeadKeepBytes-len(b))]...)
+		if err != nil || !more {
+			return strings.ToValidUTF8(string(b), ""), true
+		}
+	}
 }
 
 // oneLine folds s onto one line, for a heading or a list item.

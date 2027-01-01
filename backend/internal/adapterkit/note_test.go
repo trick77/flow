@@ -13,7 +13,7 @@ func TestFlowNote(t *testing.T) {
 		"Never ask for secrets in chat: `request_secret`. " +
 		"Nobody outside this sandbox reaches its localhost: for a dev server or an HTML file, call `preview` and share " +
 		"its address as a Markdown link named for what it shows. Scratch (mocks, screenshots, scripts): `.scratch/` in the worktrees' parent directory: an " +
-		"untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/*.md`, archived sessions to grep for past work; " +
+		"untracked file in a worktree blocks the push. Beside `.sessions/`: `.history/INDEX.md`, a line per archived session, then grep `.history/*.md`; " +
 		"`.checks/flaky-tests.md`, the gate's flaky tests. " +
 		"A 403 or a reset from Flow's proxy means the host is not allowed yet; the owner can allow it in Flow. " +
 		"Merge a PR with `/opt/flow/bin/flowd land <number>` in the background, not with a rebase and `gh pr merge`: " +
@@ -28,7 +28,7 @@ func TestFlowNote(t *testing.T) {
 // No slack: every character costs on every request, so any change in length needs the approved number moved.
 func TestFlowNoteBudget(t *testing.T) {
 	t.Parallel()
-	const approved = 913
+	const approved = 932
 	switch n := len(adapterkit.FlowNote); {
 	case n > approved:
 		t.Errorf("FlowNote %d chars, approved %d: a longer note needs the owner's word", n, approved)

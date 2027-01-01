@@ -10,6 +10,7 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/layout"
 	"github.com/trick77/flow/internal/mcp"
 )
 
@@ -50,12 +51,16 @@ func TestRole(t *testing.T) {
 	}
 }
 
-// The chat proposes a new session instead of refusing it.
+// The chat proposes a new session instead of refusing it, and looks for past work in the projects' indexes first.
 func TestChatRole_proposesSessions(t *testing.T) {
 	t.Parallel()
 	if r := ChatRole(); !strings.Contains(r, "`session_create`") ||
 		strings.Contains(r, "to start a session: say that this chat cannot") {
 		t.Errorf("chat role %q", r)
+	}
+	if r := ChatRole(); !strings.Contains(r, layout.HistoryIndex("<project>")+" lists them") ||
+		!strings.Contains(r, "first the INDEX.md of EVERY project") {
+		t.Errorf("chat role does not send to the history index: %q", r)
 	}
 }
 
