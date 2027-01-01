@@ -1,6 +1,7 @@
 package sessions
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -8,6 +9,7 @@ import (
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
+	"github.com/trick77/flow/internal/sandboxes"
 )
 
 // removedOf drains updates and lists the ids announced as removed (session.removed).
@@ -138,6 +140,22 @@ func TestGroup_lossRefusesAll(t *testing.T) {
 	}
 	if got := archived(t, r, spec, fork.ID); slices.Contains(got, false) {
 		t.Errorf("with drop: archived %v", got)
+	}
+}
+
+// On a stopped sandbox nothing can be checked: the unconfirmed archive refuses the whole group, none archived.
+func TestGroup_stoppedSandboxRefusesAll(t *testing.T) {
+	r := newRig(t)
+	spec := ranSpec(t, r)
+	fork := buildFrom(t, r, spec, "opus")
+	r.sb.warmErr = sandboxes.ErrNotWarm
+	var ae *apitypes.Error
+	if err := r.svc.ArchiveUnlessLoss(t.Context(), fork.ID); !errors.As(err, &ae) ||
+		ae.Code != apitypes.ErrorCodeWorkWouldBeLost || ae.ArchiveCheck == nil || ae.ArchiveCheck.Reachable {
+		t.Errorf("unconfirmed archive: %v", err)
+	}
+	if got := archived(t, r, spec, fork.ID); slices.Contains(got, true) {
+		t.Errorf("after the refusal: archived %v", got)
 	}
 }
 

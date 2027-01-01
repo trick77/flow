@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"iter"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -201,6 +202,29 @@ func TestIdleStop_lostTurnTriedAgain(t *testing.T) {
 	}
 	if lost != 1 || hostUnit(t, r, id) == flowdproto.UnitActive {
 		t.Errorf("turn logged lost %d times, host %s", lost, hostUnit(t, r, id))
+	}
+}
+
+// A turn that started after the pass read the row keeps its host: the stop asks the row again under the session's lock.
+func TestIdleStop_turnStartedSinceThePass(t *testing.T) {
+	r, now := idleRig(t)
+	id := newSession(t, r)
+	idlePass(t, r) // first sight
+	*now = now.Add(75 * time.Minute)
+	for _, step := range []struct {
+		status string
+		stops  bool
+	}{{"working", false}, {"approval", true}} {
+		if err := r.svc.Store.ApplyMirror(t.Context(), id, Mirror{Status: step.status, TurnStarted: true}); err != nil {
+			t.Fatal(err)
+		}
+		stopped, err := r.svc.stopper().idleStopOne(t.Context(), r.sb.api, id)
+		if err != nil || stopped != step.stops {
+			t.Fatalf("%s: stopped %v, %v, want %v", step.status, stopped, err, step.stops)
+		}
+		if u := hostUnit(t, r, id); (u != flowdproto.UnitActive) != step.stops {
+			t.Errorf("%s: host %s", step.status, u)
+		}
 	}
 }
 
@@ -455,9 +479,13 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 			}
 		}
 		exec(`UPDATE schedule_run_targets SET status = 'pending' WHERE id = 't1'`)
+		exec(`INSERT INTO signal_targets (id, repo, project_id, status, created_at)
+			VALUES ('g1', 'trick77/toolkit', 'p1', 'pending', ?)`, store.Format(time.Now()))
 		target := "t1"
 		cutOffCreate(t, r, "half", "c-1", nil)
 		cutOffCreate(t, r, "waits", ScheduleClientID(target), &target)
+		cutOffCreate(t, r, "signal", SignalClientID("g1"), nil)
+		exec(`UPDATE sessions SET signal_target_id = 'g1' WHERE id = 'signal'`)
 		cutOffCreate(t, r, "shell", "c-3", nil)
 		sent := cutOffCreate(t, r, "sent", "c-2", nil)
 		// The database stamps the wall clock, not the bubble's.
@@ -506,12 +534,12 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 			t.Fatal(err)
 		}
 		time.Sleep(createPendingKeep - time.Second)
-		if got := there(); len(got) != 4 {
+		if got := there(); len(got) != 5 {
 			t.Fatalf("before the time is up: %v", got)
 		}
 		time.Sleep(DefaultIdleTick)
-		if got := there(); got["half"] || !got["waits"] || !got["sent"] || !got["shell"] {
-			t.Fatalf("after it: %v, want waits, sent and shell", got)
+		if got := there(); got["half"] || !got["waits"] || !got["signal"] || !got["sent"] || !got["shell"] {
+			t.Fatalf("after it: %v, want waits, signal, sent and shell", got)
 		}
 		if row(t, r, "sent").CreatePending {
 			t.Error("the mirrored first message left the create pending")
@@ -525,11 +553,56 @@ func TestIdle_removesHalfMadeCreate(t *testing.T) {
 		}
 		r.svc.mu.Unlock()
 		exec(`UPDATE schedule_run_targets SET status = 'failed' WHERE id = 't1'`)
+		exec(`UPDATE signal_targets SET status = 'failed' WHERE id = 'g1'`)
 		time.Sleep(DefaultIdleTick)
-		if there()["waits"] {
-			t.Error("one whose target is over stays")
+		if got := there(); got["waits"] || got["signal"] {
+			t.Errorf("one whose target is over stays: %v", got)
 		}
 	})
+}
+
+// What the row does not show yet keeps a half-made session: its first message in the log but not mirrored, or on its
+// way to the host. One with neither goes.
+func TestIdle_halfMadeKeptByUnmirroredMessage(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	cutOffCreate(t, r, "ahead", "c-1", nil)
+	cutOffCreate(t, r, "sending", "c-2", nil)
+	cutOffCreate(t, r, "half", "c-3", nil)
+	if _, err := r.svc.Store.(SQL).DB.ExecContext(ctx, `UPDATE sessions SET created_at = ?`,
+		store.Format(time.Now().Add(-createPendingKeep))); err != nil {
+		t.Fatal(err)
+	}
+	e, err := event.New("ahead", event.KindMessageUser, time.Now(), event.UserMessage{MessageID: "c-1", Text: "go",
+		Origin: event.MessageOriginUser})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Seq = 1
+	r.sb.api.Seed("ahead", []event.Event{e}, 1)
+	done := r.svc.markSending("sending")
+	defer done()
+	left := func() []string {
+		t.Helper()
+		r.svc.dropHalfMade(ctx)
+		list, err := r.svc.Store.List(ctx, ListFilter{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, se := range list {
+			ids = append(ids, se.ID)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	if got := left(); !slices.Equal(got, []string{"ahead", "sending"}) {
+		t.Errorf("left %v, want ahead and sending", got)
+	}
+	done()
+	if got := left(); !slices.Equal(got, []string{"ahead"}) {
+		t.Errorf("left %v once nothing is on its way, want ahead", got)
+	}
 }
 
 // RunIdle ends with ctx, the rule on or off (off it still sweeps); GoIdle is held for WaitIdle.
