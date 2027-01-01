@@ -50,15 +50,15 @@ var (
 	// it, up to a blank or a quote, without the separators it ends in. It may stand in brackets, as Go prints a header;
 	// a Mask there matches as a whole.
 	apiKey = regexp.MustCompile(
-		`(` + apiKeyName + `\[?")` + quotedStart + `(?:[^"\\\r\n]|\\.)*(")` +
-			`|(` + apiKeyName + `\[?')` + quotedStart + `(?:[^'\\\r\n]|\\.)*(')` +
-			`|(` + apiKeyName + `\[?\\+["'])` + quotedStart + `(?:[^"'\\\r\n]|\\+[^"'\\\r\n])*(\\+["'])` +
+		`(` + keyHeader + `\[?")` + quotedStart + `(?:[^"\\\r\n]|\\.)*(")` +
+			`|(` + keyHeader + `\[?')` + quotedStart + `(?:[^'\\\r\n]|\\.)*(')` +
+			`|(` + keyHeader + `\[?\\+["'])` + quotedStart + `(?:[^"'\\\r\n]|\\+[^"'\\\r\n])*(\\+["'])` +
 			`|((?i:x-api-key)` + headerSep + `)(?:\[` + headerValue + `(?: ` + headerValue + `)*\](?:` + valueSep + `*` +
 			headerValue + `)?|[(\[{<]*` + headerValue + `)`)
 )
 
 const (
-	apiKeyName = `(?i:x-api-key)(?:\\*["'])?[ \t]*[:=][ \t]*`
+	keyHeader = `(?i:x-api-key)(?:\\*["'])?[ \t]*[:=][ \t]*`
 	// quotedStart is the first character of a quoted value: behind a quote that closes a name there is none.
 	quotedStart = `[^\s"'\\,;)\]}>]`
 	valueSep    = `[,;()\[\]{}<>]`
