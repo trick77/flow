@@ -230,7 +230,8 @@ func idleChildShellRig(t *testing.T, o opts) *rig {
 	if o.serve == nil {
 		o.serve = newFake(t)
 	}
-	// Cover turns opened for the woken subagent end after this wait: no report run follows in these tests.
+	// Cover turns opened later for the woken subagent end after this wait, as no report run follows those. It does not
+	// run for the first round: that ends inside the owner's turn, and its report run opens a turn of its own.
 	o.reportTimeout = 50 * time.Millisecond
 	o.serve.active = false
 	r := subagentRigWith(t, o, func(f *fakeServe) {
@@ -1148,7 +1149,7 @@ func TestSubagentHeldBreak(t *testing.T) {
 	})
 	t.Run("ended in the break, the end frame late", func(t *testing.T) {
 		t.Parallel()
-		r := shellRunsRig(t, opts{reportTimeout: 50 * time.Millisecond})
+		r := shellRunsRig(t, opts{reportTimeout: time.Hour})
 		r.f.closeStreams()
 		reconnected(t, r)
 		r.f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": shellChild}))
@@ -1159,7 +1160,7 @@ func TestSubagentHeldBreak(t *testing.T) {
 		t.Parallel()
 		f := newFake(t)
 		refusal := refuseChildRecord(t, f)
-		r := shellRunsRig(t, opts{serve: f, reportTimeout: 50 * time.Millisecond})
+		r := shellRunsRig(t, opts{serve: f, reportTimeout: time.Hour})
 		f.mu.Lock()
 		f.shellChildRecord(idleEntry("msg_cidle2", "succeeded"), recordStep("msg_c2", "its last words", 200, 20))
 		f.mu.Unlock()

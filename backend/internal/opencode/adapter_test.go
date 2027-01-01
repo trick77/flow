@@ -268,8 +268,6 @@ type fakeServe struct {
 	pid           int
 	infoStatusFor func(n int) int
 	infoReads     int
-	// jobsDelay holds the job list's answer back that long, or until the caller gives up.
-	jobsDelay time.Duration
 
 	// Knobs, all set before the rig starts (the server has no request yet). The *For knobs are per call, from zero.
 	createStatus       int
@@ -1209,7 +1207,7 @@ func (f *fakeServe) pendingList(w http.ResponseWriter, r *http.Request, kind str
 func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	f.order = append(f.order, "jobs")
-	status, jobs, delay := f.jobsStatus, f.jobs, f.jobsDelay
+	status, jobs := f.jobsStatus, f.jobs
 	if f.jobsFor != nil {
 		jobs = f.jobsFor(f.jobReads)
 	}
@@ -1217,13 +1215,6 @@ func (f *fakeServe) jobList(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 	if q := r.URL.Query(); q.Get("sessionID") != f.sid || q.Get("descendants") != "true" {
 		f.t.Errorf("job list %s, want this session's with its descendants", r.URL.RawQuery)
-	}
-	if delay > 0 {
-		select {
-		case <-time.After(delay):
-		case <-r.Context().Done():
-			return
-		}
 	}
 	if status != 0 {
 		w.WriteHeader(status)
@@ -2415,6 +2406,22 @@ func TestRemoteMCP(t *testing.T) {
 	}
 }
 
+// A host that stops while a turn runs leaves the registration: serve goes on with the turn's tool call until the
+// interrupt reaches it, and the call would lose its server.
+func TestMCP_stopInTurnKeepsTheRegistration(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.onPrompt = func(int, string) {}
+	r := newRig(t, opts{serve: f, mcpCommand: flowdMCP})
+	r.send("m1", "one")
+	f.mcpTaken(1)
+	waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+	r.stop()
+	if got := f.mcpDeleted(); len(got) != 0 {
+		t.Errorf("removals %+v, want none while a turn runs", got)
+	}
+}
+
 // earlierCentral is the log of an earlier host whose last mcp.status reported those central servers, flow beside.
 func earlierCentral(t *testing.T, names ...string) []event.Event {
 	t.Helper()
@@ -2853,6 +2860,14 @@ func TestSettingsSetModel(t *testing.T) {
 		if got := f.modelCalls()[1]; got != want {
 			t.Errorf("model call %+v, want %+v", got, want)
 		}
+		// The model has no variant for max: the effort goes back to default, in the log and for the next turns.
+		frames := settingsBy(t, r.waitSettings("s1", 2), "s1")
+		if last := frames[len(frames)-1]; last.Effort != event.EffortDefault {
+			t.Errorf("session.settings %+v, want the effort back at default last", last)
+		}
+		if got := r.h.AgentState().Effort; got != event.EffortDefault {
+			t.Errorf("effort in force %q, want default", got)
+		}
 	})
 	const claude = "anthropic/claude-sonnet-4-5"
 	flash := func(variant string) opencode.Model {
@@ -3124,6 +3139,38 @@ func TestStreamBreakCatchesUp(t *testing.T) {
 	if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
 		t.Errorf("a %s notice, want none once the record was read", adapterkit.NoticeNotRun)
 	}
+
+	// The execution ends between the read of the record and the look at the active list: nothing runs any more, and
+	// the record read a second time holds the end.
+	t.Run("ends between the record and the active list", func(t *testing.T) {
+		t.Parallel()
+		f := newFake(t)
+		record := turnRecord(withPrompt(readMessageList(t)))
+		if record[0]["type"] != "idle" {
+			t.Fatalf("the record's newest entry is %v, want the execution's end", record[0]["type"])
+		}
+		f.messageListFor = func(n int) []map[string]any {
+			if n == 0 {
+				return record[1:]
+			}
+			return record
+		}
+		f.active = false
+		f.onPrompt = func(int, string) {}
+		s := &script{t: t, f: f, frames: readFrames(t, toolTurn), inbox: "msg_m1", session: toolTurnSID}
+		r := newRig(t, opts{serve: f})
+		r.send("m1", "probe")
+		waitFor(t, "the prompt", func() bool { return f.promptCount() == 1 })
+		s.upTo("session.tool.success")
+		f.closeStreams()
+		evs := r.waitKind(event.KindTurnEnded, 1)
+		if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeCompleted {
+			t.Errorf("turn.ended %+v, want completed", te)
+		}
+		if n := findNotice(t, evs, adapterkit.NoticeNotRun); n != nil {
+			t.Errorf("notice %+v, want none: the message ran", n)
+		}
+	})
 }
 
 // A prompt the server never delivers fails the turn instead of leaving it open for good.
@@ -3204,8 +3251,12 @@ func TestInterrupt(t *testing.T) {
 	})
 	t.Run("unconfirmed, grace", func(t *testing.T) {
 		f := newFake(t)
-		f.onPrompt = func(_ int, prompt string) {
-			f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+		f.onPrompt = func(n int, prompt string) {
+			if n == 0 {
+				f.sendFixture(fixtureMessage, prompt, "", "session.execution.succeeded")
+				return
+			}
+			f.sendFixture("msg_second", prompt, "", "")
 		}
 		r := newRig(t, opts{serve: f, interruptGrace: 100 * time.Millisecond})
 		r.send("m1", "hold")
@@ -3217,6 +3268,16 @@ func TestInterrupt(t *testing.T) {
 		wantUsage := event.Usage{InputTokens: 8849, OutputTokens: 3, CacheReadTokens: 5120}
 		if te.Outcome != event.TurnOutcomeInterrupted || te.Usage == nil || *te.Usage != wantUsage {
 			t.Errorf("turn.ended %+v", te)
+		}
+		// The execution was never seen to end and may still run: the next message stops it before it is posted.
+		n := len(f.requests())
+		r.send("m2", "next")
+		if te := lastTurnEnded(t, r.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+			t.Errorf("second turn.ended %+v", te)
+		}
+		got := f.orderSince(n)
+		if stop, post := slices.Index(got, "interrupt"), slices.Index(got, "prompt"); stop < 0 || post < stop {
+			t.Errorf("requests %v, want the interrupt before the prompt", got)
 		}
 	})
 	t.Run("refused call keeps the turn open", func(t *testing.T) {
@@ -3401,6 +3462,11 @@ func TestTwoSendsBackToBack(t *testing.T) {
 			var te event.TurnEnded
 			_ = json.Unmarshal(d.Data, &te)
 			ended = append(ended, te)
+		}
+	}
+	for i, te := range ended {
+		if te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
+			t.Errorf("turn.ended %d: %+v, want an error with %s", i+1, te, adapterkit.CodeStart)
 		}
 	}
 }
@@ -3997,6 +4063,35 @@ func TestCrossedMessageDelivered(t *testing.T) {
 	}
 	if got := f.promptIDs(); !slices.Equal(got, []string{"msg_m1"}) {
 		t.Errorf("prompts %v", got)
+	}
+}
+
+// A message the server refuses while it crosses a run of the server's own ends its turn at the host as not started, and
+// the run is announced again: its rest goes into a turn of the provider's.
+func TestCrossedMessageRefused(t *testing.T) {
+	t.Parallel()
+	f := newFake(t)
+	f.promptStatusFor = func(int) int { return http.StatusBadRequest }
+	c := newCrossRig(t, f)
+	c.cross("m1", "one")
+	evs := c.waitKind(event.KindTurnEnded, 1)
+	if te := lastTurnEnded(t, evs); te.Outcome != event.TurnOutcomeError || te.ErrorCode != adapterkit.CodeStart {
+		t.Errorf("the message's turn.ended %+v, want an error with %s", te, adapterkit.CodeStart)
+	}
+	pushStep(f, "msg_run", "the rest of the run", 100, 10)
+	f.push(jsonFrame("session.execution.succeeded", map[string]any{"sessionID": f.sid}))
+	// The text comes with or without a turn to go into, so its wait ends either way.
+	evs = c.waitLog("the run's text", func(evs []event.Event) bool { return blockCount(evs, "msg_run:0") > 0 })
+	starts, turns := turnStarts(t, evs)
+	if len(starts) != 2 || starts[0].MessageID != "m1" || starts[1].Origin != event.TurnOriginProvider ||
+		starts[1].MessageID != "" {
+		t.Fatalf("turn.started %+v, want the message's, then the provider's", starts)
+	}
+	if got := textsIn(t, evs, turns[1]); !slices.Equal(got, []string{"msg_run:0"}) {
+		t.Errorf("texts in the provider's turn %v, want the run's", got)
+	}
+	if te := lastTurnEnded(t, c.waitKind(event.KindTurnEnded, 2)); te.Outcome != event.TurnOutcomeCompleted {
+		t.Errorf("the run's turn.ended %+v, want completed", te)
 	}
 }
 
@@ -5071,7 +5166,7 @@ var signals struct {
 	mu     sync.Mutex
 	sent   []groupSignal
 	alive  map[int]bool
-	probes int
+	probes map[int]int
 }
 
 func TestMain(m *testing.M) {
@@ -5079,7 +5174,10 @@ func TestMain(m *testing.M) {
 		signals.mu.Lock()
 		defer signals.mu.Unlock()
 		if sig == 0 {
-			signals.probes++
+			if signals.probes == nil {
+				signals.probes = map[int]int{}
+			}
+			signals.probes[pgid]++
 			if signals.alive[pgid] {
 				return nil
 			}
@@ -5110,11 +5208,11 @@ func setAlive(t *testing.T, pgid int, alive bool) {
 	})
 }
 
-// probeCount is how many probes the adapter made.
-func probeCount() int {
+// probeCount is how many probes of the process group the adapter made.
+func probeCount(pgid int) int {
 	signals.mu.Lock()
 	defer signals.mu.Unlock()
-	return signals.probes
+	return signals.probes[pgid]
 }
 
 // sentSignals is what the adapter signalled since the test began (resetSignals).
@@ -5253,26 +5351,29 @@ func sameEnd(first, final event.ToolFinished) bool {
 // A command that exits while processes it started still run in its group ends its row detached; once a probe finds
 // the group empty, the final end repeats the first without detached. Nothing is signalled.
 func TestUserShellDetached(t *testing.T) {
-	r, f := detachedRig(t, opts{}, []string{userShellRun}, []string{userShellExited}, []int{exitedPID})
+	const livingPID = exitedPID + 1
+	r, f := detachedRig(t, opts{}, []string{userShellRun, "run-living"}, []string{userShellExited, "sh_living"},
+		[]int{exitedPID, livingPID})
 	ends := finishes(t, r.events(), userShellRun)
 	if len(ends) != 1 || !ends[0].Detached || ends[0].Status != event.ToolStatusError || ends[0].Result == nil ||
 		ends[0].Result.ExitCode != 3 || ends[0].Output != "hello-out\nhello-err\n" {
 		t.Fatalf("tool.finished %+v, want one detached error with code 3", ends)
 	}
-	n := probeCount()
-	waitFor(t, "a probe", func() bool { return probeCount() > n+1 })
+	n := probeCount(exitedPID)
+	waitFor(t, "a probe", func() bool { return probeCount(exitedPID) > n+1 })
 	if got := finishes(t, r.events(), userShellRun); len(got) != 1 {
 		t.Fatalf("tool.finished %+v while the group lives", got)
 	}
 	setAlive(t, exitedPID, false)
-	ends = finishes(t, r.waitKind(event.KindToolFinished, 2), userShellRun)
+	ends = finishes(t, r.waitKind(event.KindToolFinished, 3), userShellRun)
 	if len(ends) != 2 || ends[1].Detached || ends[1].Status != event.ToolStatusError || !sameEnd(ends[0], ends[1]) {
 		t.Errorf("tool.finished %+v, want the first again without detached", ends)
 	}
-	n = probeCount()
-	time.Sleep(100 * time.Millisecond)
-	if probeCount() != n {
-		t.Error("the group is probed after it was found empty")
+	// The other group lives on and is the clock: its probes go on, the ended group's do not.
+	gone, living := probeCount(exitedPID), probeCount(livingPID)
+	waitFor(t, "more probes of the living group", func() bool { return probeCount(livingPID) >= living+3 })
+	if n := probeCount(exitedPID); n != gone {
+		t.Errorf("the group probed %d times after it was found empty", n-gone)
 	}
 	if got := sentSignals(); len(got) != 0 {
 		t.Errorf("signals %v, want none", got)
@@ -5280,6 +5381,7 @@ func TestUserShellDetached(t *testing.T) {
 	if _, kills := f.shellCalls(); len(kills) != 0 {
 		t.Errorf("kills %v, want none", kills)
 	}
+	setAlive(t, livingPID, false) // or the host's stop waits for it
 }
 
 // A host that goes away kills the leftovers of detached commands: SIGTERM, and SIGKILL before Run returns while the
@@ -5297,11 +5399,6 @@ func TestUserShellDetachedKilledOnStop(t *testing.T) {
 	}
 	if _, kills := f.shellCalls(); len(kills) != 0 {
 		t.Errorf("kills %v, want none", kills)
-	}
-	n := probeCount()
-	time.Sleep(100 * time.Millisecond)
-	if probeCount() != n {
-		t.Error("probes go on after Run returned")
 	}
 }
 

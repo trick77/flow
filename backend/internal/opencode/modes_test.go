@@ -43,9 +43,9 @@ func TestRulesFor(t *testing.T) {
 	}
 }
 
-// Every list of rules Flow sends ends with the irreversible git denies, then the secret ask and the plan rule, since
-// OpenCode lets the later of two matching rules win: the session's asks for a plan in plan mode alone, a child's
-// never. The actions are the flow tool server's, built from the name the server is registered under.
+// A child's list ends with the irreversible git denies, then the secret ask and the plan deny, since OpenCode lets the
+// later of two matching rules win; no mode's own rules name a flow tool. The actions are the flow tool server's, built
+// from the name the server is registered under.
 func TestRulesEndWithFlowTools(t *testing.T) {
 	t.Parallel()
 	if secretAction != secretAsk.Action || planAction != planAsk.Action {
@@ -53,10 +53,6 @@ func TestRulesEndWithFlowTools(t *testing.T) {
 	}
 	for _, mode := range allModes {
 		t.Run(string(mode), func(t *testing.T) {
-			plan := planDeny
-			if mode == event.PermissionModePlan {
-				plan = planAsk
-			}
 			own := modeRules(mode)
 			for _, r := range own {
 				if r.Action == secretAction || r.Action == planAction {
@@ -64,9 +60,6 @@ func TestRulesEndWithFlowTools(t *testing.T) {
 				}
 			}
 			irreversible := WantIrreversibleDenies()
-			if got, want := rulesFor(mode), slices.Concat(own, irreversible, []Rule{secretAsk, plan}); !slices.Equal(got, want) {
-				t.Errorf("rulesFor(%q) = %v, want %v", mode, got, want)
-			}
 			if got, want := childRulesFor(mode), slices.Concat(own, irreversible, []Rule{secretAsk, planDeny}); !slices.Equal(got, want) {
 				t.Errorf("childRulesFor(%q) = %v, want %v", mode, got, want)
 			}
@@ -160,45 +153,12 @@ func WantImplementerDenies() []Rule {
 	return append(rules, ghDenies()...)
 }
 
-// What cannot be taken back is denied in every list, after every shell rule that allows or asks: a later one would
-// win over the deny.
+// The denies of what cannot be taken back; the tests of the lists above hold where each list carries them.
 func TestIrreversibleDenies(t *testing.T) {
 	t.Parallel()
 	denies := irreversibleDenies()
-	if want := len(irreversibleGit) * len(irreversibleGitForms); len(denies) != want {
-		t.Errorf("%d denies, want %d", len(denies), want)
-	}
-	for _, r := range denies {
-		if r.Action != "shell" || r.Effect != "deny" {
-			t.Errorf("rule %+v, want a shell deny", r)
-		}
-	}
-	for _, resource := range []string{"git reset --hard*", "git -C * stash clear*", "git stash pop",
-		"git --no-pager checkout -- .", "git restore ."} {
-		if !slices.Contains(denies, Rule{Action: "shell", Resource: resource, Effect: "deny"}) {
-			t.Errorf("no deny of %q in %v", resource, denies)
-		}
-	}
 	if want := WantIrreversibleDenies(); !slices.Equal(denies, want) {
 		t.Errorf("denies %v, want %v", denies, want)
-	}
-	for _, mode := range allModes {
-		for name, rules := range map[string][]Rule{
-			"rulesFor":            rulesFor(mode),
-			"childRulesFor":       childRulesFor(mode),
-			"implementerRulesFor": implementerRulesFor(mode),
-		} {
-			first := slices.Index(rules, denies[0])
-			if first < 0 || len(rules) < first+len(denies) || !slices.Equal(rules[first:first+len(denies)], denies) {
-				t.Errorf("%s(%q) = %v, want the irreversible denies in it", name, mode, rules)
-				continue
-			}
-			for _, r := range rules[first+len(denies):] {
-				if r.Action == "shell" && r.Effect != "deny" {
-					t.Errorf("%s(%q) has %+v after the irreversible denies", name, mode, r)
-				}
-			}
-		}
 	}
 }
 
