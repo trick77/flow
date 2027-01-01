@@ -40,6 +40,43 @@ func TestTargetOf(t *testing.T) {
 		{"bare cd", "/w/s/flow", "cd && gh pr merge 3", Target{}},
 		{"cd -", "/w/s/flow", "cd - && gh pr merge 3", Target{}},
 		{"known again after an unknown", "/w/s/flow", "cd $X; cd /w/s/ship && gh pr merge 3", Target{Dir: "/w/s/ship"}},
+		{"popd", "/w/s/flow", "popd && gh pr merge 3", Target{}},
+		{"pushd after the merge", "/w/s/flow", "gh pr merge 3 && pushd ../ship", Target{Dir: "/w/s/flow"}},
+		{"absolute cd after pushd", "/w/s/flow", "pushd ../ship; cd /w/s/flow && gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"git --git-dir beside -C", "/w/s/flow", "git --git-dir=x/.git -C /w/s/ship push origin a:master", Target{}},
+		{"git --git-dir does not stay", "/w/s/flow", "git --git-dir=../ship/.git fetch && gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"git --work-tree", "/w/s/flow", "git --work-tree=../ship push origin a:master", Target{Dir: "/w/s/flow"}},
+		{"GIT_DIR before gh", "/w/s/flow", "GIT_DIR=../ship/.git gh pr merge 3", Target{}},
+		{"GIT_DIR beside -C", "/w/s/flow", "GIT_DIR=../ship/.git git -C /w/s/flow push origin a:master", Target{}},
+		{"GIT_DIR behind env", "/w/s/flow", "env GIT_DIR=../ship/.git git push origin a:master", Target{}},
+		{"GIT_DIR exported", "/w/s/flow", "export GIT_DIR=../ship/.git; cd /w/s/flow && git push origin a:master", Target{}},
+		{"GIT_DIR of another command", "/w/s/flow", "GIT_DIR=../ship/.git git fetch && gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"GIT_DIR taken out", "/w/s/flow", "env -u GIT_DIR git push origin a:master", Target{Dir: "/w/s/flow"}},
+		{"env --chdir=", "/w/s/flow", "env --chdir=../ship gh pr merge 3", Target{}},
+		{"env -C before an absolute git -C", "/w/s/flow", "env -C /tmp git -C /w/s/ship push origin a:master", Target{Dir: "/w/s/ship"}},
+		{"sudo -C is no directory", "/w/s/flow", "sudo -C 3 gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"GH_REPO", "/w/s/flow", "GH_REPO=o/ship gh pr merge 3", Target{Dir: "/w/s/flow", Unnamed: true}},
+		{"GH_REPO exported", "/w/s/flow", "GH_REPO=o/ship; export GH_REPO && gh pr merge 3", Target{Dir: "/w/s/flow", Unnamed: true}},
+		{"GH_REPO before flowd land", "/w/s/flow", "GH_REPO=o/ship flowd land 3", Target{Dir: "/w/s/flow", Unnamed: true}},
+		{"GH_REPO under -R", "/w/s/flow", "GH_REPO=o/ship gh pr merge 3 -R o/flow", Target{Dir: "/w/s/flow", Repo: "o/flow"}},
+		{"GH_REPO before git", "/w/s/flow", "GH_REPO=o/ship git push origin a:master", Target{Dir: "/w/s/flow"}},
+		{"GH_TOKEN", "/w/s/flow", "GH_TOKEN=x gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"cd deeper in a subshell", "/w/s/flow", "(git status; cd ../ship; make); gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"a quoted separator in a subshell", "/w/s/flow", "(cd ../ship && echo \"a;b\"); gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"a quoted parenthesis in a subshell", "/w/s/flow", "(cd ../ship && echo '(' \\( \"(\"); gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"an apostrophe in a comment", "/w/s/flow", "# don't; it's\n# can't\n(cd ../ship && make)\ngh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"cd in a quoted substitution", "/w/s/flow", "x=\"$(pwd; cd ../ship; pwd)\"; gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"a subshell in a subshell", "/w/s/flow", "(cd ../ship && (cd ../third; make); gh pr merge 3)", Target{Dir: "/w/s/ship"}},
+		{"a subshell before a heredoc", "/w/s/flow", "(cd ../ship && make); cat <<E\ndon't\nE\ngh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"a case pattern in a subshell", "/w/s/flow", "(cd ../ship; case x in x) make; gh pr merge 3;; esac)", Target{}},
+		{"a case pattern before an open parenthesis", "/w/s/flow", "(cd ../ship; case x in x) make; gh pr merge 3;; esac; cat <<E\n(\nE\n)", Target{}},
+		{"a parenthesis in an expansion", "/w/s/flow", "(cd ../ship; echo ${x%)}; gh pr merge 3)", Target{}},
+		{"a parenthesis never closed", "/w/s/flow", "(cd ../ship; echo ${x%)} ${y%(}; gh pr merge 3; (make)", Target{}},
+		{"parentheses in a heredoc", "/w/s/flow", "(cd ../ship; cat <<E\n) (\nE\ngh pr merge 3)", Target{}},
+		{"an escaped quote in $''", "/w/s/flow", "(cd ../ship; echo $'\\') (\\''; gh pr merge 3)", Target{}},
+		{"the merge inside the subshell", "/w/s/flow", "(cd ../ship && echo \":)\" $(date) && gh pr merge 3)", Target{Dir: "/w/s/ship"}},
+		{"a subshell without cd", "/w/s/flow", "cd ../ship; (make; git status) && gh pr merge 3", Target{Dir: "/w/s/ship"}},
+		{"absolute cd after a subshell", "/w/s/flow", "(cd ui && make); cd /w/s/ship; (make); gh pr merge 3", Target{Dir: "/w/s/ship"}},
 	} {
 		got, ok := TargetOf(c.cwd, c.cmd, merge)
 		if !ok || got != c.want {
@@ -103,6 +140,9 @@ func TestCommandDirs(t *testing.T) {
 	}
 	if got := l.f.CommandDirs("cd -P -- /w/s/third && git status", ""); !slices.Equal(got, []string{"/w/s/third"}) {
 		t.Fatalf("dirs after cd -P --: %q", got)
+	}
+	if got := l.f.CommandDirs("pushd ../third && git push", "/w/s/flow"); !slices.Equal(got, []string{"/w/s/third"}) {
+		t.Fatalf("dirs after pushd: %q", got)
 	}
 	if got := cwdAfter("/w/s/flow", "cd -L ../ship"); got != "/w/s/ship" {
 		t.Fatalf("cwd after cd -L: %q", got)
@@ -376,6 +416,9 @@ func TestCheckIn_onlyTheTargetsGate(t *testing.T) {
 		{"gh pr merge 1 && gh pr merge 2 -R o/a", "/w/s/a", false, "o/a"},     // twice the same
 		{"gh pr merge 1", "", true, "o/b"},                                    // unknown: every repository's gate
 		{"gh pr merge 1", "/w/s", true, "o/b"},                                // the session directory itself: no repository's
+		{"pushd ../b && gh pr merge 1", "/w/s/a", true, "o/b"},
+		{"GH_REPO=o/b gh pr merge 1", "/w/s/a", true, "o/b"},
+		{"(cd ../b && git status); gh pr merge 1", "/w/s/a", false, "o/a"},
 	} {
 		v := l.f.CheckIn(c.cmd, c.cwd, git)
 		if slices.Contains(v.Missing, event.CourseStepIdGate) != c.gate || v.Repo != c.repo ||
@@ -526,6 +569,10 @@ func TestCourse_aPushMergesOnlyOnItsRepositorysDefault(t *testing.T) {
 		{"git -C /w/s/b push origin HEAD:main", "/w/s/a", true},
 		{"cd \"$X\" && git push origin HEAD:main", "/w/s/a", true}, // not known where: any default
 		{"git push origin HEAD:master", "", true},
+		{"pushd ../b && git push origin HEAD:main", "/w/s/a", true},
+		{"git --git-dir ../b/.git push origin HEAD:main", "/w/s/a", true},
+		{"GIT_DIR=../b/.git git push origin HEAD:main", "/w/s/a", true},
+		{"env -C ../b git push origin HEAD:main", "/w/s/a", true},
 	} {
 		m, ok := l.f.merging(c.cmd, c.cwd, "", true)
 		if (ok && m.DefaultPush) != c.merge {
@@ -607,6 +654,11 @@ func TestCourse_aBarePushMergesFromTheDefaultBranch(t *testing.T) {
 		{"out=$(cd ../b && git push)", "/w/s/a", true},
 		{"out=$(git -C ../b push)", "/w/s/a", true},
 		{"root=$(cd .. && pwd); git push", "/w/s/a", false},
+		{"(cd ui && npm test) && git push", "/w/s/a", false},
+		{"pushd ../b && out=$(git push)", "/w/s/a", true},
+		{"out=$(pushd ../b && git push)", "/w/s/a", true},
+		{"out=$(GIT_DIR=../b/.git git push)", "/w/s/a", true},
+		{"out=$(GH_TOKEN=x git push)", "/w/s/a", false},
 	} {
 		v := l.f.CheckIn(c.cmd, c.cwd, git)
 		if v.Merge != c.merge || v.Merge && len(v.Missing) == 0 {
