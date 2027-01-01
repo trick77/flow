@@ -1,14 +1,17 @@
 package chats
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/event"
+	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/logtest"
 	"github.com/trick77/flow/internal/metering"
 )
@@ -124,6 +127,42 @@ func TestStart_undoFails(t *testing.T) {
 			"err", stopErr.Error())
 		lines.Want(t, slog.LevelWarn, "chat ask failed and its row could not be put back", "chat", "c0", "err",
 			errDown.Error())
+	})
+}
+
+// hangingAPI fails every start and answers no stop before its context ends.
+type hangingAPI struct{ flowdproto.API }
+
+func (a hangingAPI) EnsureSession(ctx context.Context, s flowdproto.SessionSpec) (flowdproto.SessionState, error) {
+	st, err := a.API.EnsureSession(ctx, s)
+	return st, cmp.Or(err, errors.New("the host went away mid-start"))
+}
+
+func (hangingAPI) StopSession(ctx context.Context, _ string, _ bool) error {
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+// A failed create whose cleanup hangs leaves its row removed all the same, never a running chat nobody follows.
+func TestCreate_undoCleanupHangs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newHarness(t)
+		h.sbx.api = hangingAPI{h.fake}
+		if _, err := h.svc.Create(t.Context(), "Why?"); err == nil {
+			t.Fatal("created")
+		}
+		live, err := h.store.List(t.Context(), maxList)
+		if err != nil {
+			t.Fatal(err)
+		}
+		removed, err := h.store.Removed(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(live) != 0 || len(removed) != 1 {
+			t.Errorf("live %+v, removed %+v: want the chat removed", live, removed)
+		}
 	})
 }
 

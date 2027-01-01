@@ -224,16 +224,20 @@ func (s *Service) Create(ctx context.Context, text string) (Chat, error) {
 // the sandbox. A cleanup that cannot run now leaves the row removed: the next create or the next server start
 // finishes it (retryCleanups).
 func (s *Service) undoCreate(ctx context.Context, id string, attempted bool) {
-	rctx, cancel := rollback(ctx)
-	defer cancel()
+	var cleanErr error
 	if attempted {
-		if err := s.cleanup(rctx, id); err != nil {
-			s.log().Warn("chat start failed and its sandbox cleanup", "chat", id, logging.Err(err))
-			if err := s.Store.SetRemoved(rctx, id, s.now()); err != nil {
-				s.log().Warn("chat start failed and its row could not be marked removed", "chat", id, logging.Err(err))
-			}
-			return
+		cctx, cancel := rollback(ctx)
+		cleanErr = s.cleanup(cctx, id)
+		cancel()
+	}
+	rctx, cancel := rollback(ctx) // the row's own: a cleanup that hangs uses its context up
+	defer cancel()
+	if cleanErr != nil {
+		s.log().Warn("chat start failed and its sandbox cleanup", "chat", id, logging.Err(cleanErr))
+		if err := s.Store.SetRemoved(rctx, id, s.now()); err != nil {
+			s.log().Warn("chat start failed and its row could not be marked removed", "chat", id, logging.Err(err))
 		}
+		return
 	}
 	if err := s.Store.Delete(rctx, id); err != nil && !errors.Is(err, ErrNotFound) {
 		s.log().Warn("chat start failed and its row could not go", "chat", id, logging.Err(err))
