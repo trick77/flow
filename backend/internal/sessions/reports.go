@@ -355,10 +355,11 @@ func (s *Service) runStuck(ctx context.Context) {
 	}
 }
 
-// endStuck ends the review sessions waiting for the owner that nobody will use again (abandoned). One that fails
-// or is left for a message in its queue is tried again after its back-off (by session id, gone with the session's wait);
-// one no longer abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended one waits no more
-// (Store.End), so it is never listed again.
+// endStuck ends the review sessions waiting for the owner that nobody will use again (abandoned), and those of an ended
+// signal target that its own end (EndReviews) left, mid-turn too: that one tries once, and Flow may stop before it. One
+// that fails or is left for a message in its queue is tried again after its back-off (by session id, gone once it is
+// listed no more); one no longer abandoned under its lock at the next tick. A sandbox not warm is left alone. An ended
+// one is never listed again (Store.StuckReviews).
 func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	if _, err := s.Sandboxes.Warm(ctx); err != nil {
 		return // startReports logs it
@@ -373,15 +374,23 @@ func (s *Service) endStuck(ctx context.Context, backoff backoffs) {
 	stuck := map[string]bool{}
 	for _, se := range list {
 		stuck[se.ID] = true
-		if !s.abandoned(se) || backoff.wait(se.ID, s.now()) > 0 {
+		targetOver := !stuckReview(se) // not waiting: listed for its signal target's end, which nothing takes back
+		if !targetOver && !s.abandoned(se) || backoff.wait(se.ID, s.now()) > 0 {
 			continue
 		}
-		queued, err := s.endUnlessQueued(ctx, se.ID)
+		var queued bool
+		if targetOver {
+			unlock := s.Lock(se.ID)
+			err = s.endLocked(ctx, se.ID)
+			unlock()
+		} else {
+			queued, err = s.endUnlessQueued(ctx, se.ID)
+		}
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
-			s.Log.Warn("ending a review session waiting for the owner", "session", se.ID, logging.Err(err))
+			s.Log.Warn("ending a review session nobody waits for", "session", se.ID, logging.Err(err))
 		}
 		// Queued took reading the whole log: not again at the next tick.
 		if queued || err != nil {

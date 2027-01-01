@@ -131,6 +131,55 @@ func TestSignalReview_create(t *testing.T) {
 	}
 }
 
+// The review session of a target that ended goes on working when its end fails, or Flow stops before it: the report loop
+// ends it. Not while the target runs, and not one the signal session started after its target's end.
+func TestSignalReview_endedLater(t *testing.T) {
+	r := newRig(t)
+	shortReports(r.svc)
+	r.svc.Keys = keyList{{kind: apitypes.ApiKeyKindOpencodeProvider, provider: "deepseek"}}
+	ctx := t.Context()
+	id, err := r.svc.CreateForSignal(ctx, signalStart("t1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := reviewer(t, r, "c1", row(t, r, id))
+	move(t, r, rev.ID, "working", 100, "")
+	db := r.svc.Store.(SQL).DB
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO signal_targets (id, repo, status, created_at) VALUES ('t1', 'trick77/toolkit', 'running', ?)`,
+		store.Format(time.Now()))
+	stuck := func(want string) {
+		t.Helper()
+		if list, err := r.svc.Store.StuckReviews(ctx); err != nil || idsOf(list) != want {
+			t.Errorf("stuck %q, %v, want %q", idsOf(list), err, want)
+		}
+	}
+	stuck("")
+	end := time.Now().Add(time.Second)
+	exec(`UPDATE signal_targets SET status = 'failed', finished_at = ? WHERE id = 't1'`, store.Format(end))
+	if err := r.svc.Store.Create(ctx, Session{ID: "later", ProjectID: "p1", Name: "later", Provider: "opencode",
+		Model: "m", Mode: "plan", ParentID: &id, WorksIn: &id, ReviewRole: flowdproto.ReviewRolePlan,
+		Status: "working"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	exec(`UPDATE sessions SET created_at = ? WHERE id = 'later'`, store.Format(end.Add(time.Second)))
+	stuck(rev.ID)
+	goReports(t, r.svc)
+	eventually(t, "the review session ended", func() bool { return row(t, r, rev.ID).EndedAt != nil })
+	stuck("")
+	if u := hostUnit(t, r, rev.ID); u != flowdproto.UnitInactive {
+		t.Errorf("its host is %s", u)
+	}
+	if over(row(t, r, "later")) {
+		t.Error("a round started after the target's end is ended too")
+	}
+}
+
 // A run.report of a session a signal started reaches SignalReport with the outcome and the sentence; a session
 // neither a schedule nor a signal started is refused without asking, a run that is over is a conflict.
 func TestControl_runReport_signal(t *testing.T) {
