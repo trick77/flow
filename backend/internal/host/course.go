@@ -756,7 +756,8 @@ func (h *Host) DeployCheck(ctx context.Context, d hostproto.DeployCheck) bool {
 // CourseCheckIn is the merge guard: whether the agent may run command, started in cwd ("": unknown), now. A command
 // that merges nothing, a session without a course, a spec session (no review or gate in its course) and a ship
 // course (no guard) pass at once; a merge reads git fresh and is refused while a stamp is missing for HEAD, logging course.refused: the session's code review, the gate
-// of the repository it merges in. The owner's override for HEAD lets it through.
+// of the repository it merges in. The owner's override for HEAD lets it through. A merge or push that names a clone git
+// did not identify in time is refused too, logging nothing.
 func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	h.mu.Lock()
 	if h.course == nil || h.course.Spec() || h.course.Ship() {
@@ -764,13 +765,14 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 		return hostproto.CourseVerdict{}
 	}
 	// A bare push (git push) merges or not by the branch checked out, so git is read for it too.
-	if m, merge := course.Merging(command, h.course.Defaults); !merge && !m.Bare {
-		h.mu.Unlock()
-		return hostproto.CourseVerdict{}
+	merges := func() bool {
+		m, merge := course.Merging(command, h.course.Defaults)
+		return merge || m.Bare
 	}
-	// The directories the merge names, read now: a clone the background read has not answered for yet counts too.
+	// The directories a merge or any push names, read now: a clone the background read has not answered for yet counts
+	// too, and its default branch may be one no known repository has, so it is asked before the push is taken for none.
 	var jobs []discoverJob
-	if h.cfg.Repos != nil {
+	if h.cfg.Repos != nil && (merges() || mayMerge(command)) {
 		for _, d := range h.course.CommandDirs(command, cwd) {
 			jobs = append(jobs, discoverJob{dir: d})
 		}
@@ -785,6 +787,19 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 			return hostproto.CourseVerdict{Deny: true, Reason: "Flow's session host is stopping; run the command again."}
 		}
 		h.discoverApply(res)
+		// Not identified within the deadline, here or by the background read meanwhile: judged now, the merge would
+		// count as the first repository's. A clone that has no owner/name origin is final and does not end here.
+		if i := slices.IndexFunc(res, func(d discovered) bool {
+			return !d.ok && !d.final && d.top != "" && !h.tops[d.top]
+		}); i >= 0 {
+			h.mu.Unlock()
+			return hostproto.CourseVerdict{Deny: true, Reason: "Flow's merge guard could not read git in " + res[i].top +
+				" just now, so it does not know which repository that is. Run the command again."}
+		}
+	}
+	if !merges() {
+		h.mu.Unlock()
+		return hostproto.CourseVerdict{}
 	}
 	wts := h.gitDirs()
 	h.mu.Unlock()
@@ -837,6 +852,16 @@ func (h *Host) CourseCheckIn(command, cwd string) hostproto.CourseVerdict {
 	}
 	return hostproto.CourseVerdict{Deny: true,
 		Reason: refusal(v.Missing, v.Head, unpushed, unrun, noHook, h.course.ReviewDebt(), command)}
+}
+
+// mayMerge reports whether command holds a merge or a git push, to whatever branch: with --no-verify added Merging
+// matches every push, without a default branch to compare its refspec with.
+func mayMerge(command string) bool {
+	_, ok := course.TargetOf("", command, func(seg string) bool {
+		_, merge := course.Merging(seg+" --no-verify", nil)
+		return merge
+	})
+	return ok
 }
 
 // refusal is the sentence the agent gets for a refused command: what is missing, what to do about it, and that the
