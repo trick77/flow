@@ -187,6 +187,61 @@ func TestClient_errors(t *testing.T) {
 	}
 }
 
+// An agent that echoes its token in a 2xx answer, a partly unreadable one included, gets it into nothing the client
+// returns; the text around it stays.
+func TestClient_answerWithoutToken(t *testing.T) {
+	const echo = `"at Bearer ` + testToken + ` end"`
+	const snap = `{"image_id":` + echo + `,"digest":` + echo + `,"version":` + echo + `}`
+	const run = `{"id":` + echo + `,"project":` + echo + `,"service":` + echo + `,"state":` + echo + `,"error":` + echo +
+		`,"before":` + snap + `,"after":` + snap + `,"log":` + echo
+	const inventory = `{"version":` + echo + `,"host":` + echo + `,"targets":[{"project":` + echo + `,"service":` + echo +
+		`,"container":` + echo + `,"image":` + echo + `,"image_id":` + echo + `,"digest":` + echo + `,"version":` + echo +
+		`,"revision":` + echo + `,"state":` + echo + `,"health":` + echo + `,"reason":` + echo +
+		`,"last_deploy":{"id":` + echo + `,"state":` + echo + `}}]`
+	for _, tc := range []struct {
+		name, tail string
+		unreadable bool
+	}{
+		{"readable", `}`, false},
+		{"wrong type", `,"ended_at":5,"targets":5}`, true},
+	} {
+		srv, c := newAgentServer(t, func(w http.ResponseWriter, r *http.Request) {
+			body := run
+			if r.URL.Path == "/v1/inventory" {
+				body = inventory
+			}
+			_, _ = io.WriteString(w, body+tc.tail)
+		})
+		inv, invErr := c.Inventory(t.Context(), srv.URL, testToken)
+		started, _, startErr := c.Start(t.Context(), srv.URL, testToken, "app", "web", "1", "q-1")
+		status, statusErr := c.Status(t.Context(), srv.URL, testToken, "r1")
+		for _, got := range []struct {
+			call  string
+			value any
+			err   error
+			echos int
+		}{
+			{"inventory", inv, invErr, 15},
+			{"start", started, startErr, 12},
+			{"status", status, statusErr, 12},
+		} {
+			if (got.err != nil) != tc.unreadable {
+				t.Errorf("%s, %s: error %v", tc.name, got.call, got.err)
+			}
+			b, err := json.Marshal(got.value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(string(b), testToken) {
+				t.Errorf("%s, %s: token in %s", tc.name, got.call, b)
+			}
+			if n := strings.Count(string(b), "at Bearer … end"); !tc.unreadable && n != got.echos {
+				t.Errorf("%s, %s: %d blanked texts, want %d: %s", tc.name, got.call, n, got.echos, b)
+			}
+		}
+	}
+}
+
 // A start with a request id is idempotent at the agent: a repeat answers 200 with the run the first started (replayed),
 // a new run 202; the id used for another target is its own 409.
 func TestClient_startRequestID(t *testing.T) {
