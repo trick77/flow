@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/harness"
 	"github.com/trick77/flow/internal/sandboxes"
@@ -71,7 +73,7 @@ func (c *clock) add(d time.Duration) time.Time {
 func newClock() *clock { return &clock{t: time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)} }
 
 func (f *fakeUpstream) upstream(c *clock) *Upstream {
-	return &Upstream{Client: &http.Client{Timeout: 5 * time.Second}, NPM: f.npm.URL, GitHub: f.gh.URL,
+	return &Upstream{Client: &http.Client{Timeout: waittest.HangGuard}, NPM: f.npm.URL, GitHub: f.gh.URL,
 		TTL: 6 * time.Hour, ErrorTTL: 15 * time.Minute, Now: c.now, Log: slog.New(slog.DiscardHandler)}
 }
 

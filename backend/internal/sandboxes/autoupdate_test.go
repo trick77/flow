@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/trick77/ship/kit/waittest"
+
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/flowdproto"
 	"github.com/trick77/flow/internal/harness"
@@ -851,7 +853,9 @@ func TestAutoUpdatePass_busyWhileItWaitsForTheLock(t *testing.T) {
 	ctx := t.Context()
 	starts := autoWarm(t, r)
 	r.rt.SetImageStale(true, nil)
-	r.m.LockWait = time.Second // the pass waits for the lock the test holds
+	r.m.prepareNext(ctx) // ready, or the pass would make it first and look at the moment a second time
+	// The pass waits for the lock the test holds; were it to give up, nothing would be rebuilt either.
+	r.m.LockWait = waittest.HangGuard
 	past := make(chan struct{})
 	r.m.AutoUpdateOn = func(context.Context) bool {
 		close(past) // past the pass's own busy look: it runs before this hook

@@ -30,7 +30,7 @@ import (
 	"github.com/trick77/flow/internal/sandbox"
 )
 
-// fake is a small Incus: instances, files, exec, volumes, operations that finish at once.
+// fake is a small Incus: instances, files, exec, volumes, operations that finish at once (unless stuck).
 type fake struct {
 	mu        sync.Mutex
 	instances map[string]*fakeInst
@@ -49,6 +49,10 @@ type fake struct {
 	memTotal int64
 	// aliases are the image aliases and the fingerprints they name.
 	aliases map[string]string
+	// stuck keeps the operations made from now on running: their wait answers as one whose timeout passed. deletedOps
+	// are the operations deleted, in order.
+	stuck      bool
+	deletedOps []string
 }
 
 type fakeInst struct {
@@ -94,6 +98,9 @@ func (f *fake) async(w http.ResponseWriter, errMsg string, md map[string]any) {
 	if errMsg != "" {
 		op["status"], op["status_code"], op["err"] = "Failure", 400, errMsg
 	}
+	if f.stuck {
+		op["status"], op["status_code"] = "Running", 103
+	}
 	f.ops[id] = op
 	w.WriteHeader(http.StatusAccepted)
 	write(w, map[string]any{"type": "async", "status": "Operation created", "operation": "/1.0/operations/" + id,
@@ -135,6 +142,7 @@ func (f *fake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		sync200(w, op)
 	case parts[0] == "operations" && r.Method == http.MethodDelete:
+		f.deletedOps = append(f.deletedOps, parts[1])
 		sync200(w, map[string]any{})
 	case parts[0] == "instances" && len(parts) == 1 && r.Method == http.MethodPost:
 		name := body["name"].(string)
@@ -282,6 +290,8 @@ func (f *fake) instance(w http.ResponseWriter, r *http.Request, parts []string, 
 			in.files[p] = r.Header.Get("X-Incus-mode") + ":" + string(b)
 		}
 		sync200(w, map[string]any{})
+	case sub == "exec" && f.stuck:
+		f.async(w, "", map[string]any{}) // no return code yet
 	case sub == "exec":
 		cmd := body["command"].([]any)
 		f.n++
@@ -422,6 +432,25 @@ func TestLifecycle(t *testing.T) {
 		if p != "flow" {
 			t.Fatalf("a request outside the project: %q", p)
 		}
+	}
+}
+
+// A command still running when its bound passes is an error, never exit code 0, and its operation is deleted: nothing
+// keeps running in the sandbox.
+func TestExec_pastItsBound(t *testing.T) {
+	f := newFake()
+	_, c := serve(t, f)
+	ctx := t.Context()
+	if err := c.Create(ctx, sandbox.Spec{Name: "sb", Image: "flow-base"}); err != nil {
+		t.Fatal(err)
+	}
+	f.ops, f.stuck = map[string]map[string]any{}, true
+	res, err := c.Exec(ctx, "sb", sandbox.Command{Args: []string{"sleep", "60"}, Timeout: time.Second})
+	if err == nil {
+		t.Errorf("Exec of a command that still runs = %+v, want an error", res)
+	}
+	if want := slices.Collect(maps.Keys(f.ops)); len(want) != 1 || !slices.Equal(f.deletedOps, want) {
+		t.Errorf("operations %v, deleted %v", want, f.deletedOps)
 	}
 }
 
