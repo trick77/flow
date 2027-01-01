@@ -547,14 +547,15 @@ func (h *Host) loadSecrets() {
 // owner's answer, plan feedback, a deny message, a child's title) and from which the host reads back only codes,
 // decisions and modes, which no secret or token shape matches, and from mcp.status the central server names (Flow's
 // name pattern, short words). permission.requested is read back, but a pending
-// request does not survive a restart, and an allow-always rebuilt from a masked request merely asks again.
+// request does not survive a restart, and an allow-always rebuilt from a masked request merely asks again. The
+// command of course.refused is read back and compared with its tool.started's, masked the same way.
 func maskedKind(k event.EventKind) bool {
 	switch k {
 	case event.KindAssistantText, event.KindAssistantThinking, event.KindAssistantTextDelta,
 		event.KindToolStarted, event.KindToolFinished, event.KindProviderPassthrough,
 		event.KindPermissionRequested, event.KindQuestionAsked, event.KindPlanProposed,
 		event.KindTodoUpdated, event.KindScheduleUpdated, event.KindChildReported,
-		event.KindLiveSnapshot, event.KindCourseUpdated,
+		event.KindLiveSnapshot, event.KindCourseUpdated, event.KindCourseRefused,
 		event.KindNotice, event.KindQuestionResolved, event.KindPlanResolved, event.KindPermissionResolved,
 		event.KindChildStarted, event.KindTaskStarted, event.KindTaskUpdated, event.KindTaskEnded,
 		event.KindMCPStatus: // a server's error may echo the headers it was sent
