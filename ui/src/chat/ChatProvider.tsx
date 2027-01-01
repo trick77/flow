@@ -12,10 +12,12 @@ import {
 } from "react";
 
 import {
+  answerLost,
   askChat,
   createChat,
   errorCode,
   interruptChat,
+  listChats,
   markChatSeen,
   type EventSourceCtor,
 } from "../api";
@@ -75,6 +77,37 @@ export interface ChatState {
   error: ErrorCode | null;
   projects: Project[];
   links: ChatLinks;
+}
+
+// Asked is a question as it was first sent: its chat (null: it starts one)
+// and the stream's last seq, the chat's row and the chats listed then (null:
+// the list was not loaded).
+interface Asked {
+  to: string | null;
+  text: string;
+  seq: number;
+  row: Chat | undefined;
+  known: ReadonlySet<string> | null;
+}
+
+// The server cuts a chat's title, its first question on one line, here.
+const TITLE_RUNES = 80;
+
+// holds says the chat took the question after all: one not listed before with
+// the question as its title, or the chat asked, whose updatedAt only a
+// question moves. A row that still ran then is no measure.
+function holds(q: Asked, c: Chat): boolean {
+  if (q.to === null) {
+    const line = q.text.trim().split(/\s+/).join(" ");
+    const title = [...line].slice(0, TITLE_RUNES).join("");
+    return q.known !== null && !q.known.has(c.id) && c.title === title;
+  }
+  return (
+    c.id === q.to &&
+    q.row !== undefined &&
+    !q.row.running &&
+    Date.parse(c.updatedAt) > Date.parse(q.row.updatedAt)
+  );
 }
 
 const ChatContext = createContext<ChatState | null>(null);
@@ -222,8 +255,12 @@ export function ChatProvider({
   // Counts the owner's picks: a chat made meanwhile must not take the panel
   // back from one picked while its request was out.
   const picks = useRef(0);
+  // The question whose answer was lost: asked again, it is looked up first. A
+  // question that lands and a chat picked end it.
+  const lost = useRef<Asked | null>(null);
   const openChat = useCallback((id: string | null) => {
     picks.current++;
+    lost.current = null;
     setPicked(id);
     setView("chat");
     setError(null);
@@ -247,6 +284,34 @@ export function ChatProvider({
         pendingRef.current = false;
         setPending(false);
       };
+      const before = lost.current;
+      const again =
+        before !== null && before.to === to && before.text === text
+          ? before
+          : null;
+      const asked: Asked = again ?? {
+        to,
+        text,
+        seq,
+        row,
+        known:
+          loaded && listError === null
+            ? new Set(chatList.map((c) => c.id))
+            : null,
+      };
+      // request sends the question, unless a try before it landed: then it
+      // brings the chat's row.
+      const request = async <T,>(post: () => Promise<T>): Promise<T | Chat> => {
+        const landed =
+          again && (await listChats()).find((c) => holds(again, c));
+        if (landed) return landed;
+        try {
+          return await post();
+        } catch (err) {
+          if (answerLost(err)) lost.current = asked;
+          throw err;
+        }
+      };
       const fail = (err: unknown) => {
         setError(errorCode(err));
         done();
@@ -254,7 +319,8 @@ export function ChatProvider({
       if (to === null) {
         // No chat yet: the question starts one and asks it at once.
         const at = picks.current;
-        void createChat({ text }).then((c) => {
+        void request(() => createChat({ text })).then((c) => {
+          lost.current = null;
           setAskedAt({ chat: c.id, seq: 0 });
           apply(c, true);
           if (picks.current === at) {
@@ -266,17 +332,19 @@ export function ChatProvider({
         }, fail);
         return;
       }
-      void askChat(to, { text }).then(() => {
-        setAskedAt({ chat: to, seq });
+      void request(() => askChat(to, { text })).then((landed) => {
+        lost.current = null;
+        setAskedAt({ chat: to, seq: asked.seq });
         // What the server's Ask writes to the row: the answer runs and the
         // last failure is over (it must not stand under the new question).
         // The stream's chats.updated brings the row back as it settles.
-        if (row) apply({ ...row, running: true, failed: false });
+        if (landed) apply(landed);
+        else if (row) apply({ ...row, running: true, failed: false });
         if (typed) setDraft("");
         done();
       }, fail);
     },
-    [apply],
+    [apply, chatList, loaded, listError],
   );
 
   const ask = useCallback(

@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Trans, useTranslation } from "react-i18next";
 
-import { answerLost, createIdea, createSession, errorCode } from "../api";
+import { answerLost, createSession, errorCode } from "../api";
 import type {
   AgentCatalog,
   ClaudeAuth,
@@ -49,6 +49,7 @@ import { KindSwitch } from "./KindSwitch";
 import { DropOverlay, useAttachDrop, useAttachPicker } from "./attachInput";
 import { AttachmentStrip } from "./AttachmentStrip";
 import { useAttachments, type Draft } from "./attachments";
+import { useSendIdea } from "./Composer";
 import "./composer.css";
 import { ComposerActions } from "./ComposerActions";
 import { ideaText, isIdeaDraft } from "./idea";
@@ -527,6 +528,7 @@ export function NewSession({
   // A text that begins with "/idea" (idea.ts) is kept as an idea of the
   // project and starts no session; it needs no agent, model or mode.
   const idea = isIdeaDraft(text);
+  const sendIdea = useSendIdea();
   const keepIdea = () => {
     const kept = ideaText(text);
     if (kept === null || !project || busy || keeping) return;
@@ -535,7 +537,7 @@ export function NewSession({
     setSavedIdea(null);
     setKeeping(true);
     const name = project.name;
-    createIdea(project.id, kept)
+    sendIdea(project.id, kept)
       .then((saved) => {
         ideas.add(saved);
         draftId.current = null;

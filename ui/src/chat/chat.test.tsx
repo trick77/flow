@@ -428,6 +428,73 @@ describe("Flow chat panel", () => {
     expect(field().value).toBe(QUESTION);
   });
 
+  describe("a question whose answer was lost, asked again", () => {
+    const enter = () => fireEvent.keyDown(field(), { key: "Enter" });
+    const posts = (calls: ReturnType<typeof routeFetch>) =>
+      calls.filter((c) => c.method === "POST").map((c) => c.url);
+    // The list as the server holds it; the tests change it.
+    let listed: Chat[];
+    const list = () => json(200, listed);
+
+    it("opens the chat it started, without a second one", async () => {
+      // An older chat with the same question is not the one.
+      const old = chat({ id: "old", title: "Why is it so?" });
+      listed = [old];
+      const calls = setup({
+        "GET /api/chats": list,
+        "POST /api/chats": () => {
+          listed = [old, chat({ id: "new", title: "Why is it so?" })];
+          return json(502);
+        },
+      });
+      await waitFor(() => expect(state?.loaded).toBe(true));
+      openPanel();
+      type("Why  is it\nso?");
+      enter();
+      await screen.findByText(errs.internal);
+      enter();
+      await waitFor(() => expect(field().value).toBe(""));
+      // The stream opens in an effect, which may run after the field emptied.
+      await waitFor(() => chatStream("new"));
+      expect(posts(calls)).toEqual(["/api/chats"]);
+    });
+
+    it("is not put a second time to the chat that took it", async () => {
+      listed = [chat({ id: "c1" })];
+      const calls = setup({
+        "GET /api/chats": list,
+        "POST /api/chats/c1/messages": () => {
+          listed = [chat({ id: "c1", updatedAt: "2026-12-16T11:40:00Z" })];
+          return json(502);
+        },
+      });
+      openPanel();
+      await openChat(QUESTION);
+      type("And at night?");
+      enter();
+      await screen.findByText(errs.internal);
+      enter();
+      await waitFor(() => expect(field().value).toBe(""));
+      expect(posts(calls)).toEqual(["/api/chats/c1/messages"]);
+    });
+
+    it("is sent when no chat took it", async () => {
+      listed = [chat({ id: "c1" })];
+      const calls = setup({
+        "GET /api/chats": list,
+        "POST /api/chats/c1/messages": [json(502), json(204)],
+      });
+      openPanel();
+      await openChat(QUESTION);
+      type("And at night?");
+      enter();
+      await screen.findByText(errs.internal);
+      enter();
+      await waitFor(() => expect(field().value).toBe(""));
+      expect(posts(calls)).toHaveLength(2);
+    });
+  });
+
   it("names the projects the turn searched, and the archive", async () => {
     setup(
       {

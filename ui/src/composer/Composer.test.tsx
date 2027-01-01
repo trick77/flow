@@ -1377,6 +1377,11 @@ describe("Composer ideas", () => {
   it("keeps the text and tells the failure when the idea is refused", async () => {
     const calls = routeFetch({
       [ideasRoute]: [json(500, { code: "internal" }), json(201, kept)],
+      // Another idea, and the same one done before: neither is this one.
+      "GET /api/projects/p1/ideas": json(200, [
+        { ...kept, id: "i2", text: "Admin UI for downloads" },
+        { ...kept, id: "i3", doneAt: "2026-12-11T10:00:00Z" },
+      ]),
     });
     render(<Composer sessionId="s1" project={project} running={false} />);
     type("/idea Admin UI");
@@ -1392,7 +1397,23 @@ describe("Composer ideas", () => {
     fireEvent.keyDown(box(), { key: "Enter" });
     await screen.findByRole("status");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(calls).toHaveLength(2);
+    expect(calls.map((x) => x.method)).toEqual(["POST", "GET", "POST"]);
+    expect(box()).toHaveValue("");
+  });
+
+  it("does not keep an idea twice whose answer was lost", async () => {
+    const calls = routeFetch({
+      [ideasRoute]: json(502),
+      "GET /api/projects/p1/ideas": json(200, [kept]),
+    });
+    render(<Composer sessionId="s1" project={project} running={false} />);
+    type("/idea Admin UI");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await screen.findByRole("alert");
+    await waitFor(() => expect(box()).not.toHaveAttribute("readonly"));
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(await screen.findByRole("status")).toHaveTextContent("10.12.2026");
+    expect(calls.map((x) => x.method)).toEqual(["POST", "GET"]);
     expect(box()).toHaveValue("");
   });
 });

@@ -2102,6 +2102,32 @@ describe("NewSession", () => {
       expect(startButton()).toBeInTheDocument();
     });
 
+    it("does not keep an idea twice whose answer was lost", async () => {
+      serveIdeas();
+      const server = fetchMock.getMockImplementation()!;
+      fetchMock.mockImplementation(async (input, init) => {
+        const answer = await server(input, init);
+        // The server kept it, its answer does not arrive.
+        if (init?.method === "POST") throw new TypeError("network");
+        return answer;
+      });
+      view();
+      const el = await section();
+      const input = await box();
+      fireEvent.change(input, { target: { value: "/idea Dark mode" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByRole("alert");
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: c.ideaSave })).toBeEnabled(),
+      );
+      fireEvent.keyDown(input, { key: "Enter" });
+      await screen.findByText(c.ideaSaved.replace("{{project}}", "riptide"));
+      expect(changes()).toHaveLength(1);
+      expect(rows(el)[0]).toBe("11.12.2026Dark mode");
+      expect(rows(el)).toHaveLength(3);
+      expect(input).toHaveValue("");
+    });
+
     it("puts an idea into the box by its button, as a build or a spec", async () => {
       serveIdeas();
       view();

@@ -12,9 +12,11 @@ import {
 import { useTranslation } from "react-i18next";
 
 import {
+  answerLost,
   createIdea,
   errorCode,
   interruptTurn,
+  listIdeas,
   removeQueued,
   replyQuestion,
   sendMessage,
@@ -96,6 +98,33 @@ export interface FailedSend {
   // The question it answered.
   questionId?: string;
   items?: readonly AttachmentSource[];
+}
+
+// useSendIdea keeps an idea for a project. One whose answer was lost may be
+// kept already: sent again, it is looked for among the project's open ideas
+// first.
+export function useSendIdea(): (
+  projectId: string,
+  text: string,
+) => Promise<Idea> {
+  const lost = useRef<{ projectId: string; text: string } | null>(null);
+  return async (projectId, text) => {
+    const again =
+      lost.current?.projectId === projectId && lost.current.text === text;
+    try {
+      const saved =
+        (again &&
+          (await listIdeas(projectId)).find(
+            (i) => i.text === text && !i.doneAt,
+          )) ||
+        (await createIdea(projectId, text));
+      lost.current = null;
+      return saved;
+    } catch (err) {
+      if (answerLost(err)) lost.current = { projectId, text };
+      throw err;
+    }
+  };
 }
 
 // Composer: the message box of a session. Enter sends, Shift+Enter breaks
@@ -430,13 +459,14 @@ export function Composer({
   // An idea draft is kept, never sent: not as a message, an answer or with
   // images. Not in bash mode, where the text is a command.
   const idea = !bash && isIdeaDraft(text);
+  const sendIdea = useSendIdea();
   const keepIdea = () => {
     const kept = ideaText(text);
     if (kept === null || !project || busy) return;
     clear(sendSlot);
     setSavedIdea(null);
     setSending(true);
-    createIdea(project.id, kept)
+    sendIdea(project.id, kept)
       .then((saved) => {
         if (!alive.current) return;
         edit("");
