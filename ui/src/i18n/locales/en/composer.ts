@@ -511,6 +511,12 @@ export const composer = {
   noIdentity:
     "No git identity: the agent's commits will fail until git name and email are both set.",
   openProfile: "Settings → Profile",
+  // Above a new build's box, after 15 min of high CPU pressure.
+  sandboxBusy: "Sandbox busy for the last 15 min. Checks will be slower.",
+  sandboxBusyWorking_one:
+    "Sandbox busy for the last 15 min, {{count}} session working. Checks will be slower.",
+  sandboxBusyWorking_other:
+    "Sandbox busy for the last 15 min, {{count}} sessions working. Checks will be slower.",
   noProject: "Create a project first: a session runs in a project.",
   newScratch: "New scratch project",
   projectsLoading: "Loading projects…",
