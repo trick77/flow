@@ -396,6 +396,25 @@ func TestLand_rebasedOntoAGateWithoutHook(t *testing.T) {
 	}
 }
 
+// A tree git cannot read says nothing about the gate. Asked of the two checks: a whole landing stops at git status.
+func TestLander_unreadableTreeIsNotUngated(t *testing.T) {
+	r := newRig(t)
+	dir := r.open(1, map[string]string{"a.txt": "mine\n"})
+	head, tree := r.git(dir, "rev-parse", "HEAD"), r.git(dir, "rev-parse", "HEAD^{tree}")
+	if err := os.Remove(filepath.Join(r.clone, ".git", "objects", tree[:2], tree[2:])); err != nil {
+		t.Fatal(err)
+	}
+	l, _, _ := r.lander(dir)
+	for name, err := range map[string]error{
+		"ran":   l.ran(waittest.Context(t), head),
+		"gated": l.gated(waittest.Context(t)),
+	} {
+		if err == nil {
+			t.Errorf("%s: an unreadable tree read as no gate", name)
+		}
+	}
+}
+
 // Two sessions on the same file: the second waits, tells its place, and each goes through the gate once at most.
 func TestLand_sameFilesOneAfterAnother(t *testing.T) {
 	r := newRig(t)

@@ -339,16 +339,17 @@ func (l *lander) had(ctx context.Context, p pull) bool {
 	return err == nil && slices.Contains(strings.Fields(was), p.Head)
 }
 
-// hasGate reports whether HEAD has a gate to run (ship.yaml).
-func (l *lander) hasGate(ctx context.Context) bool {
-	_, err := l.git(ctx, "cat-file", "-e", "HEAD:ship.yaml")
-	return err == nil
+// hasGate reports whether HEAD has a gate to run (ship.yaml). ls-tree exits 0 without the file, so a failure is git's
+// own and must not read as "no gate".
+func (l *lander) hasGate(ctx context.Context) (bool, error) {
+	out, err := l.git(ctx, "ls-tree", "--full-tree", "HEAD", "--", "ship.yaml")
+	return out != "", err
 }
 
 // ran refuses a head to merge without a push that no gate run is on record for: the hook may be younger than its push.
 func (l *lander) ran(ctx context.Context, head string) error {
-	if !l.hasGate(ctx) {
-		return nil
+	if has, err := l.hasGate(ctx); err != nil || !has {
+		return err
 	}
 	ok, err := turnfacts.GateRan(ctx, l.dir, head)
 	if err == nil && !ok {
@@ -359,8 +360,8 @@ func (l *lander) ran(ctx context.Context, head string) error {
 
 // gated refuses a repository that has a gate (ship.yaml) but no hook to run it: the push would pass unchecked.
 func (l *lander) gated(ctx context.Context) error {
-	if !l.hasGate(ctx) {
-		return nil
+	if has, err := l.hasGate(ctx); err != nil || !has {
+		return err
 	}
 	hook, err := l.git(ctx, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
 	if err != nil {
