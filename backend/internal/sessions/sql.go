@@ -444,6 +444,15 @@ func affected(res sql.Result, err error, what string) error {
 	return nil
 }
 
+// RewindMirror implements Store.
+func (s SQL) RewindMirror(ctx context.Context, id string, lastSeq int64) error {
+	res, err := s.DB.ExecContext(ctx, `UPDATE sessions SET last_seq = min(last_seq, ?1), seen_seq = min(seen_seq, ?1),
+		status_seq = min(status_seq, ?1), reported_seq = min(reported_seq, ?1), turn_end_seq = min(turn_end_seq, ?1),
+		recap_seq = min(recap_seq, ?1), owner_ask_seq = min(owner_ask_seq, ?1), updated_at = ?2 WHERE id = ?3`,
+		lastSeq, store.Format(time.Now()), id)
+	return affected(res, err, "session "+id)
+}
+
 // ApplyMirror implements Store; LastSeq never moves backwards.
 func (s SQL) ApplyMirror(ctx context.Context, id string, m Mirror) error {
 	now := store.Format(time.Now())

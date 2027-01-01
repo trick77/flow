@@ -154,6 +154,10 @@ func (s *Service) follow(ctx context.Context, id string, f *follower, recoverSch
 					recoverSchedule = false
 					s.recovering.Go(func() { s.recoverScheduled(ctx, api, id) })
 				}
+				if se, err = s.rewound(ctx, api, se); err != nil {
+					s.partLog("follow").Warn("taking the row back to its log's end", "session", id, logging.Err(err))
+					break
+				}
 				// An ended session's host never starts again and its stop is logged before the row ends: once a pass
 				// caught up with the log, nothing is left to mirror, and the follower (with flowd's stream) goes.
 				if s.mirrorStream(ctx, stream, api, se, unknown, tools, notes, over(se)) {
@@ -316,6 +320,34 @@ func (s *Service) dropUnknown(id string, m *Mirror, unknown map[string]bool) {
 	drop("mode", &m.Mode, ModeRank(event.PermissionMode(m.Mode)) >= 0)
 	drop("modeCap", &m.ModeCap, ModeRank(event.PermissionMode(m.ModeCap)) >= 0)
 	drop("effort", &m.Effort, validEffort(m.Effort))
+}
+
+// rewound is se, taken back to the end of its log when that lies before what the row mirrored: a machine that went
+// down lost the log's last second, and the next host numbers its events from the end that is left, so they would pass
+// for mirrored ones. A turn the log lost the start of is over: no host ever logs its end. A flowd that cannot say
+// where the log ends leaves the row as it is.
+func (s *Service) rewound(ctx context.Context, api flowdproto.API, se Session) (Session, error) {
+	st, err := api.Session(ctx, se.ID)
+	if err != nil || st.LastSeq >= se.LastSeq {
+		return se, nil //nolint:nilerr // the stream tells a flowd that is away
+	}
+	s.partLog("follow").Warn("the session's log is shorter than what was mirrored, reading on from its end", "session",
+		se.ID, "mirrored", se.LastSeq, "last_seq", st.LastSeq)
+	switch st.Status {
+	case event.SessionStatusIdle, event.SessionStatusDone, event.SessionStatusFailed:
+		if se.TurnStartedAt == nil {
+			break
+		}
+		if err := s.Store.ApplyMirror(ctx, se.ID, Mirror{Status: string(st.Status), TurnEnded: true,
+			SetWaitingFor: true, At: se.LastActivityAt}); err != nil {
+			return se, err
+		}
+	}
+	if err := s.Store.RewindMirror(ctx, se.ID, st.LastSeq); err != nil {
+		return se, err
+	}
+	s.Publish(ctx, se.ID)
+	return s.Store.Get(ctx, se.ID)
 }
 
 // mirrorPass follows one stream from the row's last seq until it fails; unknown is dropUnknown's, tools logEvent's,

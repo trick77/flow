@@ -241,6 +241,13 @@ func (b readBack) Events(ctx context.Context, id string, _ int64) iter.Seq2[even
 	}
 }
 
+// Session says the log goes on to where the test's rows are.
+func (b readBack) Session(ctx context.Context, id string) (flowdproto.SessionState, error) {
+	st, err := b.API.Session(ctx, id)
+	st.LastSeq = 100
+	return st, err
+}
+
 // Work the agent scheduled keeps the host past the idle deadline; once the schedule is emptied the clock stops it.
 // The snapshot itself does not push the clock.
 func TestIdleStop_scheduledWorkKeepsHost(t *testing.T) {

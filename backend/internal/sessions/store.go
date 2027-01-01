@@ -130,8 +130,11 @@ type Store interface {
 	// OwnerWrote sets owner_wrote for a message of the owner's on its way to the session, unless messageID is the one
 	// the session was created with. The mirror sets it again once the message is logged (Mirror.OwnerWrote).
 	OwnerWrote(ctx context.Context, id, messageID string) error
-	// ApplyMirror records progress through the log; it never moves LastSeq backwards.
+	// ApplyMirror records progress through the log; it never moves LastSeq backwards (RewindMirror does).
 	ApplyMirror(ctx context.Context, id string, m Mirror) error
+	// RewindMirror takes every position of the row in its log that lies past lastSeq back to it: the log ends there now,
+	// and its next events carry the seqs after it once more.
+	RewindMirror(ctx context.Context, id string, lastSeq int64) error
 	// Unreported lists the sessions neither archived nor ended, started by another session, whose status is done, failed or
 	// waiting for the owner and not told their parent yet (status_seq > reported_seq), oldest status first.
 	Unreported(ctx context.Context) ([]Session, error)
