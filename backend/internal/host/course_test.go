@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 
 	"github.com/trick77/flow/internal/course"
 	"github.com/trick77/flow/internal/event"
@@ -144,6 +146,64 @@ func TestCourse_guardReadsTheBranchOfABarePush(t *testing.T) {
 	if v := r.h.CourseCheckIn("git push", dir); !v.Deny || !strings.Contains(v.Reason, "code review") {
 		t.Fatalf("a push of master let through: %+v", v)
 	}
+}
+
+// stalledRepos is a fakeRepos whose Identify answers only with its deadline while stalled is set.
+type stalledRepos struct {
+	*fakeRepos
+	stalled atomic.Bool
+}
+
+func (r *stalledRepos) Identify(ctx context.Context, dir string) (turnfacts.RepoID, error) {
+	if r.stalled.Load() {
+		<-ctx.Done()
+		return turnfacts.RepoID{}, ctx.Err()
+	}
+	return r.fakeRepos.Identify(ctx, dir)
+}
+
+// The first command that names a clone is judged as that clone's, whose default branch no other repository has. While
+// git does not say in time which repository it is, a merge or push there is refused, not judged as the first one's.
+func TestCourse_guardIdentifiesTheCloneFirst(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) { // the deadline passes on the bubble's clock
+		base := t.TempDir()
+		flowDir, toolDir := filepath.Join(base, "s", "flow"), filepath.Join(base, "s", "tool")
+		for _, d := range []string{flowDir, filepath.Join(toolDir, ".git")} {
+			if err := os.MkdirAll(d, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s := orchestrator()
+		s.Dir = filepath.Join(base, "s")
+		s.Worktrees[0].Repo, s.Worktrees[0].Path = "trick77/flow", flowDir
+		pushes := &fakePushes{by: map[string]turnfacts.PushState{
+			flowDir: {Head: "f1", Pushed: "f1", Hook: true}, // nothing of its own: no merge of the first repository is held
+			toolDir: {Head: "t1", Hook: true, Ahead: 1},
+		}}
+		repos := &stalledRepos{fakeRepos: newFakeRepos()}
+		repos.ids[toolDir] = turnfacts.RepoID{Top: toolDir, Repo: "trick77/tool", Default: "main"}
+		repos.stalled.Store(true)
+		r := startCfg(t, Config{Spec: s, LogPath: filepath.Join(t.TempDir(), "events.jsonl"), Adapter: newFake(),
+			Push: pushes.read, Repos: repos})
+		r.waitKind(event.KindCourseUpdated, 1)
+
+		const push = "cd ../tool && git push origin HEAD:main"
+		for command, deny := range map[string]bool{
+			"cd ../tool && gh pr merge 5":        true,
+			push:                                 true,
+			"git -C ../tool commit -m 'push it'": false,
+			"cd ../tool && git status; echo 'git push'": false,
+		} {
+			v := r.h.CourseCheckIn(command, flowDir)
+			if v.Deny != deny || deny && !strings.Contains(v.Reason, "could not read git in "+toolDir) {
+				t.Errorf("not identified in time, %q: %+v", command, v)
+			}
+		}
+		repos.stalled.Store(false)
+		if v := r.h.CourseCheckIn(push, flowDir); !v.Deny || !strings.Contains(v.Reason, "HEAD t1 of trick77/tool") {
+			t.Errorf("the clone's first push to its default branch: %+v", v)
+		}
+	})
 }
 
 // The spec guard's plan_check answers from the fold, over the host's socket: no check pass in the cycle, then one a
