@@ -84,6 +84,11 @@ const titleFlushTimeout = 5 * time.Second
 // minutes past a cancel, and compose's stop gives the whole shutdown 45 s (stop_grace_period).
 const sandboxWaitTimeout = 3 * time.Second
 
+// workerWaitTimeout bounds the shutdown's wait for all the workers together, sandboxWaitTimeout included: with the
+// drain, the titles and the push deliveries it stays below compose's 45 s, after which the last log batch would be
+// lost.
+const workerWaitTimeout = 10 * time.Second
+
 // pushWaitTimeout bounds the wait for push deliveries under way at shutdown, before the database closes.
 const pushWaitTimeout = 5 * time.Second
 
@@ -295,29 +300,34 @@ func serve(logs *logstore.Store) (err error) {
 		// closed. A recap call cut off by base stores nothing and is redone after the restart, so it needs no flush
 		// like the titles. Push deliveries have their own timeouts and are waited for too. The workers go first:
 		// their pass starts sessions (title calls) and sends notes, which the waits after them cover. The followers
-		// and what they started beside the mirror, and the GitHub renewal (bg), are waited for too.
+		// and what they started beside the mirror, and the GitHub renewal (bg), are waited for too. One that waits for
+		// a bring-up does not end with base: workerWaitTimeout bounds them all, so the waits after them still run.
 		defer func() {
 			cancel()
-			sched.WaitSchedules()
-			sig.Wait()
-			svc.WaitPulls()
-			svc.WaitSettle()
-			svc.WaitIdle()
-			svc.WaitRecap()
-			ctl.Wait()
-			svc.WaitReports()
-			svc.WaitFollowers()
-			chatSvc.Wait()
-			manager.WaitAutoUpdate()
-			manager.WaitJanitor()
-			if !manager.WaitBackground(sandboxWaitTimeout) {
-				slog.Warn("sandbox bring-up or cleanup still running at shutdown")
+			if !waitWorkers(workerWaitTimeout, func() {
+				sched.WaitSchedules()
+				sig.Wait()
+				svc.WaitPulls()
+				svc.WaitSettle()
+				svc.WaitIdle()
+				svc.WaitRecap()
+				ctl.Wait()
+				svc.WaitReports()
+				svc.WaitFollowers()
+				chatSvc.Wait()
+				manager.WaitAutoUpdate()
+				manager.WaitJanitor()
+				if !manager.WaitBackground(sandboxWaitTimeout) {
+					slog.Warn("sandbox bring-up or cleanup still running at shutdown")
+				}
+				<-previewPushed
+				<-backedUp
+				<-sampled
+				<-egressDone
+				obs.Wait()
+			}) {
+				slog.Warn("background work still running at shutdown")
 			}
-			<-previewPushed
-			<-backedUp
-			<-sampled
-			<-egressDone
-			obs.Wait()
 			if !svc.FlushTitles(titleFlushTimeout) {
 				slog.Warn("helper title calls still running at shutdown")
 			}
@@ -345,6 +355,22 @@ func serve(logs *logstore.Store) (err error) {
 	slog.Info("started", "addr", cfg.Addr)
 	// Serve stops on SIGINT/SIGTERM (kit's run.Context) and drains.
 	return httpx.Serve(context.Background(), srv, shutdownTimeout)
+}
+
+// waitWorkers runs wait, which returns once the workers have ended, for at most d; false: it still waits, and is left
+// to the process's end.
+func waitWorkers(d time.Duration, wait func()) bool {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait()
+	}()
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		return false
+	}
 }
 
 // egressParts is the sandbox's way out as Flow holds it: rules, mode and open questions, the target log, the proxy

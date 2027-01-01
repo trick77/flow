@@ -21,8 +21,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/trick77/ship/kit/logging"
+	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
 	"github.com/trick77/flow/internal/chattools"
@@ -48,6 +50,22 @@ import (
 func testDB(t *testing.T) *sql.DB {
 	t.Helper()
 	return storetest.Open(t)
+}
+
+// The shutdown waits for the workers that end, and leaves one that does not (its session waits for a bring-up) once
+// the bound is over.
+func TestWaitWorkers(t *testing.T) {
+	ended := false
+	if !waitWorkers(waittest.HangGuard, func() { ended = true }) || !ended {
+		t.Errorf("a worker that ends was not waited for (ended %v)", ended)
+	}
+	stuck := make(chan struct{})
+	defer close(stuck)
+	left := make(chan bool, 1)
+	go func() { left <- waitWorkers(time.Millisecond, func() { <-stuck }) }()
+	if waittest.Recv(t, "the bound's end", left) {
+		t.Error("a worker still running counts as ended")
+	}
 }
 
 // The egress service gets the host describer the server keeps.
