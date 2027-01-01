@@ -29,8 +29,9 @@ const KeepRuns = 500
 
 // Store keeps the runs.
 type Store interface {
-	// Insert adds a run and its failures once (added true): a run already there by (session, seq) adds nothing. A
-	// project gone meanwhile adds nothing either. It then drops the project's runs beyond the newest keep.
+	// Insert adds a run and its failures once (added true): a run already there by (session, seq), or by the session's
+	// repository, head and start, adds nothing. A project gone meanwhile adds nothing either. It then drops the
+	// project's runs beyond the newest keep.
 	Insert(ctx context.Context, r Run, failed []Failure, keep int) (added bool, err error)
 	// HasProject says whether the project exists.
 	HasProject(ctx context.Context, projectID string) (bool, error)
@@ -45,10 +46,10 @@ type Sandbox interface {
 	Warm(ctx context.Context) (flowdproto.API, error)
 }
 
-// fileTimeout bounds one write of the flaky tests file: the follower waits for it.
+// fileTimeout bounds a follower's wait for one write of the flaky tests file, its turn included.
 const fileTimeout = 10 * time.Second
 
-// Recorder takes check.ran from the sessions follower (sessions.Meter): idempotent by session and seq. After a run
+// Recorder takes check.ran from the sessions follower (sessions.Meter): idempotent (Store.Insert). After a run
 // it adds, it writes the project's flaky tests to layout.FlakyTestsFile in the sandbox (Sandbox nil: no file), where
 // an agent told to fix them reads them. The file is a view: a write that fails is logged, never the follower's
 // error, and the next run writes it whole again.
@@ -58,8 +59,15 @@ type Recorder struct {
 	Log     *slog.Logger
 
 	// writing orders the file's writes, each from its read of the runs to flowd's answer: two sessions' followers
-	// observe at once, and a write from the older read landing last would leave the newer run out.
-	writing sync.Mutex
+	// observe at once, and a write from the older read landing last would leave the newer run out. A channel of one
+	// (turn), so the wait for it ends with a context.
+	writing   chan struct{}
+	writeOnce sync.Once
+}
+
+func (r *Recorder) turn() chan struct{} {
+	r.writeOnce.Do(func() { r.writing = make(chan struct{}, 1) })
+	return r.writing
 }
 
 // Observe implements sessions.Meter.
@@ -95,12 +103,33 @@ func (r *Recorder) log() *slog.Logger {
 	return slog.Default()
 }
 
-// writeFile writes the project's flaky tests, as the API lists them, to its file in the sandbox.
+// writeFile has the project's file written and waits for it until ctx ends, fileTimeout at most. The write runs on a
+// goroutine of its own: Warm goes on past its context once it reconnects to flowd. One left behind keeps its turn
+// until it ends, and writes nothing then, its context being over.
 func (r *Recorder) writeFile(ctx context.Context, projectID string) error {
-	r.writing.Lock()
-	defer r.writing.Unlock()
 	ctx, cancel := context.WithTimeout(ctx, fileTimeout)
 	defer cancel()
+	turn := r.turn()
+	select {
+	case turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer func() { <-turn }()
+		done <- r.putFile(ctx, projectID)
+	}()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// putFile writes the project's flaky tests, as the API lists them, to its file in the sandbox.
+func (r *Recorder) putFile(ctx context.Context, projectID string) error {
 	name, dir, ok, err := r.Store.Project(ctx, projectID)
 	if err != nil || !ok {
 		return err

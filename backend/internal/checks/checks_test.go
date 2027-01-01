@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/apitypes"
@@ -319,6 +321,55 @@ func TestRecorder_writesFile(t *testing.T) {
 	if sb.n != 2 {
 		t.Fatalf("%d writes after a repeated event and a project without dir", sb.n)
 	}
+}
+
+// hungWarm is a sandbox whose Warm hangs, whatever its context says, until release closes.
+type hungWarm struct {
+	fake    *flowdfake.Fake
+	release chan struct{}
+}
+
+func (h *hungWarm) Warm(context.Context) (flowdproto.API, error) { <-h.release; return h.fake, nil }
+
+// A follower waits for the file no longer than its bound while the sandbox hangs, one behind another's hanging write
+// included; once the sandbox answers again the next run writes the file.
+func TestRecorder_fileBoundHoldsWhileTheSandboxHangs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		db := newDB(t)
+		if _, err := db.ExecContext(t.Context(), `UPDATE projects SET dir = 'p1-aaaaa1' WHERE id = 'p1'`); err != nil {
+			t.Fatal(err)
+		}
+		sb := &hungWarm{fake: flowdfake.New(), release: make(chan struct{})}
+		rec := &Recorder{Store: SQL{DB: db}, Sandbox: sb, Log: slog.New(slog.DiscardHandler)}
+		feed := func(seq int64) time.Duration {
+			t.Helper()
+			data, err := json.Marshal(event.CheckRan{Repo: "o/r", Head: "a", Started: t0.Add(time.Duration(seq) * time.Minute),
+				Result: event.CheckResultPass, Steps: []event.CheckStep{}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if err := rec.Observe(t.Context(), metering.Session{ID: "s", ProjectID: "p1"},
+				event.Event{Seq: seq, Kind: event.KindCheckRan, Data: data}); err != nil {
+				t.Fatal(err)
+			}
+			return time.Since(start)
+		}
+		time.AfterFunc(time.Hour, func() { close(sb.release) })
+		for seq := range int64(2) {
+			if d := feed(seq + 1); d != fileTimeout {
+				t.Fatalf("run %d held its follower for %v, want %v", seq+1, d, fileTimeout)
+			}
+		}
+		<-sb.release
+		synctest.Wait()
+		if d := feed(3); d != 0 {
+			t.Errorf("held its follower for %v once the sandbox answers again", d)
+		}
+		if _, ok := sb.fake.FlakyTests("p1-aaaaa1"); !ok {
+			t.Error("no file once the sandbox answers again")
+		}
+	})
 }
 
 // The file stays within what flowd takes, naming how many tests it left out.
