@@ -5348,16 +5348,21 @@ func (r *run) childJobsGone(ctx context.Context, children []string) bool {
 	})
 }
 
-// awaitConnected waits until the open stream has said server.connected, opening a stream if none is open, for at
-// most the client's call timeout.
+// awaitConnected waits until the open stream has said server.connected, for at most the client's call timeout. With no
+// stream open it opens one at once and then at the reconnect wait: the wait grown over an outage (scheduleRetry) is as
+// long as this one, and a message would fail though the server came back meanwhile.
 func (r *run) awaitConnected() bool {
 	if r.connected {
 		return true
 	}
 	deadline := time.NewTimer(CallTimeout)
 	defer deadline.Stop()
+	if r.frames == nil {
+		r.retryC = nil
+	}
 	for !r.connected {
 		if r.frames == nil && r.retryC == nil {
+			r.delay = r.a.cfg.Reconnect
 			r.open()
 			continue
 		}
@@ -5376,7 +5381,6 @@ func (r *run) awaitConnected() bool {
 			r.frame(fr.env)
 		case <-r.retryC:
 			r.retryC = nil
-			r.open()
 		case <-deadline.C:
 			return false
 		}

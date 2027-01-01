@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +24,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/trick77/flow/internal/adapterkit"
@@ -3512,6 +3514,108 @@ func TestRunEnds(t *testing.T) {
 		}
 	})
 }
+
+// A message sent during an outage whose reconnect wait has grown to its maximum does not sit that wait out: the stream
+// is opened for it at once, and the message posted.
+// It is opened again at the base wait while the server is still down. The bubble's clock runs, so the times are exact.
+//
+// Not parallel: NewClient copies http.DefaultTransport, which is replaced meanwhile by one into the bubble.
+func TestSendDialsAtOnce(t *testing.T) {
+	const reconnect, sent = time.Second, 58 * time.Second // the opens before: 0, 1, 3, 7, 15, 31 s, the next due at 61 s
+	for name, tc := range map[string]struct{ back, latest time.Duration }{
+		"back before the message": {back: 56 * time.Second, latest: sent},
+		"back after the message":  {back: 63 * time.Second, latest: 63*time.Second + reconnect},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				begin := time.Now()
+				posted := make(chan time.Duration, 1)
+				ln := pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+				srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path != "/api/event":
+						if strings.HasSuffix(r.URL.Path, "/prompt") {
+							posted <- time.Since(begin)
+						}
+						_, _ = io.WriteString(w, `{}`)
+					case time.Since(begin) < tc.back:
+						w.WriteHeader(http.StatusServiceUnavailable)
+					default:
+						_, _ = io.WriteString(w, sse(jsonFrame("server.connected", map[string]any{})))
+						w.(http.Flusher).Flush()
+						<-r.Context().Done()
+					}
+				})}
+				served := make(chan struct{})
+				go func() { defer close(served); _ = srv.Serve(ln) }()
+				shared := http.DefaultTransport
+				http.DefaultTransport = &http.Transport{DialContext: ln.dial}
+				client := opencode.NewClient("http://serve.invalid", password)
+				http.DefaultTransport = shared
+
+				a := opencode.New(opencode.Config{Client: client, Session: sid, Dir: t.TempDir(), Model: model,
+					Reconnect: reconnect, Log: slog.New(slog.DiscardHandler)})
+				ctx, cancel := context.WithCancel(t.Context())
+				out := make(chan event.EventDraft, 64)
+				done := make(chan struct{})
+				go func() { defer close(done); _ = a.Run(ctx, out) }()
+				defer func() {
+					cancel()
+					<-done
+					_ = srv.Close()
+					<-served
+				}()
+				time.Sleep(sent)
+				if err := a.Send(command(t, "m1", event.CmdMessageSend,
+					event.MessageSend{MessageID: "m1", Text: "one"})); err != nil {
+					t.Fatal(err)
+				}
+				select {
+				case at := <-posted:
+					if at > tc.latest {
+						t.Errorf("posted at %s, want it by %s", at, tc.latest)
+					}
+				case <-time.After(time.Hour):
+					t.Error("the message was never posted")
+				}
+			})
+		})
+	}
+}
+
+// pipeListener hands a server the far ends of the connections dial opens in memory, which a synctest bubble can hold.
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+}
+
+func (l pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	near, far := net.Pipe()
+	select {
+	case l.conns <- far:
+		return near, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (l pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l pipeListener) Close() error {
+	close(l.closed)
+	return nil
+}
+
+func (l pipeListener) Addr() net.Addr { return &net.UnixAddr{Name: "pipe", Net: "unix"} }
 
 // The recorded tool turn through a real host: a stream that breaks with a tool open finishes that tool as interrupted
 // before the turn's end.
