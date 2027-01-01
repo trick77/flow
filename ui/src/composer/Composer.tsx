@@ -196,6 +196,7 @@ export function Composer({
   failedSend,
   onFailedTaken,
   onSendLost,
+  landed,
   initialDraft,
   onDraftTaken,
   kept,
@@ -287,6 +288,9 @@ export function Composer({
   // composer was gone: the parent keeps it as the next one's failedSend (a
   // plain message goes through onSend's outcome).
   onSendLost?: (lost: FailedSend) => void;
+  // The session has the message of this client id (its log or its queue): a
+  // draft whose send failed by its answer alone leaves the box.
+  landed?: (messageId: string) => boolean;
   // A first message whose upload or send failed, to load into the box;
   // onDraftTaken is told once it is loaded, so it is loaded only once.
   initialDraft?: FailedDraft;
@@ -787,6 +791,20 @@ export function Composer({
     loaded.current = initialDraft;
     load(initialDraft);
     onDraftTaken?.();
+  });
+
+  // Unchanged since its send (an edit renews the id). Not while a question
+  // waits: a retry under the same id still has the reply to send.
+  const dropLanded = () => {
+    edit("");
+    setBashOn(false);
+    setToShow(noItems);
+    attach.clear();
+    clear(sendSlot);
+  };
+  useEffect(() => {
+    if (sending || questionId || draftId.current === null) return;
+    if (landed?.(draftId.current)) dropLanded();
   });
 
   const stop = () => {

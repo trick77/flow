@@ -248,6 +248,40 @@ describe("Composer", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it.each(["before", "after"])(
+    "empties the box of a message that landed %s its send failed",
+    async (when) => {
+      let fail: (r: Response) => void = () => {};
+      fetchMock.mockReturnValueOnce(new Promise((r) => (fail = r)));
+      const view = (has: boolean) => (
+        <Composer
+          sessionId="s1"
+          running={false}
+          onSend={shown}
+          landed={(id) => has && id === shown.mock.calls[0]?.[0].messageId}
+        />
+      );
+      const shown = sending(true);
+      const { rerender } = render(view(false));
+      const box = screen.getByLabelText(en.composer.placeholder);
+      fireEvent.change(box, { target: { value: "Fix it" } });
+      fireEvent.keyDown(box, { key: "Enter" });
+      if (when === "before") rerender(view(true));
+      await act(async () => fail(reply(502)));
+      await waitFor(() => expect(box).not.toHaveAttribute("readonly"));
+      if (when === "after") {
+        expect(box).toHaveValue("Fix it");
+        expect(screen.getByRole("alert")).toBeInTheDocument();
+        rerender(view(true));
+      }
+      expect(box).toHaveValue("");
+      expect(screen.queryByRole("alert")).toBeNull();
+      // What is typed next is the owner's.
+      fireEvent.change(box, { target: { value: "And that" } });
+      expect(box).toHaveValue("And that");
+    },
+  );
+
   it("takes a session's send failure down when it shows another session", async () => {
     fetchMock.mockResolvedValueOnce(reply(409, { code: "session_archived" }));
     const onSend = sending(true);
@@ -1314,6 +1348,30 @@ describe("Composer attachments", () => {
       },
     ],
     error: "sandbox_unavailable",
+  });
+
+  it("drops a landed draft with its images, but not while a question waits for it", async () => {
+    const kept: KeptDraft = {
+      ...failed(),
+      bash: false,
+      clientShell: false,
+    };
+    const view = (questionId?: string) => (
+      <Composer
+        sessionId="s1"
+        running
+        questionId={questionId}
+        kept={kept}
+        landed={(id) => id === kept.clientId}
+      />
+    );
+    const { rerender } = render(view("q1"));
+    await waitFor(() => expect(thumbs()).toEqual(["a.png", "b.png"]));
+    const box = screen.getByLabelText(c.answerPlaceholder);
+    expect(box).toHaveValue("What is this?");
+    rerender(view());
+    expect(box).toHaveValue("");
+    expect(thumbs()).toEqual([]);
   });
 
   it("loads a failed first message once and sends it by hand under its ids", async () => {

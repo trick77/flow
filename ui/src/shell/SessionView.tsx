@@ -2097,6 +2097,7 @@ function MainView({
             }
           }
           onSendLost={(lost) => keepFailed(session.id, lost)}
+          landed={(id) => landedIn(folded, id)}
           kept={keptDrafts.get(session.id)}
           onKept={(d) => keepDraft(session.id, d)}
           initialDraft={draft}
