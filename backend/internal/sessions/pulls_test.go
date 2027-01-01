@@ -353,6 +353,30 @@ func TestReadPulls_failedRoundAsksAgain(t *testing.T) {
 	}
 }
 
+// A turn that ends while a round waits for GitHub may have merged: the round's answer is from before it and does not
+// bring the pull request back; the next round's does.
+func TestReadPulls_turnEndsMeanwhile(t *testing.T) {
+	r, f, _ := pullRig(t)
+	pullRow(t, r, "one", onePull, "r1")
+	ended := false
+	r.svc.PullState = func(ctx context.Context, repo string, number int) (bool, bool, error) {
+		open, done, err := f.PullState(ctx, repo, number)
+		if !ended {
+			ended = true
+			r.svc.pullsAgain("one")
+		}
+		return open, done, err
+	}
+	readPulls(t, r)
+	if got := summaryOf(t, r, "one").OpenPulls; !ended || len(got) != 0 {
+		t.Errorf("turn ended %t, open %v from before its end, want none", ended, got)
+	}
+	readPulls(t, r)
+	if got := summaryOf(t, r, "one").OpenPulls; len(got) != 1 {
+		t.Errorf("asked again: %v", got)
+	}
+}
+
 // The idle rule leaves a session whose pull request is open, also in the first pass after a start.
 func TestSettleIdle_openPull(t *testing.T) {
 	r, f, now := pullRig(t)

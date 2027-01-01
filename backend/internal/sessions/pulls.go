@@ -504,6 +504,13 @@ func (w *pullPoller) readPulls(ctx context.Context) (err error) {
 	now := w.now()
 	w.mu.Lock()
 	before := w.shown
+	for id := range w.fresh {
+		// Its turn ended during this round, whose answers are from before that (again).
+		if a, ok := asked[id]; ok {
+			a.pulls = nil
+			asked[id] = a
+		}
+	}
 	w.asked, w.read, w.shown = asked, read, map[string]pullSays{}
 	w.mu.Unlock()
 	for _, se := range list {
