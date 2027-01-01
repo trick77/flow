@@ -46,8 +46,25 @@ var (
 	basicAuth = regexp.MustCompile(`((?i:authorization)` + headerSep + `\[?)(?i:basic)\s+[A-Za-z0-9+/_\-]+=*`)
 	// basicWord may be prose ("basic authentication"): isBasic decides.
 	basicWord = regexp.MustCompile(start + `(?i:basic)\s+([A-Za-z0-9+/]+)=*`)
-	// apiKey's value may stand in brackets, as Go prints a header; a Mask there matches as a whole.
-	apiKey = regexp.MustCompile(`((?i:x-api-key)` + headerSep + `)(?:\[[^\s"'\\,;()\[\]{}<>]+\]|[^\s"'\\,;()\[\]{}<>]+)`)
+	// apiKey's value: quoted, up to the quote that closes it, a JSON string's escaped quotes too; else as a header has
+	// it, up to a blank or a quote, without the separators it ends in. It may stand in brackets, as Go prints a header;
+	// a Mask there matches as a whole.
+	apiKey = regexp.MustCompile(
+		`(` + apiKeyName + `\[?")` + quotedStart + `(?:[^"\\\r\n]|\\.)*(")` +
+			`|(` + apiKeyName + `\[?')` + quotedStart + `(?:[^'\\\r\n]|\\.)*(')` +
+			`|(` + apiKeyName + `\[?\\+["'])` + quotedStart + `(?:[^"'\\\r\n]|\\+[^"'\\\r\n])*(\\+["'])` +
+			`|((?i:x-api-key)` + headerSep + `)(?:\[` + headerValue + `(?: ` + headerValue + `)*\](?:` + valueSep + `*` +
+			headerValue + `)?|[(\[{<]*` + headerValue + `)`)
+)
+
+const (
+	apiKeyName = `(?i:x-api-key)(?:\\*["'])?[ \t]*[:=][ \t]*`
+	// quotedStart is the first character of a quoted value: behind a quote that closes a name there is none.
+	quotedStart = `[^\s"'\\,;)\]}>]`
+	valueSep    = `[,;()\[\]{}<>]`
+	valueChars  = `[^\s"'\\,;()\[\]{}<>]+`
+	// headerValue is an unquoted value: separators in it count as its own while more of it follows.
+	headerValue = valueChars + `(?:` + valueSep + `+` + valueChars + `)*`
 )
 
 // String is s with every bearer token, Basic credential, X-Api-Key value, URL userinfo (scheme and host kept), JWT
@@ -56,7 +73,9 @@ func String(s string) string {
 	s = logging.Redact(s)
 	s = userinfo.ReplaceAllString(s, "${1}"+Mask+"@")
 	s = userOnly.ReplaceAllString(s, "${1}"+Mask+"@")
-	for _, re := range []*regexp.Regexp{basicAuth, apiKey, bearer, flowToken, skKey, prefixed, jwt} {
+	s = basicAuth.ReplaceAllString(s, "${1}"+Mask)
+	s = apiKey.ReplaceAllString(s, "${1}${3}${5}${7}"+Mask+"${2}${4}${6}") // of one alternative, the others' are empty
+	for _, re := range []*regexp.Regexp{bearer, flowToken, skKey, prefixed, jwt} {
 		s = re.ReplaceAllString(s, "${1}"+Mask)
 	}
 	return basicWord.ReplaceAllStringFunc(s, func(m string) string {
@@ -114,6 +133,7 @@ var shapes = []shape{
 	// An sk- key holds a run of 20 letters and digits; a hyphenated name that merely starts with sk- does not.
 	newShape(`sk-[A-Za-z0-9_\-]*[A-Za-z0-9]{20,}[A-Za-z0-9_\-]*`, "sk-"),
 	newShape(`flow_[a-z2-7]{52}`, "flow_"),
+	newShape(`flowsig_[a-z2-7]{52}`, "flowsig_"),
 }
 
 // keyLine is a line of key material, given a letter and a digit too.

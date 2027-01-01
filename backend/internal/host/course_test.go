@@ -193,6 +193,16 @@ func TestCourse_guardIdentifiesTheCloneFirst(t *testing.T) {
 			push:                                 true,
 			"git -C ../tool commit -m 'push it'": false,
 			"cd ../tool && git status; echo 'git push'": false,
+			push + " 2>&1":           true,
+			push + " 2>&1 | tail -3": true,
+			push + " # the fix":      true,
+			"timeout 600 git -C ../tool push origin HEAD:main":      true,
+			"env -C ../tool git push origin HEAD:main":              true,
+			"git --git-dir=../tool/.git push origin HEAD:main":      true,
+			"GIT_DIR=../tool/.git git push origin HEAD:main":        true,
+			"out=$(" + push + " 2>&1)":                              true,
+			"cd ../tool && git status 2>&1 | tail -3 # git push":    false,
+			"out=$(cd ../tool && git status 2>&1); echo 'git push'": false,
 		} {
 			v := r.h.CourseCheckIn(command, flowDir)
 			if v.Deny != deny || deny && !strings.Contains(v.Reason, "could not read git in "+toolDir) {
@@ -202,6 +212,32 @@ func TestCourse_guardIdentifiesTheCloneFirst(t *testing.T) {
 		repos.stalled.Store(false)
 		if v := r.h.CourseCheckIn(push, flowDir); !v.Deny || !strings.Contains(v.Reason, "HEAD t1 of trick77/tool") {
 			t.Errorf("the clone's first push to its default branch: %+v", v)
+		}
+		if v := r.h.CourseCheckIn("out=$("+push+" 2>&1)", flowDir); !v.Deny || !strings.Contains(v.Reason, "HEAD t1 of trick77/tool") {
+			t.Errorf("the clone's push in a substitution: %+v", v)
+		}
+
+		// A repository the line itself makes is not there yet to be read.
+		freshDir := filepath.Join(base, "s", "fresh")
+		const clone = "git clone https://github.com/trick77/fresh ../fresh"
+		for command, deny := range map[string]bool{
+			clone + " && cd ../fresh && git commit --allow-empty -m x && git push origin HEAD:main": true,
+			clone + " && timeout 600 git -C ../fresh push origin feature 2>&1 | tail -3":            true,
+			clone + "; X=\"a;b\" git -C ../fresh push origin HEAD:main":                             true,
+			"cd ../fresh && gh pr merge 5":                                                          true,
+			clone + " && cd ../fresh && git status":                                                 false,
+			clone + " && git push origin feature":                                                   false,
+			"(cd ../fresh && ls); git push origin feature":                                          false,
+			"cd ../fresh && ls; X=\"a;b\" git -C ../flow push origin feature":                       false,
+			"cd ../fresh && gh pr merge 5 -R trick77/flow":                                          false,
+			"cd /tmp && ls; git push origin feature":                                                false,
+			"mkdir -p sub && cd sub && git push origin feature":                                     false,
+			"cd ../tool/sub && git push origin feature":                                             false,
+		} {
+			v := r.h.CourseCheckIn(command, flowDir)
+			if (v.Deny && strings.Contains(v.Reason, "no repository in "+freshDir)) != deny {
+				t.Errorf("no repository there yet, %q: %+v", command, v)
+			}
 		}
 	})
 }

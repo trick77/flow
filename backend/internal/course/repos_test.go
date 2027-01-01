@@ -66,6 +66,11 @@ func TestTargetOf(t *testing.T) {
 		{"a quoted parenthesis in a subshell", "/w/s/flow", "(cd ../ship && echo '(' \\( \"(\"); gh pr merge 3", Target{Dir: "/w/s/flow"}},
 		{"an apostrophe in a comment", "/w/s/flow", "# don't; it's\n# can't\n(cd ../ship && make)\ngh pr merge 3", Target{Dir: "/w/s/flow"}},
 		{"cd in a quoted substitution", "/w/s/flow", "x=\"$(pwd; cd ../ship; pwd)\"; gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"behind a cd in a substitution", "/w/s/flow", "out=$(cd ../ship && git push origin a:master 2>&1)", Target{Dir: "/w/s/ship"}},
+		{"behind a cd in a quoted substitution", "/w/s/flow", "echo \"$(cd ../ship && git push origin a:master 2>&1)\"", Target{Dir: "/w/s/ship"}},
+		{"after a substitution with a cd", "/w/s/flow", "out=$(cd ../ship && make); gh pr merge 3", Target{Dir: "/w/s/flow"}},
+		{"find's second -exec", "/w/s/flow", "find . -exec git -C ../third status \\; -exec git -C ../ship push origin a:master \\;", Target{Dir: "/w/s/ship"}},
+		{"behind a redirection of both outputs", "/w/s/flow", "cd ../ship;&>log git push origin a:master; cd ../third", Target{Dir: "/w/s/ship"}},
 		{"a subshell in a subshell", "/w/s/flow", "(cd ../ship && (cd ../third; make); gh pr merge 3)", Target{Dir: "/w/s/ship"}},
 		{"a subshell before a heredoc", "/w/s/flow", "(cd ../ship && make); cat <<E\ndon't\nE\ngh pr merge 3", Target{Dir: "/w/s/flow"}},
 		{"a case pattern in a subshell", "/w/s/flow", "(cd ../ship; case x in x) make; gh pr merge 3;; esac)", Target{}},
@@ -127,22 +132,49 @@ func TestCommandDirs(t *testing.T) {
 	l := newLog(t).add(event.KindSessionStarted, event.SessionStarted{Cwd: "/w/s/flow"}).
 		add(event.KindWorktreeAdded, event.WorktreeAdded{Repo: "trick77/flow", Branch: "agent", Path: "/w/s/flow",
 			BaseRef: "origin/master"})
-	got := l.f.CommandDirs("cd /w/s && git clone -q https://github.com/trick77/ship.git ship && cd ship && git switch -c agent", "/w/s/flow")
+	named := func(cmd, cwd string) []string {
+		dirs, _ := l.f.CommandDirs(cmd, cwd)
+		return dirs
+	}
+	got := named("cd /w/s && git clone -q https://github.com/trick77/ship.git ship && cd ship && git switch -c agent", "/w/s/flow")
 	if !slices.Equal(got, []string{"/w/s/ship"}) {
 		t.Fatalf("dirs %q", got)
 	}
 	l.f.SawRepo("/w/s/ship", "trick77/ship", "master")
-	if got := l.f.CommandDirs("cd /w/s/ship/sub && git push", ""); got != nil {
+	if got := named("cd /w/s/ship/sub && git push", ""); got != nil {
 		t.Fatalf("a known clone's dir asked again: %q", got)
 	}
-	if got := l.f.CommandDirs("cd /elsewhere && git -C /w/s/other push", ""); !slices.Equal(got, []string{"/w/s/other"}) {
+	if got := named("cd /elsewhere && git -C /w/s/other push", ""); !slices.Equal(got, []string{"/w/s/other"}) {
 		t.Fatalf("dirs %q", got)
 	}
-	if got := l.f.CommandDirs("cd -P -- /w/s/third && git status", ""); !slices.Equal(got, []string{"/w/s/third"}) {
+	if got := named("cd -P -- /w/s/third && git status", ""); !slices.Equal(got, []string{"/w/s/third"}) {
 		t.Fatalf("dirs after cd -P --: %q", got)
 	}
-	if got := l.f.CommandDirs("pushd ../third && git push", "/w/s/flow"); !slices.Equal(got, []string{"/w/s/third"}) {
+	if got := named("pushd ../third && git push", "/w/s/flow"); !slices.Equal(got, []string{"/w/s/third"}) {
 		t.Fatalf("dirs after pushd: %q", got)
+	}
+	for cmd, want := range map[string][]string{
+		"timeout 600 git -C ../third push origin x":               {"/w/s/third"},
+		"env -C ../third git push origin x":                       {"/w/s/third"},
+		"env --chdir=.. git -C third push origin x":               {"/w/s/third"},
+		"git --git-dir=../third/.git push origin x":               {"/w/s/third/.git"},
+		"git --git-dir ../third/.git push origin x":               {"/w/s/third/.git"},
+		"git -C .. --git-dir third/.git push origin x":            {"/w/s/third/.git"},
+		"GIT_DIR=../third/.git git push origin x":                 {"/w/s/third/.git"},
+		"export GIT_DIR=../third/.git; git push origin x":         {"/w/s/third/.git"},
+		"out=$(cd ../third && git push origin x 2>&1)":            {"/w/s/third"},
+		"out=`cd ../third && git push origin x`":                  {"/w/s/third"},
+		"out=\"$(timeout 9 git -C ../third push origin x 2>&1)\"": {"/w/s/third"},
+		"X=\"a;b\" git -C ../third push origin x":                 {"/w/s/third"},
+		"find . -exec true \\; -exec git -C ../third push \\;":    {"/w/s/third"},
+		"GIT_DIR=$D git push origin x":                            nil,
+		"sudo -C 3 git push origin x":                             nil,
+		"git --work-tree ../third push origin x":                  nil,
+		"echo cd ../third; git push origin x":                     nil,
+	} {
+		if got := named(cmd, "/w/s/flow"); !slices.Equal(got, want) {
+			t.Errorf("%q: dirs %q, want %q", cmd, got, want)
+		}
 	}
 	if got := cwdAfter("/w/s/flow", "cd -L ../ship"); got != "/w/s/ship" {
 		t.Fatalf("cwd after cd -L: %q", got)

@@ -299,6 +299,12 @@ describe("specGuardHook", () => {
     "git fetch . HEAD:main",
     "git fetch --depth 1 origin +main:main",
     "git fetch origin main:refs/remotes/origin/main x:refs/tags/x",
+    "git worktree add -B main ../x HEAD",
+    "git worktree add -fB main ../x HEAD",
+    "find . -maxdepth 0 -exec git add . \\; -exec git commit -m x \\;",
+    "find . -exec true {} + -execdir git push \\;",
+    "git branch &>log -D x",
+    "true &&>log git push",
     "gh workflow run Release",
     "gh workflow -R o/r run Release",
   ])("denies %s", async (cmd) => {
@@ -353,6 +359,12 @@ describe("specGuardHook", () => {
     "git fetch git@host:o/r.git main",
     "git fetch origin --filter blob:none",
     "git fetch origin '+refs/heads/*:refs/remotes/origin/*'",
+    "git worktree add ../x",
+    "git worktree add -b new ../x",
+    "git worktree add -bBugfix ../x",
+    "find . -exec git add . \\; -exec git status \\;",
+    "find . -exec git status \\; -name push",
+    "git branch &>log",
     "gh workflow list",
     "gh workflow view run",
   ])("allows %s", async (cmd) => {
@@ -406,6 +418,10 @@ describe("irreversibleHook", () => {
     ">/dev/null git reset --hard",
     "git stash pop >& out.txt",
     "git stash pop >| out.txt",
+    "git stash pop &> out.txt",
+    "git reset &>log --hard",
+    "find . -exec git status \\; -exec git reset --hard \\;",
+    "find . -exec git stash pop \\;",
   ])("denies %s", async (cmd) => {
     expect(irreversibleRefuses(cmd)).toBe(true);
     expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual(deny);
@@ -437,6 +453,8 @@ describe("irreversibleHook", () => {
     "git commit -m x",
     'git commit -m "x; git reset --hard"',
     'git stash drop "$(git stash list | head -1 | cut -d: -f1)"',
+    "git reset &>log --soft HEAD~1",
+    "find . -exec git status \\; -exec git reset --soft HEAD~1 \\;",
   ])("allows %s", async (cmd) => {
     expect(irreversibleRefuses(cmd)).toBe(false);
     expect(await irreversibleHook()(pre(cmd), "tu1", opts())).toEqual({});

@@ -200,6 +200,7 @@ const SPEC_GIT_FLAGS: ReadonlyMap<string, RegExp> = new Map([
   ["checkout", /^-[^-b]*B/],
   ["switch", /^-[^-c]*C|^--force-/],
   ["symbolic-ref", /^-[^-m]*d|^--d/],
+  ["worktree", /^-[^-b]*B/],
 ]);
 
 // FETCH_VALUED are fetch's options that take the next word as their value.
@@ -338,9 +339,10 @@ export function simpleCommands(command: string): SimpleCommand[] {
 // redirection is the number of words the redirection at words[i] takes, its
 // target included (`2>&1` one, `> out.txt` two); 0 when none stands there.
 function redirection(words: string[], i: number): number {
-  const m = /^(?:\d+|\{\w+\})?(?:<<<|<<-?|<>|[<>]&|>>|>\||[<>])(.*)$/s.exec(
-    words[i],
-  );
+  const m =
+    /^(?:&>>?|(?:\d+|\{\w+\})?(?:<<<|<<-?|<>|[<>]&|>>|>\||[<>]))(.*)$/s.exec(
+      words[i],
+    );
   if (m === null) return 0;
   return m[1] === "" ? 2 : 1;
 }
@@ -357,43 +359,64 @@ function prefix(words: string[], i: number): number {
   return redirection(words, i);
 }
 
-// commandsOf are the parts' commands, with what may stand before one (prefix)
-// and wrappers with their options skipped: name is the command word's basename
-// (git by path is git), args the words after it, quotes taken off. A part with
-// no command word is left out.
-function commandsOf(parts: Part[]): SimpleCommand[] {
-  const out: SimpleCommand[] = [];
-  for (const { text, subst } of parts) {
-    const words = shellWords(text);
-    let i = 0;
-    for (;;) {
-      const w = words[i];
-      if (w === undefined) break;
-      const skip = prefix(words, i);
-      if (skip > 0) {
-        i += skip;
-        continue;
-      }
-      const wrapper = w.split("/").pop() ?? "";
-      if (wrapper === "find") {
-        const run = words.findIndex((a, j) => j > i && FIND_RUNS.has(a));
-        if (run < 0) break;
-        i = run + 1;
-        continue;
-      }
-      const valued = SPEC_WRAPPERS.get(wrapper);
-      if (valued === undefined) break;
+// findRuns are the commands find's words args run, each from behind its
+// action to the `;` or the `{} +` that ends it.
+function findRuns(args: string[]): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (!FIND_RUNS.has(args[i])) continue;
+    const from = i + 1;
+    i = from;
+    while (
+      i < args.length &&
+      args[i] !== ";" &&
+      !(args[i] === "+" && args[i - 1] === "{}")
+    ) {
       i++;
-      while (i < words.length && words[i].startsWith("-")) {
-        i += valued.has(words[i]) ? 2 : 1;
-      }
-      if (wrapper === "timeout") i++; // its duration
     }
-    const name = words[i]?.split("/").pop();
-    if (name === undefined) continue;
-    out.push({ name, args: words.slice(i + 1), subst });
+    out.push(args.slice(from, i));
   }
   return out;
+}
+
+// launched are the commands words run, each by its words, with what may stand
+// before one (prefix) and wrappers with their options skipped: one, or each a
+// find runs. None without a command word.
+function launched(words: string[]): string[][] {
+  let i = 0;
+  while (i < words.length) {
+    const skip = prefix(words, i);
+    if (skip > 0) {
+      i += skip;
+      continue;
+    }
+    const wrapper = words[i].split("/").pop() ?? "";
+    if (wrapper === "find") {
+      const runs = findRuns(words.slice(i + 1));
+      return runs.length > 0 ? runs.flatMap(launched) : [words.slice(i)];
+    }
+    const valued = SPEC_WRAPPERS.get(wrapper);
+    if (valued === undefined) return [words.slice(i)];
+    i++;
+    while (i < words.length && words[i].startsWith("-")) {
+      i += valued.has(words[i]) ? 2 : 1;
+    }
+    if (wrapper === "timeout") i++; // its duration
+  }
+  return [];
+}
+
+// commandsOf are the parts' commands (launched): name is the command word's
+// basename (git by path is git), args the words after it, quotes taken off. A
+// part with no command word is left out.
+function commandsOf(parts: Part[]): SimpleCommand[] {
+  return parts.flatMap(({ text, subst }) =>
+    launched(shellWords(text)).map(([word, ...args]) => ({
+      name: word.split("/").pop() ?? "",
+      args,
+      subst,
+    })),
+  );
 }
 
 // gitSub skips git's own options in args (GIT_VALUED with their value) and

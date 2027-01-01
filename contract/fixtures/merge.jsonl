@@ -182,3 +182,24 @@
 {"case":"after a cd in a subshell","command":"(cd ../ship && true); gh pr merge 5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":5}}
 {"case":"after a subshell without a cd","command":"(git status); gh pr merge 5","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/flow","out":{"prMerge":true,"pr":5}}
 {"case":"behind a cd in its own subshell","command":"(cd ../ship && gh pr merge 5)","defaults":["master"],"cwd":"/w/s/flow","dir":"/w/s/ship","out":{"prMerge":true,"pr":5}}
+{"case":"no-verify behind a redirection of both outputs","command":"git push origin feature &>log --no-verify","defaults":["master"],"out":{"noVerify":true}}
+{"case":"a refspec behind a redirection of both outputs","command":"git push &>/dev/null origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"a feature branch behind a redirection of both outputs","command":"git push &>>log origin feature","defaults":["master"],"out":null}
+{"case":"a redirection of both outputs in front","command":"git fetch &&>log gh pr merge 5; &>log git status","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"git's own tree option","command":"git --attr-source HEAD push origin HEAD:master","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"git's own tree option, a feature branch","command":"git --attr-source HEAD push origin feature","defaults":["master"],"out":null}
+{"case":"behind an appended assignment","command":"X+=1 gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command behind an appended assignment","command":"X+=1 echo gh pr merge 5","defaults":["master"],"out":null}
+{"case":"a named descriptor's redirection in front","command":"{fd}>log gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command behind a named descriptor","command":"{fd}>log echo gh pr merge 5","defaults":["master"],"out":null}
+{"case":"as a coprocess","command":"coproc gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"in a named coprocess","command":"coproc NAME { gh pr merge 5; }","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command as a coprocess","command":"coproc echo gh pr merge 5","defaults":["master"],"out":null}
+{"case":"in a function by its keyword","command":"function f { gh pr merge 5; }; f","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command in a function by its keyword","command":"function merge { echo gh pr merge 5; }; merge","defaults":["master"],"out":null}
+{"case":"behind time -f","command":"time -f %e gh pr merge 5","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"another command behind time -f","command":"time -f gh echo pr merge 5","defaults":["master"],"out":null}
+{"case":"in find's second -exec","command":"find . -exec true \\; -exec gh pr merge 5 \\;","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"in find's second -exec behind a plus","command":"find . -exec true {} + -execdir git push origin HEAD:master \\;","defaults":["master"],"out":{"defaultPush":true}}
+{"case":"in find's second -exec behind a quoted end","command":"find . -exec true ';' -ok gh pr merge 5 ';'","defaults":["master"],"out":{"prMerge":true,"pr":5}}
+{"case":"other commands in both of find's -exec","command":"find . -exec git push origin feature \\; -exec echo HEAD:master \\;","defaults":["master"],"out":null}

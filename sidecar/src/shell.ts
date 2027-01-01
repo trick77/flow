@@ -52,8 +52,10 @@ function closing(s: string, i: number): number {
 }
 
 // inRedirection reports whether the character at i belongs to the redirection
-// before it (`2>&1`, `>|file`, `<&3`) and separates no commands.
+// before it (`2>&1`, `>|file`, `<&3`) or begins one (`&>file`) and separates
+// no commands.
 function inRedirection(s: string, i: number): boolean {
+  if (s.startsWith("&>", i) && s[i - 1] !== "&") return true;
   const op = s.slice(Math.max(0, i - 1), i + 1);
   return (op === ">&" || op === "<&" || op === ">|") && s[i - 2] !== "\\";
 }
