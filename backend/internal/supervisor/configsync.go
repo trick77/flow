@@ -493,10 +493,7 @@ func linkMemory(dir, home, memory string) (string, error) {
 	case content == memoryLink():
 		return memoryCurrent, nil
 	}
-	uid, gid := -1, -1
-	if asRoot() {
-		uid, gid = layout.AgentUID, layout.AgentGID
-	}
+	uid, gid := agentOwner(asRoot())
 	if err := writeInRoot(root, name, memoryLink(), 0o600, uid, gid); err != nil {
 		return "", err
 	}

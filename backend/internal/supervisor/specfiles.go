@@ -102,8 +102,8 @@ func (s *Supervisor) CopySpecFiles(_ context.Context, id string, c flowdproto.Sp
 		owner, sp = sp.Session.WorkIn, other
 	}
 	// A directory another session claims by now is not this session's to write into.
-	b, err := os.ReadFile(s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))) //nolint:gosec // layout path
-	if err != nil || strings.TrimSpace(string(b)) != owner {
+	claimed, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
+	if err != nil || claimed != owner {
 		return fmt.Errorf("session %s: its working directory is not held by %s", id, owner)
 	}
 	in := sp.Session
@@ -126,8 +126,8 @@ func (s *Supervisor) specMocks(sp flowdproto.SessionSpec) (dir string, ok bool) 
 	if other.Session.ProjectDir != sp.ProjectDir || other.Session.WorkIn != "" {
 		return "", false
 	}
-	b, err := os.ReadFile(s.p(layout.SessionClaim(other.Session.ProjectDir, other.Session.Name))) //nolint:gosec // layout path
-	if err != nil || strings.TrimSpace(string(b)) != sp.SpecID {
+	owner, err := s.claimOwner(other.Session.ProjectDir, other.Session.Name)
+	if err != nil || owner != sp.SpecID {
 		s.o.Log.Info("spec session's files not copied: its directory is gone", "session", sp.ID, "spec", sp.SpecID)
 		return "", false
 	}
@@ -288,10 +288,7 @@ func copyOne(from, to *os.Root, name string, uid int, b *copyBudget) (bool, erro
 	if err := mkdirParents(to, name); err != nil {
 		return false, err
 	}
-	owner, group := -1, -1
-	if asRoot() {
-		owner, group = layout.AgentUID, layout.AgentGID
-	}
+	owner, group := agentOwner(asRoot())
 	if err := writeInRoot(to, name, string(data), fi.Mode().Perm(), owner, group); err != nil {
 		return false, err
 	}

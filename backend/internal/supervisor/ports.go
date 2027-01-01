@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
 	"path"
 	"regexp"
 	"slices"
@@ -366,11 +365,8 @@ func (s *Supervisor) newPortScan() portScan {
 			return st.Session
 		},
 		claim: func(projectDir, name string) string {
-			b, err := os.ReadFile(s.p(layout.SessionClaim(projectDir, name))) //nolint:gosec // layout path of checked names
-			if err != nil {
-				return ""
-			}
-			return strings.TrimSpace(string(b))
+			owner, _ := s.claimOwner(projectDir, name) // "" with an error: unknown counts as none
+			return owner
 		},
 		containers: func(ctx context.Context) ([]container, error) { return dockerContainers(ctx, s.activeDockerSock()) },
 		work:       s.p(layout.Work),

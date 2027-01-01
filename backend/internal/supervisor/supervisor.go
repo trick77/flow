@@ -586,10 +586,7 @@ func (s *Supervisor) writeSpec(sp host.Spec) error {
 	}
 	// The path is layout's, from a session id EnsureSession checked with layout.ValidName.
 	path := s.p(layout.SessionSpecFile(sp.Session.ID))
-	uid, gid := -1, -1
-	if asRoot() {
-		uid, gid = layout.AgentUID, layout.AgentGID
-	}
+	uid, gid := agentOwner(asRoot())
 	return s.writeAnchored(path, string(b), 0o600, uid, gid)
 }
 
@@ -1144,11 +1141,11 @@ func (s *Supervisor) lendDir(sp flowdproto.SessionSpec, id string, other host.Sp
 	if other.Cwd == "" {
 		return "", invalid("session %s works in session %s, which has no working directory yet", sp.ID, id)
 	}
-	b, err := os.ReadFile(s.p(layout.SessionClaim(other.Session.ProjectDir, other.Session.Name))) //nolint:gosec // layout path
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	owner, err := s.claimOwner(other.Session.ProjectDir, other.Session.Name)
+	if err != nil {
 		return "", err
 	}
-	if err != nil || strings.TrimSpace(string(b)) != id {
+	if owner != id {
 		return "", invalid("session %s works in session %s, which no longer holds its directory", sp.ID, id)
 	}
 	dir := other.AgentDir()
@@ -1755,14 +1752,13 @@ func (s *Supervisor) DropSessionLog(ctx context.Context, id string, h flowdproto
 					return cleanupIncomplete(fmt.Errorf("session log of %s: chat directory: %w", id, err))
 				}
 			default:
-				claim := s.p(layout.SessionClaim(sp.Session.ProjectDir, sp.Session.Name))
-				b, err := os.ReadFile(claim) //nolint:gosec // layout path
+				owner, err := s.claimOwner(sp.Session.ProjectDir, sp.Session.Name)
 				switch {
-				case err == nil && strings.TrimSpace(string(b)) == id:
+				case err != nil:
+					return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
+				case owner == id:
 					return cleanupIncomplete(fmt.Errorf("session log of %s: session directory %s still claimed", id,
 						sp.Dir))
-				case err != nil && !errors.Is(err, os.ErrNotExist):
-					return cleanupIncomplete(fmt.Errorf("session log of %s: claim: %w", id, err))
 				}
 			}
 		}
