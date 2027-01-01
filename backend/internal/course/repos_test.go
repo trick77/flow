@@ -756,6 +756,52 @@ func TestCourse_aLostTurnEndsItsUnits(t *testing.T) {
 	}
 }
 
+// A create_session call open when its agent process died may still make its session: Flow carries it on. The unit runs
+// until the session it made reported or the call was refused, and a session created anew takes its own call, not the
+// lost one.
+func TestCourse_aCreateLostWithItsTurn(t *testing.T) {
+	lost := func(t *testing.T) *log {
+		l := newLog(t).proposed().approved().add(event.KindToolStarted, event.ToolStarted{ToolID: "c1",
+			Name: "mcp__flow__create_session", Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "unit"})})
+		l.add(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeLost})
+		l.add(event.KindSessionResumed, event.SessionResumed{Reason: event.ResumeReasonMessage})
+		want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+		return l
+	}
+	started := func(id string) event.ChildStarted { return event.ChildStarted{Session: id} }
+	reported := func(id string) event.ChildReported {
+		return event.ChildReported{Session: id, Outcome: event.ReportOutcomeDone}
+	}
+	t.Run("made after all", func(t *testing.T) {
+		l := lost(t).add(event.KindChildStarted, started("S"))
+		want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+		l.add(event.KindChildReported, reported("S"))
+		want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
+	})
+	t.Run("refused", func(t *testing.T) {
+		l := lost(t).add(event.KindToolFinished, event.ToolFinished{ToolID: "c1", Status: event.ToolStatusError})
+		if l.f.unitRuns() {
+			t.Error("the refused create still runs")
+		}
+	})
+	t.Run("created anew", func(t *testing.T) {
+		l := lost(t).session("c2", "S", "").add(event.KindToolFinished,
+			event.ToolFinished{ToolID: "c2", Status: event.ToolStatusOk}).add(event.KindChildReported, reported("S"))
+		want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateRunning, 1)
+		l.add(event.KindChildStarted, started("S1")).add(event.KindChildReported, reported("S1"))
+		want(t, l.f.Steps(nil), event.CourseStepIdUnits, event.CourseStateDone, 1)
+	})
+	// A further review beside the session still being made sees none of its commits: it pays no debt.
+	t.Run("holds the merge", func(t *testing.T) {
+		l := builtLog(t).review("r1", result(12)).add(event.KindToolStarted, event.ToolStarted{ToolID: "c1",
+			Name: "mcp__flow__create_session", Kind: event.ToolKindMCP, Input: raw(map[string]string{"prompt": "fix"})}).
+			fix("f1").add(event.KindTurnEnded, event.TurnEnded{Outcome: event.TurnOutcomeLost}).review("r2", result(1))
+		if v := l.f.CheckIn("gh pr merge 1", "", pushed); !slices.Contains(v.Missing, event.CourseStepIdCodeReview) {
+			t.Errorf("the merge runs beside the session still being made: %+v", v)
+		}
+	})
+}
+
 // The course's HEAD is the first repository's, also while another one has commits of its own and the first none.
 func TestCourse_theHeadIsTheFirstRepositorys(t *testing.T) {
 	l := twoTrees(t)

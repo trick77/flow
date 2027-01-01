@@ -121,6 +121,9 @@ type create struct {
 	fixed bool     // Fold.fixed before it
 	model Model    // a unit's: its step's model before it, put back when no session came of it
 	at    time.Time
+	// lost: the agent process died with the call open (unitsGone). Flow carries the create on all the same, so it goes
+	// on counting as a running unit; a child.started is a later call's first (nextCreate).
+	lost bool
 	// A plan reviewer's round so far: the sessions its child.started named, and their title (a round shares it).
 	got   []string
 	title string
@@ -957,15 +960,17 @@ func (f *Fold) apply(e event.Event) {
 		}
 		// child.started follows its create_session call: the oldest one still waiting is this child's. A plan
 		// reviewer's call stays first until its round is whole: its call ended, or a child not of its round came.
-		if len(f.creates) > 0 && len(f.creates[0].got) > 0 && !f.creates[0].joins(p) {
-			f.creates = f.creates[1:]
+		i := f.nextCreate()
+		if i >= 0 && len(f.creates[i].got) > 0 && !f.creates[i].joins(p) {
+			f.creates = slices.Delete(f.creates, i, i+1)
+			i = f.nextCreate()
 		}
-		if len(f.creates) > 0 {
-			c := f.creates[0]
+		if i >= 0 {
+			c := f.creates[i]
 			if c.unit {
-				f.creates = f.creates[1:]
+				f.creates = slices.Delete(f.creates, i, i+1)
 			} else {
-				f.creates[0].got, f.creates[0].title = append(c.got, p.Session), p.Title
+				f.creates[i].got, f.creates[i].title = append(c.got, p.Session), p.Title
 			}
 			switch {
 			case c.none:
@@ -1707,8 +1712,11 @@ func (f *Fold) runEnded(at time.Time, tool string) {
 
 // unitsGone ends every implementer and reviewer call still open: their agent process died, no tool.finished comes. One
 // left open would keep the round from ever being over (roundOver), and the next one would merge on this one's review.
-// Sessions the turn started run on (children).
+// Sessions the turn started run on (children), and so may one whose create_session call was still open (create.lost).
 func (f *Fold) unitsGone(at time.Time) {
+	for i := range f.creates {
+		f.creates[i].lost = true
+	}
 	for _, r := range slices.Clone(f.runs) {
 		if slices.Contains(f.runs, r) { // one that was a unit made the others units too (decide)
 			f.runEnded(at, r.tool)
@@ -2224,6 +2232,15 @@ func (f *Fold) head() string {
 // roundStarted: tool is a plan reviewer's create_session call a child.started came for.
 func (f *Fold) roundStarted(tool string) bool {
 	return slices.ContainsFunc(f.creates, func(c create) bool { return c.tool == tool && len(c.got) > 0 })
+}
+
+// nextCreate is the create a child.started belongs to: the oldest waiting, one lost with its agent process only when no
+// other waits; -1: none.
+func (f *Fold) nextCreate() int {
+	if i := slices.IndexFunc(f.creates, func(c create) bool { return !c.lost }); i >= 0 {
+		return i
+	}
+	return min(len(f.creates), 1) - 1
 }
 
 func (f *Fold) createWaiting(tool string) bool {
