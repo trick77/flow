@@ -126,6 +126,35 @@ func TestKillOpenCodeProcs(t *testing.T) {
 	}
 }
 
+// A process forked while the others end is ended too, whether its parent was going on SIGTERM or on SIGKILL.
+func TestKillOpenCodeProcs_forkedMeanwhile(t *testing.T) {
+	t.Parallel()
+	unit := "system.slice/" + layout.OpenCodeUnit
+	dir := "/srv/flow-work/work/p/.sessions/demo"
+	for _, tc := range []struct {
+		on    syscall.Signal // the parent's signal that the fork comes with
+		grace time.Duration
+	}{{syscall.SIGTERM, 30 * time.Second}, {syscall.SIGKILL, 0}} {
+		f := newFakeProcs(t)
+		f.add(unit, 101, dir+"/repo")
+		f.stubborn[101] = tc.on == syscall.SIGKILL
+		s := f.supervisor(&fakeRun{out: "100\n"})
+		s.procs.grace = tc.grace
+		s.procs.signal = func(pid int, sig syscall.Signal) error {
+			if pid == 101 && sig == tc.on {
+				f.add(unit, 102, dir+"/repo")
+			}
+			return f.signal(pid, sig)
+		}
+		if err := s.killOpenCodeProcs(context.Background(), []string{dir}); err != nil {
+			t.Fatal(err)
+		}
+		if got := f.sent[102]; !slices.Equal(got, []syscall.Signal{tc.on}) {
+			t.Errorf("forked on %v: got %v, want %v", tc.on, got, tc.on)
+		}
+	}
+}
+
 // A session directory of / is refused before anything is signalled.
 func TestKillOpenCodeProcs_rootRefused(t *testing.T) {
 	t.Parallel()

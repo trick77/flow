@@ -43,11 +43,15 @@ func defaultProcKill() procKill {
 		grace: 2 * time.Second, poll: 50 * time.Millisecond}
 }
 
+// killRounds bounds how often killOpenCodeProcs lists and kills again while new processes keep appearing.
+const killRounds = 10
+
 // killOpenCodeProcs ends every process of opencode serve's cgroup tree (layout.OpenCodeUnit) whose cwd is one of
 // sessionDirs (sandbox-absolute forms of the session directory, sessionDirs) or lies below one, never serve's main
-// process: SIGTERM, up to procKill.grace to go, then SIGKILL for what is left. Only processes still in that cgroup tree
-// are ever signalled. Serve without a cgroup has nothing to end; a process gone meanwhile counts as ended. A signal
-// that fails does not spare the others: the failures come back joined after the SIGKILL pass.
+// process: SIGTERM, up to procKill.grace to go, then SIGKILL for what is left; one that appears meanwhile is ended too.
+// Only processes still in that cgroup tree are ever signalled. Serve without a cgroup has nothing to end; a process
+// gone meanwhile counts as ended. A signal that fails does not spare the others: the failures come back joined after
+// the SIGKILL pass.
 func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string) error {
 	if len(sessionDirs) == 0 {
 		return errors.New("refusing to end processes: no session directory")
@@ -75,19 +79,31 @@ func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string
 		return err
 	}
 	var errs []error
-	for _, pid := range pids {
-		if err := s.signalProc(pid, syscall.SIGTERM); err != nil {
-			errs = append(errs, err)
+	// send signals those of pids not in sent yet, adds them to it and returns them.
+	send := func(sig syscall.Signal, sent map[int]bool) []int {
+		var fresh []int
+		for _, pid := range pids {
+			if sent[pid] {
+				continue
+			}
+			sent[pid] = true
+			fresh = append(fresh, pid)
+			if err := s.signalProc(pid, sig); err != nil {
+				errs = append(errs, err)
+			}
 		}
+		return fresh
 	}
-	s.areaLog("archive").Info("ending the session's processes", "unit", unit, "dir", sessionDirs[0], "pids", pids)
+	termed, killed := map[int]bool{}, map[int]bool{}
 	deadline := time.Now().Add(s.procs.grace)
 	for {
-		left, err := s.sessionProcs(cg, dirs, main)
-		if err != nil {
+		if fresh := send(syscall.SIGTERM, termed); len(fresh) > 0 {
+			s.areaLog("archive").Info("ending the session's processes", "unit", unit, "dir", sessionDirs[0],
+				"pids", fresh)
+		}
+		if pids, err = s.sessionProcs(cg, dirs, main); err != nil {
 			return errors.Join(append(errs, err)...)
 		}
-		pids = slices.DeleteFunc(pids, func(p int) bool { return !slices.Contains(left, p) })
 		if len(pids) == 0 {
 			return errors.Join(errs...)
 		}
@@ -100,13 +116,21 @@ func (s *Supervisor) killOpenCodeProcs(ctx context.Context, sessionDirs []string
 		case <-time.After(s.procs.poll):
 		}
 	}
-	for _, pid := range pids {
-		if err := s.signalProc(pid, syscall.SIGKILL); err != nil {
-			errs = append(errs, err)
+	// A process with SIGKILL pending forks no more: a listing without a new one is complete.
+	for range killRounds {
+		fresh := send(syscall.SIGKILL, killed)
+		if len(fresh) == 0 {
+			return errors.Join(errs...)
+		}
+		s.areaLog("archive").Warn("killed the session's processes left after SIGTERM", "unit", unit,
+			"dir", sessionDirs[0], "pids", fresh)
+		if pids, err = s.sessionProcs(cg, dirs, main); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
 	}
-	s.areaLog("archive").Warn("killed the session's processes that ignored SIGTERM", "unit", unit, "dir", sessionDirs[0],
-		"pids", pids)
+	if slices.ContainsFunc(pids, func(p int) bool { return !killed[p] }) {
+		errs = append(errs, fmt.Errorf("new processes keep appearing below %s", sessionDirs[0]))
+	}
 	return errors.Join(errs...)
 }
 
