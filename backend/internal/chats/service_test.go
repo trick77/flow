@@ -368,6 +368,16 @@ func (h *harness) waitRow(t *testing.T, id string, what string, want func(Chat) 
 	return c
 }
 
+// waitStopped waits until the chat's unit does not run. An answer's end writes the row first, and waitRow's lock is
+// h.svc's only: with another service on the same store (a restart), the row is over while the unit still runs.
+func (h *harness) waitStopped(t *testing.T, id string) {
+	t.Helper()
+	waittest.For(t, "the unit stopped after the answer", func() bool {
+		st, err := h.fake.Session(context.Background(), id)
+		return err == nil && st.Unit == flowdproto.UnitInactive
+	})
+}
+
 // askScript is a script that leaves the turn open on a permission request: the answer runs until it is answered.
 func askScript(t *testing.T) func(string) []event.EventDraft {
 	return func(string) []event.EventDraft {
@@ -485,9 +495,7 @@ func TestAsk_conflictAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.waitRow(t, c.ID, "the answer", func(c Chat) bool { return !c.Running })
-	if st, err := h.fake.Session(t.Context(), c.ID); err != nil || st.Unit != flowdproto.UnitInactive {
-		t.Errorf("unit after the answer: %+v, %v", st, err)
-	}
+	h.waitStopped(t, c.ID)
 
 	// The next question resumes the same agent session: the log holds the first exchange before the resume.
 	h.fake.Script = func(string) []event.EventDraft { return nil }

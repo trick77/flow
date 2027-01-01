@@ -23,9 +23,10 @@ const shellsPID = 4711
 
 // shellsFixture is a userShells without a run: the test hands it frames, answers and graces as the loop does. Its
 // client's shell calls return what the test puts into replies, or their context's end; the kills are recorded, as are
-// the signals its process groups got. Every probe finds the group gone.
+// the signals its process groups got. A probe finds the group gone unless alive is set.
 type shellsFixture struct {
 	userShells
+	alive   bool
 	replies chan error
 	calls   chan string
 	kills   []string
@@ -59,6 +60,9 @@ func newShellsFixture(t *testing.T) *shellsFixture {
 			t.Errorf("signal %v to group %d, want only %d", sig, pgid, shellsPID)
 		}
 		if sig == 0 {
+			if f.alive {
+				return nil
+			}
 			return syscall.ESRCH
 		}
 		f.signals = append(f.signals, sig)
@@ -147,6 +151,27 @@ func TestUserShells_endFrameEndsRow(t *testing.T) {
 		t.Errorf("end %+v, want ok with the output", end)
 	}
 	f.forgotten(t)
+}
+
+// A command that left processes running is forgotten once its group is empty, and the probes end with the last one.
+func TestUserShells_detachedForgotten(t *testing.T) {
+	f := newShellsFixture(t)
+	f.alive = true
+	f.run(t, "r1")
+	f.userShellFrame(shellStart("r1", "sh_1"))
+	f.replies <- nil
+	f.shellAnswered(waittest.Recv(t, "the call's answer", f.answers))
+	f.userShellFrame(shellEnd("sh_1", 0))
+	f.probeDetached()
+	if len(f.detached) != 1 || f.probe == nil || f.probeC == nil {
+		t.Fatalf("detached %v, probe %v: want the command watched while its group lives", f.detached, f.probe)
+	}
+	f.alive = false
+	f.probeDetached()
+	f.forgotten(t)
+	if f.probe != nil || f.probeC != nil {
+		t.Error("the probes go on with no group left")
+	}
 }
 
 // With the frames lost in a stream break, the call's answer is what ends the row, once the end frame had its time to come

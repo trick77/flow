@@ -40,10 +40,14 @@ type fakeRepos struct {
 	runsRead int
 	entered  chan string   // told the directory Identify reads, when set
 	block    chan struct{} // Identify waits on it, when set
+	// fresh is tagFreshWait as the test made the fake: a stopped host's stamper may still be in Tags when the test's
+	// cleanup puts the variable back, so Tags never reads it.
+	fresh time.Duration
 }
 
 func newFakeRepos() *fakeRepos {
-	return &fakeRepos{ids: map[string]turnfacts.RepoID{}, self: map[string]bool{}, holds: map[string]bool{}}
+	return &fakeRepos{ids: map[string]turnfacts.RepoID{}, self: map[string]bool{}, holds: map[string]bool{},
+		fresh: tagFreshWait}
 }
 
 func (r *fakeRepos) Identify(_ context.Context, dir string) (turnfacts.RepoID, error) {
@@ -82,7 +86,7 @@ func (r *fakeRepos) Tags(ctx context.Context, _ string) ([]turnfacts.Tag, error)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.listed++
-	if by, ok := ctx.Deadline(); ok && time.Until(by) <= tagFreshWait {
+	if by, ok := ctx.Deadline(); ok && time.Until(by) <= r.fresh {
 		r.ahead++
 	}
 	return slices.Clone(r.tags), r.tagsErr
