@@ -122,15 +122,13 @@ func (s *Service) archiveGroup(ctx context.Context, se Session, group []Session,
 	for _, m := range byID {
 		defer s.Lock("children-" + m)()
 	}
-	members := make([]groupMember, len(group))
+	members, err := s.withStarted(ctx, group)
+	if err != nil {
+		return false, err
+	}
 	var started []Session
-	for i, m := range group {
-		c, err := s.Store.Children(ctx, m.ID)
-		if err != nil {
-			return false, err
-		}
-		members[i] = groupMember{id: m.ID, started: c}
-		started = append(started, c...)
+	for _, m := range members {
+		started = append(started, m.started...)
 	}
 	ids := make([]string, 0, len(started))
 	for _, c := range started {
@@ -188,6 +186,19 @@ func (s *Service) archiveGroup(ctx context.Context, se Session, group []Session,
 type groupMember struct {
 	id      string
 	started []Session
+}
+
+// withStarted reads the sessions each of group started.
+func (s *Service) withStarted(ctx context.Context, group []Session) ([]groupMember, error) {
+	members := make([]groupMember, len(group))
+	for i, m := range group {
+		started, err := s.Store.Children(ctx, m.ID)
+		if err != nil {
+			return nil, err
+		}
+		members[i] = groupMember{id: m.ID, started: started}
+	}
+	return members, nil
 }
 
 // groupOf is the group of sessions archived as one with se, those not archived: a build session with the spec
@@ -447,28 +458,25 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	defer cancel()
 	// A plan or question still open ends with the session (closePlan).
 	planOpen := !pending && s.closePlan(ctx, api, id)
+	var stopErr error
 	if !drop {
 		// Terminals and host are stopped already: only the remove is left. From here the worktrees may go while the
 		// session stays unarchived (a failure below): its next start is no resume.
 		s.setWorktreesUnsure(id, true)
-		if err := api.StopSession(ctx, id, true); err != nil && !errors.Is(err, flowdproto.ErrNotFound) {
-			if !cleanupIncomplete(err) {
-				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-			}
-			pending = true
-			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
-				logging.Err(err))
+		if stopErr = api.StopSession(ctx, id, true); errors.Is(stopErr, flowdproto.ErrNotFound) {
+			stopErr = nil
 		}
 	} else if !pending {
 		s.setWorktreesUnsure(id, true) // as above
-		if err := s.stop(ctx, api, id, true); err != nil {
-			if !cleanupIncomplete(err) {
-				return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, err.Error())
-			}
-			pending = true
-			s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
-				logging.Err(err))
+		stopErr = s.stop(ctx, api, id, true)
+	}
+	if stopErr != nil {
+		if !cleanupIncomplete(stopErr) {
+			return apitypes.Fail(apitypes.ErrorCodeSandboxUnavailable, stopErr.Error())
 		}
+		pending = true
+		s.Log.Warn("archived session's cleanup incomplete, retried at the next sandbox start", "session", id,
+			logging.Err(stopErr))
 	}
 	for _, c := range started {
 		if err := s.archiveLocked(ctx, c.ID, nil, true); err != nil {
@@ -519,12 +527,17 @@ func (s *Service) archiveLocked(ctx context.Context, id string, started []Sessio
 	}
 	// The stops above noted something of it, after its follower forgot it if that was gone before (an ended session's).
 	s.forgetUnfollowed(id)
+	s.gone(ctx, id)
+	return nil
+}
+
+// gone tells everyone of a session archived or ended for good, its row already saying so.
+func (s *Service) gone(ctx context.Context, id string) {
 	s.Publish(ctx, id)
 	s.forgetDeploys(ctx, id)
 	if s.Archived != nil {
 		s.Archived(id)
 	}
-	return nil
 }
 
 // mirrorWait bounds awaitMirror, mirrorPoll is how often it looks.
@@ -616,11 +629,7 @@ func (s *Service) endLocked(ctx context.Context, id string) error {
 	} else if n > 0 {
 		s.kickReports()
 	}
-	s.Publish(ctx, id)
-	s.forgetDeploys(ctx, id)
-	if s.Archived != nil {
-		s.Archived(id)
-	}
+	s.gone(ctx, id)
 	return nil
 }
 
@@ -644,13 +653,9 @@ func (s *Service) CheckArchive(ctx context.Context, id string) (apitypes.Archive
 	if err != nil {
 		return apitypes.ArchiveCheck{}, err
 	}
-	members := make([]groupMember, len(group))
-	for i, m := range group {
-		started, err := s.Store.Children(ctx, m.ID)
-		if err != nil {
-			return apitypes.ArchiveCheck{}, err
-		}
-		members[i] = groupMember{id: m.ID, started: started}
+	members, err := s.withStarted(ctx, group)
+	if err != nil {
+		return apitypes.ArchiveCheck{}, err
 	}
 	return s.checkLoss(ctx, members)
 }
