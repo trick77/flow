@@ -1183,8 +1183,17 @@ func handler(cfg config.Config, opts httpapi.Options) http.Handler {
 // the configured reserve.
 func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, runtime sandbox.Runtime,
 	dialer flowdproto.Dialer, sealer credentials.Sealer, hub *apphub.Hub[apitypes.AppEvent]) *sandboxes.Manager {
-	// Packed once per Flow process: the same files give the same bytes, and so the same release.
-	bundle := sync.OnceValues(func() ([]byte, error) {
+	// Packed once per Flow process: the same files give the same bytes, and so the same release. A failed read is not
+	// kept: every bring-up needs the bundle, so the next one reads it again.
+	var mu sync.Mutex
+	var packed []byte
+	var done bool
+	bundle := func() ([]byte, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if done {
+			return packed, nil
+		}
 		t0 := time.Now()
 		b, err := sandboxes.Bundle(cfg.SidecarDir)
 		switch {
@@ -1196,8 +1205,9 @@ func sandboxManager(cfg config.Config, db *sql.DB, projectStore projects.SQL, ru
 		default:
 			slog.Info("sidecar bundle packed", "dir", cfg.SidecarDir, "size_bytes", len(b), "took", time.Since(t0))
 		}
+		packed, done = b, true
 		return b, nil
-	})
+	}
 	m := &sandboxes.Manager{Store: sandboxes.SQL{DB: db}, Projects: projectStore, Runtime: runtime,
 		Dialer: dialer, Sealer: sealer, Image: cfg.SandboxImage, Network: cfg.SandboxNetwork,
 		Address: cfg.SandboxAddress, MemoryReserveMiB: cfg.SandboxMemoryReserveMiB, CPUs: cfg.SandboxCPUs,

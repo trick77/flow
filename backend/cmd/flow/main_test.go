@@ -30,6 +30,7 @@ import (
 	"github.com/trick77/ship/kit/waittest"
 
 	"github.com/trick77/flow/internal/apitypes"
+	"github.com/trick77/flow/internal/apphub"
 	"github.com/trick77/flow/internal/chattools"
 	"github.com/trick77/flow/internal/checks"
 	"github.com/trick77/flow/internal/config"
@@ -407,6 +408,39 @@ func TestServe_fatalIsLoggedOnceAndStored(t *testing.T) {
 				t.Errorf("%d fatal lines stored (%v), want 1", stored, err)
 			}
 		})
+	}
+}
+
+// A sidecar bundle that could not be packed is packed again by the next bring-up; one that was is kept, so the
+// release stays the same for the process's life.
+func TestSandboxManager_bundleReadAgainAfterAFailure(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testConfig()
+	cfg.FlowdDir, cfg.SidecarDir = dir, filepath.Join(dir, "sidecar")
+	write := func(path, content string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(dir, "flowd-linux-amd64"), "bin")
+	// A directory instead of the file: nothing to pack, an error for every user.
+	if err := os.MkdirAll(filepath.Join(cfg.SidecarDir, "package.json"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := testDB(t)
+	m := sandboxManager(cfg, db, projects.SQL{DB: db}, nil, nil, nil, apphub.New[apitypes.AppEvent](apphub.Options{}))
+	if rel, err := m.Release("amd64"); err == nil {
+		t.Fatalf("release %s without a bundle to read", rel)
+	}
+	write(filepath.Join(cfg.SidecarDir, "main.js"), "one")
+	first, err := m.Release("amd64")
+	if err != nil {
+		t.Fatalf("with the bundle readable: %v", err)
+	}
+	write(filepath.Join(cfg.SidecarDir, "main.js"), "two")
+	if again, err := m.Release("amd64"); err != nil || again != first {
+		t.Errorf("release %s, %v; want the first one, %s", again, err, first)
 	}
 }
 
