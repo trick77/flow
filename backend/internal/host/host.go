@@ -446,11 +446,12 @@ func New(cfg Config) (*Host, error) {
 			go h.tags.run(h.jobsCtx)
 		}
 	}
-	h.recover(events)
+	lost := h.recover(events)
 	if h.course != nil {
 		h.course.Recovered()
 	}
 	h.announce()
+	h.requeue(lost)
 	if err := h.Err(); err != nil {
 		_ = h.Close()
 		return nil, err
@@ -585,9 +586,10 @@ func (h *Host) maskPayload(data []byte) []byte {
 // owed its end until the reply's message.user follows, or, for an approval that leaves plan in force, a status: the
 // command is seen either way, so a retry of the reply is a duplicate and only the host can still finish it
 // (settleOwed). A message.user the log ends its turn with, no turn.started behind it, is owed that turn likewise
-// (unstarted).
-func (h *Host) recover(events []event.Event) {
-	var leaving []event.MessageSend // reports dequeued for the turn about to be logged
+// (unstarted). Returned are the messages the log ends with taken off the queue for a turn whose message.user never
+// followed, in their order (requeue).
+func (h *Host) recover(events []event.Event) []event.MessageSend {
+	var leaving []event.MessageSend // dequeued for the turn about to be logged
 	for _, e := range events {
 		if u := h.unstarted; u != nil && (e.Kind == event.KindTurnStarted ||
 			e.Turn == u.turn && e.Kind != event.KindChildReported) {
@@ -634,7 +636,7 @@ func (h *Host) recover(events []event.Event) {
 						Text: p.Text, Origin: p.Origin, FromSession: p.FromSession, Attachments: p.Attachments,
 						Spec: p.Spec, Go: p.Go}}
 					if e.Cmd == "" && p.Origin == event.MessageOriginChildReport {
-						h.unstarted.reports = leaving
+						h.unstarted.reports = slices.DeleteFunc(leaving, func(m event.MessageSend) bool { return m.Report == nil })
 					}
 				}
 				leaving = nil
@@ -689,6 +691,7 @@ func (h *Host) recover(events []event.Event) {
 			// handed into a turn (steer) is an ordinary entry now and runs as a turn of its own: the process that held
 			// it unread ended with the host before, and the new one does not inherit Claude Code's queue.
 			h.queue = slices.DeleteFunc(h.queue, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
+			leaving = slices.DeleteFunc(leaving, func(m event.MessageSend) bool { return m.MessageID == p.MessageID })
 			m := event.MessageSend{MessageID: p.MessageID, Text: p.Text, Origin: p.Origin, FromSession: p.FromSession,
 				Attachments: p.Attachments, Report: p.Report, Spec: p.Spec, Go: p.Go}
 			if p.Front {
@@ -698,7 +701,8 @@ func (h *Host) recover(events []event.Event) {
 			}
 		case *event.MessageDequeued:
 			for _, m := range h.queue {
-				if m.MessageID == p.MessageID && m.Report != nil && p.Reason == event.DequeueReasonSent {
+				// One dequeued inside an open turn was steered into it: the agent has read it.
+				if m.MessageID == p.MessageID && h.turn == "" && p.Reason == event.DequeueReasonSent {
 					leaving = append(leaving, m)
 				}
 			}
@@ -706,6 +710,18 @@ func (h *Host) recover(events []event.Event) {
 		}
 	}
 	h.recoverUnstarted()
+	return leaving
+}
+
+// requeue puts the messages the host before took off the queue and never logged as sent (recover) back at its head,
+// in their order. Logged queued again, so every reader of the log has them in the queue too.
+func (h *Host) requeue(lost []event.MessageSend) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, m := range slices.Backward(lost) {
+		h.append(event.KindMessageQueued, "", queued(m, true))
+		h.queue = slices.Insert(h.queue, 0, m)
+	}
 }
 
 // recoverUnstarted readies what recover found of a message without its turn: which of its reports have their card.
@@ -2564,7 +2580,7 @@ func (h *Host) drain() {
 	h.queue = h.queue[1:]
 	h.append(event.KindMessageDequeued, "", event.MessageDequeued{MessageID: m.MessageID, Reason: event.DequeueReasonSent})
 	if err := h.startTurn("", m, nil); err != nil {
-		// It was logged once as queued, so it fits: this is the disk. The owner sees it dequeued without a turn.
+		// It was logged once as queued, so it fits: this is the disk. The next host queues it again (requeue).
 		h.cfg.Log.Error("starting a queued message", "message", m.MessageID, logging.Err(err))
 	}
 }

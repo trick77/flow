@@ -65,7 +65,8 @@ func TestCommand_failedAppendIsRefused(t *testing.T) {
 
 // A log that ends behind a message.user, no turn.started after it, owes the message its turn: the next host starts it,
 // once and without logging the message again. A host started held leaves it to the sender's retry, but for the message
-// that tells of an answer to a late plan. A report whose outcome the log does not hold waits for its command.
+// that tells of an answer to a late plan. A report whose outcome the log does not hold waits for its command. A log that
+// ends one step earlier, behind the message.dequeued, owes it too: the message is queued again.
 func TestRecover_messageWithoutItsTurn(t *testing.T) {
 	logged := func(cmd string, m event.UserMessage) event.Event {
 		e := ev(t, event.KindMessageUser, "t-1", m)
@@ -102,6 +103,11 @@ func TestRecover_messageWithoutItsTurn(t *testing.T) {
 			waits: true, retry: &retry, dup: true, id: "m1", text: "go"},
 		"queued": {log: []event.Event{ev(t, event.KindMessageQueued, "", event.MessageQueued{MessageID: "m1", Text: "go",
 			Origin: event.MessageOriginUser}), sent("m1"), logged("", owner)}, id: "m1", text: "go"},
+		"queued, the log ends behind the dequeue": {log: []event.Event{ev(t, event.KindMessageQueued, "",
+			event.MessageQueued{MessageID: "m1", Text: "go", Origin: event.MessageOriginUser}), sent("m1")}, id: "m1",
+			text: "go"},
+		"queued reports, the log ends behind the dequeues": {log: []event.Event{inQueue("r1", one), inQueue("r2", two),
+			sent("r1"), sent("r2")}, id: "r1", text: header(one) + "\n\n" + header(two), cards: 2},
 		"queued reports, one card logged": {log: []event.Event{inQueue("r1", one), inQueue("r2", two), sent("r1"),
 			sent("r2"), logged("", event.UserMessage{MessageID: "r1", Text: "both", Origin: event.MessageOriginChildReport}),
 			ev(t, event.KindChildReported, "t-1", event.ChildReported(one))}, id: "r1",
