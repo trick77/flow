@@ -264,6 +264,9 @@ func takesOwnerText(w http.ResponseWriter, se sessions.Session) bool {
 	return false
 }
 
+// sendWait bounds a message's way to the host: a hang guard, above a sandbox start that runs setup scripts.
+const sendWait = time.Hour
+
 // SendMessage implements httpapi.Timeline: the browser's clientId is the message id and the command id, so a retry
 // is acknowledged as a duplicate. A session another one started takes none (RefuseOwnerText).
 func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
@@ -291,9 +294,12 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// It goes out even if the sender leaves while the sandbox starts: nothing else keeps the text.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), sendWait)
+	defer cancel()
 	if in.Shell {
 		// Bash mode: the host runs it outside any turn, never queues it; interrupt means nothing here.
-		if _, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdShellRun,
+		if _, err := a.Sessions.Command(ctx, se.ID, in.ClientID, event.CmdShellRun,
 			event.ShellRun{RunID: in.ClientID, Command: in.Text}); err != nil {
 			httpapi.WriteError(w, err)
 			return
@@ -312,7 +318,7 @@ func (a *API) SendMessage(w http.ResponseWriter, r *http.Request) {
 	}
 	// flowd commits the uploaded attachments the command names before the host sees it, and refuses one never
 	// uploaded (invalid_request).
-	res, err := a.Sessions.Command(r.Context(), se.ID, in.ClientID, event.CmdMessageSend, event.MessageSend{
+	res, err := a.Sessions.Command(ctx, se.ID, in.ClientID, event.CmdMessageSend, event.MessageSend{
 		MessageID: in.ClientID, Text: in.Text, Origin: event.MessageOriginUser, WhenBusy: whenBusy,
 		Attachments: eventAttachments(in.Attachments), Go: g})
 	if err != nil {

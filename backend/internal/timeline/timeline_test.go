@@ -614,6 +614,40 @@ func TestSendMessage_shell(t *testing.T) {
 	}
 }
 
+// leaving is a sandbox whose bring-up the sender does not wait for: the request has ended when it is up.
+type leaving struct {
+	*sandboxes
+	leave context.CancelFunc
+}
+
+func (s leaving) Ensure(ctx context.Context) (flowdproto.API, error) {
+	s.leave()
+	return s.sandboxes.Ensure(ctx)
+}
+
+// A browser that leaves while the sandbox starts: what it sent still reaches the host.
+func TestSendMessage_senderLeaves(t *testing.T) {
+	for id, body := range map[string]string{
+		"m1":  `{"clientId":"m1","text":"hello"}`,
+		"sh1": `{"clientId":"sh1","text":"ls","shell":true}`,
+	} {
+		r := newRig(t)
+		ctx, leave := context.WithCancel(t.Context())
+		r.api.Sessions.Sandboxes = leaving{r.sb, leave}
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.SetPathValue("sessionId", r.id)
+		w := httptest.NewRecorder()
+		r.api.SendMessage(w, req)
+		if ctx.Err() == nil {
+			t.Fatalf("%s: the sender never left, answer %d %s", id, w.Code, w.Body)
+		}
+		if got := r.fake.last().ID; got != id || w.Code != http.StatusAccepted {
+			t.Errorf("%s: the host got %q, answer %d %s", id, got, w.Code, w.Body)
+		}
+	}
+}
+
 // A session another one started takes no message from the owner; the interrupt reaches its host as any other's.
 func TestChild_refusesOwnerText(t *testing.T) {
 	r := newRig(t)
