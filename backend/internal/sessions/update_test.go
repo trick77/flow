@@ -267,6 +267,59 @@ func TestUpdate_heldWhileTheHostIsDown(t *testing.T) {
 	waitRow(t, r, id, func(se Session) bool { return se.Model == "sonnet" && se.Mode == "auto" })
 }
 
+// A setting put back while an earlier change still waits for the session's lock (its host starts), or is not in the row
+// yet, is the last word: the host runs with it.
+func TestUpdate_putBack(t *testing.T) {
+	mode := func(t *testing.T, r *rig, id string) event.PermissionMode {
+		t.Helper()
+		sp, ok := r.sb.api.Spec(id)
+		if !ok {
+			t.Fatal("no host")
+		}
+		return sp.Mode
+	}
+	t.Run("lock held", func(t *testing.T) {
+		r := newRig(t)
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		if err := r.svc.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		id := newSession(t, r)
+		unlock := r.svc.Lock(id)
+		var wg sync.WaitGroup
+		for i, body := range []string{`{"mode":"plan"}`, `{"mode":"auto"}`} {
+			wg.Go(func() {
+				if w := patch(t, r, id, body); w.Code != http.StatusOK {
+					t.Errorf("%s: %d %s", body, w.Code, w.Body)
+				}
+			})
+			waittest.For(t, body+" waits for the lock", func() bool {
+				r.svc.mu.Lock()
+				defer r.svc.mu.Unlock()
+				return r.svc.locks[id].users == i+2
+			})
+		}
+		unlock()
+		wg.Wait()
+		if m := mode(t, r, id); m != "auto" {
+			t.Errorf("the host runs in %s", m)
+		}
+	})
+	t.Run("row behind", func(t *testing.T) {
+		r := newRig(t) // not started: nothing mirrors the log
+		id := newSession(t, r)
+		for _, m := range []string{"plan", "auto"} {
+			if w := patch(t, r, id, `{"mode":"`+m+`"}`); w.Code != http.StatusOK {
+				t.Fatalf("%s: %d %s", m, w.Code, w.Body)
+			}
+		}
+		if m := mode(t, r, id); m != "auto" {
+			t.Errorf("the host runs in %s", m)
+		}
+	})
+}
+
 // A Stop or a stale reply on a session whose host is down starts it held: the cut-off turn is closed, the queue is
 // left as it is (resume reason command, not message) and the host started for it is stopped again.
 func TestCommandIfRunning_startsTheHostHeld(t *testing.T) {

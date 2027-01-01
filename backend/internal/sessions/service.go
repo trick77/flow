@@ -1411,25 +1411,16 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		if effort != "" && effort != rowEffort(se) {
 			return apitypes.Session{}, &apitypes.Error{Code: apitypes.ErrorCodeConflict, Field: "effort"}
 		}
+		model, effort = "", ""
 	}
 	// Only the title and the flags reach the row here: model, effort and mode reach it through the session.settings
 	// the host logged for the command, which the follower mirrors, as it mirrors the agent's correction after it.
 	// Written here as well, a write landing after a mirrored correction would put the refused value back. The row
 	// write goes first: its guard (no setting aside of a busy session) refuses the request before anything reached the
 	// agent.
-	var set event.SettingsSet
-	if model != "" && model != se.Model {
-		set.Model = model
-	}
-	if effort != "" && effort != rowEffort(se) {
-		set.Effort = event.Effort(effort)
-	}
-	if mode != "" && string(mode) != se.Mode {
-		set.Mode = mode
-	}
-	changes := set.Model != "" || set.Effort != "" || set.Mode != ""
+	set := event.SettingsSet{Model: model, Effort: event.Effort(effort), Mode: mode}
 	// A built spec keeps the settings it planned with; its title and flags stay open.
-	if changes && frozen(se) {
+	if frozen(se) && newSettings(se, set) != (event.SettingsSet{}) {
 		return apitypes.Session{}, errFrozen()
 	}
 	rowChange := title != "" || f.Pinned != nil || f.Settled != nil
@@ -1443,8 +1434,8 @@ func (s *Service) Update(ctx context.Context, id string, in apitypes.SessionUpda
 		}
 		s.Publish(ctx, id) // a settings change is announced by the follower's mirror, with the values in force
 	}
-	if changes {
-		if err := s.changeSettings(ctx, id, set); err != nil {
+	if set != (event.SettingsSet{}) {
+		if set, err = s.changeSettings(ctx, id, set); err != nil {
 			return apitypes.Session{}, err
 		}
 	}
@@ -1491,44 +1482,84 @@ func (s *Service) writeRow(ctx context.Context, se Session, p Patch) error {
 	return s.Store.Update(ctx, se.ID, p)
 }
 
-// changeSettings sends set to a running host as settings.set. A host that is down (or a sandbox that is) is not
-// started for it: the change is held (row and pending settings), the next start takes it from the spec and logs
-// it before the agent starts. A host started for a mere setting cost a sandbox and agent start and a
-// session.resumed in the timeline at every switch. Only a clear answer counts as down: a flowd that cannot be asked
-// gets the command the way any other does (ensureHost's retry), and is held only when that found the sandbox stopped.
-func (s *Service) changeSettings(ctx context.Context, id string, set event.SettingsSet) error {
+// newSettings is what of set differs from the session's row.
+func newSettings(se Session, set event.SettingsSet) event.SettingsSet {
+	if set.Model == se.Model {
+		set.Model = ""
+	}
+	if string(set.Effort) == rowEffort(se) {
+		set.Effort = ""
+	}
+	if string(set.Mode) == se.Mode {
+		set.Mode = ""
+	}
+	return set
+}
+
+// changeSettings sends the settings asked for to a running host as settings.set and returns what it sent: what differs
+// from the row read under the lock, so that an earlier change still waiting for the lock does not outlast this one. A
+// row behind its session's log may not show that change yet: then all of it goes out.
+//
+// A host that is down (or a sandbox that is) is not started for it: the change is held (row and pending settings), the
+// next start takes it from the spec and logs it before the agent starts. A host started for a mere setting cost a
+// sandbox and agent start and a session.resumed in the timeline at every switch. Only a clear answer counts as down: a
+// flowd that cannot be asked gets the command the way any other does (ensureHost's retry), and is held only when that
+// found the sandbox stopped.
+func (s *Service) changeSettings(ctx context.Context, id string, asked event.SettingsSet) (event.SettingsSet, error) {
 	cmdID := "settings-" + store.NewID()
+	none := event.SettingsSet{}
 	s.Touch(id) // before the lock: an idle stop waiting for it then sees the change
 	defer s.Lock(id)()
+	se, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return none, err
+	}
+	set := newSettings(se, asked)
+	if set != asked && !frozen(se) && s.rowBehind(ctx, se) {
+		set = asked
+	}
+	if set == none {
+		return none, nil
+	}
 	if err := s.refuseFrozen(ctx, id, event.CmdSettingsSet); err != nil {
-		return err // built since Update read the row
+		return none, err // built since Update read the row
 	}
 	if !s.hostDown(ctx, id) {
 		c, err := event.NewCommand(cmdID, id, event.CmdSettingsSet, set)
 		if err != nil {
-			return err
+			return none, err
 		}
 		// Held, should it have died just now: a host started for it must not first send queued messages under the
 		// old settings.
 		_, ran, err := s.commandHeldLocked(ctx, id, c, false, true)
 		if err != nil || ran {
-			return err
+			return set, err
+		}
+		if se, err = s.Store.Get(ctx, id); err != nil {
+			return none, err
 		}
 	}
-	se, err := s.Store.Get(ctx, id)
-	if err != nil {
-		return err
-	}
 	if over(se) {
-		return apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
+		return none, apitypes.Fail(apitypes.ErrorCodeSessionArchived, "")
 	}
 	if err := s.Store.HoldSettings(ctx, PendingSettings{SessionID: id, CmdID: cmdID, Model: set.Model,
 		Effort: string(set.Effort), Mode: string(set.Mode)}); err != nil {
-		return err
+		return none, err
 	}
 	s.Log.Info("session settings held", "session", id, "cmd", cmdID)
 	s.Publish(ctx, id)
-	return nil
+	return set, nil
+}
+
+// rowBehind reports whether flowd says the session's log holds more than its row has mirrored; false when it cannot be
+// asked.
+func (s *Service) rowBehind(ctx context.Context, se Session) bool {
+	api, err := s.Sandboxes.Warm(ctx)
+	if err != nil {
+		return false
+	}
+	ahead, err := logAhead(ctx, api, se)
+	return err == nil && ahead
 }
 
 // hostDown reports whether flowd says plainly that the session's host does not run: the sandbox is stopped or gone,
