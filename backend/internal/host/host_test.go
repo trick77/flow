@@ -735,6 +735,63 @@ func TestRun(t *testing.T) {
 	}
 }
 
+// stderrLines takes the sidecar's stderr lines out of a text log.
+type stderrLines chan string
+
+func (l stderrLines) Write(p []byte) (int, error) {
+	if s := string(p); strings.Contains(s, `msg="sidecar stderr" `) {
+		l <- s
+	}
+	return len(p), nil
+}
+
+// A sidecar's stderr line is logged without a value the host knows: no token shape gives this one away.
+func TestRun_masksSidecarStderr(t *testing.T) {
+	dir, err := os.MkdirTemp("", "run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	t.Setenv(flowdproto.MCPHeadersVar, `{"docs":{"X-Key":"`+secretValue+`"}}`)
+	s := spec()
+	s.Session.Replay = false
+	s.Session.MCPServers = []flowdproto.MCPServerRef{{Name: "docs", URL: "https://docs.example.com/mcp",
+		HeaderNames: []string{"X-Key"}, SecretHeaders: []string{"X-Key"}}}
+	s.Dir, s.Worktrees = dir, nil
+	b, _ := json.Marshal(s)
+	specPath, node, sock := filepath.Join(dir, "spec.json"), filepath.Join(dir, "node"), filepath.Join(dir, "h.sock")
+	_ = os.WriteFile(specPath, b, 0o600)
+	// In node's place: one line on stderr, then it reads its commands until stdin ends.
+	script := "#!/bin/sh\necho 'docs: bad X-Key \"" + secretValue + "\", refused' >&2\nexec cat >/dev/null\n"
+	if err := os.WriteFile(node, []byte(script), 0o700); err != nil { //nolint:gosec // the test runs it
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lines := make(stderrLines, 8)
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, []string{"--session", sid, "--spec", specPath, "--log", filepath.Join(dir, "events.jsonl"),
+			"--socket", sock, "--node", node}, "test", slog.New(slog.NewTextHandler(lines, nil)))
+	}()
+	var conn net.Conn
+	waittest.For(t, "host socket", func() bool {
+		conn, _ = net.Dial("unix", sock)
+		return conn != nil
+	})
+	defer func() { _ = conn.Close() }()
+	c := sendWith(t, "m1", "hello", nil)
+	_ = json.NewEncoder(conn).Encode(hostproto.Request{ID: "1", Op: hostproto.OpCommand, Command: &c})
+	line := waittest.Recv(t, "the sidecar's stderr line", lines)
+	if strings.Contains(line, secretValue) || !strings.Contains(line, "[redacted]") || !strings.Contains(line, "refused") {
+		t.Errorf("stderr line not masked: %s", line)
+	}
+	cancel()
+	if err := waittest.Recv(t, "Run ended", done); err != nil {
+		t.Error(err)
+	}
+}
+
 // attachments are two images of a message, as flowd committed them.
 var attachments = []event.Attachment{{ID: "a1", Name: "one.png", MediaType: "image/png", Size: 3},
 	{ID: "a2", Name: "two.jpg", MediaType: "image/jpeg", Size: 4}}

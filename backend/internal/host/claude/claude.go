@@ -22,6 +22,7 @@ import (
 	"github.com/trick77/flow/internal/adapterkit"
 	"github.com/trick77/flow/internal/event"
 	"github.com/trick77/flow/internal/hostproto"
+	"github.com/trick77/flow/internal/redact"
 )
 
 // Stop bounds. The sidecar's immediate shutdown interrupts a running turn and waits up to its own grace
@@ -76,6 +77,8 @@ type Adapter struct {
 	q    *adapterkit.Queue
 	seq  int
 	pipe func() (*os.File, *os.File, error) // os.Pipe; tests make it fail
+	// maskStderr blanks the secrets in a stderr line before it is logged (MaskStderr).
+	maskStderr func(string) string
 	// outputs are the tasks' output files by task id, as their task_notification named them (TaskOutput).
 	// outputOrder is their ids, oldest first, at most maxOutputs: a task beyond is found by flowd's glob instead.
 	outputsMu   sync.Mutex
@@ -135,8 +138,13 @@ func New(cfg Config) *Adapter {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Adapter{cfg: cfg, q: adapterkit.NewQueue(), pipe: os.Pipe}
+	return &Adapter{cfg: cfg, q: adapterkit.NewQueue(), pipe: os.Pipe, maskStderr: redact.String}
 }
+
+// MaskStderr sets what masks the sidecar's stderr lines, by default redact.String, which knows token shapes only. The
+// host that holds the secret values is built after its adapter, so this is no part of Config. Call it before Run; mask
+// is called from the stderr reader's goroutine.
+func (a *Adapter) MaskStderr(mask func(string) string) { a.maskStderr = mask }
 
 // Config is the adapter's configuration, defaults filled in.
 func (a *Adapter) Config() Config { return a.cfg }
@@ -858,7 +866,7 @@ func (a *Adapter) spawn() (*proc, error) {
 	go p.writeLoop()
 	go p.readLoop()
 	go func() {
-		logStderr(errR, a.cfg.StderrCap, a.cfg.Log)
+		logStderr(errR, a.cfg.StderrCap, a.maskStderr, a.cfg.Log)
 		close(p.stderrDone)
 	}()
 	go func() {
