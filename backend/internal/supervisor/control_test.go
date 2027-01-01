@@ -8,8 +8,10 @@ import (
 	"net"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -196,6 +198,55 @@ func TestControlRoundTrip(t *testing.T) {
 	}
 	if err := c.ReplyControl(t.Context(), flowdproto.ControlReply{ID: "cnope"}); !errors.Is(err, flowdproto.ErrNotPending) {
 		t.Errorf("unknown id: %v", err)
+	}
+}
+
+// A request leaves with the calling session's secrets and token shapes masked in its text, its references as sent.
+// What the agent planted beside the secrets (a FIFO, a link) neither blocks the request nor is read.
+func TestControlMasksSecrets(t *testing.T) {
+	s, sock, c := controlSetup(t)
+	tok := sessionToken(t, s, "sa")
+	const own, other, linked = "dummy-value-4711-own", "dummy-value-4711-other", "dummy-value-4711-linked"
+	token := "ghp_" + strings.Repeat("a1", 20)
+	put := func(p, v string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(v), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(s.p(layout.SecretFile("sa", "db")), own+"\n")
+	put(s.p(layout.SecretFile("sb", "db")), other)
+	outside := filepath.Join(t.TempDir(), "outside")
+	put(outside, linked)
+	if err := os.Symlink(outside, s.p(layout.SecretFile("sa", "link"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(s.p(layout.SecretFile("sa", "fifo")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stream, _ := controlStream(t, c)
+	for _, tc := range []struct {
+		kind     flowdproto.ControlKind
+		in, want string
+	}{
+		{flowdproto.ControlChildCreate,
+			`{"title":"use ` + own + `","prompt":"a ` + own + ` b ` + token + `","repos":["trick77/toolkit"],"mode":"plan"}`,
+			`{"title":"use [redacted]","prompt":"a [redacted] b [redacted]","repos":["trick77/toolkit"],"mode":"plan"}`},
+		{flowdproto.ControlChildSend,
+			`{"session":"` + own + `","text":"` + own + ` ` + other + ` ` + linked + `"}`,
+			`{"session":"` + own + `","text":"[redacted] ` + other + ` ` + linked + `"}`},
+		{flowdproto.ControlChatTool,
+			`{"tool":"propose_action","args":{"ids":["` + own + `"],"texts":["` + own + `"]}}`,
+			`{"tool":"propose_action","args":{"ids":["` + own + `"],"texts":["[redacted]"]}}`},
+	} {
+		askControl(t, sock, flowdproto.SocketControl{Token: tok, Session: "sa", Kind: tc.kind,
+			Data: json.RawMessage(tc.in)})
+		if r := nextControl(t, stream); r.Session != "sa" || r.Kind != tc.kind || string(r.Data) != tc.want {
+			t.Errorf("%s: session %s, data\n got %s\nwant %s", r.Kind, r.Session, r.Data, tc.want)
+		}
 	}
 }
 
