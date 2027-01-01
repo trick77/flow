@@ -357,7 +357,11 @@ func (s SQL) HelperName(ctx context.Context, id, name, prompt string, at time.Ti
 // Disable is Flow switching a schedule off for reason (a Reason* constant), only while it is enabled: a statement of
 // its own, so no edit under way can write over it. It reports whether it did.
 func (s SQL) Disable(ctx context.Context, id, reason string, at time.Time) (bool, error) {
-	return changed(s.DB.ExecContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
+	return disable(ctx, s.DB, id, reason, at)
+}
+
+func disable(ctx context.Context, q querier, id, reason string, at time.Time) (bool, error) {
+	return changed(q.ExecContext(ctx, `UPDATE schedules SET enabled = 0, disabled_reason = ?, disabled_at = ?,
 		next_run_at = NULL, `+bumped+` WHERE id = ? AND enabled = 1`, reason, store.Format(at), store.Format(at), id))
 }
 
@@ -379,13 +383,6 @@ func (s SQL) Delete(ctx context.Context, id string) error {
 	if err == nil && !ok {
 		return fmt.Errorf("%w: schedule %s", ErrNotFound, id)
 	}
-	return err
-}
-
-// SetFailures writes the count of consecutive runs in which every target failed. The API shows none of it, so
-// updated_at stays.
-func (s SQL) SetFailures(ctx context.Context, id string, n int) error {
-	_, err := s.DB.ExecContext(ctx, `UPDATE schedules SET failures = ? WHERE id = ?`, n, id)
 	return err
 }
 
@@ -722,9 +719,12 @@ func (s SQL) Unacknowledged(ctx context.Context, scheduleID string) (int, error)
 	return n, err
 }
 
-// FinishRun sets the run's end once none of its targets is open. finished: this call ended it (false while a target
-// is open, and for a run already finished); allFailed, with finished: every target of it failed.
-func (s SQL) FinishRun(ctx context.Context, runID string, at time.Time) (finished, allFailed bool, err error) {
+// FinishRun sets the run's end once none of its targets is open, and counts it on its schedule in the same
+// transaction, since nothing looks at a finished run again: one in which every target failed is one more failure in a
+// row, any other ends the row, and MaxFailures of them disable the schedule (ReasonFailures). finished: this call
+// ended the run (false while a target is open, and for a run already finished); disabled: and disabled the schedule.
+// The API shows none of the count, so updated_at moves with a disable only.
+func (s SQL) FinishRun(ctx context.Context, runID string, at time.Time) (finished, disabled bool, err error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return false, false, err
@@ -741,7 +741,19 @@ func (s SQL) FinishRun(ctx context.Context, runID string, at time.Time) (finishe
 		WHERE run_id = ?`, runID).Scan(&total, &failed); err != nil {
 		return false, false, err
 	}
-	return true, total > 0 && failed == total, tx.Commit()
+	var scheduleID string
+	var failures int
+	if err := tx.QueryRowContext(ctx, `UPDATE schedules SET failures = CASE WHEN ? THEN failures + 1 ELSE 0 END
+		WHERE id = (SELECT schedule_id FROM schedule_runs WHERE id = ?) RETURNING id, failures`,
+		total > 0 && failed == total, runID).Scan(&scheduleID, &failures); err != nil {
+		return false, false, err
+	}
+	if failures >= MaxFailures {
+		if disabled, err = disable(ctx, tx, scheduleID, ReasonFailures, at); err != nil {
+			return false, false, err
+		}
+	}
+	return true, disabled, tx.Commit()
 }
 
 // UnfinishedRuns lists the runs without an end, oldest first, without their targets.

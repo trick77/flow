@@ -394,40 +394,20 @@ func (s *Service) finishRuns(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// finishRun ends a run once none of its targets is open, and counts it: a run in which every target failed is one
-// more failure in a row, any other run ends the row. At MaxFailures Flow disables the schedule, as a statement of its
-// own that no edit under way writes over.
+// finishRun ends a run once none of its targets is open, and counts it: at MaxFailures failed runs in a row Flow
+// disables the schedule (Store.FinishRun).
 func (s *Service) finishRun(ctx context.Context, scheduleID, runID string) error {
 	s.ending.Lock()
 	defer s.ending.Unlock()
-	now := s.now()
-	finished, allFailed, err := s.Store.FinishRun(ctx, runID, now)
+	finished, disabled, err := s.Store.FinishRun(ctx, runID, s.now())
 	if err != nil || !finished {
 		return err
 	}
-	sch, err := s.Store.Get(ctx, scheduleID)
-	if err != nil {
-		if errors.Is(err, ErrNotFound) {
-			return nil
-		}
-		return err
-	}
-	defer s.publish(sch.ID)
-	if !allFailed {
-		if sch.Failures == 0 {
-			return nil
-		}
-		return s.Store.SetFailures(ctx, sch.ID, 0)
-	}
-	n := sch.Failures + 1
-	if err := s.Store.SetFailures(ctx, sch.ID, n); err != nil || n < MaxFailures {
-		return err
-	}
-	disabled, err := s.Store.Disable(ctx, sch.ID, ReasonFailures, now)
 	if disabled {
-		s.log().Warn("schedule disabled, its runs keep failing", "schedule", sch.ID, "failures", n)
+		s.log().Warn("schedule disabled, its runs keep failing", "schedule", scheduleID)
 	}
-	return err
+	s.publish(scheduleID)
+	return nil
 }
 
 // disableProjectless disables the schedules whose last project was deleted.

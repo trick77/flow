@@ -231,6 +231,48 @@ func TestDelete_leavesSessions(t *testing.T) {
 	}
 }
 
+// A run's end that is cut off before its failures are counted, or before they disable the schedule, is made whole by
+// the next pass.
+func TestFinishRun_cutOffCountsLater(t *testing.T) {
+	for name, tc := range map[string]struct {
+		session, column string
+		before, want    int
+		enabled         bool
+	}{
+		"a failure":             {"failed", "failures", 0, 1, true},
+		"a run that went well":  {"done", "failures", 2, 0, true},
+		"the one that disables": {"failed", "failures", MaxFailures - 1, MaxFailures, false},
+		"counted, not disabled": {"failed", "enabled", MaxFailures - 1, MaxFailures, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newWorkerRig(t)
+			addSchedule(t, r.st, "sc1", "p1")
+			r.pass()
+			exec := func(q string, args ...any) {
+				t.Helper()
+				if _, err := r.st.DB.ExecContext(t.Context(), q, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			exec(`UPDATE schedules SET failures = ?`, tc.before)
+			exec(`CREATE TRIGGER stop BEFORE UPDATE OF ` + tc.column + ` ON schedules
+				BEGIN SELECT RAISE(ABORT, 'Flow stops here'); END`)
+			r.endQuiet(r.of(r.runs("sc1")[0], "p1"), tc.session)
+			if err := r.svc.pass(t.Context()); err == nil {
+				t.Fatal("the run's end was not cut off")
+			}
+			exec(`DROP TRIGGER stop`)
+			r.pass()
+			if got := get(t, r.st, "sc1"); got.Failures != tc.want || got.Enabled != tc.enabled {
+				t.Errorf("failures %d, enabled %t; want %d, %t", got.Failures, got.Enabled, tc.want, tc.enabled)
+			}
+			if run := r.runs("sc1")[0]; run.FinishedAt == nil {
+				t.Error("the run has no end")
+			}
+		})
+	}
+}
+
 // A nothing run whose session was deleted before its archive could be done is pruned like any other.
 func TestPrune_sessionDeletedBeforeItsArchive(t *testing.T) {
 	r := newWorkerRig(t)
