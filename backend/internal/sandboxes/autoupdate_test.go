@@ -54,20 +54,28 @@ func wantFrom() []apitypes.HarnessVersion {
 		{ID: harness.OpenCode, Version: "1.0.0"}}
 }
 
-// failingCreate is the fake runtime with Create refused while it is on: the bring-up after the drop fails.
-// attempts counts every Create asked for.
+// failingCreate is the fake runtime with Create refused while it is on; with only set just that instance's, and the
+// Rename to it too: the replacement is made, the bring-up after the drop fails. attempts counts every Create asked for.
 type failingCreate struct {
 	sandbox.Runtime
+	only     string
 	on       atomic.Bool
 	attempts atomic.Int32
 }
 
 func (f *failingCreate) Create(ctx context.Context, s sandbox.Spec) error {
 	f.attempts.Add(1)
-	if f.on.Load() {
+	if f.on.Load() && (f.only == "" || f.only == s.Name) {
 		return errors.New("fake: create refused")
 	}
 	return f.Runtime.Create(ctx, s)
+}
+
+func (f *failingCreate) Rename(ctx context.Context, from, to string) error {
+	if f.on.Load() && f.only == to {
+		return errors.New("fake: rename refused")
+	}
+	return f.Runtime.Rename(ctx, from, to)
 }
 
 // gatedCreate is the fake runtime whose Create of the instance named gate waits for the test's release, as does the
@@ -657,9 +665,36 @@ func TestAutoUpdatePass_replacementGivenUp(t *testing.T) {
 	if _, ok := r.rt.Instance(NextInstanceName); !ok {
 		t.Fatal("no replacement left over to test with")
 	}
+	r.rt.SetImageStale(false, nil)
 	r.m.AutoUpdatePass(ctx)
 	if _, ok := r.rt.Instance(NextInstanceName); ok {
 		t.Error("the given-up replacement stays")
+	}
+}
+
+// Without a replacement the running sandbox stays as it is, no update recorded; a later pass that gets one updates it.
+func TestAutoUpdatePass_noReplacementKeepsTheSandbox(t *testing.T) {
+	r := newRig(t)
+	ctx := t.Context()
+	autoWarm(t, r)
+	fc := &failingCreate{Runtime: r.rt}
+	fc.on.Store(true)
+	r.m.Runtime = fc
+	r.rt.SetImageStale(true, nil)
+	switches(r, true, true)
+	starts := r.rt.Starts
+	r.m.AutoUpdatePass(ctx)
+	waitIdle(t, r.m)
+	in, ok := r.rt.Instance(InstanceName)
+	sb, _ := r.m.Store.Get(ctx)
+	if !ok || in.Status != sandbox.StatusRunning || sb.State != StateWarm || sb.AutoUpdateRunning {
+		t.Fatalf("after %d refused creates: instance there %t, %+v", fc.attempts.Load(), ok, sb)
+	}
+	fc.on.Store(false)
+	r.m.AutoUpdatePass(ctx)
+	waitIdle(t, r.m)
+	if sb, _ := r.m.Store.Get(ctx); sb.State != StateWarm || r.rt.Starts != starts+1 {
+		t.Errorf("after a pass with a replacement: %d starts, want %d; %+v", r.rt.Starts, starts+1, sb)
 	}
 }
 
@@ -701,7 +736,7 @@ func TestAutoUpdatePass_failedBringUp(t *testing.T) {
 	if err := r.m.Store.Put(ctx, sb); err != nil {
 		t.Fatal(err)
 	}
-	fc := &failingCreate{Runtime: r.rt}
+	fc := &failingCreate{Runtime: r.rt, only: InstanceName}
 	fc.on.Store(true)
 	r.m.Runtime = fc
 	r.rt.SetImageStale(true, nil)

@@ -59,7 +59,8 @@ func (m *Manager) WaitAutoUpdate() { m.autoUpdating.Wait() }
 //
 // Its replacement is made first, beside the running sandbox and without the lock (prepareNext): unpacking the image
 // is half of a rebuild's time. The moment is judged anew afterwards; one no longer good leaves the replacement for
-// a later pass. One that cannot be made only costs the time: the bring-up makes the instance itself.
+// a later pass. Without one the sandbox stays as it is, whatever the cause: its bring-up would most likely fail the
+// same way with the instance and its Docker data gone. The next pass tries again; Rebuild by hand needs none.
 func (m *Manager) AutoUpdatePass(ctx context.Context) {
 	sb, unlock, ok := m.autoUpdateDue(ctx)
 	if !ok {
@@ -67,8 +68,7 @@ func (m *Manager) AutoUpdatePass(ctx context.Context) {
 	}
 	if !m.nextUsable(ctx) {
 		unlock()
-		m.prepareNext(ctx)
-		if ctx.Err() != nil {
+		if !m.prepareNext(ctx) || ctx.Err() != nil {
 			return
 		}
 		if sb, unlock, ok = m.autoUpdateDue(ctx); !ok {
@@ -160,8 +160,8 @@ func (m *Manager) nextUsable(ctx context.Context) bool {
 
 // prepareNext makes the replacement, after deleting one left over. It holds no lock: the sandbox works on meanwhile,
 // and a bring-up in that time finds none ready and makes its instance itself. No NIC and no limits yet: the address
-// is the running sandbox's, and the start sets both.
-func (m *Manager) prepareNext(ctx context.Context) {
+// is the running sandbox's, and the start sets both. false when it could not be made.
+func (m *Manager) prepareNext(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, bringTimeout)
 	defer cancel()
 	t0 := time.Now()
@@ -172,10 +172,11 @@ func (m *Manager) prepareNext(ctx context.Context) {
 	}
 	if err != nil {
 		m.Log.Warn("sandbox replacement not made ahead", "instance", NextInstanceName, logging.Err(err))
-		return
+		return false
 	}
 	m.setNext(nextReady)
 	m.Log.Info("sandbox replacement made ahead", "instance", NextInstanceName, "took", time.Since(t0))
+	return true
 }
 
 // dropNext deletes a replacement nobody needs: the sandbox runs on the current image. Called with the sandbox's lock.
