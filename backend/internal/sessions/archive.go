@@ -725,19 +725,23 @@ const logDropBatch = 50
 // recap pass is closed: nothing reads the log any more. A pass left open keeps its log until a recap pass closes it,
 // also while recaps are off (an archive made then closes its pass itself). The owner reads a child from its parent
 // (a plan check, an implementer's turn) long after it ended: its log waits for the parent's to go too
-// (parentDropped). LogsDue is the same rule.
-func logDue(se Session, parentDropped bool) bool {
-	if se.ArchivedAt == nil || se.CleanupPending || se.LogDropped || !se.RecapClosed {
+// (parentDropped). A child's open pass holds its log only while recaps are on: with recapsOff nothing would ever
+// close it, and dropLog does. LogsDue is the same rule.
+func logDue(se Session, parentDropped, recapsOff bool) bool {
+	if se.ArchivedAt == nil || se.CleanupPending || se.LogDropped {
 		return false
 	}
-	return se.ParentID == nil || parentDropped
+	if se.ParentID == nil {
+		return se.RecapClosed
+	}
+	return parentDropped && (se.RecapClosed || recapsOff)
 }
 
 // dropLogs drops the log directory of up to logDropBatch archived sessions that are due (logDue), longest archived
 // first, through api; the next Sweep takes the rest. It stops at the first failure that is not an unfinished
 // archive (flowd unreachable, a flowd without the route, a removal error) with one Warn: the rows stay due.
 func (s *Service) dropLogs(ctx context.Context, api flowdproto.API) {
-	list, err := s.Store.LogsDue(ctx, logDropBatch)
+	list, err := s.Store.LogsDue(ctx, logDropBatch, s.Recaps == nil)
 	if err != nil {
 		if ctx.Err() == nil {
 			s.Log.Warn("archived sessions whose log is due", logging.Err(err))
@@ -778,7 +782,7 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 		p, err := s.Store.Get(ctx, *se.ParentID)
 		parentDropped = err == nil && p.LogDropped
 	}
-	if !logDue(se, parentDropped) {
+	if !logDue(se, parentDropped, s.Recaps == nil) {
 		return
 	}
 	if err := s.dropLog(ctx, api, se); err != nil && ctx.Err() == nil {
@@ -789,12 +793,23 @@ func (s *Service) dropLogOf(ctx context.Context, api flowdproto.API, id string) 
 // dropLog asks flowd to remove the session's log directory and records the outcome: done (or nothing there) marks
 // the row; flowd finding the archive not finished sets its cleanup pending again (one Warn), so the next Sweep
 // retries the cleanup and then the log. Any other failure is returned unlogged and leaves the row due. flowd keeps the
-// thread's texts in the project's history file, headed by what the row holds (historyOf).
+// thread's texts in the project's history file, headed by what the row holds (historyOf). A recap pass still open (a
+// child's, recaps off) is closed with it.
 func (s *Service) dropLog(ctx context.Context, api flowdproto.API, se Session) error {
 	id := se.ID
 	err := api.DropSessionLog(ctx, id, s.historyOf(ctx, se))
 	switch {
 	case err == nil || errors.Is(err, flowdproto.ErrNotFound):
+		if !se.RecapClosed {
+			// Before LogDropped: a failure leaves the row due, never a pass open on a log that is gone.
+			if err := s.Store.CloseRecap(ctx, id); err != nil {
+				if ctx.Err() == nil {
+					s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))
+				}
+				return nil
+			}
+			s.kickSearch()
+		}
 		if err := s.Store.LogDropped(ctx, id); err != nil {
 			if ctx.Err() == nil {
 				s.Log.Warn("dropping an archived session's log", "session", id, logging.Err(err))

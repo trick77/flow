@@ -468,7 +468,8 @@ type historyHit struct {
 	Branch     string    `json:"branch,omitempty"`
 	ArchivedAt time.Time `json:"archivedAt"`
 	Recap      string    `json:"recap,omitempty"`
-	// Thread is the pattern its thread file matches; empty while the thread is not in .history yet.
+	// Thread is the pattern its thread file matches, if one was kept (archivesearch.Hit.InHistory); empty while the
+	// thread is not in .history yet.
 	Thread string `json:"thread,omitempty"`
 }
 

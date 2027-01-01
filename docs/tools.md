@@ -265,7 +265,8 @@ write the address there.
   in both `query` keeps those whose title, recap, task,
   branch, PR title, project or repository contains it. With `scope` `archived` it is the search over archived sessions
   (`internal/archivesearch`; deploy.md, "Embedding model"): the 8 of the caller's own project closest in meaning to
-  `query` (required there), best first, a line each with archive date, title, branch, id, thread file and recap. No
+  `query` (required there), best first, a line each with archive date, title, branch, id, thread file and recap. The
+  thread file may be missing: a session from before `.history`, or one without a log when it was dropped, has none. No
   threshold, so a weak match is listed too; the last line counts the sessions not searchable yet. Search off or the
   provider unreachable: a sentence that sends to `.history/INDEX.md`, no error. Why a scope and not a tool of its own:
   a tool's text costs every session that loads it. `get_status` takes any id, an archived session's too. A review
@@ -572,7 +573,7 @@ list changed (a create, an answer's end or failure, seen, an eviction, an applie
   comes from and a question costs reads only; and the version an answer names is the one this Flow runs, never the newest one there is.
 - `search_history` is the search of `list_sessions`' `scope` `archived` ("Child-session tools") over all projects, or
   the one `project` names: the 8 best hits with project, session id, title, branch, archive date, recap (300 bytes)
-  and, once its log is dropped, the `thread` file's pattern; `pending` counts what is not searchable yet. No query, the
+  and, once its log is dropped, the `thread` file's pattern (an old session may have none, as there); `pending` counts what is not searchable yet. No query, the
   search off or its provider unreachable: a `note` that sends to each project's `INDEX.md`, no error.
 - `propose_action` takes one `action` and its selection. Sessions (`archive`, `settle`, `unsettle`, `seen`, `pin`,
   `unpin`): `ids`, or a filter Flow resolves — `project`, `status`, `settled`, `settledDays` (on the Done shelf

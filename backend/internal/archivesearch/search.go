@@ -30,7 +30,8 @@ type Hit struct {
 	ArchivedAt time.Time
 	// Score is the cosine similarity to the query.
 	Score float32
-	// InHistory: the session's log is dropped, its thread file is in the project's .history.
+	// InHistory: the log was dropped: the thread file exists in the project's .history unless the session predates
+	// .history or had no log.
 	InHistory bool
 }
 
@@ -38,7 +39,8 @@ type Hit struct {
 type Result struct {
 	// Hits come best first.
 	Hits []Hit
-	// Pending counts the sessions in scope whose current text has no vector yet.
+	// Pending counts the archived sessions in scope not searchable yet: their current text is still to embed, or
+	// their final recap pass is open and they have no vector of the current model.
 	Pending int
 }
 
@@ -58,8 +60,13 @@ func (s *Service) Search(ctx context.Context, query, projectID string, limit int
 	if err != nil {
 		return Result{}, err
 	}
-	// Pending first: a session embedded in between is counted and found, never neither.
-	pending, err := s.due(ctx, projectID)
+	// Open, then due, then hits, the way a session goes: one that moves on in between is counted twice or counted and
+	// found, never neither.
+	open, err := s.open(ctx, projectID)
+	if err != nil {
+		return Result{}, err
+	}
+	due, err := s.due(ctx, projectID)
 	if err != nil {
 		return Result{}, err
 	}
@@ -67,5 +74,5 @@ func (s *Service) Search(ctx context.Context, query, projectID string, limit int
 	if err != nil {
 		return Result{}, err
 	}
-	return Result{Hits: slices.Clone(hits[:min(len(hits), max(limit, 0))]), Pending: len(pending)}, nil
+	return Result{Hits: slices.Clone(hits[:min(len(hits), max(limit, 0))]), Pending: open + len(due)}, nil
 }

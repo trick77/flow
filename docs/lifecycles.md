@@ -173,16 +173,17 @@ is not finished: retry it first); a log directory that is not there answers `not
 removal that fails is an error. The server calls it once nothing reads the log any more: the archive's cleanup is done
 (`cleanup_pending` 0) and the final recap pass is closed (`recap_closed` 1), nothing else. A child
 needs one thing more: the owner reads it from its parent (a plan check, an implementer's turn) long after
-`end_session`, so its log goes only once its own final pass closed and its parent's `log_dropped` is set; the parent's archive takes its children along, the next sweep drops their logs. Done or `not_found` sets
+`end_session`, so its log goes only once its own final pass closed (or recaps are off, below) and its parent's `log_dropped` is set; the parent's archive takes its children along, the next sweep drops their logs. Done or `not_found` sets
 the row's `log_dropped`. An archive made with recaps off (no helper model) closes its pass itself, so its log is due
 at once and a later switch to recaps finds nothing open; a row an earlier run left open keeps its log until a recap
 pass closes it, also while recaps are off: one start without the helper model must not delete logs a final pass still
-needs. Three callers, each re-reading that rule: the archive itself (after the follower ended), the close of the final
+needs. Not so a child's: while recaps are off its open pass does not hold its log, which goes once the parent's went, and
+the drop closes the pass, so a later switch to recaps finds no pass open on a log that is gone. Three callers, each re-reading that rule: the archive itself (after the follower ended), the close of the final
 recap pass, and `sessions.Service.Sweep` after its cleanups (every bring-up and every `SweepEvery` while warm), which
 retries what failed and catches rows archived before the column existed. A sweep drops at most 50 logs, longest
 archived first (the next one takes the rest), and stops at the first failure that is not `cleanup_incomplete` (flowd
 away, no route, a removal error) with one warning; the rows stay due. `cleanup_incomplete` sets `cleanup_pending`
-again, so the next sweep retries the cleanup and then the log. Never before the final pass closed: that pass closes
+again, so the next sweep retries the cleanup and then the log. But for that child, never before the final pass closed: that pass closes
 on a log it cannot find, and would end without a recap. A pass that gives up (a log unreadable through every pause)
 closes too, and its log goes: nothing reads an archived session's log after the close. The server's session stream
 ends on a log flowd does not know once the row is archived (a live session's is dialled again), and flowd caches no

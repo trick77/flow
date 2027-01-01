@@ -191,8 +191,9 @@ type Store interface {
 	// though the row said so. A live session is ErrNotFound.
 	CleanupAgain(ctx context.Context, id string) error
 	// LogsDue lists up to limit archived sessions whose log directory is due to go, longest archived first: cleanup
-	// done, log not dropped yet, the final recap pass closed and, for a child, its parent's log dropped.
-	LogsDue(ctx context.Context, limit int) ([]Session, error)
+	// done, log not dropped yet, the final recap pass closed and, for a child, its parent's log dropped. recapsOff (no
+	// helper model) lists such a child with its pass open too: nothing would close it.
+	LogsDue(ctx context.Context, limit int, recapsOff bool) ([]Session, error)
 	// LogDropped marks an archived session's log directory removed (log_dropped 1).
 	LogDropped(ctx context.Context, id string) error
 	// Delete removes a session and its worktree rows: only for a creation that failed, or was cut off, before the

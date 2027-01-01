@@ -42,6 +42,26 @@ func (s *Service) due(ctx context.Context, projectID string) ([]dueText, error) 
 	return out, rows.Err()
 }
 
+// open counts the archived sessions of projectID ("" for all projects) that due leaves out because their final recap
+// pass is open and that no vector of the current model makes a hit meanwhile.
+func (s *Service) open(ctx context.Context, projectID string) (int, error) {
+	var n int
+	err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM sessions s
+		WHERE s.archived_at IS NOT NULL AND s.recap_closed = 0 AND (? = '' OR s.project_id = ?)
+			AND NOT EXISTS (SELECT 1 FROM session_embeddings e
+				WHERE e.session_id = s.id AND e.model = ? AND e.vector IS NOT NULL)`,
+		projectID, projectID, s.Model).Scan(&n)
+	return n, err
+}
+
+// embedded reports whether any session has a vector of the current model: the endpoint has taken a text before.
+func (s *Service) embedded(ctx context.Context) (bool, error) {
+	var ok bool
+	err := s.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM session_embeddings
+		WHERE model = ? AND vector IS NOT NULL)`, s.Model).Scan(&ok)
+	return ok, err
+}
+
 // upsert keeps e as its session's only row. A session deleted while its text was out gets none, without an error.
 func (s *Service) upsert(ctx context.Context, e Embedding) error {
 	_, err := s.DB.ExecContext(ctx, `INSERT INTO session_embeddings (session_id, model, text_hash, vector, embedded_at)

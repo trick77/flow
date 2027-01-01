@@ -947,13 +947,14 @@ func (s SQL) CleanupAgain(ctx context.Context, id string) error {
 }
 
 // LogsDue implements Store, longest archived first. A live session is never due: its log is the session. A child
-// is due only once its parent's log was dropped too (logDue).
-func (s SQL) LogsDue(ctx context.Context, limit int) ([]Session, error) {
+// is due only once its parent's log was dropped too, with recapsOff also while its recap pass is open (logDue).
+func (s SQL) LogsDue(ctx context.Context, limit int, recapsOff bool) ([]Session, error) {
 	return s.list(ctx, `SELECT `+cols+` FROM sessions
-		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0 AND recap_closed = 1
+		WHERE archived_at IS NOT NULL AND cleanup_pending = 0 AND log_dropped = 0
+			AND (recap_closed = 1 OR (parent_id IS NOT NULL AND ?))
 			AND (parent_id IS NULL
 				OR EXISTS (SELECT 1 FROM sessions p WHERE p.id = sessions.parent_id AND p.log_dropped = 1))
-		ORDER BY archived_at, id LIMIT ?`, limit)
+		ORDER BY archived_at, id LIMIT ?`, recapsOff, limit)
 }
 
 // LogDropped implements Store.

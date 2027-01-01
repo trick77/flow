@@ -202,7 +202,7 @@ func TestChildTools(t *testing.T) {
 				`"recap":"One.\nTwo.","inHistory":true},` +
 				`{"session":"s2","title":"B","archivedAt":"2026-12-02T10:00:00Z"}],"pending":4}`,
 			flowdproto.ControlChildList, `{"scope":"archived","query":"login"}`,
-			`2026-12-01 "Fix \"x\"" branch=flow/x s1 .history/*-s1.md: One. Two.` + "\n" +
+			`2026-12-01 "Fix \"x\"" branch=flow/x s1 (thread, if kept: .history/*-s1.md): One. Two.` + "\n" +
 				`2026-12-02 "B" s2 (` + childNotInHistory + ")\n4" + childPending},
 		{"list_sessions", `{"scope":"archived","query":"login"}`, `{"hits":[]}`,
 			flowdproto.ControlChildList, `{"scope":"archived","query":"login"}`, childNoneArchived},
