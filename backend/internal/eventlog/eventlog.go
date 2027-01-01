@@ -43,6 +43,8 @@ type Writer struct {
 	end    int64
 	dirty  bool
 	synced time.Time
+	// syncFailed: the last sync failed; a streak is logged once, at its first.
+	syncFailed bool
 }
 
 // logFile is what the Writer needs of its file (an *os.File; tests put a failing one in).
@@ -189,8 +191,12 @@ func (w *Writer) Sync() {
 
 func (w *Writer) syncLocked() {
 	if w.dirty && w.f != nil {
-		_ = w.f.Sync()
-		w.dirty = false
+		err := w.f.Sync()
+		if err != nil && !w.syncFailed {
+			slog.Error("event log sync failed, its last lines may be lost", "last", w.last, logging.Err(err))
+		}
+		// Not tried again for the same lines: the kernel reports lost pages once, the next fsync passes without them.
+		w.dirty, w.syncFailed = false, err != nil
 	}
 	w.synced = time.Now()
 }

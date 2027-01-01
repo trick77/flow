@@ -1,8 +1,10 @@
 package eventlog
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,6 +109,46 @@ func TestWriter_cutsAFailedWrite(t *testing.T) {
 	got, err := NewReader(path).Read(0, 0)
 	if err != nil || len(got) != 2 || got[1].Seq != 2 {
 		t.Fatalf("read after a failed write: %d events, %v", len(got), err)
+	}
+}
+
+// unsynced is a log file whose Sync fails while fail is on.
+type unsynced struct {
+	logFile
+	fail bool
+}
+
+func (u *unsynced) Sync() error {
+	if u.fail {
+		return errors.New("input/output error")
+	}
+	return u.logFile.Sync()
+}
+
+// The kernel reports lost pages to one fsync only: a failed sync is logged, a streak of them once.
+func TestWriter_logsAFailedSync(t *testing.T) {
+	var logged bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, nil)))
+	defer slog.SetDefault(prev)
+	w, _, err := Open(filepath.Join(t.TempDir(), "events.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	f := &unsynced{logFile: w.f}
+	w.f = f
+	for i, step := range []struct {
+		fail bool
+		want int // lines logged by then
+	}{{true, 1}, {true, 1}, {false, 1}, {true, 2}} {
+		f.fail = step.fail
+		if _, err := w.Append(ev(t, event.KindTurnEnded, event.TurnEnded{Outcome: "completed"})); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(logged.String(), "input/output error"); got != step.want {
+			t.Errorf("sync %d: %d lines logged, want %d:\n%s", i+1, got, step.want, logged.String())
+		}
 	}
 }
 
