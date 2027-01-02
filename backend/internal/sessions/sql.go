@@ -189,6 +189,14 @@ func (s SQL) Linked(ctx context.Context, id string) ([]Session, error) {
 		AND archived_at IS NULL ORDER BY created_at, id`, id, id)
 }
 
+// PlanReaders implements Store.
+func (s SQL) PlanReaders(ctx context.Context, id string) ([]Session, error) {
+	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE review_role = ? AND parent_id IN (
+		SELECT id FROM sessions WHERE id = ? OR revision_of = ?
+		UNION SELECT spec_id FROM sessions WHERE id = ? AND spec_id IS NOT NULL) ORDER BY created_at, id`,
+		string(flowdproto.ReviewRolePlan), id, id, id)
+}
+
 // RevisionsDue implements Store, oldest approval first.
 func (s SQL) RevisionsDue(ctx context.Context) ([]Session, error) {
 	return s.list(ctx, `SELECT `+cols+` FROM sessions WHERE revision_of IS NOT NULL

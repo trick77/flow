@@ -93,6 +93,9 @@ type Store interface {
 	// Linked lists the sessions not archived that go with id as its group (groupOf): those started from spec session
 	// id (spec_id) and the revisions of build session id (revision_of), oldest first.
 	Linked(ctx context.Context, id string) ([]Session, error)
+	// PlanReaders lists the plan review sessions (review_role) that session id, its spec session or a revision of it
+	// started, oldest first; archived ones included, as a round is ended once its plan is approved.
+	PlanReaders(ctx context.Context, id string) ([]Session, error)
 	// PlanCheckAt is when the session's plan was first checked: the creation of the earliest session that works in
 	// its worktrees as plan-reviewer (review_role), archived and ended ones included; ok false when there is none.
 	PlanCheckAt(ctx context.Context, sessionID string) (time.Time, bool, error)

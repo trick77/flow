@@ -242,7 +242,7 @@ func TestNewStartSpec_orchestratorForkKeepsItsRole(t *testing.T) {
 	agents := []flowdproto.AgentSpec{
 		{Name: "Explore", Model: "claude-sonnet-5-5", Effort: event.EffortLow},
 		{Name: "implementer", Model: "claude-opus-5-5", Effort: event.EffortHigh},
-		{Name: "plan-reviewer", Model: "claude-haiku-5-5", Effort: event.EffortMedium},
+		{Name: AcceptanceReviewer, Model: "claude-haiku-5-5", Effort: event.EffortMedium},
 	}
 	wantPrompt, wantDefs, wantPolicy := Role(RoleOrchestrator, agents, true)
 	specPrompt, specDefs := SpecRole()
@@ -273,36 +273,41 @@ func TestNewStartSpec_orchestratorForkKeepsItsRole(t *testing.T) {
 	}
 }
 
+// The server chooses the subagents, the host defines each known one it is given, whoever implements and whether or not
+// the session is from a spec.
+func TestRole_definesWhatItIsGiven(t *testing.T) {
+	t.Parallel()
+	for name := range orchestratorAgents {
+		for _, fromSpec := range []bool{true, false} {
+			_, defs, _ := Role(RoleOrchestrator, []flowdproto.AgentSpec{{Name: name, Model: "m"}}, fromSpec)
+			if d, ok := defs[name]; !ok || d.Model != "m" || len(defs) != 1 {
+				t.Errorf("%s, from spec %v: definitions %+v", name, fromSpec, defs)
+			}
+		}
+	}
+}
+
 // A session from an approved spec runs on the from-spec text, which ends in the planning text's work part and is no
-// longer than it, and no plan-reviewer subagent is defined. Without the flag the planning text, as before.
+// longer than it. Without the flag the planning text, as before.
 func TestRole_fromSpec(t *testing.T) {
 	t.Parallel()
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "e"}
-	reviewer := flowdproto.AgentSpec{Name: "plan-reviewer", Model: "p"}
 	implementer := flowdproto.AgentSpec{Name: "implementer", Model: "i"}
 	for _, tc := range []struct {
-		agents      []flowdproto.AgentSpec
-		planned     string
-		spec        string
-		work        string
-		defs, specs int
+		agents              []flowdproto.AgentSpec
+		planned, spec, work string
 	}{
-		{[]flowdproto.AgentSpec{explore, implementer, reviewer}, orchestratorPrompt, orchestratorSpecPrompt,
-			subagentsWork, 3, 2},
-		{[]flowdproto.AgentSpec{explore, reviewer}, orchestratorSessionsPrompt, orchestratorSessionsSpecPrompt,
-			sessionsWork, 1, 1},
+		{[]flowdproto.AgentSpec{explore, implementer}, orchestratorPrompt, orchestratorSpecPrompt, subagentsWork},
+		{[]flowdproto.AgentSpec{explore}, orchestratorSessionsPrompt, orchestratorSessionsSpecPrompt, sessionsWork},
 	} {
-		old, oldDefs, _ := Role(RoleOrchestrator, tc.agents, false)
-		got, defs, _ := Role(RoleOrchestrator, tc.agents, true)
-		if old != tc.planned || len(oldDefs) != tc.defs {
-			t.Errorf("not from a spec: %d definitions, prompt %q", len(oldDefs), old)
+		old, _, _ := Role(RoleOrchestrator, tc.agents, false)
+		got, _, _ := Role(RoleOrchestrator, tc.agents, true)
+		if old != tc.planned {
+			t.Errorf("not from a spec: prompt %q", old)
 		}
 		if !strings.HasSuffix(old, tc.work) || !strings.HasSuffix(got, tc.work) ||
 			!strings.HasPrefix(got, "## Orchestrated session") {
 			t.Errorf("from a spec: the work part differs: %q", got)
-		}
-		if _, ok := defs["plan-reviewer"]; ok || len(defs) != tc.specs {
-			t.Errorf("from a spec: definitions %+v", defs)
 		}
 		if got != tc.spec {
 			t.Errorf("from a spec: prompt %q", got)
@@ -313,8 +318,8 @@ func TestRole_fromSpec(t *testing.T) {
 	}
 }
 
-// A build from a spec has the acceptance-reviewer and the rule when to call it, whoever implements; any other
-// orchestrator, and one whose server names no such agent, has neither. It edits nothing: Write is for its scripts.
+// A build given the acceptance-reviewer has the rule when to call it, whoever implements; one whose server names no
+// such agent has neither. It edits nothing: Write is for its scripts.
 func TestRole_acceptance(t *testing.T) {
 	t.Parallel()
 	accept := flowdproto.AgentSpec{Name: AcceptanceReviewer, Model: "a"}
@@ -323,12 +328,10 @@ func TestRole_acceptance(t *testing.T) {
 		if d, ok := defs[AcceptanceReviewer]; !ok || d.Model != "a" || slices.Contains(d.Tools, "Edit") || !strings.HasSuffix(prompt, "\n"+acceptanceRules) {
 			t.Errorf("agents %v: definition %+v, prompt %q", agents, d, prompt)
 		}
-		planned, defs, _ := Role(RoleOrchestrator, agents, false)
-		if _, ok := defs[AcceptanceReviewer]; ok || strings.Contains(planned, AcceptanceReviewer) {
-			t.Errorf("agents %v: an acceptance check without a spec", agents)
-		}
-		if prompt, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], true); strings.Contains(prompt, AcceptanceReviewer) {
-			t.Error("the rule without the subagent")
+		for _, fromSpec := range []bool{true, false} {
+			if prompt, _, _ := Role(RoleOrchestrator, agents[:len(agents)-1], fromSpec); strings.Contains(prompt, AcceptanceReviewer) {
+				t.Errorf("from spec %v: the rule without the subagent", fromSpec)
+			}
 		}
 	}
 	if prompt, _ := SpecRole(); !strings.Contains(prompt, "`## Acceptance criteria`") || !strings.Contains(prompt, "- AC-<n>:") {

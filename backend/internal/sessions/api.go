@@ -191,3 +191,17 @@ func (a *API) GetSessionRecap(w http.ResponseWriter, r *http.Request) {
 	}
 	httpapi.WriteReader(w, r, out)
 }
+
+// GetSessionRoles implements httpapi.Sessions.
+func (a *API) GetSessionRoles(w http.ResponseWriter, r *http.Request) {
+	se, ok := a.Service.FromRequest(w, r)
+	if !ok {
+		return
+	}
+	roles, err := a.Service.Roles(r.Context(), se)
+	if err != nil {
+		httpapi.WriteError(w, err)
+		return
+	}
+	httpapi.WriteJSON(w, http.StatusOK, apitypes.SessionRoles{Roles: roles})
+}

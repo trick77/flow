@@ -1686,10 +1686,7 @@ func (s *Service) Spec(ctx context.Context, se Session) (flowdproto.SessionSpec,
 	spec.ForkOf = forkOf(se)
 	if comp, ok := s.providers().rowComposition(se); ok {
 		spec.Role, spec.Composition = se.Role, comp.ID
-		for _, a := range comp.Subagents {
-			if a.Session {
-				continue // a session the orchestrator starts, no subagent in its process
-			}
+		for _, a := range s.providers().subagents(se) {
 			spec.Agents = append(spec.Agents, flowdproto.AgentSpec{Name: a.Name, Model: a.Model, Effort: event.Effort(a.Effort)})
 		}
 	}

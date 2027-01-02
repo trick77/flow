@@ -69,12 +69,11 @@ var orchestratorAgents = map[string]roleAgent{
 
 // Role is what a session's role adds to its start: the role's text, its subagents' definitions (one per entry whose
 // name the role knows, with the entry's model and effort; an unknown name is skipped) and the policy for every other
-// subagent. Nothing for the standard role or an unknown one. agents without an implementer: the composition implements
-// in started sessions (the server leaves a role that runs as a session out), the text says so and there is neither an
-// implementer subagent nor a plan-reviewer one; with an implementer there are both. fromSpec: a session from an
-// approved spec (SessionSpec.FromSpec), whose spec is its plan: the text without planning or a plan check, and no
-// plan-reviewer subagent, but an acceptance-reviewer one, whatever the composition (every orchestrator runs on Claude),
-// and the rule when to call it; only where agents name it (an older server does not).
+// subagent. Nothing for the standard role or an unknown one. The server chooses a session's subagents
+// (SessionSpec.Agents), the host defines every one it is given and picks the text. agents without an implementer: the
+// composition implements in started sessions, the text says so. fromSpec: a session from an approved spec
+// (SessionSpec.FromSpec), whose spec is its plan: the text without planning or a plan check. The rules when to call the
+// acceptance-reviewer and the code-reviewer come only with the agent.
 func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt string, defs map[string]Agent,
 	policy *SubagentPolicy) {
 	if role != RoleOrchestrator {
@@ -93,8 +92,7 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 	}
 	for _, a := range agents {
 		ra, ok := orchestratorAgents[a.Name]
-		if !ok || inSessions && (a.Name == "implementer" || a.Name == "plan-reviewer") ||
-			fromSpec && a.Name == "plan-reviewer" || !fromSpec && a.Name == AcceptanceReviewer {
+		if !ok {
 			continue
 		}
 		switch a.Name {
