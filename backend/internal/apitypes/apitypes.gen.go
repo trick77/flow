@@ -1483,6 +1483,38 @@ type CompositionRole struct {
 	Session bool `json:"session,omitempty"`
 }
 
+// RoleRuns: Where a role of an orchestrated build works. self: the session itself. subagent: in the session's
+// process. session: a session of its own.
+type RoleRuns string
+
+// RoleRuns values.
+const (
+	RoleRunsSelf     RoleRuns = "self"
+	RoleRunsSubagent RoleRuns = "subagent"
+	RoleRunsSession  RoleRuns = "session"
+)
+
+// RoleRunsValues lists every RoleRuns.
+var RoleRunsValues = []RoleRuns{RoleRunsSelf, RoleRunsSubagent, RoleRunsSession}
+
+// SessionRoleEntry is part of the contract.
+type SessionRoleEntry struct {
+	// orchestrator, Explore, implementer, plan-reviewer, code-reviewer, acceptance-reviewer or spec-writer;
+	// plan-reviewer comes once per provider and model that reads the plan.
+	Name     string   `json:"name"`
+	Provider Provider `json:"provider"`
+	Model    string   `json:"model"`
+	// Absent: the role names none, the model runs at its own. Never default.
+	Effort Effort   `json:"effort,omitempty"`
+	Runs   RoleRuns `json:"runs"`
+}
+
+// SessionRoles is part of the contract.
+type SessionRoles struct {
+	// In the order to show. Empty for a session without the role orchestrator.
+	Roles []SessionRoleEntry `json:"roles"`
+}
+
 // Composition: A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
 // not configurable. orchestrated: code is written by a subagent. orchestrated-opencode and orchestrated-mimo: by
 // OpenCode sessions the orchestrator starts, which work in its worktrees, on DeepSeek and MiMo.

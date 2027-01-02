@@ -67,6 +67,7 @@ type Sessions interface {
 	ArchiveSession(w http.ResponseWriter, r *http.Request)
 	CheckArchive(w http.ResponseWriter, r *http.Request)
 	GetSessionRecap(w http.ResponseWriter, r *http.Request)
+	GetSessionRoles(w http.ResponseWriter, r *http.Request)
 	MarkSessionSeen(w http.ResponseWriter, r *http.Request)
 }
 
@@ -402,6 +403,9 @@ func (n NotImplemented) CheckArchive(w http.ResponseWriter, _ *http.Request) { n
 
 // GetSessionRecap answers not_implemented.
 func (n NotImplemented) GetSessionRecap(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
+
+// GetSessionRoles answers not_implemented.
+func (n NotImplemented) GetSessionRoles(w http.ResponseWriter, _ *http.Request) { n.answer(w) }
 
 // MarkSessionSeen answers not_implemented.
 func (n NotImplemented) MarkSessionSeen(w http.ResponseWriter, _ *http.Request) { n.answer(w) }

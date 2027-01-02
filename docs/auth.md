@@ -93,7 +93,7 @@ Read-only access without the cookie, for a client on another machine (an agent r
   the cookie; a token cannot list, create or revoke tokens.
 - A token is sent as `Authorization: Bearer flow_…` and admits only GET on the operations whose `security` lists
   `apiToken` in `backend/api/openapi.json`: `listLogs`, `listProjects`, `getProject`, `getSandbox`,
-  `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `getSessionRecap`, `readSessionLog`,
+  `getSetupLog`, `readSandboxJournal`, `listSessions`, `getSession`, `getSessionRecap`, `getSessionRoles`, `readSessionLog`,
   `listSchedules`, `getSchedule`, `listScheduleRuns`, `getSessionUsage`, `getUsage`, `getUsageLimits`,
   `readPreviewLog`, `listHarnesses`, `getSystem`, `getSystemHistory`, `getSystemOperations`, `listCourseDecisions`,
   `listFlakyTests`, `getEgress`, `listEgressRules`, `listEgressLog`. Anything else with a valid token is
