@@ -3,37 +3,38 @@ import { useTranslation } from "react-i18next";
 
 import type {
   AgentCatalog,
-  Composition,
-  Provider,
+  SessionRoleEntry,
   SessionSummary,
 } from "../api/types.gen";
-import { anyModelLabel, modelLabel } from "../composer/catalog";
-import { ORCHESTRATED, useAgentName } from "./agents";
+import { modelLabel } from "../composer/catalog";
+import { effortKeys } from "../composer/modes";
+import { useAgentName } from "./agents";
 import { useFloatingClose } from "./useEscapeClose";
 import { compositionShortKey, ladderOf, wayOf, type Way } from "./wayOf";
 
-// WayRole is a line of the way's roles: who works, on which model, and how.
+// WayRole is a line of the way's roles: who works, on which model and
+// effort, and how.
 interface WayRole {
   name: string;
   model: string;
+  effort?: string;
   via?: string;
   note?: string;
   // What it cost, ready to show; only where the host knows (the factory).
   cost?: string;
 }
 
-// WayCosts gives the roles of a composition their costs, in their order, and
-// what the spec sessions (specWriter) and what no role covers (other) cost, if
-// anything.
-export type WayCosts = (roles: readonly { name: string; model: string }[]) => {
+// WayCosts gives the roles of an orchestrated build their costs, in their
+// order, and what no role covers (other), if anything.
+export type WayCosts = (roles: readonly SessionRoleEntry[]) => {
   roles: string[];
   other?: string;
-  specWriter?: { cost: string; model?: string };
 };
 
 // WayView is a session's way as the recap's meta line shows it, its words
 // ready: the line ("Reviewed · DeepSeek"), a sentence, the ladder of what
-// guards the work and the roles with their models.
+// guards the work and the roles with their models; no roles: the server has
+// not named an orchestrated build's yet.
 export interface WayView {
   way: Exclude<Way, "adhoc">;
   line: string;
@@ -58,6 +59,7 @@ const roleKeys: Partial<
     | "wayRoleCodeReview"
     | "wayRoleAcceptance"
     | "wayRoleExplore"
+    | "wayRoleSpecWriter"
   >
 > = {
   orchestrator: "wayRoleOrchestrator",
@@ -66,29 +68,19 @@ const roleKeys: Partial<
   "code-reviewer": "wayRoleCodeReview",
   "acceptance-reviewer": "wayRoleAcceptance",
   Explore: "wayRoleExplore",
+  "spec-writer": "wayRoleSpecWriter",
 };
 
-// compositionIn is the composition with that id and the provider that
-// lists it, available or not.
-function compositionIn(
-  catalog: AgentCatalog | undefined,
-  id: string,
-): { provider: Provider; composition: Composition } | undefined {
-  for (const p of catalog?.providers ?? []) {
-    const c = p.compositions?.find((x) => x.id === id);
-    if (c) return { provider: p.provider, composition: c };
-  }
-  return undefined;
-}
-
-// useWayView is the session's way, its words and roles from the catalog;
+// useWayView is the session's way in words, its models named by the catalog;
 // undefined for a session another one started and for an ad hoc one: its
 // model stands under the composer, the line would only repeat it (owner
-// decision). costs: an orchestrated
-// build's roles carry what they cost.
+// decision). given: an orchestrated build's roles as the server names them
+// (useSessionRoles); without them it shows none, as the catalog's composition
+// is not who works in this build. costs: these roles carry what they cost.
 export function useWayView(
   session: SessionSummary,
   catalog: AgentCatalog | undefined,
+  given?: readonly SessionRoleEntry[],
   costs?: WayCosts,
 ): WayView | undefined {
   const { t } = useTranslation("shell");
@@ -103,51 +95,27 @@ export function useWayView(
   if (way === "reviewed") {
     const key = compositionShortKey(session.composition);
     what = key ? tc(key) : (session.composition ?? "");
-    const found = compositionIn(catalog, session.composition || ORCHESTRATED);
-    const listed = found
-      ? [found.composition.orchestrator, ...found.composition.subagents]
-      : [{ name: "orchestrator", model: session.model }];
-    const spent = costs?.(listed);
-    roles = found
-      ? [found.composition.orchestrator, ...found.composition.subagents].map(
-          (r, i) => {
-            const key = roleKeys[r.name];
-            return {
-              name: key ? t(key) : r.name,
-              // The orchestrator is the session itself: the model it runs
-              // on, whatever the composition names now.
-              model:
-                i === 0
-                  ? own
-                  : r.provider
-                    ? modelLabel(catalog, r.provider, r.model)
-                    : anyModelLabel(catalog, r.model),
-              via:
-                i === 0 || r.session
-                  ? agentName(r.provider ?? found.provider)
-                  : t("waySubagent"),
-              note: r.session ? t("wayOwnSession") : undefined,
-              cost: spent?.roles[i],
-            };
-          },
-        )
-      : [
-          {
-            name: t("wayRoleOrchestrator"),
-            model: own,
-            via: agentName(session.provider),
-            cost: spent?.roles[0],
-          },
-        ];
-    if (spent?.specWriter !== undefined) {
-      const { cost, model } = spent.specWriter;
-      roles.push({
-        name: t("wayRoleSpecWriter"),
-        model: model ? anyModelLabel(catalog, model) : t("waySpecSession"),
-        via: model ? t("waySpecSession") : undefined,
-        cost,
-      });
-    }
+    const listed = given ?? [];
+    const spent = listed.length > 0 ? costs?.(listed) : undefined;
+    roles = listed.map((r, i) => {
+      const key = roleKeys[r.name];
+      return {
+        name: key ? t(key) : r.name,
+        model: modelLabel(catalog, r.provider, r.model),
+        effort: r.effort && t(effortKeys[r.effort], { ns: "composer" }),
+        via:
+          r.name === "spec-writer"
+            ? t("waySpecSession")
+            : r.runs === "subagent"
+              ? t("waySubagent")
+              : agentName(r.provider),
+        note:
+          r.name === "implementer" && r.runs === "session"
+            ? t("wayOwnSession")
+            : undefined,
+        cost: spent?.roles[i],
+      };
+    });
     if (spent?.other !== undefined)
       roles.push({
         name: t("wayRoleOther"),
@@ -206,6 +174,8 @@ export function WayRoles({ roles }: { roles: readonly WayRole[] }) {
           <dt>{r.name}</dt>
           <dd>
             <span className="way-model">{r.model}</span>
+            {r.effort && t("waySeparator")}
+            {r.effort}
             {r.via && t("waySeparator")}
             {r.via}
             {r.note && !costs && (
@@ -260,8 +230,12 @@ function WayDetail({ view }: { view: WayView }) {
           ))}
         </ul>
       )}
-      <div className="way-roles-lbl">{t("wayRoles")}</div>
-      <WayRoles roles={view.roles} />
+      {view.roles.length > 0 && (
+        <>
+          <div className="way-roles-lbl">{t("wayRoles")}</div>
+          <WayRoles roles={view.roles} />
+        </>
+      )}
     </>
   );
 }

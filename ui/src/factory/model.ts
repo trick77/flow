@@ -10,6 +10,7 @@ import type {
   CourseStepId,
   CourseUnit,
   Provider,
+  SessionRoleEntry,
   SessionSummary,
   SessionUsage,
   UsageStarted,
@@ -824,38 +825,38 @@ export function sumCosts(costs: readonly Money[]): Money | undefined {
   };
 }
 
-// CostRole is a composition's role as its cost is told apart: a name may come
-// once per model (several plan reviewers).
-export interface CostRole {
-  name: string;
-  model: string;
-}
+// CostRole is a role of the build as its cost is told apart: several may read
+// the plan, a subagent and one session per provider and model.
+export type CostRole = Pick<
+  SessionRoleEntry,
+  "name" | "provider" | "model" | "runs"
+>;
 
-// roleOf is the role a started session filled, by the composition's names;
-// undefined for a member of the spec and build group and for a session with
-// worktrees of its own, which no role covers.
+// roleOf is the role a started session filled, by the roles' names; undefined
+// for a build of the group and for a session with worktrees of its own, which
+// no role covers.
 function roleOf(s: UsageStarted): string | undefined {
+  if (s.link === "spec" || s.link === "revision") return "spec-writer";
   if (s.link !== undefined) return undefined;
   if (s.reviewRole === "plan-reviewer") return "plan-reviewer";
   if (s.reviewRole === "reviewer") return "code-reviewer";
   return s.worksIn !== undefined ? "implementer" : undefined;
 }
 
-// RoleCosts is the costs of a composition's roles, in their order, and what
+// RoleCosts is the costs of a build's roles, in their order, and what
 // no role covers (other): the agents a role's subagent started itself (in a
 // measured turn their calls count to the top-level call's role), a call of
-// another kind, a session that fits no role. specWriter is the spec
-// sessions' own, without their reviewers (the Run's planning has both), with
-// the model the first of them runs on.
+// another kind, a session that fits no listed role (a deleted one has no role
+// any more, its cost stays).
 export interface RoleCosts {
   roles: (Money | undefined)[];
   other?: Money;
-  specWriter?: { cost: Money; model?: string };
 }
 
 // roleCosts splits the run's total over the roles, so that all of it together
 // is the total again: a role's are the subagent calls of its kind and the
-// sessions it ran in, the spec's reviewers too, the orchestrator's its own
+// sessions it ran in, the spec's reviewers too, the spec writer's the
+// spec sessions' own, the orchestrator's its own
 // turns less their subagents' shares. A call without a share (a
 // background one) leaves its cost in the orchestrator's, then an upper
 // bound. A foreground one in a measured turn (own) counts nowhere: it is a
@@ -874,20 +875,28 @@ export function roleCosts(
       (sa) => sa.costUsd !== undefined || t.own === undefined || sa.background,
     ),
   );
-  // The role's index, -1: none. A plan reviewer's session counts on its role's
-  // model only: the spec's may have run on others than this composition's. A
-  // role listed once takes its other sessions whatever their model, as the
-  // catalog may name another by now. A subagent call does not name its model.
-  const indexOf = (name: string | undefined, model?: string) => {
+  // The index of the role a session filled or, without one, a subagent call
+  // did; -1: none. A plan reviewer's session counts on its own provider and
+  // model only, its subagent on the subagent's. Any other role listed once
+  // takes its calls and sessions whatever their model: it may name another by
+  // now.
+  const indexOf = (name: string | undefined, by?: UsageStarted) => {
+    if (name === "plan-reviewer")
+      return roles.findIndex(
+        (r) =>
+          r.name === name &&
+          (by
+            ? r.runs === "session" &&
+              r.provider === by.provider &&
+              r.model === by.model
+            : r.runs === "subagent"),
+      );
     const named = roles.flatMap((r, i) =>
       r.name === name && r.name !== "orchestrator" ? [i] : [],
     );
-    const anyModel = model === undefined || name !== "plan-reviewer";
-    if (named.length === 1 && anyModel) return named[0];
-    return named.find((i) => roles[i].model === model) ?? -1;
+    if (named.length === 1) return named[0];
+    return named.find((i) => roles[i].model === by?.model) ?? -1;
   };
-  const isSpec = (s: UsageStarted) =>
-    s.link === "spec" || s.link === "revision";
   const booked = ledgerBackground(usage);
   const inTurn = usage.open?.subagents ?? [];
   // Launched in this turn: an earlier turn's is among calls.
@@ -921,17 +930,15 @@ export function roleCosts(
       at: indexOf(kinds?.get(sa.toolId)?.agentType),
       atLeast: true,
     })),
-    ...others(usage)
-      .filter((s) => !isSpec(s))
-      .map((s) => {
-        const { total, lowerBound, estimate } = costOf(s);
-        return {
-          at: indexOf(roleOf(s), s.model),
-          usd: total,
-          atLeast: lowerBound,
-          estimate,
-        };
-      }),
+    ...others(usage).map((s) => {
+      const { total, lowerBound, estimate } = costOf(s);
+      return {
+        at: indexOf(roleOf(s), s),
+        usd: total,
+        atLeast: lowerBound,
+        estimate,
+      };
+    }),
   ];
   const sumOf = (at: number): Money | undefined => {
     const mine = parts.filter((p) => p.at === at);
@@ -958,16 +965,11 @@ export function roleCosts(
     };
   };
   const other = sumOf(-1);
-  const specs = others(usage).filter(isSpec);
-  const written = sumSpent(specs);
   return {
     roles: roles.map((r, i) =>
       r.name === "orchestrator" ? orchestrator() : sumOf(i),
     ),
     ...(other !== undefined && { other }),
-    ...(written !== undefined && {
-      specWriter: { cost: written, model: specs[0].model },
-    }),
   };
 }
 

@@ -33,6 +33,7 @@ import type {
   Profile,
   Project,
   Sandbox,
+  SessionRoles,
   SessionSummary,
   SignalSettings,
   SystemHistory,
@@ -50,6 +51,7 @@ const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 
 const FABLE = "claude-fable-5-2";
 const OPUS = "claude-opus-5-6";
+const SONNET = "claude-sonnet-5-5";
 const DEEPSEEK = "deepseek/deepseek-flash";
 
 export const catalog: AgentCatalog = {
@@ -970,6 +972,47 @@ const flaky: FlakyTest[] = [
   },
 ];
 
+// Who works in an orchestrated session (/api/sessions/<id>/roles).
+export const sessionRoles: SessionRoles = {
+  roles: [
+    {
+      name: "orchestrator",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "self",
+    },
+    { name: "Explore", provider: "claude", model: SONNET, runs: "subagent" },
+    {
+      name: "implementer",
+      provider: "opencode",
+      model: DEEPSEEK,
+      runs: "session",
+    },
+    {
+      name: "plan-reviewer",
+      provider: "opencode",
+      model: DEEPSEEK,
+      runs: "session",
+    },
+    {
+      name: "code-reviewer",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "subagent",
+    },
+    {
+      name: "acceptance-reviewer",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "subagent",
+    },
+    { name: "spec-writer", provider: "claude", model: FABLE, runs: "session" },
+  ],
+};
+
 // base is what every page finds, by path; with a query where the answer hangs
 // on it. A new page's paths go in here (example.mjs names the ones missing).
 export const base = (): Record<string, unknown> => ({
@@ -1012,6 +1055,11 @@ export const base = (): Record<string, unknown> => ({
   "/api/projects/p1/ideas": ideas,
   "/api/projects/p2/ideas": [],
   "/api/projects/p3/ideas": [],
+  ...Object.fromEntries(
+    waitingSessions
+      .filter((s) => s.role === "orchestrator")
+      .map((s) => [`/api/sessions/${s.id}/roles`, sessionRoles]),
+  ),
 });
 
 // The Projects page with targets in every state: pass projectsPage as open()'s

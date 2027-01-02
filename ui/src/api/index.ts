@@ -55,6 +55,7 @@ export {
   getSession,
   getSessionDiff,
   readSessionLogBefore,
+  getSessionRoles,
   getSessionUsage,
   getSystem,
   getSystemHistory,

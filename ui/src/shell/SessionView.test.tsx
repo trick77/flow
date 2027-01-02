@@ -270,6 +270,7 @@ describe("SessionView", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.mocked(api.listPreviews).mockReset();
+    vi.mocked(api.getSessionRoles).mockReset();
     vi.mocked(api.getSessionUsage).mockReset();
     vi.mocked(api.sendMessage).mockReset();
     vi.mocked(api.replyPlan).mockReset();
@@ -867,16 +868,71 @@ describe("SessionView", () => {
     });
 
     it("folds the roles out of the Cost card, not with the recap", async () => {
-      open(lead({ steps }, "way-run", { recap: "Units merged.", recapAt: at }));
+      // The server names another reviewer than the catalog's composition does.
+      vi.mocked(api.getSessionRoles).mockResolvedValue({
+        roles: [
+          {
+            name: "orchestrator",
+            provider: "claude",
+            model: "claude-opus",
+            runs: "self",
+          },
+          {
+            name: "code-reviewer",
+            provider: "claude",
+            model: "claude-fable-5-2",
+            effort: "max",
+            runs: "subagent",
+          },
+        ],
+      });
+      const catalog = {
+        modes: ["plan", "auto"],
+        providers: [
+          {
+            provider: "claude",
+            available: true,
+            capabilities: {},
+            models: [{ id: "claude-opus", label: "Opus" }],
+            compositions: [
+              {
+                id: "orchestrated",
+                available: true,
+                orchestrator: { name: "orchestrator", model: "claude-opus" },
+                subagents: [
+                  {
+                    name: "code-reviewer",
+                    model: "claude-opus",
+                    effort: "high",
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      } as unknown as AgentCatalog;
+      open(
+        lead({ steps }, "way-run", {
+          recap: "Units merged.",
+          recapAt: at,
+          composition: "orchestrated",
+        }),
+        { catalog },
+      );
       await screen.findByText("Run");
       expect(screen.queryByRole("button", { name: /^Reviewed/ })).toBeNull();
       // The composer's composition is a name, nothing to click.
       expect(screen.queryByRole("button", { name: /^Model: / })).toBeNull();
-      const roles = screen.getByText("Who does what").closest("details")!;
+      const roles = (await screen.findByText("Who does what")).closest(
+        "details",
+      )!;
       expect(roles.open).toBe(false);
       expect(within(roles).getByText("Orchestrator")).not.toBeVisible();
       fireEvent.click(screen.getByText("Who does what"));
       expect(within(roles).getByText("Orchestrator")).toBeVisible();
+      expect(
+        within(roles).getByText("Code review").parentElement,
+      ).toHaveTextContent(/^Code reviewFable 5\.2\s·\sMax\s·\sSubagent/);
     });
 
     it("shows the plan wait with Show plan and one Approve, conversation closed", async () => {
