@@ -19,7 +19,6 @@ import (
 	"github.com/trick77/flow/internal/sessions"
 	"github.com/trick77/flow/internal/store"
 	"github.com/trick77/flow/internal/store/storetest"
-	"github.com/trick77/toolkit/llmwire"
 )
 
 var t0 = time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
@@ -524,119 +523,6 @@ func TestUsage_linkedGroup(t *testing.T) {
 	r.exec(t, `UPDATE sessions SET archived_at = ? WHERE id = 'build'`, store.Format(t0))
 	same(t, "spec of an archived build", rows("spec"), []row{{"build", "build", 4}, {"sent", "revision", 2},
 		{"open", "revision", 0.25}})
-}
-
-// The baseline prices at the newest Fable the rows report; one llmwire has no rate for yet (released after the
-// toolkit) falls back to the newest llmwire prices instead of dropping the baseline.
-func TestBaselineRate(t *testing.T) {
-	listed := apitypes.NewestRelease(baselineFamily, llmwire.Default().Models())
-	for _, c := range []struct {
-		name string
-		ran  []string
-		want string
-	}{
-		{"reported", []string{"claude-opus-5-5", "claude-fable-5-2"}, "claude-fable-5-2"},
-		{"unknown release", []string{"claude-fable-99"}, listed},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			var rows []metering.TurnModel
-			for _, m := range c.ran {
-				rows = append(rows, metering.TurnModel{Model: m})
-			}
-			if id, rate := baselineRate(rows); id != c.want || rate == nil {
-				t.Errorf("baselineRate = %q, %v; want %q with a rate", id, rate, c.want)
-			}
-		})
-	}
-}
-
-// fableRates is the baseline model's list rate per lane, in nano-USD per million tokens.
-func fableRates(t *testing.T) (input, read, write, output float64) {
-	t.Helper()
-	p, err := llmwire.Default().Lookup("claude-fable-5-2")
-	if err != nil || p.Cost == nil {
-		t.Fatalf("lookup claude-fable-5-2: %v", err)
-	}
-	c := p.Cost
-	if c.Input == nil || c.CacheRead == nil || c.CacheWrite == nil || c.Output == nil {
-		t.Fatal("claude-fable-5-2: a lane is missing")
-	}
-	return float64(*c.Input), float64(*c.CacheRead), float64(*c.CacheWrite), float64(*c.Output)
-}
-
-// An orchestrator's baseline prices its own and its started sessions' per-model rows (not the turn totals) at the
-// baseline model's rates; a standard session has none.
-func TestUsage_baseline(t *testing.T) {
-	r := newRig(t)
-	parent := "s1"
-	r.session(t, parent, "claude", "api_key")
-	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
-	r.session(t, "s2", "claude", "api_key")
-	// Distinct counts per kind: a swapped lane does not add up.
-	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", Model: "claude-opus-5-5",
-		CostUSD: usd(3)})
-	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
-		Model: "claude-opus-5-5", InputTokens: 1000, OutputTokens: 200, CacheReadTokens: 3000,
-		CacheWriteTokens: 400, CostUSD: usd(3)})
-	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
-		Model: "claude-opus-5-5", CostUSD: usd(1)})
-	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-		Provider: "claude", Model: "claude-opus-5-5", InputTokens: 10, OutputTokens: 5, CacheReadTokens: 20,
-		CacheWriteTokens: 7, CostUSD: usd(1)})
-
-	u := r.get(t, parent)
-	if u.Baseline == nil {
-		t.Fatalf("no baseline: %+v", u.Totals)
-	}
-	in, read, write, out := fableRates(t)
-	want := (float64(1010)*in + float64(3020)*read + float64(407)*write + float64(205)*out) / 1e15
-	if u.Baseline.Model != "claude-fable-5-2" || math.Abs(u.Baseline.CostUSD-want) > 1e-9 ||
-		u.Baseline.ComparedCostUSD != 4 || u.Baseline.SkippedTurns != 0 {
-		t.Errorf("baseline %+v, want cost %v compared 4", u.Baseline, want)
-	}
-
-	r.exec(t, `UPDATE sessions SET role = 'standard' WHERE id = 's1'`)
-	if u := r.get(t, parent); u.Baseline != nil {
-		t.Errorf("standard session: baseline %+v", u.Baseline)
-	}
-}
-
-// A turn with a cost but no per-model rows and one with a row without a cost are left out of both sides and counted;
-// a turn with neither cost nor rows is not counted: its tokens, if any, come with the next turn's rows.
-func TestUsage_baselineSkipsTurns(t *testing.T) {
-	r := newRig(t)
-	parent := "s1"
-	r.session(t, parent, "claude", "api_key")
-	r.exec(t, `UPDATE sessions SET role = 'orchestrator' WHERE id = 's1'`)
-	r.session(t, "s2", "claude", "api_key")
-	// Compared: priced rows.
-	r.turn(t, metering.Turn{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude", CostUSD: usd(0.5)})
-	r.model(t, metering.TurnModel{SessionID: parent, Seq: 1, Turn: "t1", Provider: "claude",
-		Model: "claude-opus-5-5", InputTokens: 1_000_000, CostUSD: usd(0.5)})
-	// Cut short by a stop: no cost, no rows. Not counted.
-	r.turn(t, metering.Turn{SessionID: parent, Seq: 2, Turn: "t2", Provider: "claude", InputTokens: 50})
-	// The first after a resume: a cost, no rows.
-	r.turn(t, metering.Turn{SessionID: parent, Seq: 3, Turn: "t3", Provider: "claude", CostUSD: usd(2),
-		InputTokens: 1_000_000})
-	// A started session's turn with one row without a cost: its priced row is left out too.
-	r.turn(t, metering.Turn{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1", Provider: "claude",
-		CostUSD: usd(1)})
-	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-		Provider: "claude", Model: "claude-opus-5-5", InputTokens: 1_000_000, CostUSD: usd(1)})
-	r.model(t, metering.TurnModel{SessionID: "s2", ParentSessionID: &parent, Seq: 1, Turn: "t1",
-		Provider: "claude", Model: "claude-haiku-5-5", InputTokens: 1_000_000})
-
-	u := r.get(t, parent)
-	if u.Baseline == nil {
-		t.Fatalf("no baseline: %+v", u.Totals)
-	}
-	in, _, _, _ := fableRates(t)
-	if want := 1_000_000 * in / 1e15; math.Abs(u.Baseline.CostUSD-want) > 1e-9 {
-		t.Errorf("cost %v, want %v", u.Baseline.CostUSD, want)
-	}
-	if u.Baseline.ComparedCostUSD != 0.5 || u.Baseline.SkippedTurns != 2 {
-		t.Errorf("compared %v, skipped %d; want 0.5, 2", u.Baseline.ComparedCostUSD, u.Baseline.SkippedTurns)
-	}
 }
 
 // An OpenCode turn's cost is its models' priced rows; an unpriced one counts as unreported, in the session and as a

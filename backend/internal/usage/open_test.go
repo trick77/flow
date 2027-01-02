@@ -44,7 +44,7 @@ func pricedModel(t *testing.T) (string, *llmwire.CostBlock) {
 		if apitypes.ClaudeFamily(id) == "" {
 			continue
 		}
-		if _, c := firstRate(id); c != nil {
+		if c := firstRate(id); c != nil {
 			return id, c
 		}
 	}
@@ -128,7 +128,7 @@ func TestUsage_open(t *testing.T) {
 func TestListRate(t *testing.T) {
 	model, _ := pricedModel(t)
 	family := apitypes.ClaudeFamily(model)
-	_, newest := firstRate(apitypes.NewestRelease(family, llmwire.Default().Models()))
+	newest := firstRate(apitypes.NewestRelease(family, llmwire.Default().Models()))
 	if newest == nil {
 		t.Fatalf("no rate for the newest %s", family)
 	}

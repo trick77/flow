@@ -16,13 +16,12 @@ import {
   formatNumber,
   formatShare,
   formatUsd,
-  formatUsdRough,
 } from "../i18n/format";
 import { useAgentName } from "../shell/agents";
 import { Icon } from "../shell/Icon";
 import type { TurnWork } from "../timeline/fold";
 import { useNow } from "../timeline/time";
-import { anyModelLabel, modelLabel } from "./catalog";
+import { modelLabel } from "./catalog";
 import {
   allTokens,
   cacheShare,
@@ -31,7 +30,6 @@ import {
   money,
   others,
   promptTokens,
-  saved,
   tokenTotal,
   unattributed,
   unreportedTurns,
@@ -277,11 +275,7 @@ function UsageView({
   const row = rows.find((r) => rowKey(r) === picked);
   return (
     <>
-      <Head
-        usage={usage}
-        catalog={catalog}
-        openSince={work ? turn.startedAt : undefined}
-      >
+      <Head usage={usage} openSince={work ? turn.startedAt : undefined}>
         {hints}
       </Head>
       {running}
@@ -413,12 +407,10 @@ function useUnledgered(
 // the turns it lacks are added to it.
 function Head({
   usage,
-  catalog,
   openSince,
   children,
 }: {
   usage: SessionUsage;
-  catalog?: AgentCatalog;
   // The open turn's start, its work known.
   openSince?: string;
   children?: ReactNode;
@@ -432,8 +424,6 @@ function Head({
     usage.totals.durationMs + useUnledgered(openSince, turns, now);
   const unreported = unreportedTurns(usage);
   const tokens = formatCompact(tokenTotal(allTokens(usage)));
-  const saving = saved(usage);
-  const model = saving && anyModelLabel(catalog, saving.model);
   return (
     <section className="usage-sec">
       <div className="usage-hero-l">{t("usageApiCost")}</div>
@@ -456,27 +446,6 @@ function Head({
               : t("usageTokensFact", { n: tokens })}
         </span>
       </div>
-      {saving && (
-        <div className="usage-saved" title={t("usageSavedHint", { model })}>
-          <span>
-            <b>
-              {t("usageSavedAmount", { amount: formatUsdRough(saving.amount) })}
-            </b>{" "}
-            {t("usageSavedThan", { model })}
-          </span>
-          <span className="pct">
-            {t("usageSavedShare", { share: formatShare(saving.share) })}
-          </span>
-          {saving.skipped > 0 && (
-            <span className="skipped">
-              {t("usageSavedSkipped", {
-                count: saving.skipped,
-                n: formatNumber(saving.skipped),
-              })}
-            </span>
-          )}
-        </div>
-      )}
       {unreported > 0 && (
         <Hint icon="alert">
           {t(total === undefined ? "usageUnreportedAll" : "usageUnreported", {
