@@ -184,8 +184,13 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   implementer on `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. Their `plan-reviewer` role
   names no model: every OpenCode model whose key is stored reads the plan, each in a session of its own, all at once
   (`planReviewers`); the catalog lists the role once per such model (each OpenCode model when none is stored). A
-  composition is available only with the implementer's key and at least one reviewer that can run. The spec leaves a session role out of `agents`; `claude.Role`
-  reads "no `implementer` among them" as implementing in sessions. The UI labels `orchestrated`
+  composition is available only with the implementer's key and at least one reviewer that can run. The server alone chooses a
+  session's subagents (`providerTable.subagents`): the composition's roles without the session ones, without
+  `plan-reviewer` in a build from a spec and without `acceptance-reviewer` in any other; that is `SessionSpec.agents`, and the
+  host defines what it is given. `GET /api/sessions/{id}/roles` names the same list, plus the orchestrator itself, the sessions that read
+  the plan (until there are any, those its check will start), the implementer's sessions and the spec writer. Known
+  limit, the owner's decision (no stored state): it answers from the current composition, so a session still running
+  from before a release that changed it shows what its next start gets. `claude.Role` reads "no `implementer` among them" as implementing in sessions. The UI labels `orchestrated`
   "Orchestrated · Claude only", `orchestrated-opencode` "Orchestrated · Mixed (DeepSeek)" and `orchestrated-mimo`
   "Orchestrated · Mixed (MiMo)": stored default models name the id `orchestrated` and must keep their mode. The plan review session is started in a message of its
   own: measured, in auto mode a `flow` tool call beside a subagent call gets no verdict, because the hook's rewrite of
@@ -289,7 +294,7 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   written with `spec_id`, never cleared): `SessionSpec.fromSpec` is set from it on every start, also after the
   spec's delete (an orchestrator would otherwise restart in the planned shape and role text): an
   orchestrator's role text then has no planning or plan check (the spec is its plan; a small correction the owner gives
-  in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and defines no plan-reviewer subagent, and its course has
+  in the build is followed, a change of scope goes back to the owner as a revision, see **Revision**) and the server names no `plan-reviewer` among its subagents, and its course has
   step `spec` done from the start in place of mock, mock review, plan and plan check (`docs/events.md` "Course").
   `SessionSpec.specId` names the spec session: flowd copies its mocks (`layout.SessionMocks`, `.scratch/mock`, where
   the role text sends the mock-writer; links only inside the tree, no `.git`; 1000 files / 64 MiB) into the build

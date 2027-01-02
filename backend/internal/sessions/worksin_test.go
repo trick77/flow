@@ -127,7 +127,7 @@ func TestComposition_createAndSpec(t *testing.T) {
 	}{
 		{"orchestrated", "orchestrated", "orchestrator", "opus", "high", "auto", []flowdproto.AgentSpec{explore,
 			{Name: "implementer", Model: "opus", Effort: event.EffortMedium},
-			{Name: "plan-reviewer", Model: "opus", Effort: event.EffortHigh}, review, accept}},
+			review, accept}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "opus", "high", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
 		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "opus", "high", "auto",
