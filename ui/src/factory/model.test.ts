@@ -33,6 +33,7 @@ import {
   roleCosts,
   runModel,
   waitRow,
+  type CostRole,
   type EndedAgent,
   type LiveAgent,
   type RunModel,
@@ -171,17 +172,38 @@ const sumOf = (m: RunModel) =>
   (m.orchestrating.cost?.usd ?? 0) +
   (m.earlier?.cost?.usd ?? 0);
 
+// role is one of a build's roles, a subagent unless told.
+const role = (
+  name: string,
+  model: string,
+  runs: CostRole["runs"] = "subagent",
+  provider: CostRole["provider"] = "claude",
+): CostRole => ({ name, provider, model, runs });
+
 describe("roleCosts", () => {
   const roles = [
-    { name: "orchestrator", model: "orch-model" },
-    { name: "Explore", model: "sonnet" },
-    { name: "implementer", model: "deepseek" },
-    { name: "plan-reviewer", model: "deepseek" },
-    { name: "plan-reviewer", model: "mimo" },
-    { name: "code-reviewer", model: "opus" },
+    role("orchestrator", "orch-model", "self"),
+    role("Explore", "sonnet"),
+    role("implementer", "deepseek", "session", "opencode"),
+    role("plan-reviewer", "deepseek", "session", "opencode"),
+    role("plan-reviewer", "mimo", "session", "opencode"),
+    role("code-reviewer", "opus"),
   ];
 
-  it("sums each role's subagent calls and sessions, the orchestrator its rest", () => {
+  it.each([
+    {
+      name: "a spec writer",
+      listed: [...roles, role("spec-writer", "fable", "session")],
+      spec: [{ usd: 9, atLeast: false }],
+      other: 0.25,
+    },
+    {
+      name: "the spec session under other, its role gone",
+      listed: roles,
+      spec: [],
+      other: 9.25,
+    },
+  ])("adds up to the run's total, with $name", ({ listed, spec, other }) => {
     const usage = usageOf({
       totals: totals({ costUsd: 5 }),
       turns: [
@@ -210,6 +232,7 @@ describe("roleCosts", () => {
         startedUsage("pr", {
           worksIn: "orch",
           reviewRole: "plan-reviewer",
+          provider: "opencode",
           model: "mimo",
           totals: totals({ costUsd: 0.1 }),
         }),
@@ -220,7 +243,8 @@ describe("roleCosts", () => {
         }),
       ],
     });
-    expect(roleCosts(usage, roles)).toEqual({
+    const costs = roleCosts(usage, listed);
+    expect(costs).toEqual({
       roles: [
         { usd: expect.closeTo(3.25, 10), atLeast: false },
         undefined,
@@ -228,9 +252,64 @@ describe("roleCosts", () => {
         undefined,
         { usd: 0.1, atLeast: false },
         { usd: 1.5, atLeast: false },
+        ...spec,
       ],
-      other: { usd: 0.25, atLeast: false },
-      specWriter: { cost: { usd: 9, atLeast: false }, model: "child-model" },
+      other: { usd: other, atLeast: false },
+    });
+    expect(
+      [...costs.roles, costs.other].reduce((n, c) => n + (c?.usd ?? 0), 0),
+    ).toBeCloseTo(money(usage).total!, 10);
+  });
+
+  it("gives each plan reviewer its own cost: a subagent, a session per provider and model", () => {
+    const reader = (
+      id: string,
+      costUsd: number,
+      of: Pick<UsageStarted, "provider" | "model">,
+    ) =>
+      startedUsage(id, {
+        reviewRole: "plan-reviewer",
+        ...of,
+        totals: totals({ costUsd }),
+      });
+    const usage = usageOf({
+      totals: totals({ costUsd: 3 }),
+      turns: [
+        turn({
+          seq: 1,
+          costUsd: 3,
+          subagents: [
+            subagent({ toolId: "a", agentType: "plan-reviewer", costUsd: 2 }),
+          ],
+        }),
+      ],
+      linked: [
+        reader("r1", 0.1, { provider: "claude", model: "opus" }),
+        reader("r2", 0.2, { provider: "opencode", model: "opus" }),
+        // Deleted: the ledger names no model of it any more.
+        reader("r3", 0.4, { provider: "opencode", model: undefined }),
+      ],
+    });
+    const cost = (usd: number) => ({
+      usd: expect.closeTo(usd, 10),
+      atLeast: false,
+    });
+    const own = role("orchestrator", "orch-model", "self");
+    const sub = role("plan-reviewer", "opus");
+    const claude = role("plan-reviewer", "opus", "session");
+    const opencode = role("plan-reviewer", "opus", "session", "opencode");
+    expect(roleCosts(usage, [own, opencode, sub, claude])).toEqual({
+      roles: [cost(1), cost(0.2), cost(2), cost(0.1)],
+      other: cost(0.4),
+    });
+    // One entry alone takes no more than its own.
+    expect(roleCosts(usage, [own, sub])).toEqual({
+      roles: [cost(1), cost(2)],
+      other: cost(0.7),
+    });
+    expect(roleCosts(usage, [own, opencode])).toEqual({
+      roles: [cost(1), cost(0.2)],
+      other: cost(2.5),
     });
   });
 
@@ -254,9 +333,9 @@ describe("roleCosts", () => {
     });
     expect(
       roleCosts(usage, [
-        { name: "orchestrator", model: "orch-model" },
-        { name: "plan-reviewer", model: "opus" },
-        { name: "implementer", model: "deepseek" },
+        role("orchestrator", "orch-model", "self"),
+        role("plan-reviewer", "opus", "session"),
+        role("implementer", "deepseek", "session", "opencode"),
       ]),
     ).toEqual({
       roles: [
@@ -1839,8 +1918,8 @@ describe("runModel the running turn", () => {
       },
     });
     const roles = [
-      { name: "orchestrator", model: "orch-model" },
-      { name: "implementer", model: "impl-model" },
+      role("orchestrator", "orch-model", "self"),
+      role("implementer", "impl-model"),
     ];
     const estimate = (usd: number) => ({ usd, atLeast: false, estimate: true });
     const kinds = new Map([["a", { agentType: "implementer" }]]);
@@ -1927,8 +2006,8 @@ describe("runModel the running turn", () => {
 
     it("leaves it with the orchestrator's role, before and after the end", () => {
       const roles = [
-        { name: "orchestrator", model: "orch-model" },
-        { name: "implementer", model: "impl-model" },
+        role("orchestrator", "orch-model", "self"),
+        role("implementer", "impl-model"),
       ];
       const kinds = new Map(calls.map((a) => [a.toolId, a]));
       const bound = { usd: 4, atLeast: false, atMost: true };

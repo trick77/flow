@@ -85,6 +85,7 @@ import {
   type SessionCreate,
   type SessionList,
   type SessionUpdate,
+  type SessionRoles,
   type SessionUsage,
   type SetupLog,
   type SignalDetail,
@@ -587,6 +588,12 @@ export function getSessionUsage(
     if (opts.tail !== undefined) path += `&tail=${opts.tail}`;
   }
   return request<SessionUsage>("GET", path);
+}
+
+// getSessionRoles reads who works in an orchestrated build, each role with its
+// model; empty for any other session. No sandbox needed.
+export function getSessionRoles(sessionId: string): Promise<SessionRoles> {
+  return request<SessionRoles>("GET", `/api/sessions/${seg(sessionId)}/roles`);
 }
 
 // getUsage reads tokens and API cost across all sessions for the last days

@@ -1,6 +1,10 @@
 import { fireEvent, render, renderHook, screen } from "@testing-library/react";
 
-import type { AgentCatalog, SessionSummary } from "../api/types.gen";
+import type {
+  AgentCatalog,
+  SessionRoleEntry,
+  SessionSummary,
+} from "../api/types.gen";
 import { RecapLine, RecapNote } from "./Recap";
 import { useWayView, WayRoles } from "./Way";
 
@@ -81,13 +85,80 @@ const catalog = {
       models: [
         { id: "deepseek-flash", label: "DeepSeek Flash" },
         { id: "mimo-v2.6-pro", label: "MiMo-V2.6-Pro" },
+        { id: "glm-6", label: "GLM 6" },
       ],
     },
   ],
 } as unknown as AgentCatalog;
 
-const view = (over: Partial<SessionSummary>) =>
-  renderHook(() => useWayView(s(over), catalog)).result.current;
+const view = (
+  over: Partial<SessionSummary>,
+  given?: readonly SessionRoleEntry[],
+) => renderHook(() => useWayView(s(over), catalog, given)).result.current;
+
+const build = {
+  fromSpec: true,
+  role: "orchestrator",
+  composition: "orchestrated-opencode",
+} as const;
+// What the server names, on purpose not what the catalog's composition lists:
+// another implementer, a reader of the plan that no list names.
+const given: SessionRoleEntry[] = [
+  {
+    name: "orchestrator",
+    provider: "claude",
+    model: "claude-fable-5-2",
+    effort: "high",
+    runs: "self",
+  },
+  {
+    name: "Explore",
+    provider: "claude",
+    model: "claude-sonnet-5-5",
+    runs: "subagent",
+  },
+  {
+    name: "implementer",
+    provider: "claude",
+    model: "claude-opus-5-5",
+    effort: "medium",
+    runs: "subagent",
+  },
+  {
+    name: "plan-reviewer",
+    provider: "opencode",
+    model: "deepseek-flash",
+    runs: "session",
+  },
+  {
+    name: "plan-reviewer",
+    provider: "opencode",
+    model: "glm-6",
+    runs: "session",
+  },
+  {
+    name: "acceptance-reviewer",
+    provider: "claude",
+    model: "claude-opus-5-5",
+    effort: "high",
+    runs: "subagent",
+  },
+  {
+    name: "spec-writer",
+    provider: "claude",
+    model: "claude-fable-5-2",
+    effort: "high",
+    runs: "session",
+  },
+];
+// rows are the list's lines as they read.
+const rows = (roles: readonly SessionRoleEntry[]) => {
+  const { container } = render(<WayRoles roles={view(build, roles)!.roles} />);
+  return [...container.querySelectorAll("dl > div")].map(
+    (row) =>
+      `${row.querySelector("dt")!.textContent}: ${row.querySelector("dd")!.textContent}`,
+  );
+};
 
 describe("useWayView", () => {
   it("names the way and the model or composition", () => {
@@ -114,58 +185,42 @@ describe("useWayView", () => {
     expect(view({ parentId: "p", fromSpec: true })).toBeUndefined();
   });
 
-  it("lists a composition's roles with their models, and a spec's plan reviewer", () => {
-    expect(
-      view({
-        fromSpec: true,
-        role: "orchestrator",
-        model: "claude-fable-5-2",
-        composition: "orchestrated-opencode",
-      })?.roles,
-    ).toEqual([
-      {
-        name: "Orchestrator",
-        model: "Fable 5.2",
-        via: "Claude Code",
-        note: undefined,
-      },
-      {
-        name: "Explore",
-        model: "Sonnet 5.5",
-        via: "Subagent",
-        note: undefined,
-      },
-      {
-        name: "Implementer",
-        model: "DeepSeek Flash",
-        via: "OpenCode",
-        note: "own session per unit",
-      },
-      {
-        name: "Plan reviewer",
-        model: "DeepSeek Flash",
-        via: "OpenCode",
-        note: "own session per unit",
-      },
-      {
-        name: "Plan reviewer",
-        model: "MiMo-V2.6-Pro",
-        via: "OpenCode",
-        note: "own session per unit",
-      },
-      {
-        name: "Code review",
-        model: "Opus 5.5",
-        via: "Subagent",
-        note: undefined,
-      },
-      {
-        name: "Acceptance",
-        model: "Opus 5.5",
-        via: "Subagent",
-        note: undefined,
-      },
+  it("lists the roles the server names, whatever the catalog's composition does", () => {
+    expect(rows(given)).toEqual([
+      `Orchestrator: Fable 5.2${sep}High${sep}Claude Code`,
+      `Explore: Sonnet 5.5${sep}Subagent`,
+      `Implementer: Opus 5.5${sep}Medium${sep}Subagent`,
+      `Plan reviewer: DeepSeek Flash${sep}OpenCode`,
+      `Plan reviewer: GLM 6${sep}OpenCode`,
+      `Acceptance: Opus 5.5${sep}High${sep}Subagent`,
+      `Spec writer: Fable 5.2${sep}High${sep}Spec session`,
     ]);
+  });
+
+  it("notes the implementer's own sessions and shows an unknown role by its name", () => {
+    expect(
+      rows([
+        {
+          name: "implementer",
+          provider: "opencode",
+          model: "deepseek-flash",
+          runs: "session",
+        },
+        {
+          name: "test-writer",
+          provider: "claude",
+          model: "claude-sonnet-5-5",
+          effort: "low",
+          runs: "subagent",
+        },
+      ]),
+    ).toEqual([
+      `Implementer: DeepSeek Flash${sep}OpenCodeown session per unit`,
+      `test-writer: Sonnet 5.5${sep}Low${sep}Subagent`,
+    ]);
+  });
+
+  it("lists a spec's model and its plan reviewers from the catalog", () => {
     expect(view({ kind: "spec" })?.roles).toEqual([
       { name: "Model", model: "Opus 5.5", via: "Claude Code" },
       { name: "Plan reviewer", model: "DeepSeek Flash", via: "OpenCode" },
@@ -176,47 +231,32 @@ describe("useWayView", () => {
 
 describe("WayRoles", () => {
   it("lists the roles with their costs, and what no role covers", () => {
+    const costs = vi.fn((roles: readonly SessionRoleEntry[]) => ({
+      roles: roles.map((r) => (r.name === "implementer" ? "$0.42" : "–")),
+      other: "$0.05",
+    }));
     const { result } = renderHook(() =>
-      useWayView(
-        s({
-          fromSpec: true,
-          role: "orchestrator",
-          composition: "orchestrated-opencode",
-        }),
-        catalog,
-        (roles) => ({
-          roles: roles.map((r) => (r.name === "implementer" ? "$0.42" : "–")),
-          other: "$0.05",
-          specWriter: { cost: "$2.36", model: "claude-opus-5-5" },
-        }),
-      ),
+      useWayView(s(build), catalog, given, costs),
     );
+    expect(costs).toHaveBeenLastCalledWith(given);
     const { container } = render(<WayRoles roles={result.current!.roles} />);
-    expect(container.querySelectorAll(".way-cost")).toHaveLength(9);
-    expect(screen.getByText("Spec writer").parentElement).toHaveTextContent(
-      /^Spec writerOpus 5\.5\s·\sSpec session\$2\.36$/,
-    );
+    expect(container.querySelectorAll(".way-cost")).toHaveLength(8);
     expect(screen.getByText("Implementer").parentElement).toHaveTextContent(
       /\$0\.42$/,
     );
-    expect(screen.getByText("Other").parentElement).toHaveTextContent(
-      "OtherAgents without a role$0.05",
+    expect(container.querySelector("dl")!.lastChild).toHaveTextContent(
+      /^OtherAgents without a role\$0\.05$/,
     );
   });
 });
 
 describe("the way in the recap", () => {
-  const reviewed = () =>
-    view({
-      fromSpec: true,
-      role: "orchestrator",
-      composition: "orchestrated-opencode",
-    });
+  const reviewed = (roles?: readonly SessionRoleEntry[]) => view(build, roles);
   const at = "2026-12-18T13:05:00Z";
 
   it("stands above the time in the note's meta; a click opens the ladder, Escape and a click outside close it", () => {
     render(
-      <RecapNote recap={{ text: "Units merged.", at, way: reviewed() }} />,
+      <RecapNote recap={{ text: "Units merged.", at, way: reviewed(given) }} />,
     );
     const button = screen.getByRole("button", {
       name: `Reviewed${sep}DeepSeek`,
@@ -231,7 +271,7 @@ describe("the way in the recap", () => {
     expect(pop).toHaveTextContent("yes: Plan up front");
     expect(pop).toHaveTextContent("yes: Plan checkin the spec session");
     expect(pop).toHaveTextContent("yes: Code reviewby a reviewer of its own");
-    expect(pop).toHaveTextContent("ImplementerDeepSeek Flash");
+    expect(pop).toHaveTextContent("RolesOrchestratorFable 5.2");
 
     fireEvent.keyDown(pop, { key: "Escape" });
     expect(screen.queryByRole("group")).toBeNull();
@@ -241,6 +281,20 @@ describe("the way in the recap", () => {
     expect(screen.getByRole("group")).toBeInTheDocument();
     fireEvent.mouseDown(document.body);
     expect(screen.queryByRole("group")).toBeNull();
+  });
+
+  it.each([
+    ["not read yet", undefined],
+    ["empty", []],
+  ])("shows no roles and no label for them while they are %s", (_, roles) => {
+    render(
+      <RecapNote recap={{ text: "Units merged.", at, way: reviewed(roles) }} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^Reviewed/ }));
+    const pop = screen.getByRole("group");
+    expect(pop).toHaveTextContent("yes: Plan up front");
+    expect(pop).not.toHaveTextContent("Roles");
+    expect(pop.querySelector("dl")).toBeNull();
   });
 
   it("planned on one model: a sentence and the model, no ladder", () => {

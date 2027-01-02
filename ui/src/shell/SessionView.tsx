@@ -30,6 +30,7 @@ import type {
   Sandbox,
   SandboxState,
   SessionStatus,
+  SessionRoleEntry,
   SessionSummary,
 } from "../api/types.gen";
 import { ChatButton } from "../chat";
@@ -134,6 +135,7 @@ import { RefusalCard } from "../course/RefusalCard";
 import { BuildChoice, buildWaits, type BuildWay } from "../course/BuildChoice";
 import { RecapFrame } from "./RecapFrame";
 import { FrozenBar, SpecMark } from "./SpecBar";
+import { useSessionRoles } from "./useSessionRoles";
 import { useWayView, WayRoles } from "./Way";
 import { CAP_MS, LATE_MS, viewReady, type ReadyInput } from "./ready";
 import type { Recap } from "./Recap";
@@ -1051,6 +1053,7 @@ function FactoryHost({
   started,
   projectName,
   catalog,
+  roles,
   now,
   recap,
   asks,
@@ -1071,6 +1074,8 @@ function FactoryHost({
   started: readonly SessionSummary[];
   projectName?: string;
   catalog?: AgentCatalog;
+  // roles: who works in the build, as the recap's way lists them too.
+  roles?: readonly SessionRoleEntry[];
   now: Now | undefined;
   recap: Recap;
   asks: boolean;
@@ -1124,15 +1129,11 @@ function FactoryHost({
       ),
     [session, sessions, started, planning, read.usage, live, nowMs, done],
   );
-  const way = useWayView(session, catalog, (roles) => {
-    const costs = roleCosts(read.usage, roles, agentKinds(folded));
+  const way = useWayView(session, catalog, roles, (listed) => {
+    const costs = roleCosts(read.usage, listed, agentKinds(folded));
     return {
       roles: costs.roles.map(moneyText),
       other: costs.other && moneyText(costs.other),
-      specWriter: costs.specWriter && {
-        cost: moneyText(costs.specWriter.cost),
-        model: costs.specWriter.model,
-      },
     };
   });
   const worked = workSeq(session.course);
@@ -1165,7 +1166,7 @@ function FactoryHost({
         bar={bar}
         onTalk={onTalk}
         conversation={conversation}
-        roles={way && <WayRoles roles={way.roles} />}
+        roles={way && way.roles.length > 0 && <WayRoles roles={way.roles} />}
         composer={composer}
         catalog={catalog}
       />
@@ -1753,7 +1754,12 @@ function MainView({
     : undefined;
   const reviewer = reviewers?.length ? formatList(reviewers) : undefined;
   // How the session was started, in its recap's meta line.
-  const way = useWayView(session, catalog);
+  const { ends } = useTurnEnded({
+    open: folded.turnOpen,
+    startedAt: folded.turnStartedAt,
+  });
+  const roles = useSessionRoles(session, sessions, ends);
+  const way = useWayView(session, catalog, roles);
   const busy = status === "working" || status === "queued";
   // A spec session's Build step: what builds the approved plan.
   const { t: ts } = useTranslation("spec");
@@ -2346,6 +2352,7 @@ function MainView({
                 started={started}
                 projectName={projectName}
                 catalog={catalog}
+                roles={roles}
                 now={courseNow}
                 recap={recap}
                 asks={cardAsks}

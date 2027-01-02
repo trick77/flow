@@ -10,6 +10,7 @@ import type {
   CourseStepId,
   CourseUnit,
   Project,
+  SessionRoles,
   SessionStatus,
   SessionSummary,
   SessionUsage,
@@ -20,6 +21,7 @@ import type { EventPayloads, TypedEvent } from "../src/contract/events.gen";
 
 const FABLE = "claude-fable-5-2";
 const OPUS = "claude-opus-5-6";
+const SONNET = "claude-sonnet-5-5";
 const DEEPSEEK = "deepseek/deepseek-flash";
 const REPO = "example/todo-api";
 const BRANCH = "flow/filter-todos-by-done";
@@ -651,6 +653,47 @@ function usageAt(now: number): SessionUsage {
   };
 }
 
+// Who works in the build.
+const buildRoles: SessionRoles = {
+  roles: [
+    {
+      name: "orchestrator",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "self",
+    },
+    { name: "Explore", provider: "claude", model: SONNET, runs: "subagent" },
+    {
+      name: "implementer",
+      provider: "opencode",
+      model: DEEPSEEK,
+      runs: "session",
+    },
+    {
+      name: "plan-reviewer",
+      provider: "opencode",
+      model: DEEPSEEK,
+      runs: "session",
+    },
+    {
+      name: "code-reviewer",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "subagent",
+    },
+    {
+      name: "acceptance-reviewer",
+      provider: "claude",
+      model: OPUS,
+      effort: "high",
+      runs: "subagent",
+    },
+    { name: "spec-writer", provider: "claude", model: FABLE, runs: "session" },
+  ],
+};
+
 // log numbers events as the host does.
 function log(session: string) {
   const events: TypedEvent[] = [];
@@ -785,6 +828,7 @@ function scene(
       "/api/agents": catalog,
       "/api/sandbox": { state: "warm" },
       [`/api/sessions/${session}/usage`]: usageAt(now),
+      "/api/sessions/build/roles": buildRoles,
     },
   };
 }
