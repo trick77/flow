@@ -9,7 +9,7 @@ require (
 	github.com/ncruces/go-sqlite3 v0.39.1
 	github.com/trick77/ship/kit v0.28.5
 	github.com/trick77/ship/kit/auth v0.4.10
-	github.com/trick77/toolkit v0.22.4
+	github.com/trick77/toolkit v0.23.2
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0
 	golang.org/x/sync v0.25.0
