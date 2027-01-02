@@ -55,8 +55,24 @@ func listRate(model string) *llmwire.CostBlock {
 	if f := apitypes.ClaudeFamily(model); f != "" {
 		ids = append(ids, apitypes.NewestRelease(f, llmwire.Default().Models()))
 	}
-	_, c := firstRate(ids...)
-	return c
+	return firstRate(ids...)
+}
+
+// firstRate is the list rate of the first of ids llmwire prices in every lane; nil when there is none.
+func firstRate(ids ...string) *llmwire.CostBlock {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		p, err := llmwire.Default().Lookup(id)
+		if err != nil || p.Cost == nil {
+			continue
+		}
+		if c := p.Cost; c.Input != nil && c.CacheRead != nil && c.CacheWrite != nil && c.Output != nil {
+			return c
+		}
+	}
+	return nil
 }
 
 // listCost prices the tokens at c, nano-USD per million tokens; nil without a rate. c has one cache write rate, the

@@ -597,15 +597,6 @@ export const composer = {
   usageTokensFactAll: "{{n}} tokens with started sessions",
   // The spec and build group is in it: the same figure in each of its sessions.
   usageTokensFactGroup: "{{n}} tokens with spec and build",
-  // What the composition saved against one model for everything: an estimate.
-  usageSavedAmount: "≈ {{amount}}",
-  usageSavedThan: "less than all on {{model}}",
-  usageSavedShare: "−{{share}}",
-  usageSavedHint:
-    "An estimate: the same tokens at {{model}}'s list price. One model would have used other tokens and cached differently.",
-  // Turns without a full cost per model are left out of both sides.
-  usageSavedSkipped_one: "without {{n}} turn lacking a full cost",
-  usageSavedSkipped_other: "without {{n}} turns lacking a full cost",
   usageUnreported_one:
     "{{n}} turn ended without a reported cost. The total is a lower bound.",
   usageUnreported_other:

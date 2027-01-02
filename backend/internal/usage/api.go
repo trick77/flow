@@ -183,7 +183,6 @@ func (a *API) usage(ctx context.Context, se sessions.Session, withTurns bool, ta
 		Started:     started,
 		Linked:      linked,
 	}}
-	ans.Baseline = baseline(se, slices.Concat(turns, startedTurns), slices.Concat(models, startedModels))
 	if withTurns {
 		listed := turns
 		if tail > 0 {

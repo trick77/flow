@@ -12,7 +12,6 @@ import {
   cacheShare,
   modelRows,
   money,
-  saved,
   unattributed,
   unreportedTurns,
 } from "./usage";
@@ -84,26 +83,6 @@ describe("money", () => {
     });
     expect(money(u)).toMatchObject({ total: 1, lowerBound: true });
     expect(unreportedTurns(u)).toBe(2);
-  });
-});
-
-describe("saved", () => {
-  const baseline = {
-    model: "fable",
-    costUsd: 44,
-    comparedCostUsd: 2.5,
-    skippedTurns: 0,
-  };
-
-  it("compares the compared turns' cost, not the total", () => {
-    expect(
-      saved(
-        usage({
-          baseline: { ...baseline, skippedTurns: 2 },
-          totals: totals({ costUsd: 30, unreportedTurns: 2 }),
-        }),
-      ),
-    ).toEqual({ model: "fable", amount: 41.5, share: 41.5 / 44, skipped: 2 });
   });
 });
 

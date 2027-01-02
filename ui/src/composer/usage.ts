@@ -82,30 +82,6 @@ export function money(u: SessionUsage): Money {
   };
 }
 
-// skipped: the turns the comparison left out.
-export type Saved = {
-  model: string;
-  amount: number;
-  share: number;
-  skipped: number;
-};
-
-// Below this share a saving is inside the estimate's error.
-const MIN_SAVED_SHARE = 0.01;
-
-// saved is what the compared turns cost less than their baseline, one model
-// for all their tokens; undefined without a baseline or when less than a
-// hundredth was saved.
-export function saved(u: SessionUsage): Saved | undefined {
-  const b = u.baseline;
-  if (!b) return undefined;
-  const amount = b.costUsd - b.comparedCostUsd;
-  const share = amount / b.costUsd;
-  // The share comes from floats: one at the limit may fall just under it.
-  if (!noticeable(amount) || share < MIN_SAVED_SHARE - 1e-9) return undefined;
-  return { model: b.model, amount, share, skipped: b.skippedTurns };
-}
-
 export type ModelRow = {
   provider: string;
   model: string;
@@ -200,9 +176,4 @@ export function cacheShare(t: TokenUsage): number | undefined {
 // promptTokens is what the models read.
 export function promptTokens(t: TokenUsage): number {
   return t.inputTokens + t.cacheReadTokens + t.cacheWriteTokens;
-}
-
-// noticeable is whether an amount shows as more than nothing.
-function noticeable(usd: number): boolean {
-  return usd >= HALF_CENT;
 }

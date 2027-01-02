@@ -2602,29 +2602,6 @@ export interface UsageStarted {
   open?: UsageOpen;
 }
 
-/**
- * What the compared turns' tokens would have cost on one model, beside what they cost: an estimate,
- * the same tokens at that model's list rate. A turn is compared when every per-model row it reported
- * carries a cost.
- */
-export interface UsageBaseline {
-  /** The id of the model the tokens are priced at. */
-  model: string;
-  /**
-   * The compared turns' per-model tokens, of the session and of the sessions it started, at that model's
-   * list rate; every cache write at the 5-minute rate.
-   */
-  costUsd: number;
-  /** What the compared turns' per-model rows cost. */
-  comparedCostUsd: number;
-  /**
-   * Turns left out, of the session and of the sessions it started: a cost but no per-model rows, or a
-   * row without a cost. A turn with neither cost nor rows is not counted: its tokens, if any, come with
-   * the next turn's rows.
-   */
-  skippedTurns: number;
-}
-
 /** What a session used, from the usage ledger. */
 export interface SessionUsage {
   /** The session's id. */
@@ -2638,8 +2615,6 @@ export interface SessionUsage {
    * are.
    */
   asOf?: string;
-  /** Present only for an orchestrator session with at least one compared turn. */
-  baseline?: UsageBaseline;
   /** The session's own turns; neither helpers nor started sessions. */
   totals: UsageTotals;
   /** Highest cost first, those without one last. Need not add up to totals. */
