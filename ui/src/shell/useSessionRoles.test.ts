@@ -6,6 +6,7 @@ import type {
   SessionRoles,
   SessionSummary,
 } from "../api/types.gen";
+import { RETRY_MAX_MS, retryDelay } from "../preview/usePreviews";
 import { useSessionRoles } from "./useSessionRoles";
 
 vi.mock("../api", { spy: true });
@@ -53,7 +54,7 @@ describe("useSessionRoles", () => {
   let asked: {
     id: string;
     answer: (model: string) => Promise<void>;
-    fail: () => Promise<void>;
+    fail: (err?: Error) => Promise<void>;
   }[] = [];
 
   beforeEach(() => {
@@ -72,9 +73,9 @@ describe("useSessionRoles", () => {
             resolve({ roles: roles(model) });
             await promise;
           }),
-        fail: () =>
+        fail: (err = new Error("down")) =>
           act(async () => {
-            reject(new Error("down"));
+            reject(err);
             await promise.catch(() => {});
           }),
       });
@@ -92,7 +93,7 @@ describe("useSessionRoles", () => {
     // What each render showed, in order.
     const shown: (readonly SessionRoleEntry[] | undefined)[] = [];
     let props = { ...first, ...over };
-    const { rerender } = renderHook(
+    const { rerender, unmount } = renderHook(
       (p: Props) => {
         const out = useSessionRoles(p.session, p.sessions, p.ends);
         shown.push(out);
@@ -102,6 +103,7 @@ describe("useSessionRoles", () => {
     );
     return {
       shown,
+      unmount,
       now: () => shown[shown.length - 1],
       set: (next: Partial<Props>) => {
         props = { ...props, ...next };
@@ -136,6 +138,57 @@ describe("useSessionRoles", () => {
     view.set({ ends: 1 });
     await asked[1].fail();
     expect(view.now()).toEqual(roles("mine"));
+  });
+
+  describe("after a failed read", () => {
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    it("reads again with a growing delay until an answer is in", async () => {
+      const view = open();
+      await asked[0].fail();
+      await pass(retryDelay(1) - 1);
+      expect(asked).toHaveLength(1);
+      await pass(1);
+      expect(asked).toHaveLength(2);
+      await asked[1].fail();
+      await pass(retryDelay(2) - 1);
+      expect(asked).toHaveLength(2);
+      await pass(1);
+      expect(view.now()).toBeUndefined();
+      await asked[2].answer("late");
+      expect(view.now()).toEqual(roles("late"));
+      await pass(2 * RETRY_MAX_MS);
+      expect(asked).toHaveLength(3);
+    });
+
+    it.each([
+      ["waiting for the next", true],
+      ["still out", false],
+    ])("stops with the view, a read %s", async (_, failed) => {
+      const view = open();
+      if (failed) await asked[0].fail();
+      view.unmount();
+      if (!failed) await asked[0].fail();
+      await pass(2 * RETRY_MAX_MS);
+      expect(asked).toHaveLength(1);
+    });
+
+    it("stops for the session left", async () => {
+      const view = open();
+      await asked[0].fail();
+      view.set({ session: { ...build, id: "other" } });
+      await pass(2 * RETRY_MAX_MS);
+      expect(asked.map((a) => a.id)).toEqual(["build", "other"]);
+    });
+
+    it("gives up on a session that is gone", async () => {
+      open();
+      await asked[0].fail(new api.ApiError("not_found", 404));
+      await pass(2 * RETRY_MAX_MS);
+      expect(asked).toHaveLength(1);
+    });
   });
 
   it.each<[string, Partial<Props>]>([

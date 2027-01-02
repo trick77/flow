@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-import { getSessionRoles } from "../api";
+import { errorCode, getSessionRoles } from "../api";
 import type { SessionRoleEntry, SessionSummary } from "../api/types.gen";
+import { retryDelay } from "../preview/usePreviews";
 import { wayOf } from "./wayOf";
 
 // readersOf names the sessions that read the plan an orchestrated build works
@@ -31,7 +32,9 @@ function readersOf(
 // ends counts its ended turns. Reads again on what may change the answer: a
 // turn's end, the session's own model, effort or composition, a plan reader
 // that came, went or changed its model. Only the latest read's answer counts;
-// a failed one leaves the list as it was.
+// a failed one leaves the list as it was and is tried again with a backoff
+// (retryDelay): a build that is done has nothing else to ask again for it. Not
+// one whose session is gone.
 export function useSessionRoles(
   session: SessionSummary,
   sessions: readonly SessionSummary[],
@@ -47,14 +50,24 @@ export function useSessionRoles(
   useEffect(() => {
     if (!reviewed) return;
     let current = true;
-    getSessionRoles(id).then(
-      ({ roles }) => {
-        if (current) setAnswer({ sessionId: id, roles });
-      },
-      () => {},
-    );
+    let fails = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      getSessionRoles(id).then(
+        ({ roles }) => {
+          if (current) setAnswer({ sessionId: id, roles });
+        },
+        (err: unknown) => {
+          if (!current || errorCode(err) === "not_found") return;
+          fails++;
+          timer = setTimeout(ask, retryDelay(fails));
+        },
+      );
+    };
+    ask();
     return () => {
       current = false;
+      clearTimeout(timer);
     };
   }, [reviewed, id, ends, model, effort, composition, readers]);
   return reviewed && answer?.sessionId === id ? answer.roles : undefined;
