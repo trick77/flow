@@ -235,7 +235,7 @@ const catalog: AgentCatalog = {
               model: DEEPSEEK,
               session: true,
             },
-            { name: "code-reviewer", model: OPUS },
+            { name: "code-reviewer", model: OPUS, effort: "high" },
             { name: "acceptance-reviewer", model: OPUS },
           ],
         },

@@ -28,8 +28,8 @@ type Agent struct {
 }
 
 // SubagentPolicy is what a call of a subagent Flow did not define runs on. Inherit: the types that keep the
-// session's model. Every other type runs on Model. Both at Effort; an empty one takes the call's effort away, so it
-// runs at Claude Code's own.
+// session's model. Every other type runs on Model. Both at Effort; an empty one takes the call's effort away, so on
+// the session's model it runs at the session's effort, on another at Claude Code's own.
 type SubagentPolicy struct {
 	Inherit []string     `json:"inherit"`
 	Model   string       `json:"model"`
@@ -107,13 +107,16 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 			defs = map[string]Agent{}
 		}
 		effort := a.Effort
-		if effort == event.EffortDefault { // a definition takes low..max only; none means Claude Code's own
+		// A definition takes low..max only; none means the session's effort on the session's model, else Claude Code's own.
+		if effort == event.EffortDefault {
 			effort = ""
 		}
 		defs[a.Name] = Agent{Description: ra.description, Prompt: ra.prompt, Model: a.Model, Effort: effort,
 			Tools: slices.Clone(ra.tools), DisallowedTools: slices.Clone(ra.disallowedTools)}
 	}
-	return prompt, defs, &SubagentPolicy{Inherit: []string{apitypes.InheritingSubagent}, Model: apitypes.ModelOpus}
+	// Medium is Opus's own; named, as these calls would else run at the orchestrator's.
+	return prompt, defs, &SubagentPolicy{Inherit: []string{apitypes.InheritingSubagent}, Model: apitypes.ModelOpus,
+		Effort: event.EffortMedium}
 }
 
 // The parts the orchestrator texts share.

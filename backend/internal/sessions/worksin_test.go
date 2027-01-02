@@ -119,14 +119,14 @@ func failsWith(t *testing.T, what string, err error, code apitypes.ErrorCode) {
 // none of it.
 func TestComposition_createAndSpec(t *testing.T) {
 	explore := flowdproto.AgentSpec{Name: "Explore", Model: "sonnet"}
-	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "opus"}
+	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "opus", Effort: event.EffortHigh}
 	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "opus", Effort: event.EffortHigh}
 	for _, tc := range []struct {
 		model, composition, role, runs, effort, mode string
 		agents                                       []flowdproto.AgentSpec
 	}{
 		{"orchestrated", "orchestrated", "orchestrator", "opus", "high", "auto", []flowdproto.AgentSpec{explore,
-			{Name: "implementer", Model: "opus"},
+			{Name: "implementer", Model: "opus", Effort: event.EffortMedium},
 			{Name: "plan-reviewer", Model: "opus", Effort: event.EffortHigh}, review, accept}},
 		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "opus", "high", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},

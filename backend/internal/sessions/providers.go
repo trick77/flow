@@ -55,21 +55,20 @@ var providerSpecs = providerTable{
 		// differ in the implementer and the plan reviewer:
 		// subagents of the orchestrator's own process, or OpenCode sessions the orchestrator starts, the implementer's
 		// working in its worktrees. The orchestrator plans and runs the loop; another agent checks the plan once, from its
-		// text alone, and another writes the code. No role names an effort but three on Opus at high, the owner's decision,
-		// as Claude Code's own for Opus is medium: the orchestrator, whose miss in a brief or a check is costly, and
-		// orchestrated's plan reviewer subagent and the acceptance reviewer, whose misses are costly too and which run
-		// rarely. An OpenCode review session stays at its model's own:
-		// DeepSeek Flash's is high already, MiMo has only thinking on or off, on by default. A plan reviewer that is a
-		// session names no model: every OpenCode model with a stored key reads the plan, each in a session of its own
-		// (planReviewers). Fixed by decision, not configurable; read by session creation, the host's spec and the
-		// child-session rules.
+		// text alone, and another writes the code. Every role on Opus names its effort: a subagent on the session's model
+		// that names none inherits the session's, here the orchestrator's high. The owner's decision: high for the
+		// orchestrator and the reviewers, whose misses are costly, medium for the implementer. Explore, on another model,
+		// names none. An OpenCode review session stays at its model's own: DeepSeek Flash's is high already,
+		// MiMo has only thinking on or off, on by default. A plan reviewer that is a session names no model:
+		// every OpenCode model with a stored key reads the plan, each in a session of its own (planReviewers).
+		// Fixed by decision, not configurable; read by session creation, the host's spec and the child-session rules.
 		Compositions: []apitypes.Composition{
 			{
 				ID:           apitypes.Orchestrated,
 				Orchestrator: orchestratorRole,
 				Subagents: []apitypes.CompositionRole{
 					exploreRole,
-					{Name: implementerName, Model: apitypes.ModelOpus},
+					{Name: implementerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortMedium},
 					{Name: planReviewerName, Model: apitypes.ModelOpus, Effort: apitypes.EffortHigh},
 					codeReviewRole,
 					acceptanceRole,
@@ -141,7 +140,9 @@ var (
 	acceptanceRole = apitypes.CompositionRole{Name: "acceptance-reviewer", Model: apitypes.ModelOpus,
 		Effort: apitypes.EffortHigh}
 	// codeReviewRole runs the code review in a context of its own, in every composition: the orchestrator's stays small.
-	codeReviewRole = apitypes.CompositionRole{Name: "code-reviewer", Model: apitypes.ModelOpus}
+	// Its effort is named, not inherited from the orchestrator: a change there leaves the review's as it is.
+	codeReviewRole = apitypes.CompositionRole{Name: "code-reviewer", Model: apitypes.ModelOpus,
+		Effort: apitypes.EffortHigh}
 )
 
 // The names of a composition's implementer and plan reviewer roles.

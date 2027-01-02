@@ -205,7 +205,8 @@ const AGENT_FIELDS: Record<keyof StartAgent, true> = {
 
 // SubagentPolicy: inherit lists the subagent types that run on the session's
 // model; every other type Flow did not define runs on model. Both at effort,
-// at Claude Code's own when it is absent. With the session itself on model the two come to the same.
+// when it is absent at the session's on the session's model, else at Claude
+// Code's own. With the session itself on model the two come to the same.
 export interface SubagentPolicy {
   inherit: string[];
   model: string;
@@ -493,7 +494,7 @@ const FORK_REFUSED =
 // Agent tool's own model and effort fields take precedence over a
 // definition's (measured on Claude Code 2.1.332), so a defined type loses
 // them and runs on its definition. A type Flow did not define takes the
-// policy's effort, or none (Claude Code's own); one in the policy's inherit
+// policy's effort, or none (see SubagentPolicy); one in the policy's inherit
 // loses the model field (the session's applies), every other, a call without
 // subagent_type included, gets the policy's model. A fork is refused.
 //
