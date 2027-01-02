@@ -79,7 +79,7 @@ export const catalog: AgentCatalog = {
         {
           id: "orchestrated-opencode",
           available: true,
-          orchestrator: { name: "orchestrator", model: FABLE },
+          orchestrator: { name: "orchestrator", model: OPUS, effort: "high" },
           subagents: [
             {
               name: "implementer",

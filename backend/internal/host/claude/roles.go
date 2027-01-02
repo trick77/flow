@@ -120,7 +120,7 @@ func Role(role string, agents []flowdproto.AgentSpec, fromSpec bool) (prompt str
 const (
 	orchestratorHead = "## Orchestrated session\n\n" +
 		"You run the work: you "
-	orchestratorContext = "Another model writes the code, but for the one-line " +
+	orchestratorContext = "Another agent writes the code, but for the one-line " +
 		"exception below. Your context is the expensive one: keep it small.\n\n" +
 		"- Search: beyond one known file → the `Explore` subagent. " +
 		"Read yourself only the exact lines a brief must quote, or a file whose path and line you know.\n"
@@ -175,7 +175,8 @@ const (
 		"The diff changes `REVIEW.md` or `AGENTS.md` → tell the owner.\n"
 	reviewBySkill = "the `code-review` skill, once per worktree with changes: name its path"
 	// reviewByAgent replaces reviewBySkill with a code-reviewer subagent: the skill runs on the model of whoever calls
-	// it, and on the orchestrator's it was two thirds of a session's spend on that model (measured 19.12.2026).
+	// it, and called by the orchestrator it was two thirds of a session's spend on that model (measured 19.12.2026, the
+	// orchestrator on Fable).
 	reviewByAgent = "the `" + CodeReviewer + "` subagent, never the `code-review` skill yourself, once per worktree " +
 		"with changes. Its prompt is the skill's arguments and nothing else: the level first, then the worktree's path"
 	// acceptanceRules ends the text of a session from an approved spec. The orchestrator wrote the briefs, so it would

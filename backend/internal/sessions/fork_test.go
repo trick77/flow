@@ -47,7 +47,7 @@ func TestFork_create(t *testing.T) {
 	}
 	for _, composition := range []string{"orchestrated", "orchestrated-opencode", "orchestrated-mimo"} {
 		t.Run(composition, func(t *testing.T) {
-			forkCreated(t, composition, composition, apitypes.ModelFable, string(apitypes.SessionRoleOrchestrator))
+			forkCreated(t, composition, composition, apitypes.ModelOpus, string(apitypes.SessionRoleOrchestrator))
 		})
 	}
 }
