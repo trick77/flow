@@ -673,7 +673,7 @@ func TestChildCreate_orchestrator(t *testing.T) {
 	impl, ok := providerSpecs.implementer(comp)
 	// The orchestrator from a spec runs in auto whatever was sent; its implementer takes that.
 	if !ok || child.Role != "standard" || child.Provider != string(impl.Provider) || child.Model != impl.Model ||
-		child.Effort != "default" || child.ClaudeAuth != "api_key" || child.Mode != "auto" {
+		child.Effort != "medium" || child.ClaudeAuth != "api_key" || child.Mode != "auto" {
 		t.Errorf("child %+v", child)
 	}
 }
