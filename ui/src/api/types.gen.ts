@@ -1227,6 +1227,31 @@ export interface CompositionRole {
 }
 
 /**
+ * Where a role of an orchestrated build works. self: the session itself. subagent: in the session's
+ * process. session: a session of its own.
+ */
+export type RoleRuns = "self" | "subagent" | "session";
+export const ROLE_RUNS_VALUES: readonly RoleRuns[] = ["self", "subagent", "session"];
+
+export interface SessionRoleEntry {
+  /**
+   * orchestrator, Explore, implementer, plan-reviewer, code-reviewer, acceptance-reviewer or
+   * spec-writer; plan-reviewer comes once per provider and model that reads the plan.
+   */
+  name: string;
+  provider: Provider;
+  model: string;
+  /** Absent: the role names none, the model runs at its own. Never default. */
+  effort?: Effort;
+  runs: RoleRuns;
+}
+
+export interface SessionRoles {
+  /** In the order to show. Empty for a session without the role orchestrator. */
+  roles: SessionRoleEntry[];
+}
+
+/**
  * A fixed set of models a session runs with, chosen in place of a model by sending its id as model;
  * not configurable. orchestrated: code is written by a subagent. orchestrated-opencode and
  * orchestrated-mimo: by OpenCode sessions the orchestrator starts, which work in its worktrees, on

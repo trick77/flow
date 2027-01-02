@@ -319,6 +319,14 @@
         "responses": { "200": { "description": "The recap.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionRecap" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
       }
     },
+    "/api/sessions/{sessionId}/roles": {
+      "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
+      "get": {
+        "tags": ["sessions"], "operationId": "getSessionRoles", "x-flow-area": "sessions", "security": [{ "ownerSession": [] }, { "apiToken": [] }],
+        "summary": "Who works in an orchestrated build", "description": "The roles of an orchestrated build, each with its model and effort, worked out by the server from the session, its composition and the review sessions that exist. Read from Flow's database alone. An empty list for a session without the role orchestrator.",
+        "responses": { "200": { "description": "The roles.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SessionRoles" } } } }, "404": { "$ref": "#/components/responses/Error" }, "501": { "$ref": "#/components/responses/NotImplemented" } }
+      }
+    },
     "/api/sessions/{sessionId}/seen": {
       "parameters": [{ "$ref": "#/components/parameters/SessionID" }],
       "post": {
@@ -1992,6 +2000,27 @@
           "model": { "type": "string" },
           "effort": { "$ref": "#/components/schemas/Effort" },
           "session": { "type": "boolean", "description": "True: the role is a session the orchestrator starts, working in its worktrees. Absent: the orchestrator itself or a subagent in its process." }
+        }
+      },
+      "RoleRuns": {
+        "type": "string",
+        "description": "Where a role of an orchestrated build works. self: the session itself. subagent: in the session's process. session: a session of its own.",
+        "enum": ["self", "subagent", "session"]
+      },
+      "SessionRoleEntry": {
+        "type": "object", "required": ["name", "provider", "model", "runs"],
+        "properties": {
+          "name": { "type": "string", "description": "orchestrator, Explore, implementer, plan-reviewer, code-reviewer, acceptance-reviewer or spec-writer; plan-reviewer comes once per provider and model that reads the plan." },
+          "provider": { "$ref": "#/components/schemas/Provider" },
+          "model": { "type": "string" },
+          "effort": { "$ref": "#/components/schemas/Effort", "description": "Absent: the role names none, the model runs at its own. Never default." },
+          "runs": { "$ref": "#/components/schemas/RoleRuns" }
+        }
+      },
+      "SessionRoles": {
+        "type": "object", "required": ["roles"],
+        "properties": {
+          "roles": { "type": "array", "items": { "$ref": "#/components/schemas/SessionRoleEntry" }, "description": "In the order to show. Empty for a session without the role orchestrator." }
         }
       },
       "Composition": {
