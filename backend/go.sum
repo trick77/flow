@@ -24,8 +24,8 @@ github.com/trick77/ship/kit v0.28.5 h1:UdFeE0BtX7MK12CoXlPkXbofpxKhfPhESf7mManRw
 github.com/trick77/ship/kit v0.28.5/go.mod h1:cE+kQhN2nb5j2ML174YKdGrC41M2GxnILzQLqFupsHE=
 github.com/trick77/ship/kit/auth v0.4.10 h1:GBMeo7DFNhPNS+EIbvu4x3naw4gTLaA+slccdINm/ro=
 github.com/trick77/ship/kit/auth v0.4.10/go.mod h1:2WOCcm9KTWaPlqVA5TiGaduaRwQTsOLNbMubaVJn9Tk=
-github.com/trick77/toolkit v0.22.4 h1:bgjjKfh93Oe8ZuZx0Dep/JfYz2tuzzynEHELE0Yvx3s=
-github.com/trick77/toolkit v0.22.4/go.mod h1:ypJ3KOGv9/ULNdt5msELbYxpLSeBy4r+sGAJfmZn7Ic=
+github.com/trick77/toolkit v0.23.2 h1:mEBQcUV9Pk4Xu0SClTAgGK9mkcMkgDqXIPLnE2JlkaU=
+github.com/trick77/toolkit v0.23.2/go.mod h1:9wQq87HXIqB5g8OsGkYvEkCI34bm/G6vcMDcTj6Kxfw=
 github.com/vishvananda/netns v0.0.4 h1:Oeaw1EM2JMxD51g9uhtC0D7erkIjgmj8+JZc26m1YX8=
 github.com/vishvananda/netns v0.0.4/go.mod h1:SpkAiCQRtJ6TvvxPnOSyH3BMl6unz3xZlaprSwhNNJM=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
