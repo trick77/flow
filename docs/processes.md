@@ -162,8 +162,9 @@ Who owns which process in the sandbox, what a session's start carries, and how a
 - **Session role** (`sessions.role`: `standard`, `orchestrator`). Set at creation and fixed: a Claude session whose
   model is a composition's id becomes an `orchestrator` session on the model and effort it resolves to; the row
   records the id (`sessions.composition`; an orchestrator row without a known one counts as `orchestrated`). Three
-  compositions, fixed, not configurable. All: the orchestrator runs on `fable` (plans, briefs, checks,
-  commits), subagent `Explore` on `sonnet` (search; tools Read, Grep, Glob, Bash); a
+  compositions, fixed, not configurable. All: the orchestrator runs on `opus` at `high` (plans, briefs, checks,
+  commits; the owner's decision, 02.01.2027: Opus 5.6 is ahead of Fable 5.2 in coding benchmarks, costs less and puts
+  no load on Fable's weekly limit), subagent `Explore` on `sonnet` (search; tools Read, Grep, Glob, Bash); a
   `plan-reviewer` without tools checks the plan once, from its text alone (answers `OBJECTIONS:`); the code review is
   Claude Code's own `code-review` skill, run by a subagent `code-reviewer` on `opus` that does nothing else:
   the skill runs on the model of whoever calls it (measured on Claude Code 2.1.341), and called by the orchestrator it
@@ -175,10 +176,10 @@ Who owns which process in the sandbox, what a session's start carries, and how a
   context. A row keeps the model and effort it was created with; subagents and role text always come from the current
   composition. An orchestrator built from a spec forks the spec session like any Claude build and keeps its role,
   subagents and policy at every start (**Fork**). `orchestrated`: subagents `implementer` (one brief per call, no further subagents) and `plan-reviewer`,
-  both on `opus`. No role names an effort but two reviewers on `opus`, at `high`: the `plan-reviewer` subagent of
-  `orchestrated` and the `acceptance-reviewer` of every composition. Why: Claude Code's own effort for Opus is
-  `medium`, a miss of theirs is costly and both run rarely. Every other role runs at its model's own (the
-  orchestrator row at `default`), the owner's decision.
+  both on `opus`. No role names an effort but three on `opus`, at `high`: the orchestrator and the `acceptance-reviewer`
+  of every composition, and the `plan-reviewer` subagent of `orchestrated`. Why: Claude Code's own effort for Opus is
+  `medium`; a miss in the orchestrator's briefs and checks is costly, one of the reviewers' too, and those run rarely.
+  Every other role runs at its model's own, the owner's decision.
   `orchestrated-opencode` and `orchestrated-mimo`: neither of these two; sessions the orchestrator starts implement, in its
   worktrees, and check the plan (see tools.md, Implementer sessions, Review sessions), at the model's default effort; the
   implementer on `deepseek/deepseek-flash` and `xiaomi-token-plan-sgp/mimo-v2.6-pro`. Their `plan-reviewer` role
@@ -621,7 +622,7 @@ lifecycles.md, Session flags). Its review sessions are reached
   - `BACKEND_E2E=real go -C backend test -count=1 -v -timeout 60m -run 'TestReal$' ./internal/e2e/`, with
     `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` set: a small task on real models, which costs money. Only on the
     owner's word, and only in a Flow sandbox (it refuses elsewhere): nothing else holds the agent's commands in. It
-    checks what came out, and logs the cost per model. The orchestrator runs on Opus, not on the composition's Fable
-    (the owner's decision), so it does not tell how Fable follows the role texts.
+    checks what came out, and logs the cost per model. The run's orchestrator is on Opus at the model's own
+    effort, the composition's at `high`, so the run does not measure that level.
   - Not covered: auto mode's safety check in a fixed run (Anthropic's servers make it; the script's commands are
     allowed by rule instead), deploy, spec and started sessions (they need the server), OpenCode.

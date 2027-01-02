@@ -122,17 +122,17 @@ func TestComposition_createAndSpec(t *testing.T) {
 	review := flowdproto.AgentSpec{Name: "code-reviewer", Model: "opus"}
 	accept := flowdproto.AgentSpec{Name: "acceptance-reviewer", Model: "opus", Effort: event.EffortHigh}
 	for _, tc := range []struct {
-		model, composition, role, runs, mode string
-		agents                               []flowdproto.AgentSpec
+		model, composition, role, runs, effort, mode string
+		agents                                       []flowdproto.AgentSpec
 	}{
-		{"orchestrated", "orchestrated", "orchestrator", "fable", "auto", []flowdproto.AgentSpec{explore,
+		{"orchestrated", "orchestrated", "orchestrator", "opus", "high", "auto", []flowdproto.AgentSpec{explore,
 			{Name: "implementer", Model: "opus"},
 			{Name: "plan-reviewer", Model: "opus", Effort: event.EffortHigh}, review, accept}},
-		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "fable", "auto",
+		{"orchestrated-opencode", "orchestrated-opencode", "orchestrator", "opus", "high", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
-		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "fable", "auto",
+		{"orchestrated-mimo", "orchestrated-mimo", "orchestrator", "opus", "high", "auto",
 			[]flowdproto.AgentSpec{explore, review, accept}},
-		{"m", "", "standard", "m", "auto", nil},
+		{"m", "", "standard", "m", "default", "auto", nil},
 	} {
 		r := newRig(t)
 		w := create(t, r, fromSpec(t, r, "p1", `{"projectId":"p1","repoIds":["r1"],"provider":"claude","model":"`+
@@ -144,11 +144,13 @@ func TestComposition_createAndSpec(t *testing.T) {
 			t.Fatalf("%s: %d %s", tc.model, w.Code, w.Body)
 		}
 		se := row(t, r, s.Summary.ID)
-		if se.Composition != tc.composition || se.Role != tc.role || se.Model != tc.runs || se.Mode != tc.mode {
+		if se.Composition != tc.composition || se.Role != tc.role || se.Model != tc.runs || se.Effort != tc.effort ||
+			se.Mode != tc.mode {
 			t.Errorf("%s: row %+v", tc.model, se)
 		}
 		sp, ok := r.sb.api.Spec(se.ID)
-		if !ok || sp.Composition != tc.composition || sp.WorkIn != "" || !slices.Equal(sp.Agents, tc.agents) {
+		if !ok || sp.Composition != tc.composition || string(sp.Effort) != tc.effort || sp.WorkIn != "" ||
+			!slices.Equal(sp.Agents, tc.agents) {
 			t.Errorf("%s: spec %+v", tc.model, sp)
 		}
 	}

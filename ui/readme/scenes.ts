@@ -227,7 +227,7 @@ const catalog: AgentCatalog = {
         {
           id: "orchestrated-opencode",
           available: true,
-          orchestrator: { name: "orchestrator", model: FABLE },
+          orchestrator: { name: "orchestrator", model: OPUS, effort: "high" },
           subagents: [
             {
               name: "implementer",
@@ -396,7 +396,7 @@ function buildCourse(now: number): Course {
       stepAt("code_review", spans, { level: "High", count: 3, model: OPUS }),
       stepAt("fixes", spans, { provider: "opencode", model: DEEPSEEK }),
       stepAt("acceptance", spans, { model: OPUS }),
-      stepAt("gate", spans, { commit: HEAD, model: FABLE }),
+      stepAt("gate", spans, { commit: HEAD, model: OPUS }),
       stepAt("merge", spans, { pr: 42 }),
       stepAt("release", spans),
       stepAt("deploy", spans),
@@ -525,7 +525,7 @@ function sessionsAt(now: number): SessionSummary[] {
     id: "build",
     title: TITLE,
     provider: "claude",
-    model: FABLE,
+    model: OPUS,
     mode: "auto",
     role: "orchestrator",
     kind: "build",
@@ -596,7 +596,7 @@ function usageAt(now: number): SessionUsage {
     durationMs: ms(t.to) - ms(t.from),
     outcome: "completed",
     provider: "claude",
-    model: FABLE,
+    model: OPUS,
     effort: "high",
     usage: noTokens,
     costUsd: cents(t.own + (t.agent?.usd ?? 0)),
@@ -635,10 +635,7 @@ function usageAt(now: number): SessionUsage {
     provider: "claude",
     composition: "orchestrated-opencode",
     totals: totals(ended.length, ended.length > 0 ? own + agents : undefined),
-    models: [
-      ...(own > 0 ? [modelCost("claude", FABLE, own)] : []),
-      ...(agents > 0 ? [modelCost("claude", OPUS, agents)] : []),
-    ],
+    models: own > 0 ? [modelCost("claude", OPUS, own + agents)] : [],
     helpers: { calls: 0, inputTokens: 0, outputTokens: 0 },
     started: UNITS.filter((u) => ms(u.to) <= now).map((u) =>
       session(u.id, "opencode", DEEPSEEK, u.usd, { worksIn: "build" }),

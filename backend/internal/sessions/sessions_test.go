@@ -827,17 +827,17 @@ func TestCreate_orchestrated(t *testing.T) {
 	}
 	var s apitypes.Session
 	_ = json.Unmarshal(w.Body.Bytes(), &s)
-	if s.Summary.Model != "fable" || s.Summary.Effort != apitypes.EffortDefault ||
+	if s.Summary.Model != "opus" || s.Summary.Effort != apitypes.EffortHigh ||
 		s.Summary.Role != apitypes.SessionRoleOrchestrator || s.Summary.Mode != apitypes.PermissionModeAuto ||
 		s.Summary.SpecID == "" {
 		t.Errorf("summary %+v", s.Summary)
 	}
-	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "fable" || se.Effort != "default" ||
+	if se, _ := r.svc.Store.Get(t.Context(), s.Summary.ID); se.Model != "opus" || se.Effort != "high" ||
 		se.Role != "orchestrator" || se.SpecID == nil || *se.SpecID != s.Summary.SpecID {
 		t.Errorf("row %+v", se)
 	}
 	spec, ok := r.sb.api.Spec(s.Summary.ID)
-	if !ok || spec.Model != "fable" || spec.Effort != event.EffortDefault ||
+	if !ok || spec.Model != "opus" || spec.Effort != event.EffortHigh ||
 		spec.Mode != event.PermissionModeAuto || !spec.FromSpec || spec.SpecID != s.Summary.SpecID || spec.Spec {
 		t.Errorf("spec %+v (found %v)", spec, ok)
 	}
